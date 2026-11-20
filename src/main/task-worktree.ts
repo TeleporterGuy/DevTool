@@ -1,4 +1,5 @@
 import fs from 'fs'
+import path from 'path'
 import type {
   EnsureTaskWorktreeOptions,
   PendingWorktreeSetup,
@@ -17,7 +18,7 @@ import type {
 import { findStreamOfTask, findTaskInProject, mapTaskInProject, needsTaskWorktree, streamGivesTaskWorktrees, taskWorktreesSupported } from '../shared/streams'
 import { taskBranchName } from '../shared/branch-name'
 import type { WorkspaceManager } from './workspace-manager'
-import { staleDepsLinks, type WorktreeSetupResult } from './worktree-setup'
+import { depsMatch, staleDepsFolders, staleDepsLinks, type WorktreeSetupResult } from './worktree-setup'
 
 /**
  * A task's own worktree, made lazily: the first time something is about to
@@ -73,6 +74,11 @@ export interface TaskWorktreeDeps {
    * DevTool's suggested one added as if the user had said Add setup.
    */
   autoSetup?(): boolean
+  /**
+   * Something runs in the stream's own folder (a run command, a task working
+   * there): its packages are not reinstalled under it.
+   */
+  streamFolderBusy?(projectId: string, streamId: string): boolean
 }
 
 interface Located {
@@ -301,12 +307,17 @@ export class TaskWorktreeManager {
   }
 
   /**
-   * A stream worktree whose `node_modules` link no longer matches its lockfile
-   * (set up from `main` before the stream upgraded a dependency, or before
-   * DevTool compared lockfiles) gets its setup again from the project's
-   * checkout first: the stale link goes and the setup installs the stream's
-   * own, so the new task links packages that match. `main` is never
-   * reinstalled; a task off a stale `main` installs its own instead.
+   * A stream worktree whose `node_modules` no longer matches its lockfile gets
+   * its setup again from the project's checkout first, so the new task links
+   * packages that match instead of installing its own:
+   *  - a link (set up from `main` before the stream upgraded a dependency, or
+   *    before DevTool compared lockfiles): the stale link goes and the setup
+   *    installs the stream's own;
+   *  - the stream's own folder, installed before a task landed a lockfile
+   *    change into the stream: it is moved aside, the setup installs again,
+   *    and it comes back when that does not leave matching packages. Not while
+   *    something runs in the stream's folder.
+   * `main` is never reinstalled; a task off a stale `main` installs its own instead.
    */
   private refreshStreamDeps(found: Located, base: WorkspaceConfig, taskId: string): Promise<void> {
     if (!found.stream.workspace || found.stream.isMain) return Promise.resolve()
@@ -322,19 +333,70 @@ export class TaskWorktreeManager {
 
   private async refreshStreamDepsNow(found: Located, base: WorkspaceConfig, taskId: string): Promise<void> {
     const stale = staleDepsLinks(base.worktreePath)
-    if (stale.length === 0) return
+    if (stale.length === 0) return this.reinstallStreamDeps(found, base, taskId)
     this.appendLog(taskId, `The stream's ${stale.join('; ')}. Setting the stream up again.\n`)
     try {
-      const sourceRoot = await this.deps.git.repoRoot(found.project.directory)
-      const setup = await this.deps.git.runSetup({
-        sourceRoot,
-        worktreeRoot: base.worktreePath,
-        branch: base.branchName,
-        onOutput: (text) => this.appendLog(taskId, text)
-      })
-      this.deps.log?.(`task worktree stream=${found.stream.id} deps refreshed setup=${setup.status}`)
+      await this.redoStreamSetup(found, base, taskId)
     } catch (err) {
       this.deps.log?.(`task worktree stream=${found.stream.id} deps refresh error=${errorMessage(err)}`)
+    }
+  }
+
+  private async redoStreamSetup(found: Located, base: WorkspaceConfig, taskId: string): Promise<WorktreeSetupResult> {
+    const sourceRoot = await this.deps.git.repoRoot(found.project.directory)
+    const setup = await this.deps.git.runSetup({
+      sourceRoot,
+      worktreeRoot: base.worktreePath,
+      branch: base.branchName,
+      onOutput: (text) => this.appendLog(taskId, text)
+    })
+    this.deps.log?.(`task worktree stream=${found.stream.id} deps refreshed setup=${setup.status}`)
+    return setup
+  }
+
+  private async reinstallStreamDeps(found: Located, base: WorkspaceConfig, taskId: string): Promise<void> {
+    const stale = staleDepsFolders(base.worktreePath)
+    if (stale.length === 0) return
+    const described = stale.map(({ entry, reason }) => `${entry}: ${reason}`).join('; ')
+    if (this.deps.streamFolderBusy?.(found.project.id, found.stream.id)) {
+      this.appendLog(taskId, `The stream's ${described}. Something runs in the stream's folder, so this task installs its own.\n`)
+      this.deps.log?.(`task worktree stream=${found.stream.id} deps stale, stream busy`)
+      return
+    }
+    this.appendLog(taskId, `The stream's ${described}. Installing the stream's packages again.\n`)
+    const root = base.worktreePath
+    // Beside the worktree, on the same disk: a rename, and nothing git sees.
+    const stamp = Date.now()
+    const aside = stale.map(({ entry }) => ({
+      entry,
+      from: path.join(root, entry),
+      to: path.join(path.dirname(root), `.${path.basename(root)}-${entry.replace(/[\\/]/g, '-')}-stale-${stamp}`)
+    }))
+    const moved: typeof aside = []
+    let ok = false
+    try {
+      for (const item of aside) {
+        fs.renameSync(item.from, item.to)
+        moved.push(item)
+      }
+      const setup = await this.redoStreamSetup(found, base, taskId)
+      ok = setup.status === 'ok' && aside.every(({ entry }) => depsMatch(root, entry))
+      if (!ok) this.appendLog(taskId, 'The stream\'s setup did not install matching packages; its old ones are back.\n')
+    } catch (err) {
+      this.deps.log?.(`task worktree stream=${found.stream.id} deps reinstall error=${errorMessage(err)}`)
+    }
+    for (const item of moved) {
+      if (ok) {
+        fs.promises.rm(item.to, { recursive: true, force: true })
+          .catch(err => this.deps.log?.(`task worktree stale deps remove error=${errorMessage(err)}`))
+        continue
+      }
+      try {
+        fs.rmSync(item.from, { recursive: true, force: true })
+        fs.renameSync(item.to, item.from)
+      } catch (err) {
+        this.deps.log?.(`task worktree stream=${found.stream.id} deps restore error=${errorMessage(err)}`)
+      }
     }
   }
 

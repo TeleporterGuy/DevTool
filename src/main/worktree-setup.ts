@@ -478,21 +478,43 @@ function dropStaleDepsLink(entry: string, roots: SetupRoots): Placed | { message
  * lockfiles links `main`'s packages even after its own lockfile moved on.
  */
 export function staleDepsLinks(worktreeRoot: string): string[] {
+  return staleDeps(worktreeRoot, 'link').map(({ entry, reason }) => `${entry}: ${reason}`)
+}
+
+/**
+ * The worktree's own `node_modules` folders (real ones, not links) that do not
+ * match its lockfile. A stream installs its own when its lockfile differs from
+ * `main`'s; a task that lands a dependency upgrade into the stream moves the
+ * lockfile on but leaves those packages as they were.
+ */
+export function staleDepsFolders(worktreeRoot: string): { entry: string; reason: string }[] {
+  return staleDeps(worktreeRoot, 'folder')
+}
+
+function staleDeps(worktreeRoot: string, kind: 'link' | 'folder'): { entry: string; reason: string }[] {
   const loaded = readWorktreeConfig(worktreeRoot)
   if (!loaded.ok) return []
-  const stale: string[] = []
+  const stale: { entry: string; reason: string }[] = []
   for (const entry of loaded.config.symlink) {
     if (!isNodeModulesEntry(entry)) continue
     const dest = path.join(worktreeRoot, entry)
     try {
-      if (!fs.lstatSync(dest).isSymbolicLink()) continue
+      const stat = fs.lstatSync(dest)
+      if (kind === 'link' ? !stat.isSymbolicLink() : !stat.isDirectory()) continue
     } catch {
       continue
     }
     const state = nodeModulesState(path.join(worktreeRoot, path.posix.dirname(entry)), dest)
-    if (state.state === 'stale') stale.push(`${entry}: ${state.reason}`)
+    if (state.state === 'stale') stale.push({ entry, reason: state.reason })
   }
   return stale
+}
+
+/** Whether the worktree's `entry` (a `node_modules`) is there and matches its lockfile, or there is no telling. */
+export function depsMatch(worktreeRoot: string, entry: string): boolean {
+  const dest = path.join(worktreeRoot, entry)
+  if (!fs.existsSync(dest)) return false
+  return nodeModulesState(path.join(worktreeRoot, path.posix.dirname(entry)), dest).state !== 'stale'
 }
 
 /** The first existing folder between `root` and `root/entry` (exclusive) that is a symlink, if any. */

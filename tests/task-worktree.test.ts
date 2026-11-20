@@ -260,6 +260,64 @@ describe('TaskWorktreeManager', () => {
     expect(fs.readFileSync(path.join(repo, 'node_modules', '.package-lock.json'), 'utf8')).toBe(lock('1.0.0'))
   })
 
+  describe('a stream whose own node_modules fell behind its lockfile', () => {
+    const lock = (version: string) => JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/a': { version } } })
+    let stream: string
+
+    /** The stream installed `a@1.0.0`, then a task landed an upgrade to 1.1.0. */
+    function staleStream(install: string): void {
+      autoSetup = true
+      stream = streamWorkspace.worktreePath
+      const config = { symlink: ['node_modules'], setup: [install] }
+      writeConfig(repo, config)
+      writeConfig(stream, config)
+      fs.writeFileSync(path.join(repo, 'package-lock.json'), lock('1.0.0'))
+      fs.writeFileSync(path.join(stream, 'package-lock.json'), lock('1.1.0'))
+      git(stream, 'add', 'package-lock.json', '.devtool')
+      git(stream, 'commit', '-q', '-m', 'upgrade a')
+      fs.mkdirSync(path.join(stream, 'node_modules'))
+      fs.writeFileSync(path.join(stream, 'node_modules', '.package-lock.json'), lock('1.0.0'))
+    }
+
+    const installed = () => fs.readFileSync(path.join(stream, 'node_modules', '.package-lock.json'), 'utf8')
+    const leftovers = () => fs.readdirSync(path.dirname(stream)).filter(name => name.includes('-stale-'))
+
+    it('installs the stream again, then links it into the task', async () => {
+      staleStream('[ -e node_modules ] || { mkdir node_modules && cp package-lock.json node_modules/.package-lock.json; }')
+      setProjects([project([fixtureTask({ id: 't1', name: 'After upgrade', tabs: { left: [tab('a')] } })])])
+
+      expect((await manager.ensureTaskWorktree('p1', 't1')).status).toBe('ready')
+
+      expect(installed()).toBe(lock('1.1.0'))
+      const task = taskOf('t1')!.workspace!.worktreePath
+      expect(fs.realpathSync(path.join(task, 'node_modules'))).toBe(fs.realpathSync(path.join(stream, 'node_modules')))
+      await expect.poll(leftovers).toEqual([])
+    })
+
+    it('puts the old packages back when the setup does not install', async () => {
+      staleStream('exit 4')
+      setProjects([project([fixtureTask({ id: 't1', name: 'Broken install', tabs: { left: [tab('a')] } })])])
+
+      await manager.ensureTaskWorktree('p1', 't1')
+
+      expect(installed()).toBe(lock('1.0.0'))
+      expect(leftovers()).toEqual([])
+    })
+
+    it('leaves the stream alone while something runs in its folder', async () => {
+      staleStream('[ -e node_modules ] || { mkdir node_modules && cp package-lock.json node_modules/.package-lock.json; }')
+      setProjects([project([fixtureTask({ id: 't1', name: 'Busy', tabs: { left: [tab('a')] } })])])
+      manager = new TaskWorktreeManager({ projects: store, git: git_, waitMs: 300, autoSetup: () => true, streamFolderBusy: () => true })
+
+      expect((await manager.ensureTaskWorktree('p1', 't1')).status).toBe('ready')
+
+      expect(installed()).toBe(lock('1.0.0'))
+      const task = taskOf('t1')!.workspace!.worktreePath
+      expect(fs.lstatSync(path.join(task, 'node_modules')).isSymbolicLink()).toBe(false)
+      expect(fs.readFileSync(path.join(task, 'node_modules', '.package-lock.json'), 'utf8')).toBe(lock('1.1.0'))
+    })
+  })
+
   it('runs setup commands without asking when setup is automatic', async () => {
     autoSetup = true
     writeConfig(streamWorkspace.worktreePath, { setup: ['touch ran.txt'] })

@@ -459,7 +459,8 @@ export class HostServices {
       recordSetupArtifacts: (worktreeRoot) => recordSetupArtifacts(gitRunner, worktreeRoot),
       // Made just below; only asked once something calls ensure.
       isLanding: (taskId) => this.taskLanding.isBusy(taskId),
-      autoSetup: () => this.autoWorktreeSetup()
+      autoSetup: () => this.autoWorktreeSetup(),
+      streamFolderBusy: (projectId, streamId) => this.streamFolderBusy(projectId, streamId)
     })
     this.taskLanding = new TaskLandingManager({
       projects: {
@@ -2393,6 +2394,24 @@ export class HostServices {
   /** Settings → Set up worktrees without asking; read before the config loads, so it defaults to on. */
   private autoWorktreeSetup(): boolean {
     return this.config?.autoWorktreeSetup !== false
+  }
+
+  /**
+   * Something may be using the stream worktree's packages: a run command
+   * running in the stream's folder, or a task that works in that folder with
+   * tabs open. A stale `node_modules` there is then not reinstalled under it.
+   */
+  private streamFolderBusy(projectId: string, streamId: string): boolean {
+    const project = this.projectsStore.peek().projects.find(p => p.id === projectId)
+    const stream = project?.streams.find(s => s.id === streamId)
+    if (!project || !stream) return false
+    const dir = streamDirectory(project, stream)
+    const running = this.streamRuns.statesOfStream(streamId).some(run => {
+      if (run.status !== 'running') return false
+      const task = run.taskId ? stream.tasks.find(t => t.id === run.taskId) : undefined
+      return !task || taskDirectory(project, task) === dir
+    })
+    return running || stream.tasks.some(task => task.sharesStreamWorktree && taskTabs(task).length > 0)
   }
 
   private applyConfig(patch: Partial<AppConfig>): void {
