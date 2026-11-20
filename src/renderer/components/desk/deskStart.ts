@@ -242,24 +242,33 @@ export function whereScope(option: WhereOption, last: DeskScope | null): DeskSco
 }
 
 /**
- * The where picker's rows, most recently worked in first, each project
- * followed by its non-main streams.
- * Typed text narrows them (a stream matches on "project stream"), best first.
+ * The where picker's rows, most recently worked in first: each project row
+ * (aimed at its last stream, see `whereStream`) followed by its other
+ * streams, main first. The stream the project row aims at gets no row of its
+ * own, so ↵ on `@project` lands in the last stream and ↓ reaches the rest.
+ * Typed text narrows them (a project row matches on "project <its stream>",
+ * a stream row on "project stream"), best first.
  */
-export function whereOptions(projects: readonly Project[], filter: string): WhereOption[] {
+export function whereOptions(projects: readonly Project[], filter: string, last: DeskScope | null = null): WhereOption[] {
   const byRecency = <T>(items: readonly T[], at: (item: T) => number): T[] =>
     items.map((item, index) => ({ item, index, at: at(item) }))
       .sort((x, y) => y.at - x.at || x.index - y.index)
       .map(entry => entry.item)
-  const all: WhereOption[] = byRecency(projects, projectRecency).flatMap(project => [
-    { key: project.id, project },
-    ...byRecency(project.streams.filter(stream => !stream.isMain), streamRecency)
-      .map(stream => ({ key: `${project.id}:${stream.id}`, project, stream }))
-  ])
+  const all: { option: WhereOption; texts: string[] }[] = byRecency(projects, projectRecency).flatMap(project => {
+    const row: WhereOption = { key: project.id, project }
+    const aimed = whereStream(row, last)
+    const main = findMainStream(project)
+    const others = byRecency(project.streams.filter(stream => !stream.isMain), streamRecency)
+    const rest = (main ? [main, ...others] : others).filter(stream => stream.id !== aimed?.id)
+    return [
+      { option: row, texts: aimed ? [project.name, `${project.name} ${aimed.name}`] : [project.name] },
+      ...rest.map(stream => ({ option: { key: `${project.id}:${stream.id}`, project, stream }, texts: [`${project.name} ${stream.name}`] }))
+    ]
+  })
   const query = filter.trim()
-  if (!query) return all
+  if (!query) return all.map(entry => entry.option)
   return all
-    .map(option => ({ option, score: fuzzyMatch(query, option.stream ? `${option.project.name} ${option.stream.name}` : option.project.name)?.score ?? -1 }))
+    .map(entry => ({ option: entry.option, score: Math.max(...entry.texts.map(text => fuzzyMatch(query, text)?.score ?? -1)) }))
     .filter(scored => scored.score >= 0)
     .sort((a, b) => b.score - a.score)
     .map(scored => scored.option)

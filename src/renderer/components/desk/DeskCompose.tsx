@@ -78,7 +78,7 @@ export default function DeskCompose({ projects, scope, config, theme, onCompose 
   const found = mentionAt(text, caret)
   const mention = found && found.start !== dismissedAt ? found : null
   const query = mention ? mention.query : null
-  const options = useMemo(() => (query === null ? [] : whereOptions(projects, query)), [projects, query])
+  const options = useMemo(() => (query === null ? [] : whereOptions(projects, query, readLastWhere())), [projects, query])
   useEffect(() => { setCursor(0) }, [query, mention?.start])
   // Under the box, placed once when the search opens.
   const searching = mention !== null

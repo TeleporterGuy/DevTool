@@ -218,8 +218,29 @@ describe('Autopilot on a start', () => {
 })
 
 describe('whereOptions (the compose box where picker)', () => {
-  it('lists each project followed by its non-main streams', () => {
+  it('lists each project (aimed at main) followed by its other streams', () => {
     expect(whereOptions(projects, '').map(option => option.key)).toEqual(['dt', 'dt:beta', 'st', 'st:st-next'])
+  })
+
+  it('puts the last stream on the project row, and main among the rows below it', () => {
+    const left = { ...stem, lastStreamId: 'st-next' }
+    const options = whereOptions([left], 'stem')
+    expect(options.map(option => option.key)).toEqual(['st', 'st:main-st'])
+    expect(whereScope(options[0], null)).toEqual({ projectId: 'st', streamId: 'st-next' })
+    // The stream last fired into wins over the one the project was left in.
+    const fired = whereOptions([stem], 'stem', { projectId: 'st', streamId: 'st-next' })
+    expect(fired.map(option => option.key)).toEqual(['st', 'st:main-st'])
+  })
+
+  it('finds the main stream by "project main"', () => {
+    expect(whereOptions([{ ...stem, lastStreamId: 'st-next' }], 'stem main')[0].key).toBe('st:main-st')
+    // Aimed at main already: the project row is main.
+    expect(whereOptions(projects, 'stem main')[0].key).toBe('st')
+  })
+
+  it('leaves out the main row when a project has no other stream', () => {
+    const solo = project('so', 'Solo', [task('t-solo')])
+    expect(whereOptions([solo], '').map(option => option.key)).toEqual(['so'])
   })
 
   it('narrows on project names, and on "project stream" for streams', () => {
