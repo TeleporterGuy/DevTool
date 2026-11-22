@@ -95,6 +95,9 @@ import { listCondaEnvs, listCondaEnvsForNotebookKernel, resolveProjectCondaEnv }
 import { NOTEBOOK_KERNEL_HELPER_RESOURCE, NotebookKernelManager } from '../notebook-kernel'
 import type { CondaEnvInfo } from '../../shared/conda'
 import { registerHostMobileHandlers, registerMobileHandlers } from '../ipc/mobile'
+import { registerExternalMcpHandlers } from '../ipc/external-mcp'
+import { ExternalMcpService } from '../external-mcp-service'
+import { handleExternalMcpMessage, type ExternalMcpDeps, type ExternalStartInput } from '../external-mcp'
 import { registerTaskWorktreeHandlers } from '../ipc/task-worktrees'
 import { registerTaskLandingHandlers } from '../ipc/task-landing'
 import { registerPromptQueueHandlers } from '../ipc/prompt-queue'
@@ -314,6 +317,8 @@ export class HostServices {
   private chatManager!: ClaudeChatManager
   /** Phones: relay connection, pairing and the inbox they see. Dormant while Mobile is off. */
   private mobileService!: MobileService
+  /** Settings → MCP access: DevTool's MCP server for other apps on this computer. A desktop's only. */
+  private readonly externalMcp: ExternalMcpService | null
   /**
    * This host's keys (`<configDir>/mobile/identity.json`), for phones and the host
    * link alike. Loaded on first use: on macOS safeStorage can raise a Keychain prompt.
@@ -392,6 +397,15 @@ export class HostServices {
     const identity = new IdentityStore(path.join(configDir, 'mobile'), env.secrets, (message) => this.logDebug(message))
     this.identity = identity
     this.secretStore = new SecretStore(configDir, env.secrets, (message) => this.logDebug(message))
+    this.externalMcp = this.isServer
+      ? null
+      : new ExternalMcpService({
+          configDir,
+          secrets: env.secrets,
+          handle: (body, signal) => handleExternalMcpMessage(body, this.externalMcpDeps(), signal),
+          onChange: (state) => this.clients.broadcast('external-mcp-state-changed', state),
+          log: (message) => this.logDebug(message)
+        })
     this.secretRequests = new SecretRequests({
       store: this.secretStore,
       write: (dir, file, name, value) => writeSecretFile(dir, file, name, value, this.gitRunner),
@@ -697,6 +711,7 @@ export class HostServices {
     this.missingFoldersUnsub = this.projectsStore.subscribe(() => { void this.missingFolders.refresh() })
     this.streamRunsUnsub = this.projectsStore.subscribe(() => this.streamRuns.reconcile())
     this.mobileService.start()
+    void this.externalMcp?.start()
     // Only when something was remembered: reading it can raise a Keychain prompt.
     if (this.secretStore.hasAny()) {
       try {
@@ -1382,6 +1397,7 @@ export class HostServices {
   async shutdown(): Promise<void> {
     if (this.donePruneTimer) clearTimeout(this.donePruneTimer)
     this.mobileService?.stop()
+    await this.externalMcp?.stop()
     this.taskUsage.stop()
     this.missingFoldersUnsub?.()
     this.missingFolders.stop()
@@ -1475,6 +1491,52 @@ export class HostServices {
       landTask: (tabId, endpoint, summary) => this.landForAgent(endpoint, tabId, summary),
       modelsFor: (agent) => (agent === 'codex' ? readCodexModels() : null)
     }
+  }
+
+  /** What Settings → MCP access's tools (`external-mcp.ts`) reach: the same task reads as an agent's, all projects. */
+  private externalMcpDeps(): ExternalMcpDeps {
+    return {
+      peek: () => this.projectsStore.peek(),
+      archive: (projectId) => this.archiveStorage.load(projectId),
+      statusOf: (tabId) => this.activityRegistry.getStatus(tabId),
+      activityOf: (tabId) => this.activityRegistry.getActivity(tabId),
+      subscribe: (listener) => {
+        const stops = [this.activityRegistry.subscribe(() => listener()), this.projectsStore.subscribe(() => listener())]
+        return () => { for (const stop of stops) stop() }
+      },
+      lastReply: (tab, dir) => this.fullLastReply(tab, dir),
+      redact: (text) => redactSecrets(text, this.secretRequests.redactionList()),
+      startTask: (input) => this.startTaskForExternal(input),
+      sendToTask: (project, task, tab, text) => this.sendToAgentTab(project, task, tab, text),
+      mode: () => this.externalMcp?.getMode() ?? 'default',
+      modelsFor: (agent) => (agent === 'codex' ? readCodexModels() : null)
+    }
+  }
+
+  /**
+   * `start_task` from another app (Settings → MCP access): a top-level task, as
+   * the phone's New task makes, in the mode Settings gives such tasks, on
+   * Autopilot only when that mode is auto.
+   */
+  private async startTaskForExternal(input: ExternalStartInput): Promise<StartTaskResult> {
+    const project = this.projectsStore.peek().projects.find(p => p.id === input.projectId)
+    if (!project) return { ok: false, error: 'No such project.' }
+    if (input.agent === 'pi') return { ok: false, error: 'Pi tasks can\'t be started from here.' }
+    const claudeMode = this.externalMcp?.getMode() ?? 'default'
+    const mode = agentModeFor(input.agent, claudeMode)
+    const autopilot = input.autopilot && claudeMode === 'auto' && autopilotSupported(project)
+    const started = await this.startChatTaskFromMain({
+      project,
+      streamId: input.streamId,
+      prompt: input.prompt,
+      agent: input.agent,
+      mode,
+      model: input.model,
+      decorate: task => (autopilot ? { ...task, autopilot: { phase: 'working' as const, ...(input.review ? { review: true } : {}) } } : task),
+      log: `externalMcpStartTask agent=${input.agent} model=${input.model ?? '-'} mode=${mode ?? '-'} autopilot=${autopilot}`
+    })
+    if (!started.ok) return started
+    return { ...started, autopilot, ...(mode ? { mode } : {}) }
   }
 
   /** The open prompts every window lists: this desktop's own and its servers'. */
@@ -2261,6 +2323,8 @@ export class HostServices {
       listCondaEnvs: () => listCondaEnvs({}, { force: true })
     })
     registerMobileHandlers(ipc, { mobile: () => this.mobileService })
+    const externalMcp = this.externalMcp
+    if (externalMcp) registerExternalMcpHandlers(ipc, { externalMcp: () => externalMcp })
     registerHostMobileHandlers(ipc, { mobile: () => this.mobileService })
     registerTaskWorktreeHandlers(ipc, { taskWorktrees: this.taskWorktrees })
     registerTaskForkHandlers(ipc, { forkTask: (projectId, taskId, tabId, messageUuid) => this.forkTask(projectId, taskId, tabId, messageUuid) })

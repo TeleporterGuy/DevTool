@@ -188,6 +188,12 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   'mobile-accept': 'local',
   'mobile-reject': 'local',
   'mobile-revoke': 'local',
+  // Settings › MCP access: this desktop's MCP server for other apps here (a server has none)
+  'external-mcp-get-state': 'local',
+  'external-mcp-set-enabled': 'local',
+  'external-mcp-set-port': 'local',
+  'external-mcp-set-mode': 'local',
+  'external-mcp-new-token': 'local',
   // a server's phones (Settings › Servers › Pair a phone): the first argument names the host
   'server-mobile-get-state': { by: [{ host: 0 }] },
   'server-mobile-start-pairing': { by: [{ host: 0 }] },
@@ -333,6 +339,7 @@ export const SERVER_PRIVATE_EVENTS: readonly string[] = [
   'config-updated',
   'notes-updated',
   'mobile-state-changed',
+  'external-mcp-state-changed',
   // DesktopRouting folds it into this desktop's own list.
   'server-plan-limits-changed',
   // A desktop lists the models its own Claude offers.

@@ -49,6 +49,7 @@ import type { CondaListResult } from '../shared/conda'
 import type { NotebookKernelCondaOverride, NotebookKernelEvent } from '../shared/notebook'
 import type { AgentActivity } from '../shared/agent-activity'
 import type { MobilePairingInvite, MobileState } from '../shared/mobile'
+import type { ExternalMcpMode, ExternalMcpState } from '../shared/external-mcp'
 import type { UpdateStatus } from '../shared/updates'
 import type { ProjectMoveResult, ServerDeviceCode, ServerInvite, ServerRemoveOptions, ServerStatus, ServersState, ServerUpdateResult, SshHostProbeResult, SshInstallExit, SshInstallOptions, SshInstallTarget } from '../shared/servers'
 import type { ProjectsSources, ProjectsUpdate, SourceSaveResult } from '../shared/projects-sources'
@@ -731,6 +732,17 @@ const api = {
     const handler = (_event: Electron.IpcRendererEvent, state: MobileState) => callback(state)
     ipcRenderer.on('mobile-state-changed', handler)
     return () => ipcRenderer.removeListener('mobile-state-changed', handler)
+  },
+  // Settings → MCP access: DevTool's MCP server for other apps on this computer. Main owns the state; every change is also broadcast.
+  externalMcpGetState: (): Promise<ExternalMcpState> => ipcRenderer.invoke('external-mcp-get-state'),
+  externalMcpSetEnabled: (enabled: boolean): Promise<ExternalMcpState> => ipcRenderer.invoke('external-mcp-set-enabled', enabled),
+  externalMcpSetPort: (port: number): Promise<ExternalMcpState> => ipcRenderer.invoke('external-mcp-set-port', port),
+  externalMcpSetMode: (mode: ExternalMcpMode): Promise<ExternalMcpState> => ipcRenderer.invoke('external-mcp-set-mode', mode),
+  externalMcpNewToken: (): Promise<ExternalMcpState> => ipcRenderer.invoke('external-mcp-new-token'),
+  onExternalMcpStateChanged: (callback: (state: ExternalMcpState) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: ExternalMcpState) => callback(state)
+    ipcRenderer.on('external-mcp-state-changed', handler)
+    return () => ipcRenderer.removeListener('external-mcp-state-changed', handler)
   },
   // Adding a project to a host (`host`: 'local' or a server id): its folders, its git repos, a clone.
   serverListDirs: (host: string, dir: string, options?: { showHidden?: boolean }): Promise<HostDirListing> =>

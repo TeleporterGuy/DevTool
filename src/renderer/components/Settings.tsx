@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { FileDiff, Inbox, Palette, RadioTower, RefreshCw, Server, Smartphone, Sparkles, SquareTerminal, X, type LucideIcon } from 'lucide-react'
+import { FileDiff, Inbox, Palette, Plug, RadioTower, RefreshCw, Server, Smartphone, Sparkles, SquareTerminal, X, type LucideIcon } from 'lucide-react'
 import type { EditorLineNumbers, EditorRenderWhitespace, EditorWordWrap, PromptBoxAgent, TerminalColorScheme } from '../../shared/types'
 import { PROMPT_BOX_AGENTS } from '../../shared/types'
 import { PROMPT_BOX_AGENT_LABEL } from './promptBox'
@@ -15,6 +15,7 @@ import {
 import { GrpHead, FormGroup, SetBlock, Group, GroupRow, SegCtl, Switch, Field, Select, HelperText, LinkBtn } from './ui'
 import ExternalIdesSettings from './ExternalIdesSettings'
 import MobileSettings from './settings/MobileSettings'
+import McpSettings from './settings/McpSettings'
 import HostsSettings from './settings/HostsSettings'
 import RelaySettings from './settings/RelaySettings'
 import UpdatesSettings from './settings/UpdatesSettings'
@@ -75,7 +76,7 @@ function parseNumberInput(value: string, fallback: number, min: number, max: num
   return Math.min(max, Math.max(min, parsed))
 }
 
-export type SettingsTab = 'appearance' | 'terminal' | 'editor' | 'ai' | 'sidebar' | 'mobile' | 'hosts' | 'relay' | 'updates'
+export type SettingsTab = 'appearance' | 'terminal' | 'editor' | 'ai' | 'sidebar' | 'mobile' | 'mcp' | 'hosts' | 'relay' | 'updates'
 
 interface TabInfo {
   id: SettingsTab
@@ -102,7 +103,8 @@ const tabGroups: Array<{ label: string; tabs: TabInfo[] }> = [
     tabs: [
       { id: 'hosts', label: 'Hosts', icon: Server, blurb: 'Where your projects run. Each project picks one host when you make it; the status bar shows which.' },
       { id: 'mobile', label: 'Mobile', icon: Smartphone, blurb: 'Your phone sees this desktop\'s projects and tasks, and can start and answer them.' },
-      { id: 'relay', label: 'Relay', icon: RadioTower, blurb: 'How phones and DevTool servers reach this computer.' }
+      { id: 'relay', label: 'Relay', icon: RadioTower, blurb: 'How phones and DevTool servers reach this computer.' },
+      { id: 'mcp', label: 'MCP access', icon: Plug, blurb: 'Let other apps on this computer, such as Stem, start and follow DevTool tasks over MCP.' }
     ]
   },
   {
@@ -630,6 +632,9 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
 
       case 'relay':
         return <RelaySettings />
+
+      case 'mcp':
+        return <McpSettings />
 
       case 'updates':
         return <UpdatesSettings />

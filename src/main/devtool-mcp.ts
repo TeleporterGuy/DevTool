@@ -86,9 +86,9 @@ const DEFAULT_PROTOCOL = '2025-06-18'
 
 /** How much of a task's last reply a tool result carries; the end is kept (the summary is there). */
 export const REPLY_LIMIT = 8000
-const PROMPT_LIMIT = 100_000
-const WAIT_DEFAULT_S = 600
-const WAIT_MAX_S = 3600
+export const PROMPT_LIMIT = 100_000
+export const WAIT_DEFAULT_S = 600
+export const WAIT_MAX_S = 3600
 /** A task that has shown no activity yet, this soon after it was made, is still starting. */
 const STARTING_MS = 2 * 60_000
 
@@ -154,6 +154,9 @@ export interface DevtoolMcpDeps {
   now?(): number
 }
 
+/** What reading tasks needs: enough for get_task, list_tasks and wait_for_tasks. */
+export type TaskReadDeps = Pick<DevtoolMcpDeps, 'peek' | 'archive' | 'statusOf' | 'activityOf' | 'subscribe' | 'lastReply' | 'redact' | 'now'>
+
 export interface RequestSecretInput {
   project: Project
   task: Task
@@ -217,24 +220,24 @@ export function agentModeFor(agent: AiTabType, claudeMode: string): string | und
   return undefined
 }
 
-const MODEL_LIMIT = 200
+export const MODEL_LIMIT = 200
 
 // ---- finding things ------------------------------------------------------------------
 
-interface LiveTask {
+export interface LiveTask {
   kind: 'live'
   project: Project
   stream: Stream
   task: Task
 }
 
-interface ClosedTask {
+export interface ClosedTask {
   kind: 'closed'
   project: Project
   entry: ArchivedTask
 }
 
-type FoundTask = LiveTask | ClosedTask
+export type FoundTask = LiveTask | ClosedTask
 
 function findTabOwner(data: ProjectsData, tabId: string): LiveTask | null {
   for (const project of data.projects) {
@@ -246,7 +249,7 @@ function findTabOwner(data: ProjectsData, tabId: string): LiveTask | null {
   return null
 }
 
-function findLiveTask(data: ProjectsData, taskId: string): LiveTask | null {
+export function findLiveTask(data: ProjectsData, taskId: string): LiveTask | null {
   for (const project of data.projects) {
     for (const stream of project.streams ?? []) {
       const task = stream.tasks.find(t => t.id === taskId)
@@ -256,7 +259,7 @@ function findLiveTask(data: ProjectsData, taskId: string): LiveTask | null {
   return null
 }
 
-function findClosedTask(data: ProjectsData, deps: DevtoolMcpDeps, taskId: string, projectId: string): ClosedTask | null {
+export function findClosedTask(data: ProjectsData, deps: Pick<TaskReadDeps, 'archive'>, taskId: string, projectId: string): ClosedTask | null {
   for (const project of data.projects) {
     if (project.id !== projectId) continue
     let archive: ProjectArchive
@@ -273,14 +276,14 @@ function findClosedTask(data: ProjectsData, deps: DevtoolMcpDeps, taskId: string
 }
 
 /** A task of project `projectId`, open or closed: an agent sees no other project's. */
-function findTask(data: ProjectsData, deps: DevtoolMcpDeps, taskId: string, projectId: string): FoundTask | null {
+function findTask(data: ProjectsData, deps: Pick<TaskReadDeps, 'archive'>, taskId: string, projectId: string): FoundTask | null {
   const live = findLiveTask(data, taskId)
   if (live) return live.project.id === projectId ? live : null
   return findClosedTask(data, deps, taskId, projectId)
 }
 
 /** The tab whose conversation stands for the task: Autopilot's chat, else its main or first agent tab. */
-function conversationTab(task: Task): Tab | undefined {
+export function conversationTab(task: Task): Tab | undefined {
   return autopilotTab(task) ?? statusTabs(task)[0]
 }
 
@@ -345,7 +348,7 @@ function closedDetail(entry: ArchivedTask): string {
   return `Closed${entry.task.workspace ? ', its branch landed into ' + (entry.streamName || 'its stream') : ''}`
 }
 
-interface TaskSummary {
+export interface TaskSummary {
   taskId: string
   name: string
   project: string
@@ -368,7 +371,7 @@ export function waitingOf(project: Project, task: Task, deps: Pick<DevtoolMcpDep
   return waitingOnChildren(delegationTree([project]), task, deps.statusOf)
 }
 
-function summarize(found: FoundTask, deps: DevtoolMcpDeps, now: number, callerTaskId?: string): TaskSummary {
+export function summarize(found: FoundTask, deps: Pick<TaskReadDeps, 'statusOf' | 'activityOf'>, now: number, callerTaskId?: string): TaskSummary {
   if (found.kind === 'closed') {
     const { project, entry } = found
     return {
@@ -406,7 +409,7 @@ function summarize(found: FoundTask, deps: DevtoolMcpDeps, now: number, callerTa
   }
 }
 
-function stateOf(found: FoundTask | null, deps: DevtoolMcpDeps, now: number): McpTaskState | null {
+function stateOf(found: FoundTask | null, deps: Pick<TaskReadDeps, 'statusOf' | 'activityOf'>, now: number): McpTaskState | null {
   if (!found) return null
   return found.kind === 'closed' ? 'done' : liveTaskState(found.task, deps, now, waitingOf(found.project, found.task, deps)).state
 }
@@ -416,7 +419,7 @@ export function tail(text: string, limit = REPLY_LIMIT): string {
   return text.length > limit ? `…${text.slice(text.length - limit + 1)}` : text
 }
 
-async function withReply(summary: TaskSummary, found: FoundTask, deps: DevtoolMcpDeps): Promise<TaskSummary & { lastReply?: string }> {
+export async function withReply(summary: TaskSummary, found: FoundTask, deps: Pick<TaskReadDeps, 'lastReply' | 'activityOf' | 'redact'>): Promise<TaskSummary & { lastReply?: string }> {
   const task = found.kind === 'live' ? found.task : found.entry.task
   const tab = conversationTab(task)
   if (!tab) return summary
@@ -470,7 +473,7 @@ export function lastReplyFromTranscript(entries: readonly unknown[]): string | n
 
 // ---- tools ---------------------------------------------------------------------------
 
-interface ToolDef {
+export interface ToolDef {
   name: string
   title: string
   description: string
@@ -778,11 +781,11 @@ function mapProjectIn(data: ProjectsData, projectId: string, fn: (project: Proje
   return { ...data, projects: data.projects.map(p => (p.id === projectId ? fn(p) : p)) }
 }
 
-class ToolError extends Error {}
+export class ToolError extends Error {}
 
-function str(args: Record<string, unknown>, key: string, required: true): string
-function str(args: Record<string, unknown>, key: string, required?: false): string | undefined
-function str(args: Record<string, unknown>, key: string, required = false): string | undefined {
+export function str(args: Record<string, unknown>, key: string, required: true): string
+export function str(args: Record<string, unknown>, key: string, required?: false): string | undefined
+export function str(args: Record<string, unknown>, key: string, required = false): string | undefined {
   const value = args[key]
   if (value === undefined || value === null || value === '') {
     if (required) throw new ToolError(`\`${key}\` is required.`)
@@ -792,7 +795,7 @@ function str(args: Record<string, unknown>, key: string, required = false): stri
   return value
 }
 
-function bool(args: Record<string, unknown>, key: string, fallback: boolean): boolean {
+export function bool(args: Record<string, unknown>, key: string, fallback: boolean): boolean {
   const value = args[key]
   if (value === undefined || value === null) return fallback
   if (typeof value !== 'boolean') throw new ToolError(`\`${key}\` must be true or false.`)
@@ -1106,7 +1109,7 @@ export function waitUntilSettled(
   taskIds: readonly string[],
   until: 'all' | 'any',
   timeoutMs: number,
-  deps: DevtoolMcpDeps,
+  deps: TaskReadDeps,
   signal?: AbortSignal,
   projectId?: string
 ): Promise<boolean> {
@@ -1174,7 +1177,18 @@ function failure(id: JsonRpcId, code: number, message: string): JsonRpcResponse 
   return { jsonrpc: '2.0', id, error: { code, message } }
 }
 
-async function handleOne(message: unknown, caller: Caller, deps: DevtoolMcpDeps, signal?: AbortSignal): Promise<JsonRpcResponse | undefined> {
+/**
+ * What one MCP endpoint offers: its tools, the line its `initialize` gives the
+ * client, and how a call runs. A thrown {@link ToolError} is the tool's own
+ * answer (`isError`), anything else a failure DevTool reports as such.
+ */
+export interface McpToolset {
+  tools: ToolDef[]
+  instructions: string
+  call(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>
+}
+
+async function handleOne(message: unknown, toolset: McpToolset, signal?: AbortSignal): Promise<JsonRpcResponse | undefined> {
   if (!isRecord(message) || message.jsonrpc !== '2.0' || typeof message.method !== 'string') {
     // A response from the client (we never ask it anything) or garbage.
     if (isRecord(message) && message.jsonrpc === '2.0' && message.method === undefined) return undefined
@@ -1192,24 +1206,19 @@ async function handleOne(message: unknown, caller: Caller, deps: DevtoolMcpDeps,
         protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : DEFAULT_PROTOCOL,
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: MCP_SERVER_NAME, title: 'DevTool', version: SERVER_VERSION },
-        instructions:
-          'DevTool is the app that runs you. These tools start, follow and message other DevTool tasks (each one its own agent), ' +
-          'so you can hand off self-contained work or run several pieces in parallel and collect their results. ' +
-          'When you need a secret (API key, token, password), ask with request_secret instead of asking the user to paste it into the chat. ' +
-          'Schedules (schedule_task, list_schedules, cancel_schedule) run a prompt again every hour, day or week as a new task, for work the user wants done or checked regularly. ' +
-          'Commands (list_commands, set_command, remove_command) are the project\'s named commands (run, install, test...) the user starts from the stream\'s menu in DevTool.'
+        instructions: toolset.instructions
       })
     }
     case 'ping':
       return reply(id, {})
     case 'tools/list':
-      return reply(id, { tools: TOOLS })
+      return reply(id, { tools: toolset.tools })
     case 'tools/call': {
       const name = typeof params.name === 'string' ? params.name : ''
-      if (!TOOLS.some(tool => tool.name === name)) return failure(id, -32602, `Unknown tool: ${name}`)
+      if (!toolset.tools.some(tool => tool.name === name)) return failure(id, -32602, `Unknown tool: ${name}`)
       const args = isRecord(params.arguments) ? params.arguments : {}
       try {
-        const result = await callTool(name, args, caller, deps, signal)
+        const result = await toolset.call(name, args, signal)
         return reply(id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] })
       } catch (err) {
         const text = err instanceof ToolError ? err.message : `DevTool failed: ${err instanceof Error ? err.message : String(err)}`
@@ -1222,13 +1231,29 @@ async function handleOne(message: unknown, caller: Caller, deps: DevtoolMcpDeps,
 }
 
 /**
- * One POST to `/mcp`: a JSON-RPC message or a batch. Undefined when nothing
- * needs an answer (notifications only), which the transport sends as 202.
+ * One POST to an MCP endpoint: a JSON-RPC message or a batch. Undefined when
+ * nothing needs an answer (notifications only), which the transport sends as 202.
  */
-export async function handleMcpMessage(body: unknown, caller: Caller, deps: DevtoolMcpDeps, signal?: AbortSignal): Promise<unknown> {
+export async function handleMcpRpc(body: unknown, toolset: McpToolset, signal?: AbortSignal): Promise<unknown> {
   if (Array.isArray(body)) {
-    const answers = (await Promise.all(body.map(message => handleOne(message, caller, deps, signal)))).filter(Boolean)
+    const answers = (await Promise.all(body.map(message => handleOne(message, toolset, signal)))).filter(Boolean)
     return answers.length > 0 ? answers : undefined
   }
-  return handleOne(body, caller, deps, signal)
+  return handleOne(body, toolset, signal)
+}
+
+const AGENT_INSTRUCTIONS =
+  'DevTool is the app that runs you. These tools start, follow and message other DevTool tasks (each one its own agent), ' +
+  'so you can hand off self-contained work or run several pieces in parallel and collect their results. ' +
+  'When you need a secret (API key, token, password), ask with request_secret instead of asking the user to paste it into the chat. ' +
+  'Schedules (schedule_task, list_schedules, cancel_schedule) run a prompt again every hour, day or week as a new task, for work the user wants done or checked regularly. ' +
+  'Commands (list_commands, set_command, remove_command) are the project\'s named commands (run, install, test...) the user starts from the stream\'s menu in DevTool.'
+
+/** One POST to the hook server's `/mcp`, from the agent in `caller.tabId`. */
+export function handleMcpMessage(body: unknown, caller: Caller, deps: DevtoolMcpDeps, signal?: AbortSignal): Promise<unknown> {
+  return handleMcpRpc(body, {
+    tools: TOOLS,
+    instructions: AGENT_INSTRUCTIONS,
+    call: (name, args, callSignal) => callTool(name, args, caller, deps, callSignal)
+  }, signal)
 }

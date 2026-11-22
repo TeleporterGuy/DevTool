@@ -36,7 +36,7 @@ export type McpHandler = (tabId: string, body: unknown, signal: AbortSignal) => 
 /** The MCP endpoint's path on the hook server. */
 export const MCP_PATH = '/mcp'
 
-function headerValue(headers: http.IncomingHttpHeaders, name: string): string | undefined {
+export function headerValue(headers: http.IncomingHttpHeaders, name: string): string | undefined {
   const raw = headers[name.toLowerCase()]
   if (Array.isArray(raw)) return raw[0]
   return raw
@@ -49,6 +49,69 @@ export function hookTokensMatch(provided: string | undefined, expected: string):
   const b = Buffer.from(expected)
   if (a.length !== b.length) return false
   return crypto.timingSafeEqual(a, b)
+}
+
+/**
+ * Reads one MCP POST's JSON body and sends `run`'s answer: MCP's Streamable
+ * HTTP transport, stateless, answered with plain JSON (202 when there is
+ * nothing to answer). `signal` aborts when the client hangs up, so a long wait
+ * stops with it. The caller has already checked who is asking.
+ */
+export function answerMcpPost(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  run: (body: unknown, signal: AbortSignal) => Promise<unknown>,
+  logError: (message: string) => void
+): void {
+  const chunks: Buffer[] = []
+  let size = 0
+  let tooLarge = false
+  req.on('data', (chunk: Buffer | string) => {
+    if (tooLarge) return
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
+    size += buf.length
+    if (size > MAX_HOOK_BODY_BYTES) {
+      tooLarge = true
+      res.writeHead(413)
+      res.end()
+      req.destroy()
+      return
+    }
+    chunks.push(buf)
+  })
+  req.on('end', () => {
+    if (tooLarge) return
+    let body: unknown
+    try {
+      body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }))
+      return
+    }
+    const aborter = new AbortController()
+    res.on('close', () => { if (!res.writableFinished) aborter.abort() })
+    Promise.resolve()
+      .then(() => run(body, aborter.signal))
+      .then(
+        (answer) => {
+          if (res.destroyed) return
+          if (answer === undefined) {
+            res.writeHead(202)
+            res.end()
+            return
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify(answer))
+        },
+        (err: unknown) => {
+          logError(err instanceof Error ? err.message : String(err))
+          if (res.destroyed) return
+          res.writeHead(500)
+          res.end()
+        }
+      )
+  })
 }
 
 export class HookServer extends EventEmitter {
@@ -113,55 +176,7 @@ export class HookServer extends EventEmitter {
       res.end()
       return
     }
-    const chunks: Buffer[] = []
-    let size = 0
-    let tooLarge = false
-    req.on('data', (chunk: Buffer | string) => {
-      if (tooLarge) return
-      const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
-      size += buf.length
-      if (size > MAX_HOOK_BODY_BYTES) {
-        tooLarge = true
-        res.writeHead(413)
-        res.end()
-        req.destroy()
-        return
-      }
-      chunks.push(buf)
-    })
-    req.on('end', () => {
-      if (tooLarge) return
-      let body: unknown
-      try {
-        body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-      } catch {
-        res.writeHead(400, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }))
-        return
-      }
-      const aborter = new AbortController()
-      res.on('close', () => { if (!res.writableFinished) aborter.abort() })
-      Promise.resolve()
-        .then(() => handler(tabId, body, aborter.signal))
-        .then(
-          (answer) => {
-            if (res.destroyed) return
-            if (answer === undefined) {
-              res.writeHead(202)
-              res.end()
-              return
-            }
-            res.writeHead(200, { 'Content-Type': 'application/json' })
-            res.end(JSON.stringify(answer))
-          },
-          (err: unknown) => {
-            this.logger?.(`mcp error tabId=${tabId} error=${err instanceof Error ? err.message : String(err)}`)
-            if (res.destroyed) return
-            res.writeHead(500)
-            res.end()
-          }
-        )
-    })
+    answerMcpPost(req, res, (body, signal) => handler(tabId, body, signal), (message) => this.logger?.(`mcp error tabId=${tabId} error=${message}`))
   }
 
   async start(): Promise<void> {
