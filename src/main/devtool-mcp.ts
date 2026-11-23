@@ -664,7 +664,7 @@ export const TOOLS: ToolDef[] = [
       'If it reports conflicts, resolve them in your worktree (edit, `git add`, `GIT_EDITOR=true git rebase --continue`) and call it again; never abort the rebase.',
     inputSchema: {
       type: 'object',
-      properties: { summary: { type: 'string', description: 'What this task changed, one short paragraph: the landed commit\'s message.' } },
+      properties: { summary: { type: 'string', description: 'What this task changed in the code, one short paragraph: it goes into the landed commit\'s message, the repo\'s (maybe public) history. No task name or prompt, no personal details from the conversation.' } },
       additionalProperties: false
     }
   },

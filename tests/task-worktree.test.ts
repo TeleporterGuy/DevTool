@@ -598,7 +598,7 @@ describe('TaskWorktreeManager', () => {
       expect(await lander().landTask('p1', 't1')).toEqual({ status: 'landed' })
 
       expect(fs.readFileSync(path.join(repo, 'work.txt'), 'utf8')).toBe('done\n')
-      expect(git(repo, 'log', '-1', '--format=%s').trim()).toBe('Tidy up')
+      expect(git(repo, 'log', '-1', '--format=%s').trim()).toBe('Uncommitted changes: work.txt')
       expect(branches(repo)).not.toContain('master--tidy-up')
     })
 

@@ -175,7 +175,7 @@ describe('AutopilotRunner', () => {
     startWith({ phase: 'working' })
     fs.writeFileSync(path.join(own.worktreePath, 'b.txt'), 'new\n')
     await turn()
-    expect(landCalls).toEqual([{ summary: 'Fixed the login bug.' }])
+    expect(landCalls).toEqual([{ summary: undefined }])
     expect(taskOf()?.autopilot?.phase).toBe('landing')
     expect(reviewCalls).toHaveLength(0)
   })
@@ -191,14 +191,14 @@ describe('AutopilotRunner', () => {
     activity.set('tab-1', null, { lastAnswer: 'Tests are running.' })
     const deadline = Date.now() + 2000
     while (landCalls.length === 0 && Date.now() < deadline) await tick(10)
-    expect(landCalls).toEqual([{ summary: 'Tests are running.' }])
+    expect(landCalls).toEqual([{ summary: undefined }])
   })
 
   it('follows a Codex or Pi chat as it does Claude\'s', async () => {
     startWith({ phase: 'working' }, { chat: 'codex-chat' })
     fs.writeFileSync(path.join(own.worktreePath, 'b.txt'), 'new\n')
     await turn('Ported it.')
-    expect(landCalls).toEqual([{ summary: 'Ported it.' }])
+    expect(landCalls).toEqual([{ summary: undefined }])
   })
 
   it('waits while tasks it started still work, then lands after the turn their message starts', async () => {
@@ -212,7 +212,7 @@ describe('AutopilotRunner', () => {
     expect(taskOf()?.autopilot?.phase).toBe('working')
     waiting = false
     await turn('Both tasks finished.')
-    expect(landCalls).toEqual([{ summary: 'Both tasks finished.' }])
+    expect(landCalls).toEqual([{ summary: undefined }])
   })
 
   it('counts the task\'s commits too, not only what is uncommitted', async () => {
@@ -250,7 +250,7 @@ describe('AutopilotRunner', () => {
 
     await turn('Fixed it.')
     expect(reviewCalls).toHaveLength(2)
-    expect(landCalls).toEqual([{ summary: 'Fixed it.' }])
+    expect(landCalls).toEqual([{ summary: undefined }])
   })
 
   it('stops when Codex is still unhappy after the fix round', async () => {

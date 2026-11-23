@@ -207,9 +207,22 @@ function isLinkOutOfWorktree(root: string, file: string): boolean {
   }
 }
 
-/** The subject DevTool's commits get: the task's name. */
-function commitSubject(task: Task): string {
-  return task.name.trim() || 'Task'
+/**
+ * What an auto-commit (work the agent left uncommitted) is called. Commit
+ * messages never carry the task's name, prompt or chat: a task started from a
+ * personal conversation would put it into the repo's (maybe public) history.
+ */
+export const AUTO_COMMIT_PREFIX = 'Uncommitted changes:'
+
+function autoCommitSubject(files: string[]): string {
+  const names = files.slice(0, 3).join(', ')
+  const more = files.length - 3
+  return `${AUTO_COMMIT_PREFIX} ${names}${more > 0 ? ` and ${more} more` : ''}`
+}
+
+/** An auto-commit or an Autopilot loop's checkpoint: not a subject the agent wrote. */
+function isGeneratedSubject(subject: string): boolean {
+  return subject.startsWith(AUTO_COMMIT_PREFIX) || /^loop: round \d+$/.test(subject)
 }
 
 /** The agent tab to ask for help: the task's main tab, else its first agent tab. */
@@ -247,12 +260,13 @@ export function conflictPrompt(options: { streamBranch: string; taskBranch: stri
 }
 
 /**
- * `add -A` and a commit `subject` in a task's worktree `root`, without
+ * `add -A` and a commit `subject` (else one listing the changed files) in a
+ * task's worktree `root`, without
  * DevTool's hooks file, what setup commands left behind or new links out of
  * the worktree. False when there was nothing (else) to commit. Used by
  * landing and by an Autopilot loop's checkpoints.
  */
-export async function commitWorktreeChanges(runner: GitRunner, root: string, subject: string): Promise<boolean> {
+export async function commitWorktreeChanges(runner: GitRunner, root: string, subject?: string): Promise<boolean> {
   const git = (args: string[], timeoutMs?: number): Promise<string> => gitOutput(runner, args, { cwd: root, timeoutMs })
   if (!(await git(['status', '--porcelain=v1', '-z']))) return false
   await git(['add', '-A'], LONG_GIT_MS)
@@ -270,7 +284,8 @@ export async function commitWorktreeChanges(runner: GitRunner, root: string, sub
   const quiet: GitResult = await runner.run(['diff', '--cached', '--quiet'], { cwd: root })
   if (quiet.code === 0) return false
   if (quiet.code !== 1) throw new Error(gitErrorText(['diff', '--cached'], quiet))
-  await git([...NO_HOOKS, 'commit', '-q', '-m', subject], LONG_GIT_MS)
+  const message = subject ?? autoCommitSubject(splitNul(await git(['diff', '--cached', '--name-only', '-z'])))
+  await git([...NO_HOOKS, 'commit', '-q', '-m', message], LONG_GIT_MS)
   return true
 }
 
@@ -587,19 +602,22 @@ export class TaskLandingManager {
   }
 
   /**
-   * `add -A` and a commit named after the task, without DevTool's hooks file,
+   * `add -A` and a commit listing the changed files, without DevTool's hooks file,
    * what setup commands left behind or new links out of the worktree. False when there was nothing
    * (else) to commit.
    */
   private async autoCommit(at: Located): Promise<boolean> {
-    return commitWorktreeChanges(this.deps.runner, at.own.worktreePath, commitSubject(at.task))
+    return commitWorktreeChanges(this.deps.runner, at.own.worktreePath)
   }
 
   /**
-   * The task's commits since `base` as one: subject = the task's name, body =
-   * the squashed commits' subjects. A commit already named after the task (an
-   * auto-commit, an earlier squash) adds its own bullets instead. False when
-   * there is nothing to land. `summary` goes first in the body.
+   * The task's commits since `base` as one. Its message comes only from the
+   * commits themselves, never from the task's name or chat: subject = the
+   * first subject the agent wrote (else the first one), body = every subject
+   * as a bullet. A single commit stays as it is. An earlier squash (its body
+   * opens with its own subject as a bullet) adds its bullets instead. False
+   * when there is nothing to land. `summary` (the agent's own, from its land
+   * call) goes first in the body.
    */
   private async squash(at: Located, base: string, summary?: string): Promise<boolean> {
     const root = at.own.worktreePath
@@ -612,15 +630,18 @@ export class TaskLandingManager {
         return { subject, body }
       })
     if (commits.length === 0) return false
-    const subject = commitSubject(at.task)
-    if (commits.length === 1 && commits[0].subject === subject && !summary) return true
-    const bullets = commits.flatMap(commit => commit.subject === subject
-      ? commit.body.split('\n').filter(line => line.startsWith('- '))
-      : [`- ${commit.subject}`])
+    if (commits.length === 1 && !summary) return true
+    const bullets = [...new Set(commits.flatMap(commit => {
+      const lines = commit.body.split('\n').filter(line => line.startsWith('- '))
+      return lines[0] === `- ${commit.subject}` ? lines : [`- ${commit.subject}`]
+    }))]
+    const subjects = bullets.map(line => line.slice(2))
+    const subject = subjects.find(text => !isGeneratedSubject(text)) ?? subjects[0]
     await this.git(root, ['reset', '-q', '--soft', base])
     // The commits undid each other.
     if (!(await this.hasStaged(root))) return false
-    const body = [summary, bullets.join('\n')].filter(Boolean).join('\n\n')
+    const list = bullets.length > 1 || summary ? bullets.join('\n') : ''
+    const body = [summary, list].filter(Boolean).join('\n\n')
     await this.commit(root, subject, body || undefined)
     return true
   }

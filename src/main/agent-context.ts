@@ -103,15 +103,16 @@ export function buildAgentContext(input: AgentContextInput): string {
     const where = stream.isMain ? `the project folder ${code(project.directory)}` : stream.workspace ? `the stream's worktree ${code(stream.workspace.worktreePath)}` : code(project.directory)
     lines.push(
       `- This is the task's own git worktree, on branch ${code(own.branchName)}, cut from ${code(target)} (checked out in ${where}). Other tasks work in parallel in worktrees of their own.`,
-      `- DevTool does the merging. When the user closes this task, or picks "Land and keep working", DevTool commits anything uncommitted, squashes this branch into one commit (the task's name, with your commit subjects listed in it), rebases it onto ${code(target)} and fast-forwards ${code(target)}.` +
+      `- DevTool does the merging. When the user closes this task, or picks "Land and keep working", DevTool commits anything uncommitted, squashes this branch into one commit (titled by your first commit subject, with all of them listed in it), rebases it onto ${code(target)} and fast-forwards ${code(target)}.` +
         (stream.isMain || !stream.workspace ? '' : ` Closing the stream "${stream.name}" in DevTool merges ${code(target)} into ${code(stream.workspace.baseBranch)}.`),
+      '- Commit messages (and a land summary) become the repo\'s history, which may be public: describe the code change only. Never put the task\'s name or prompt, the user\'s personal details or anything from their conversations into them.',
       `- So commit on ${code(own.branchName)} as you go, and leave moving work between branches to DevTool. Do not merge, rebase onto, cherry-pick, pull or switch branches yourself; do not commit in the main checkout, the stream's worktree or another task's worktree; do not make worktrees of your own to combine branches.`,
       '- Finished work on this branch is not "unmerged" or at risk: closing the task lands it. Do not ask whether to merge, and do not record it as unmerged in memory.'
     )
     if (hook) {
       lines.push(
         `- If the user asks you to merge or land this task into ${code(target)}, land it through DevTool (it keeps this task and worktree open, on the new tip):`,
-        `  ${hookCommand(hook, 'land', '{"summary":"<what this task changed, one short paragraph, no single quotes>"}')}`,
+        `  ${hookCommand(hook, 'land', '{"summary":"<what this task changed in the code, one short paragraph, no single quotes>"}')}`,
         `  To take in what landed on ${code(target)} since this task started (instead of git pull or merge), the same call to ${code('/hook/update')} with ${code('-d \'{}\'')}.`,
         '  If either one reports a conflict, resolve it in this worktree (edit, `git add`, `GIT_EDITOR=true git rebase --continue`) and run it again. Never abort it.'
       )

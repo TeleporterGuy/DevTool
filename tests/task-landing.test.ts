@@ -182,8 +182,9 @@ describe('TaskLandingManager', () => {
     const result = await manager.landTask('p1', 't1')
 
     expect(result).toEqual({ status: 'landed' })
-    expect(subjectsSinceMaster(repo, 'release')).toEqual(['Fix the login bug'])
-    expect(git(repo, 'log', '-1', '--format=%b', 'release').trim()).toBe('- Add c\n- Add d')
+    // Never the task's name: that came from the user's prompt.
+    expect(subjectsSinceMaster(repo, 'release')).toEqual(['Add c'])
+    expect(git(repo, 'log', '-1', '--format=%b', 'release').trim()).toBe('- Add c\n- Add d\n- Uncommitted changes: a.txt')
     // The stream's worktree moved with its branch.
     expect(read(streamPath, 'a.txt')).toBe('uncommitted\n')
     expect(read(streamPath, 'c.txt')).toBe('agent\n')
@@ -196,17 +197,20 @@ describe('TaskLandingManager', () => {
     expect(taskOf('t1')?.landing).toBeUndefined()
   })
 
-  it('an auto-commit alone lands under the task\'s name with no body', async () => {
+  it('an auto-commit alone lands under its changed files, not the task\'s name, with no body', async () => {
     const ws = taskWorktree('t1')
     write(ws.worktreePath, 'c.txt', 'x\n')
-    setTasks([task('t1', 'Add c', ws)])
+    write(ws.worktreePath, 'd.txt', 'x\n')
+    write(ws.worktreePath, 'e.txt', 'x\n')
+    write(ws.worktreePath, 'f.txt', 'x\n')
+    setTasks([task('t1', 'Private matter', ws)])
 
     expect(await manager.landTask('p1', 't1')).toEqual({ status: 'landed' })
-    expect(subjectsSinceMaster(repo, 'release')).toEqual(['Add c'])
+    expect(subjectsSinceMaster(repo, 'release')).toEqual(['Uncommitted changes: c.txt, d.txt, e.txt and 1 more'])
     expect(git(repo, 'log', '-1', '--format=%b', 'release').trim()).toBe('')
   })
 
-  it('Autopilot\'s summary opens the body, above the commits it took in', async () => {
+  it('the agent\'s land summary opens the body, above the commits it took in', async () => {
     const ws = taskWorktree('t1')
     write(ws.worktreePath, 'c.txt', 'agent\n')
     commitAll(ws.worktreePath, 'Add c')
@@ -214,7 +218,26 @@ describe('TaskLandingManager', () => {
     setTasks([task('t1', 'Add c and d', ws)])
 
     expect(await manager.landTask('p1', 't1', { summary: 'Added c and d.' })).toEqual({ status: 'landed' })
-    expect(git(repo, 'log', '-1', '--format=%b', 'release').trim()).toBe('Added c and d.\n\n- Add c')
+    expect(git(repo, 'log', '-1', '--format=%B', 'release').trim()).toBe('Add c\n\nAdded c and d.\n\n- Add c\n- Uncommitted changes: d.txt')
+  })
+
+  it('a re-squash keeps an earlier squash\'s bullets once', async () => {
+    const ws = taskWorktree('t1')
+    write(ws.worktreePath, 'c.txt', 'x\n')
+    commitAll(ws.worktreePath, 'Add c')
+    write(ws.worktreePath, 'd.txt', 'x\n')
+    commitAll(ws.worktreePath, 'Add d')
+    setTasks([task('t1', 'Private matter', ws)])
+    makeConflict(ws.worktreePath)
+    commitAll(ws.worktreePath, 'Edit a')
+
+    expect((await manager.landTask('p1', 't1')).status).toBe('conflict')
+    await manager.abortLanding('p1', 't1')
+    write(ws.worktreePath, 'e.txt', 'x\n')
+    commitAll(ws.worktreePath, 'Add e')
+    git(streamPath, 'reset', '-q', '--hard', 'HEAD~1')
+    expect(await manager.landTask('p1', 't1')).toEqual({ status: 'landed' })
+    expect(git(repo, 'log', '-1', '--format=%B', 'release').trim()).toBe('Add c\n\n- Add c\n- Add d\n- Edit a\n- Add e')
   })
 
   it('leaves a new link out of the worktree (an agent\'s node_modules) out of the auto-commit', async () => {
@@ -293,7 +316,7 @@ describe('TaskLandingManager', () => {
     expect(taskOf('t1')?.landing).toBeUndefined()
     expect(states.get('t1')).toBeNull()
     // The squashed commit, still on its old base.
-    expect(subjectsSinceMaster(repo, 'release--t1')).toEqual(['Edit a'])
+    expect(subjectsSinceMaster(repo, 'release--t1')).toEqual(['Uncommitted changes: a.txt'])
     expect(read(ws.worktreePath, 'a.txt')).toBe('task line\n')
   })
 
@@ -308,7 +331,7 @@ describe('TaskLandingManager', () => {
     execFileSync('git', ['-C', ws.worktreePath, 'rebase', '--continue'], { env: { ...process.env, GIT_EDITOR: 'true' }, stdio: 'pipe' })
 
     expect(await manager.retryLanding('p1', 't1')).toEqual({ status: 'landed' })
-    expect(subjectsSinceMaster(repo, 'release')).toEqual(['Edit a', 'stream edits a'])
+    expect(subjectsSinceMaster(repo, 'release')).toEqual(['Uncommitted changes: a.txt', 'stream edits a'])
     expect(read(streamPath, 'a.txt')).toBe('stream line\ntask line\n')
     expect(fs.existsSync(ws.worktreePath)).toBe(false)
   })
@@ -475,7 +498,7 @@ describe('TaskLandingManager', () => {
     const results = await Promise.all([manager.landTask('p1', 't1'), manager.landTask('p1', 't2')])
 
     expect(results).toEqual([{ status: 'landed' }, { status: 'landed' }])
-    expect(subjectsSinceMaster(repo, 'release')).toEqual(['Second', 'First'])
+    expect(subjectsSinceMaster(repo, 'release')).toEqual(['Uncommitted changes: two.txt', 'Uncommitted changes: one.txt'])
     expect(filesOn(repo, 'release')).toEqual(expect.arrayContaining(['one.txt', 'two.txt']))
     // Serialized: every git call in the second task's worktree came after the first's.
     const index = (worktree: string, pick: 'first' | 'last') => {
@@ -512,7 +535,7 @@ describe('TaskLandingManager', () => {
 
     expect(await manager.landTask('p1', 't1')).toEqual({ status: 'landed' })
     expect(merges).toBe(2)
-    expect(subjectsSinceMaster(repo, 'release')).toEqual(['Edit a', 'meanwhile'])
+    expect(subjectsSinceMaster(repo, 'release')).toEqual(['Uncommitted changes: a.txt', 'meanwhile'])
   })
 
   it('gives up on a stream that keeps moving', async () => {

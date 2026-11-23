@@ -41,7 +41,7 @@ export interface LoopHost {
   find(taskId: string): LoopFound | null
   update(taskId: string, fn: (autopilot: TaskAutopilot) => TaskAutopilot): boolean
   stop(taskId: string, reason: string): void
-  land(taskId: string, projectId: string, summary: string | undefined): Promise<void>
+  land(taskId: string, projectId: string): Promise<void>
 }
 
 export interface LoopFound {
@@ -400,7 +400,7 @@ export class LoopDriver {
       case 'success':
         this.setLoop(task.id, () => ({ loop: next }))
         this.deps.log(`loop task=${task.id} reached ${loop.target} in round ${round}`)
-        await this.host.land(task.id, project.id, this.deps.activityOf(tab.id)?.lastAnswer)
+        await this.host.land(task.id, project.id)
         return
       case 'feedback':
       case 'out-of-rounds': {

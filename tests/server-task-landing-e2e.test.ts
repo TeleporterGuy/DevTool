@@ -257,8 +257,8 @@ describe.skipIf(process.platform === 'win32')('streams, task worktrees and landi
     expect(await invoke('task-stream-ahead', PROJECT_ID, 't-b')).toBe(1)
     expect(await invoke('task-land', PROJECT_ID, 't-b')).toEqual({ status: 'landed' })
 
-    expect(git(repo, 'log', '--format=%s', 'main..rel').trim().split('\n')).toEqual(['Edit b', 'Edit a'])
-    expect(git(repo, 'log', '-1', '--format=%b', 'rel~1').trim()).toBe('- Change a')
+    expect(git(repo, 'log', '--format=%s', 'main..rel').trim().split('\n')).toEqual(['Uncommitted changes: b.txt', 'Change a'])
+    expect(git(repo, 'log', '-1', '--format=%b', 'rel~1').trim()).toBe('- Change a\n- Uncommitted changes: c.txt')
     expect(fs.readFileSync(path.join(streamWs.worktreePath, 'c.txt'), 'utf8')).toBe('new file\n')
     // Clean, but for the stream's own setup marker.
     expect(git(streamWs.worktreePath, 'status', '--porcelain')).toBe('?? setup-marker.txt\n')
@@ -299,7 +299,7 @@ describe.skipIf(process.platform === 'win32')('streams, task worktrees and landi
     write(c.worktreePath, 'a.txt', 'one, from the stream and task c\n')
     git(c.worktreePath, 'add', 'a.txt')
     expect(await invoke('task-landing-retry', PROJECT_ID, 't-c')).toEqual({ status: 'landed' })
-    expect(git(repo, 'log', '-1', '--format=%s', 'rel').trim()).toBe('Edit the same line')
+    expect(git(repo, 'log', '-1', '--format=%s', 'rel').trim()).toBe('Uncommitted changes: a.txt')
     expect(fs.readFileSync(path.join(streamWs.worktreePath, 'a.txt'), 'utf8')).toBe('one, from the stream and task c\n')
     expect(fs.existsSync(c.worktreePath)).toBe(false)
     expect(serverTask('t-c')).toBeUndefined()

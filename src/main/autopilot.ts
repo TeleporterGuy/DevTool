@@ -150,7 +150,7 @@ export class AutopilotRunner {
         find: taskId => this.find(taskId),
         update: (taskId, fn) => this.update(taskId, fn),
         stop: (taskId, reason) => this.stop(taskId, reason),
-        land: (taskId, projectId, summary) => this.land(taskId, projectId, summary)
+        land: (taskId, projectId) => this.land(taskId, projectId)
       })
       : null
   }
@@ -318,11 +318,11 @@ export class AutopilotRunner {
         return
       }
     }
-    await this.land(task.id, project.id, summary)
+    await this.land(task.id, project.id)
   }
 
   /** Lands as ✓ Done does; a task with no worktree of its own just closes. */
-  private async land(taskId: string, projectId: string, summary: string | undefined): Promise<void> {
+  private async land(taskId: string, projectId: string): Promise<void> {
     const found = this.find(taskId)
     if (!found) return
     this.update(taskId, current => ({ ...current, phase: 'landing' }))
@@ -333,7 +333,8 @@ export class AutopilotRunner {
       if (latest) await this.deps.archiveTask(latest.project, latest.task)
       return
     }
-    let result = await this.deps.landing.landTask(projectId, taskId, { summary })
+    // No summary: the agent's last answer is chat, and the commit message is the repo's history.
+    let result = await this.deps.landing.landTask(projectId, taskId)
     if (result.status === 'conflict') result = await this.deps.landing.fixWithAgent(projectId, taskId)
     const reason = landingStopReason(result, stream.name)
     if (reason) this.stop(taskId, reason)
