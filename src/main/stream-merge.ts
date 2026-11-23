@@ -1,5 +1,5 @@
-import type { ProjectsData, StreamMergeResult } from '../shared/types'
-import { taskWorktreesSupported } from '../shared/streams'
+import type { Project, ProjectsData, StreamMergeResult } from '../shared/types'
+import { streamDirectory, taskWorktreesSupported } from '../shared/streams'
 import { gitErrorText, gitOutput, type GitRunner } from './git-runner'
 
 /**
@@ -84,7 +84,14 @@ export async function mergeStream(deps: StreamMergeDeps, projectId: string, stre
       const dirty = new Set(splitNul(await gitOutput(deps.runner, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd: checkout }))
         .map(entry => entry.slice(3)))
       const touched = splitNul(await git(['diff', '--name-only', '-z', baseTip, merge]))
-      return { status: 'blocked', files: touched.filter(file => dirty.has(file)), message: gitErrorText(['merge'], ff) }
+      const owner = await streamInCheckout(deps.runner, project, checkout)
+      return {
+        status: 'blocked',
+        files: touched.filter(file => dirty.has(file)),
+        message: gitErrorText(['merge'], ff),
+        checkout,
+        ...(owner ? { checkoutStreamId: owner } : {})
+      }
     }
     return { status: 'failed', error: `${base} kept moving while the stream was merging. Try again.` }
   } catch (err) {
@@ -92,6 +99,15 @@ export async function mergeStream(deps: StreamMergeDeps, projectId: string, stre
     deps.log?.(`stream merge stream=${stream.id} error=${error}`)
     return { status: 'failed', error }
   }
+}
+
+/** The stream whose directory lies in `checkout` (the main stream for the project's own folder), if any. */
+async function streamInCheckout(runner: GitRunner, project: Project, checkout: string): Promise<string | undefined> {
+  for (const stream of project.streams) {
+    const top = await runner.run(['rev-parse', '--show-toplevel'], { cwd: streamDirectory(project, stream) })
+    if (top.code === 0 && top.stdout.trim() === checkout) return stream.id
+  }
+  return undefined
 }
 
 /** The worktree that has `branch` checked out, or null. */

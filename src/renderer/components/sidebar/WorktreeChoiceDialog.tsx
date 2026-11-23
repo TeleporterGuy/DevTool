@@ -193,6 +193,14 @@ export function useStreamTasksChoice(): {
 
 export type MergeConflictChoice = 'fix' | 'close'
 
+/** A merge that conflicts or is blocked, and the button that hands it to an agent. */
+export interface MergeProblemQuestion {
+  title: string
+  message: string
+  /** Defaults to Resolve with AI. */
+  fixLabel?: string
+}
+
 /**
  * A closing stream's merge into its base branch conflicted: say so (the
  * files, the stream staying open) and offer Resolve with AI, which starts a
@@ -201,10 +209,10 @@ export type MergeConflictChoice = 'fix' | 'close'
  * the caller.
  */
 export function useMergeConflictChoice(): {
-  ask: (question: { title: string; message: string }) => Promise<MergeConflictChoice>
+  ask: (question: MergeProblemQuestion) => Promise<MergeConflictChoice>
   dialog: React.ReactElement | null
 } {
-  const [question, setQuestion] = useState<{ title: string; message: string } | null>(null)
+  const [question, setQuestion] = useState<MergeProblemQuestion | null>(null)
   const resolveRef = useRef<((choice: MergeConflictChoice) => void) | null>(null)
 
   const settle = useCallback((choice: MergeConflictChoice) => {
@@ -214,7 +222,7 @@ export function useMergeConflictChoice(): {
     resolve?.(choice)
   }, [])
 
-  const ask = useCallback((next: { title: string; message: string }) => {
+  const ask = useCallback((next: MergeProblemQuestion) => {
     resolveRef.current?.('close')
     return new Promise<MergeConflictChoice>(resolve => {
       resolveRef.current = resolve
@@ -239,7 +247,7 @@ export function useMergeConflictChoice(): {
       footer={
         <>
           <LinkBtn onClick={() => settle('close')}>OK</LinkBtn>
-          <PrimaryButton onClick={() => settle('fix')}>Resolve with AI</PrimaryButton>
+          <PrimaryButton onClick={() => settle('fix')}>{question.fixLabel ?? 'Resolve with AI'}</PrimaryButton>
         </>
       }
     >

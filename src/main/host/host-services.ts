@@ -31,7 +31,7 @@ import { recordSetupArtifacts, TaskLandingManager } from '../task-landing'
 import { mergeStream } from '../stream-merge'
 import { pushStream, streamPushStatus } from '../stream-push'
 import { streamPushMessage } from '../../shared/stream-push'
-import { startStreamMergeFix } from '../stream-merge-fix'
+import { startStreamMergeFix, startStreamMergeUnblock, type StreamMergeFixDeps } from '../stream-merge-fix'
 import { LocalGitRunner } from '../git-runner'
 import { MissingFolderWatch, ProjectDirError, appendNewProject, createProjectDir } from '../project-dirs'
 import { registerProjectDirsHandlers } from '../ipc/project-dirs'
@@ -1297,6 +1297,17 @@ export class HostServices {
    * does, control characters replaced) and Enter a beat later. A terminal agent must be running already.
    */
   /** Why main can't start a Claude chat task in the project now (queue, stream merge fix), or null. */
+  /** Resolve with AI / Fix with AI on a closing stream's merge (`stream-merge-fix.ts`). */
+  private streamMergeFixDeps(): StreamMergeFixDeps {
+    return {
+      peek: () => this.projectsStore.peek(),
+      commit: (data) => { this.commitProjects(data) },
+      blocker: (project) => this.chatTaskBlocker(project),
+      sendFirstPrompt: (projectId, taskId, tabId, prompt) => this.sendFirstChatPrompt(projectId, taskId, tabId, prompt),
+      log: (message) => this.logDebug(message)
+    }
+  }
+
   private chatTaskBlocker(project: Project): string | null {
     if (isShellCommandProject(project)) return 'A shell-command project runs one command, not Claude.'
     // A server has no Claude switch: its desktops' settings are theirs.
@@ -2336,13 +2347,9 @@ export class HostServices {
         runner: this.gitRunner,
         log: (message) => this.logDebug(message)
       }, projectId, streamId),
-      fixStreamMerge: (projectId, streamId, files) => startStreamMergeFix({
-        peek: () => this.projectsStore.peek(),
-        commit: (data) => { this.commitProjects(data) },
-        blocker: (project) => this.chatTaskBlocker(project),
-        sendFirstPrompt: (projectId, taskId, tabId, prompt) => this.sendFirstChatPrompt(projectId, taskId, tabId, prompt),
-        log: (message) => this.logDebug(message)
-      }, projectId, streamId, files),
+      fixStreamMerge: (projectId, streamId, files) => startStreamMergeFix(this.streamMergeFixDeps(), projectId, streamId, files),
+      unblockStreamMerge: (projectId, streamId, checkoutStreamId, files) =>
+        startStreamMergeUnblock(this.streamMergeFixDeps(), projectId, streamId, checkoutStreamId, files),
       pushStream: (projectId, streamId) => this.pushStream(projectId, streamId),
       streamPushStatus: (projectId, streamId) => streamPushStatus({ projects: this.projectsStore, runner: this.gitRunner }, projectId, streamId)
     })

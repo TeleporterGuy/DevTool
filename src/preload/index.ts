@@ -656,6 +656,8 @@ const api = {
   /** After a conflicting `streamMerge`: a Claude task in the stream's worktree merges the base branch in and resolves the conflicts. */
   streamMergeFix: (projectId: string, streamId: string, files: string[]): Promise<StreamMergeFixResult> =>
     ipcRenderer.invoke('stream-merge-fix', projectId, streamId, files),
+  streamMergeUnblock: (projectId: string, streamId: string, checkoutStreamId: string, files: string[]): Promise<StreamMergeFixResult> =>
+    ipcRenderer.invoke('stream-merge-unblock', projectId, streamId, checkoutStreamId, files),
   /** Push the stream's branch to its remote; never forced, never prompts for credentials. */
   streamPush: (projectId: string, streamId: string): Promise<StreamPushResult> =>
     ipcRenderer.invoke('stream-push', projectId, streamId),

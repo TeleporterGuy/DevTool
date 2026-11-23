@@ -215,8 +215,12 @@ export type StreamMergeResult =
   /** The base branch already has every commit of the stream. */
   | { status: 'nothing' }
   | { status: 'conflict'; files: string[] }
-  /** The base branch's checkout has local changes in files the merge touches. */
-  | { status: 'blocked'; files: string[]; message: string }
+  /**
+   * The base branch's checkout has local changes in files the merge touches.
+   * `checkoutStreamId` is the stream working in that checkout, when one does
+   * (Fix with AI starts its task there, `stream-merge-fix.ts`).
+   */
+  | { status: 'blocked'; files: string[]; message: string; checkout: string; checkoutStreamId?: string }
   | { status: 'failed'; error: string }
 
 /**

@@ -94,7 +94,10 @@ describe('mergeStream', () => {
     write(repo, 'a.txt', 'local\n')
     const before = git(repo, 'rev-parse', 'master').trim()
     const result = await merge()
-    expect(result).toMatchObject({ status: 'blocked', files: ['a.txt'] })
+    // The project folder has master checked out: its main stream is where Fix with AI works.
+    const mainId = data.projects[0].streams.find(candidate => candidate.isMain)?.id
+    expect(mainId).toBeTruthy()
+    expect(result).toMatchObject({ status: 'blocked', files: ['a.txt'], checkout: repo, checkoutStreamId: mainId })
     expect(git(repo, 'rev-parse', 'master').trim()).toBe(before)
     expect(fs.readFileSync(path.join(repo, 'a.txt'), 'utf8')).toBe('local\n')
   })

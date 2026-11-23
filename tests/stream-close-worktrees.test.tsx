@@ -303,6 +303,20 @@ describe('closing a stream whose tasks have worktrees of their own', () => {
       expect(lastStreams()).toContain('stream-rel')
     })
 
+    it('a merge blocked by local changes offers Fix with AI in the stream working in that checkout', async () => {
+      api.streamMerge.mockResolvedValue({ status: 'blocked', files: ['a.txt'], message: 'local changes', checkout: '/repo', checkoutStreamId: 'main-p1' })
+      api.streamMergeUnblock = vi.fn().mockResolvedValue({ ok: true, taskId: 'fix-task' })
+      renderSidebar()
+      await closeStream()
+      fireEvent.click(await screen.findByRole('button', { name: 'Merge into main' }))
+      expect((await screen.findByTestId('stream-merge-conflict')).textContent).toContain('a.txt')
+      fireEvent.click(screen.getByRole('button', { name: 'Fix with AI' }))
+
+      await waitFor(() => expect(api.streamMergeUnblock).toHaveBeenCalledWith('p1', 'stream-rel', 'main-p1', ['a.txt']))
+      expect(api.archiveAddStream).not.toHaveBeenCalled()
+      expect(lastStreams()).toContain('stream-rel')
+    })
+
     it('a conflict offers Resolve with AI, which starts a task in the stream and leaves it open', async () => {
       api.streamMerge.mockResolvedValue({ status: 'conflict', files: ['a.txt', 'b.txt'] })
       api.streamMergeFix = vi.fn().mockResolvedValue({ ok: true, taskId: 'fix-task' })

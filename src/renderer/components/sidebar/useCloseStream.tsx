@@ -2,7 +2,7 @@ import React, { useCallback, useRef } from 'react'
 import { confirmAction } from '../../confirmAction'
 import { useApp } from '../../context/AppContext'
 import { useTabStatusStore } from '../../context/TabStatusContext'
-import type { Project, StreamMergeResult, TaskLandingResult } from '../../../shared/types'
+import type { Project, StreamMergeFixResult, StreamMergeResult, TaskLandingResult } from '../../../shared/types'
 import { findTaskInProject, taskWorktreesSupported } from '../../../shared/streams'
 import { tabIdsOfTask } from '../../hooks/appState/projectsData'
 import { canLandTask, getLandingOp, markTaskClosing, runLandingOp, setLandingNotice } from '../../taskLanding'
@@ -36,7 +36,9 @@ const LANDED_WAIT_MS = 2000
  * branch when the branch has commits it lacks. A merge that conflicts, is
  * blocked or fails leaves the stream open; a conflict offers Resolve with AI,
  * a Claude task in the stream's worktree that merges the base branch in
- * (`stream-merge-fix.ts`), after which closing again merges cleanly.
+ * (`stream-merge-fix.ts`), after which closing again merges cleanly. A merge
+ * blocked by local changes in the base branch's checkout offers Fix with AI: a
+ * Claude task in the stream working in that checkout commits them.
  */
 export function useCloseStream(): {
   closeStream: (projectId: string, streamId: string) => Promise<void>
@@ -60,12 +62,12 @@ export function useCloseStream(): {
     while (live() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50))
   }, [])
 
-  /** Resolve with AI: main adds the task and sends its prompt; switch to it once this window has it. */
-  const startMergeFix = useCallback(async (projectId: string, streamId: string, files: string[]) => {
-    const started = await window.api.streamMergeFix(projectId, streamId, files)
+  /** Resolve with AI / Fix with AI: main adds the task and sends its prompt; switch to it once this window has it. */
+  const startMergeFix = useCallback(async (projectId: string, start: () => Promise<StreamMergeFixResult>, what: string) => {
+    const started = await start()
       .catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }))
     if (!started.ok) {
-      window.alert(`Couldn't start Claude on the conflicts: ${started.error}`)
+      window.alert(`Couldn't start Claude on ${what}: ${started.error}`)
       return
     }
     const deadline = Date.now() + LANDED_WAIT_MS
@@ -136,7 +138,21 @@ export function useCloseStream(): {
         const failure = streamMergeFailure(merged, workspace.branchName, workspace.baseBranch)
         if (failure && merged.status === 'conflict') {
           if (await askConflict({ title: `Merge into ${workspace.baseBranch} conflicts`, message: failure }) === 'fix') {
-            await startMergeFix(project.id, stream.id, merged.files)
+            await startMergeFix(project.id, () => window.api.streamMergeFix(project.id, stream.id, merged.files), 'the conflicts')
+          }
+          return
+        }
+        // Local changes in the base branch's checkout: an agent there can commit them.
+        const checkoutStreamId = failure && merged.status === 'blocked' ? merged.checkoutStreamId : undefined
+        if (failure && merged.status === 'blocked' && checkoutStreamId) {
+          const where = project.streams.find(candidate => candidate.id === checkoutStreamId)?.name ?? merged.checkout
+          const choice = await askConflict({
+            title: `Merge into ${workspace.baseBranch} is blocked`,
+            message: `${failure}\n\nFix with AI starts Claude in the "${where}" stream to commit them on ${workspace.baseBranch}.`,
+            fixLabel: 'Fix with AI'
+          })
+          if (choice === 'fix') {
+            await startMergeFix(project.id, () => window.api.streamMergeUnblock(project.id, stream.id, checkoutStreamId, merged.files), 'the local changes')
           }
           return
         }

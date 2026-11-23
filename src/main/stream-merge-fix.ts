@@ -8,6 +8,11 @@ import { addChatTaskToProject } from './mobile/new-task'
  * stream's own worktree (`sharesStreamWorktree`, so no worktree of its own and
  * nothing to land), is asked to merge the base branch into the stream's branch
  * and resolve the conflicts there. Closing the stream again then merges cleanly.
+ *
+ * A merge blocked by uncommitted changes in the base branch's checkout gets a
+ * task in the stream working in that checkout instead (usually `main`, in the
+ * project folder): it commits those changes on the base branch, never throwing
+ * them away, so closing the stream again can move the base branch.
  */
 
 export interface StreamMergeFixDeps {
@@ -41,6 +46,27 @@ export function streamMergeFixPrompt(options: { streamBranch: string; baseBranch
   ].join('\n')
 }
 
+/** What the agent is asked when the base branch's checkout has local changes in files the merge touches. */
+export function streamMergeUnblockPrompt(options: { streamName: string; streamBranch: string; baseBranch: string; files: string[] }): string {
+  const base = JSON.stringify(options.baseBranch)
+  return [
+    `Closing the stream "${options.streamName}" merges its branch \`${options.streamBranch}\` into \`${options.baseBranch}\`, but it can't: this checkout has \`${options.baseBranch}\` checked out with uncommitted changes in files the merge also changes. Get those changes committed on \`${options.baseBranch}\` here, so the merge can go ahead.`,
+    '',
+    'Files in the way:',
+    // Quoted: a file name is anyone's bytes, and odd ones show as escapes.
+    ...(options.files.length > 0 ? options.files.map(file => `- ${JSON.stringify(file)}`) : ['- (run `git status` to see them)']),
+    '',
+    'Steps:',
+    `1. Check that \`git branch --show-current\` is \`${options.baseBranch}\`. If it isn't, stop and tell me.`,
+    '2. Look at `git status` and `git diff` for those files, and `git log` for context, to understand what each change is.',
+    `3. Commit the changes in those files on \`${options.baseBranch}\` with a message that says what they do. Leave other uncommitted files alone. If a change looks like leftover junk rather than real work, don't discard it: stop and ask me what to do with it.`,
+    `4. Check that the merge now goes through: \`git merge-tree --write-tree --name-only ${base} ${JSON.stringify(options.streamBranch)}\` exits 0. If it reports conflicts, say which files: closing the stream again offers Resolve with AI for them.`,
+    '',
+    'Never run `git reset`, `git stash`, `git checkout`/`git restore` on those files, `git switch`, `git merge`, `git rebase` or `git push`, and don\'t merge the stream yourself.',
+    'Once the commit is made, stop and say so: closing the stream again merges it.'
+  ].join('\n')
+}
+
 export async function startStreamMergeFix(deps: StreamMergeFixDeps, projectId: string, streamId: string, files: string[]): Promise<StreamMergeFixResult> {
   const data = deps.peek()
   const project = data.projects.find(p => p.id === projectId)
@@ -63,6 +89,42 @@ export async function startStreamMergeFix(deps: StreamMergeFixDeps, projectId: s
     await deps.sendFirstPrompt(projectId, added.taskId, added.tabId, prompt)
   } catch (err) {
     deps.log(`stream merge fix start tab=${added.tabId} error=${err instanceof Error ? err.message : String(err)}`)
+  }
+  return { ok: true, taskId: added.taskId }
+}
+
+/**
+ * The merge is blocked by local changes in the base branch's checkout: a Claude
+ * task in `checkoutStreamId` (the stream working in that checkout) commits them.
+ */
+export async function startStreamMergeUnblock(
+  deps: StreamMergeFixDeps,
+  projectId: string,
+  streamId: string,
+  checkoutStreamId: string,
+  files: string[]
+): Promise<StreamMergeFixResult> {
+  const data = deps.peek()
+  const project = data.projects.find(p => p.id === projectId)
+  const stream = project?.streams.find(candidate => candidate.id === streamId)
+  const checkoutStream = project?.streams.find(candidate => candidate.id === checkoutStreamId)
+  if (!project || !stream || !checkoutStream) return { ok: false, error: 'No such stream.' }
+  if (stream.isMain || !stream.workspace) return { ok: false, error: 'This stream has no branch of its own.' }
+  const blocked = deps.blocker(project)
+  if (blocked) return { ok: false, error: blocked }
+
+  const { branchName, baseBranch } = stream.workspace
+  const prompt = streamMergeUnblockPrompt({ streamName: stream.name, streamBranch: branchName, baseBranch, files })
+  const added = addChatTaskToProject(data, project, prompt, checkoutStreamId)
+  const name = `Commit local changes on ${baseBranch}`
+  deps.commit({
+    ...added.data,
+    projects: added.data.projects.map(p => (p.id !== projectId ? p : mapTaskInProject(p, added.taskId, task => ({ ...task, name, sharesStreamWorktree: true }))))
+  })
+  try {
+    await deps.sendFirstPrompt(projectId, added.taskId, added.tabId, prompt)
+  } catch (err) {
+    deps.log(`stream merge unblock start tab=${added.tabId} error=${err instanceof Error ? err.message : String(err)}`)
   }
   return { ok: true, taskId: added.taskId }
 }

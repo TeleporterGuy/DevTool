@@ -220,6 +220,7 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   'task-landing-preview': project0,
   'stream-merge': project0,
   'stream-merge-fix': project0,
+  'stream-merge-unblock': project0,
   'stream-push': project0,
   'stream-push-status': project0,
   // Project Home's queue (ipc/prompt-queue.ts)

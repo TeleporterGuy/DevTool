@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import type { ProjectsData } from '../src/shared/types'
 import { findTaskInProject } from '../src/shared/streams'
-import { startStreamMergeFix, streamMergeFixPrompt } from '../src/main/stream-merge-fix'
+import { startStreamMergeFix, startStreamMergeUnblock, streamMergeFixPrompt, streamMergeUnblockPrompt } from '../src/main/stream-merge-fix'
 import { fixtureProject, fixtureTask } from './helpers/streams-fixtures'
 
 function data(): ProjectsData {
@@ -57,6 +57,43 @@ describe('startStreamMergeFix', () => {
     expect(await startStreamMergeFix(deps, 'p1', mainId, [])).toEqual({ ok: false, error: 'This stream has no branch of its own.' })
     expect(await startStreamMergeFix({ ...deps, blocker: () => 'Claude is turned off in Settings.' }, 'p1', 's-rel', []))
       .toEqual({ ok: false, error: 'Claude is turned off in Settings.' })
+    expect(deps.commit).not.toHaveBeenCalled()
+  })
+})
+
+describe('streamMergeUnblockPrompt', () => {
+  it('asks for the blocking changes committed on the base branch, nothing thrown away', () => {
+    const prompt = streamMergeUnblockPrompt({ streamName: '2.1.0', streamBranch: '2.1.0', baseBranch: 'master', files: ['relay/Caddyfile'] })
+    expect(prompt).toContain('- "relay/Caddyfile"')
+    expect(prompt).toContain('git merge-tree --write-tree --name-only "master" "2.1.0"')
+    expect(prompt).toContain('Never run `git reset`, `git stash`')
+    expect(prompt).toContain("don't discard it")
+  })
+})
+
+describe('startStreamMergeUnblock', () => {
+  it('adds a chat task in the stream working in the base checkout and sends it the prompt', async () => {
+    let current = data()
+    const mainId = current.projects[0].streams[0].id
+    const sendFirstPrompt = vi.fn().mockResolvedValue(undefined)
+    const result = await startStreamMergeUnblock({
+      peek: () => current,
+      commit: next => { current = next },
+      blocker: () => null,
+      sendFirstPrompt,
+      log: () => {}
+    }, 'p1', 's-rel', mainId, ['a.ts'])
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(current.projects[0].streams[0].tasks.find(t => t.id === result.taskId))
+      .toMatchObject({ name: 'Commit local changes on master', sharesStreamWorktree: true })
+    expect(sendFirstPrompt).toHaveBeenCalledWith('p1', result.taskId, expect.any(String), expect.stringContaining('"a.ts"'))
+  })
+
+  it('refuses an unknown checkout stream', async () => {
+    const deps = { peek: data, commit: vi.fn(), blocker: () => null, sendFirstPrompt: vi.fn(), log: () => {} }
+    expect(await startStreamMergeUnblock(deps, 'p1', 's-rel', 'nope', [])).toEqual({ ok: false, error: 'No such stream.' })
     expect(deps.commit).not.toHaveBeenCalled()
   })
 })
