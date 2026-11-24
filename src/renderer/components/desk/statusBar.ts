@@ -1,4 +1,5 @@
-import type { Project } from '../../../shared/types'
+import type { Project, Stream, Task } from '../../../shared/types'
+import { formatScore, JUDGE_LABEL } from '../../../shared/loop'
 import type { ServerStatus } from '../../../shared/servers'
 import type { MobileState } from '../../../shared/mobile'
 import { streamRunTask } from '../../../shared/stream-run'
@@ -155,4 +156,56 @@ export function statusPhone(mobile: MobileState | null): StatusPhone | null {
   return online > 0
     ? { label, detail: devices.length > 1 ? `${online} online` : undefined, tone: 'ok', title: 'Paired · online' }
     : { label, detail: 'paired', tone: 'idle', title: 'Paired · not connected right now' }
+}
+
+/** A task whose Autopilot loop is under way: a row of the run dock. */
+export interface DockLoop {
+  project: Project
+  stream: Stream
+  task: Task
+}
+
+/** The tasks whose loop runs (not stopped), in the projects' order. */
+export function runningLoops(projects: readonly Project[]): DockLoop[] {
+  const loops: DockLoop[] = []
+  for (const project of projects) {
+    for (const stream of project.streams ?? []) {
+      for (const task of stream.tasks) {
+        if (task.autopilot?.loop && task.autopilot.phase !== 'stopped') loops.push({ project, stream, task })
+      }
+    }
+  }
+  return loops
+}
+
+/** One round of a loop's progress bar. */
+export interface LoopSegment {
+  round: number
+  state: 'pass' | 'short' | 'reverted' | 'current' | 'todo'
+  /** Its first judge's score, once scored. */
+  score?: number
+}
+
+/**
+ * A loop's progress: one segment per worker round (round 0, the rubric, is not
+ * one), what the round is doing now, and its words. "Round 2/5 · best 7/8 · Codex judging".
+ */
+export function loopProgress(task: Task): { segments: LoopSegment[]; line: string } | null {
+  const autopilot = task.autopilot
+  const loop = autopilot?.loop
+  if (!autopilot || !loop) return null
+  const segments: LoopSegment[] = []
+  for (let round = 1; round <= loop.rounds; round++) {
+    const scored = loop.history.find(r => r.round === round)
+    const score = scored?.scores[0]?.score
+    if (round === loop.round) segments.push({ round, state: 'current', ...(score !== undefined ? { score } : {}) })
+    else if (round > loop.round || score === undefined) segments.push({ round, state: 'todo' })
+    else segments.push({ round, score, state: scored?.reverted ? 'reverted' : score >= loop.target ? 'pass' : 'short' })
+  }
+  const parts = [loop.round === 0 ? 'Rubric' : `Round ${loop.round}/${loop.rounds}`]
+  parts.push(loop.best ? `best ${formatScore(loop.best.score)}/${loop.target}` : `target ${loop.target}`)
+  if (autopilot.phase === 'judging' && loop.judging) parts.push(`${JUDGE_LABEL[loop.judging.agent]} ${loop.round === 0 ? 'writing the rubric' : 'judging'}`)
+  else if (autopilot.phase === 'landing') parts.push('landing')
+  else parts.push('working')
+  return { segments, line: parts.join(' · ') }
 }

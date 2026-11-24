@@ -8,7 +8,7 @@ import {
 import ProjectTileBadge from '../ProjectTileBadge'
 import { formatRelativeAge, inboxApps, type InboxApp } from '../inbox'
 import { openBenchRun } from './benchState'
-import { runDockFolds, runLogTaskId, statusRunLabel } from './statusBar'
+import { loopProgress, runDockFolds, runLogTaskId, runningLoops, statusRunLabel, type DockLoop, type LoopSegment } from './statusBar'
 
 /**
  * A run's log: in the Bench of its task, or of the task this window shows when
@@ -42,9 +42,10 @@ function useMinuteClock(active: boolean): number {
 }
 
 /**
- * The stream commands that run or crashed, docked over the bottom of the Inbox
- * column (they used to sit in the status bar). Absent while nothing runs. Each
- * row opens its log; Restart and Stop while it runs, Run again and dismiss once
+ * The stream commands that run or crashed and the Autopilot loops under way,
+ * docked over the bottom of the Inbox column (they used to sit in the status
+ * bar). Absent while nothing runs. A loop's row shows its rounds as a bar and
+ * opens its task. A command's row opens its log; Restart and Stop while it runs, Run again and dismiss once
  * it crashed. More than three fold into a header that opens them.
  * `onHeight` lets the list leave room below its last row.
  */
@@ -54,12 +55,13 @@ export default function DeskRunDock({ onHeight }: { onHeight: (px: number) => vo
   const runs = useAllStreamRuns(projectIds)
   const dismissed = useDismissedStreamRunCrashes()
   const apps = useMemo(() => inboxApps(projects, runs, dismissed), [projects, runs, dismissed])
+  const loops = useMemo(() => runningLoops(projects), [projects])
   const now = useMinuteClock(apps.length > 0)
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
 
-  const visible = apps.length > 0
-  const folds = runDockFolds(apps.length)
+  const visible = apps.length + loops.length > 0
+  const folds = runDockFolds(apps.length + loops.length)
   const showRows = !folds || open
 
   useLayoutEffect(() => {
@@ -96,27 +98,91 @@ export default function DeskRunDock({ onHeight }: { onHeight: (px: number) => vo
         >
           <span className={`size-[7px] shrink-0 rounded-full ${crashed > 0 ? 'bg-crashed' : 'bg-running'}`} />
           <span>
-            {running > 0 && `${running} running`}
-            {running > 0 && crashed > 0 && ' · '}
-            {crashed > 0 && <span className="text-danger">{crashed} crashed</span>}
+            {[
+              loops.length > 0 && <span key="loops">{loops.length} {loops.length === 1 ? 'loop' : 'loops'}</span>,
+              running > 0 && <span key="running">{running} running</span>,
+              crashed > 0 && <span key="crashed" className="text-danger">{crashed} crashed</span>
+            ].filter(Boolean).flatMap((part, i) => (i > 0 ? [' · ', part] : [part]))}
           </span>
           <span className="ml-auto text-text-subtle">{open ? <ChevronDown size={13} /> : <ChevronUp size={13} />}</span>
         </button>
       )}
       {showRows && (
         <div className="min-h-0 overflow-y-auto">
+          {loops.map((loop, index) => (
+            <LoopRow
+              key={loop.task.id}
+              loop={loop}
+              theme={effectiveTheme}
+              divided={folds || index > 0}
+              onOpen={() => switchToTask(loop.project.id, loop.task.id)}
+            />
+          ))}
           {apps.map((app, index) => (
             <DockRow
               key={streamRunKey(app.stream.id, app.run.commandId)}
               app={app}
               now={now}
               theme={effectiveTheme}
-              divided={folds || index > 0}
+              divided={folds || loops.length > 0 || index > 0}
               onLog={() => openRunLog(app, here)}
             />
           ))}
         </div>
       )}
+    </div>
+  )
+}
+
+const SEGMENT_CLASS: Record<LoopSegment['state'], string> = {
+  pass: 'bg-running',
+  short: 'bg-warn',
+  reverted: 'bg-crashed opacity-60',
+  current: 'bg-accent desk-pulse',
+  todo: 'bg-hair'
+}
+
+const SEGMENT_WORDS: Record<LoopSegment['state'], string> = {
+  pass: 'reached the target',
+  short: 'short of the target',
+  reverted: 'worse, reset to the best round',
+  current: 'under way',
+  todo: 'to come'
+}
+
+/** An Autopilot loop under way: its task, a bar of its rounds and what it does now. Opens the task. */
+function LoopRow({ loop, theme, divided, onOpen }: {
+  loop: DockLoop
+  theme: 'dark' | 'light'
+  divided: boolean
+  onOpen: () => void
+}): React.ReactElement | null {
+  const { project, stream, task } = loop
+  const progress = loopProgress(task)
+  if (!progress) return null
+  const where = stream.isMain ? project.name : `${project.name} › ${stream.name}`
+  return (
+    <div
+      className={`flex items-center gap-2 px-2.5 py-1.5 cursor-pointer hover:bg-sel ${divided ? 'border-t-[0.5px] border-hair' : ''}`}
+      title={`${where} · ${task.name}\n${progress.line}\nClick to open the task`}
+      onClick={onOpen}
+      data-testid="desk-status-loop"
+    >
+      <span className="size-[7px] shrink-0 rounded-full bg-accent desk-pulse" />
+      <ProjectTileBadge project={project} theme={theme} size={20} />
+      <span className="flex-1 min-w-0 flex flex-col gap-[3px]">
+        <span className="text-text truncate">{task.name}</span>
+        <span className="flex gap-[2px] h-[4px]" role="img" aria-label={progress.line}>
+          {progress.segments.map(segment => (
+            <span
+              key={segment.round}
+              className={`flex-1 min-w-[3px] rounded-full ${SEGMENT_CLASS[segment.state]}`}
+              title={`Round ${segment.round}${segment.score !== undefined ? ` · ${segment.score}/10` : ''} · ${SEGMENT_WORDS[segment.state]}`}
+            />
+          ))}
+        </span>
+        <span className="truncate text-[11px] text-text-subtle">{progress.line}</span>
+      </span>
     </div>
   )
 }

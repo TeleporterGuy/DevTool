@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { hostAlert, machinesLabel, runDockFolds, runLogTaskId, statusHosts, statusPhone, statusRunLabel } from '../src/renderer/components/desk/statusBar'
+import { hostAlert, machinesLabel, loopProgress, runDockFolds, runLogTaskId, runningLoops, statusHosts, statusPhone, statusRunLabel } from '../src/renderer/components/desk/statusBar'
 import type { InboxApp } from '../src/renderer/components/inbox'
 import type { MobileState } from '../src/shared/mobile'
 import type { ServerStatus } from '../src/shared/servers'
-import type { Project, Stream } from '../src/shared/types'
+import type { Project, Stream, Task, TaskAutopilot } from '../src/shared/types'
 import type { StreamRunState } from '../src/shared/stream-run'
 
 function stream(id: string, taskIds: string[] = [], isMain = true): Stream {
@@ -122,5 +122,46 @@ describe('status bar phone', () => {
   it('asks for you while a phone waits to pair', () => {
     expect(statusPhone({ ...base, pending: { phoneId: 'x', name: 'Pixel', receivedAt: 0, online: true } as MobileState['pending'] })).toMatchObject({ label: 'Pixel wants to pair', tone: 'needs' })
     expect(statusPhone(base)).toMatchObject({ label: 'No phone paired' })
+  })
+})
+
+describe('run dock loops', () => {
+  const loopTask = (id: string, autopilot: Partial<TaskAutopilot> & { phase: TaskAutopilot['phase'] }): Task =>
+    ({ id, name: id, panes: [], autopilot }) as unknown as Task
+
+  const autopilot: TaskAutopilot = {
+    phase: 'judging',
+    loop: {
+      target: 8, rounds: 4, judges: ['codex', 'claude'], brief: 'b', round: 3,
+      judging: { agent: 'codex', taskId: 'j', head: 'h', startedAt: 1 },
+      best: { round: 1, score: 7, commit: 'c1' },
+      history: [
+        { round: 0, scores: [{ judge: 'codex', score: 4, findings: '' }] },
+        { round: 1, commit: 'c1', scores: [{ judge: 'codex', score: 7, findings: '' }] },
+        { round: 2, commit: 'c2', reverted: true, scores: [{ judge: 'codex', score: 5, findings: '' }] }
+      ]
+    }
+  }
+
+  it('lists only the loops under way', () => {
+    const s = { id: 's', name: 's', isMain: true, tasks: [
+      loopTask('a', autopilot),
+      loopTask('b', { ...autopilot, phase: 'stopped' }),
+      loopTask('c', { phase: 'working' })
+    ] } as unknown as Stream
+    expect(runningLoops([project('p', {}, [s])]).map(l => l.task.id)).toEqual(['a'])
+  })
+
+  it('shows one segment per round and what the loop does now', () => {
+    const progress = loopProgress(loopTask('a', autopilot))!
+    expect(progress.segments.map(s => s.state)).toEqual(['short', 'reverted', 'current', 'todo'])
+    expect(progress.line).toBe('Round 3/4 · best 7/8 · Codex judging')
+  })
+
+  it('calls round 0 the rubric', () => {
+    const loop = { ...autopilot.loop!, round: 0, best: undefined, history: [] }
+    const progress = loopProgress(loopTask('a', { phase: 'judging', loop }))!
+    expect(progress.segments.every(s => s.state === 'todo')).toBe(true)
+    expect(progress.line).toBe('Rubric · target 8 · Codex writing the rubric')
   })
 })
