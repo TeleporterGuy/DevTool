@@ -408,6 +408,32 @@ export interface LoopRound {
   reverted?: true
 }
 
+/** A screenshot shown with a loop's progress: a file in DevTool's loop-evidence folder. */
+export interface LoopShot {
+  /** The file's name in `<configDir>/loop-evidence/<taskId>/`. */
+  file: string
+  /** What it shows ("Settings › Models, dark"): pairs it with the same screen in other rounds. */
+  caption: string
+}
+
+/** A number measured for a loop's progress ("Cold start", 1.8, "s", lower). */
+export interface LoopMetric {
+  name: string
+  value: number
+  unit?: string
+  better?: 'higher' | 'lower'
+}
+
+/** What one agent showed of one round: screenshots and measurements, for the user to follow along. */
+export interface LoopEvidence {
+  /** 0 is the original state. */
+  round: number
+  by: 'worker' | LoopJudge
+  shots: LoopShot[]
+  metrics: LoopMetric[]
+  at: number
+}
+
 /** The judge at work right now. */
 export interface LoopJudging {
   agent: LoopJudge
@@ -419,6 +445,9 @@ export interface LoopJudging {
   score?: number
   findings?: string
   rubric?: string
+  /** Set by `submit_score` too: its screenshots (already saved) and measurements. */
+  shots?: LoopShot[]
+  metrics?: LoopMetric[]
   /** It ended a turn without a score and was asked once more. */
   reminded?: true
 }
@@ -451,6 +480,8 @@ export interface TaskLoop {
   history: LoopRound[]
   /** The best round so far (by its first judge's score): where a worse round goes back to. */
   best?: { round: number; score: number; commit: string }
+  /** Screenshots and measurements per round and agent (`loop_evidence`, `submit_score`): what the user follows. */
+  evidence?: LoopEvidence[]
 }
 
 /**

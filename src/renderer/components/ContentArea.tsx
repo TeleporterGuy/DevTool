@@ -11,6 +11,7 @@ import { localProjectFolder } from '../../shared/external-editors'
 import DeskTaskBody from './desk/DeskTaskBody'
 import DeskProjectMap from './desk/DeskProjectMap'
 import { DeskDoneButton, DeskTaskTools } from './desk/DeskTaskHeader'
+import DeskLoopProgress from './desk/DeskLoopProgress'
 import { getBench, openBench } from './desk/benchState'
 import { browserSideLayout, getBrowserSide, showInSide } from './desk/browserSide'
 import { benchTabClosable, conversationTabId } from './desk/benchLayout'
@@ -502,6 +503,7 @@ export default function ContentArea(): React.ReactElement {
                 <TaskLandingBanner project={project} stream={findStreamOfTask(project, task.id)!} task={task} />
               )}
               <TaskSecretBanner taskId={task.id} />
+              <DeskLoopProgress project={project} task={task} />
               <DeskTaskBody project={project} task={task} visible={isVisible} projectDir={effectiveDir} />
             </div>
           )

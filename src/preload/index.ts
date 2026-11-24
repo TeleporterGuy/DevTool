@@ -779,6 +779,8 @@ const api = {
     ipcRenderer.on('claude-models-changed', handler)
     return () => ipcRenderer.removeListener('claude-models-changed', handler)
   },
+  /** An Autopilot loop's saved screenshot as a data URL; null when it is gone. */
+  loopShotRead: (taskId: string, file: string): Promise<string | null> => ipcRenderer.invoke('loop-shot-read', taskId, file),
   /** CPU and memory per tab on this machine. */
   taskUsageGet: (): Promise<TaskUsageSnapshot> => ipcRenderer.invoke('task-usage-get'),
   onTaskUsageChanged: (callback: (snapshot: TaskUsageSnapshot) => void): (() => void) => {

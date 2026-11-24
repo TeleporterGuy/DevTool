@@ -13,9 +13,15 @@ import {
   decide,
   historyTable,
   judgePrompt,
+  metricRows,
+  metricTrend,
   newLoop,
   normalizeLoopSettings,
+  parseMetrics,
   parseScoreLine,
+  parseShotArgs,
+  roundShots,
+  withEvidence,
   workerFeedbackPrompt,
   workerFirstPrompt
 } from '../src/shared/loop'
@@ -99,6 +105,44 @@ describe('loop rules', () => {
     expect(later).toContain('`git diff b0`')
     expect(later).toContain('`git diff c1 HEAD`')
     expect(later).toContain('Treat that as a hint only')
+  })
+
+  it('asks the worker to show the original state once, and everyone to reuse captions and metric names', () => {
+    const first = workerFirstPrompt(loop({ rubric: 'R' }))
+    expect(first).toContain('`loop_evidence`')
+    expect(first).toContain('`baseline: true`')
+    const shown = withEvidence(loop({ rubric: 'R' }), { round: 0, by: 'worker', shots: [{ file: 'f.png', caption: 'Home (dark)' }], metrics: [{ name: 'Start', value: 2, unit: 's' }], at: 1 })
+    const feedback = workerFeedbackPrompt({ ...shown, round: 2 }, { round: 1, judge: 'codex', score: 5, findings: 'x' })
+    expect(feedback).not.toContain('`baseline: true`')
+    expect(feedback).toContain('"Home (dark)"')
+    expect(feedback).toContain('Start (s)')
+    const judge = judgePrompt(shown, { judge: 'codex', round: 1, base: 'b' })
+    expect(judge).toContain('`screenshots`')
+    expect(judge).toContain('"Home (dark)"')
+  })
+
+  it('reads evidence arguments safely', () => {
+    expect(parseMetrics([{ name: ' Start ', value: 1.5, unit: 's', better: 'lower' }, { name: 'Size', value: 3, better: 'odd' }]))
+      .toEqual([{ name: 'Start', value: 1.5, unit: 's', better: 'lower' }, { name: 'Size', value: 3 }])
+    expect(typeof parseMetrics([{ name: 'x', value: Number.NaN }])).toBe('string')
+    expect(typeof parseMetrics('fast')).toBe('string')
+    expect(parseShotArgs([{ path: '/tmp/a/home.png' }])).toEqual([{ path: '/tmp/a/home.png', caption: 'home.png' }])
+    expect(typeof parseShotArgs([{ caption: 'no path' }])).toBe('string')
+  })
+
+  it('lines evidence up by round: one entry per agent and round, the worker\'s screenshots first, a judge\'s numbers winning', () => {
+    let l = loop()
+    l = withEvidence(l, { round: 1, by: 'codex', shots: [{ file: 'c.png', caption: 'Home' }, { file: 'c2.png', caption: 'Menu' }], metrics: [{ name: 'Start', value: 1.2 }], at: 2 })
+    l = withEvidence(l, { round: 1, by: 'worker', shots: [{ file: 'w-old.png', caption: 'home' }], metrics: [{ name: 'Start', value: 1 }], at: 1 })
+    l = withEvidence(l, { round: 1, by: 'worker', shots: [{ file: 'w.png', caption: 'home' }], metrics: [{ name: 'Start', value: 0.9, unit: 's', better: 'lower' }], at: 3 })
+    l = withEvidence(l, { round: 0, by: 'worker', shots: [], metrics: [{ name: 'start', value: 2 }], at: 0 })
+    expect(l.evidence?.map(e => `${e.round}:${e.by}`)).toEqual(['0:worker', '1:codex', '1:worker'])
+    expect(roundShots(l, 1).map(s => s.file)).toEqual(['w.png', 'c2.png'])
+    const [row] = metricRows(l)
+    expect(row).toEqual({ name: 'start', unit: 's', better: 'lower', values: { 0: 2, 1: 1.2 } })
+    expect(metricTrend(row, 2, 1.2)).toBe(1)
+    expect(metricTrend({ better: 'higher' }, 2, 1.2)).toBe(-1)
+    expect(metricTrend({}, 2, 1.2)).toBe(0)
   })
 
   it('says where the loop is on the Inbox row', () => {

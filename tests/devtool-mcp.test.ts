@@ -337,7 +337,7 @@ describe('agent wiring', () => {
     expect(args).toHaveLength(2)
     expect(args[0].startsWith('--mcp-config=')).toBe(true)
     expect(JSON.parse(args[0].slice('--mcp-config='.length))).toEqual({ mcpServers: { devtool: { type: 'http', ...endpoint } } })
-    expect(args[1]).toBe('--allowedTools=mcp__devtool__list_tasks,mcp__devtool__get_task,mcp__devtool__wait_for_tasks,mcp__devtool__request_secret,mcp__devtool__list_schedules,mcp__devtool__nothing_new,mcp__devtool__submit_score,mcp__devtool__list_commands')
+    expect(args[1]).toBe('--allowedTools=mcp__devtool__list_tasks,mcp__devtool__get_task,mcp__devtool__wait_for_tasks,mcp__devtool__request_secret,mcp__devtool__list_schedules,mcp__devtool__nothing_new,mcp__devtool__submit_score,mcp__devtool__loop_evidence,mcp__devtool__list_commands')
   })
 
   it('starts a delegated task no looser than its caller', () => {
@@ -372,7 +372,7 @@ describe('agent wiring', () => {
       '-c', 'mcp_servers.devtool.url="http://127.0.0.1:5/mcp"',
       '-c', 'mcp_servers.devtool.http_headers={ "X-Tab-Id" = "t1", "X-Devtool-Token" = "tok" }',
       '-c', 'mcp_servers.devtool.tool_timeout_sec=3660',
-      ...['list_tasks', 'get_task', 'wait_for_tasks', 'request_secret', 'list_schedules', 'nothing_new', 'submit_score', 'list_commands']
+      ...['list_tasks', 'get_task', 'wait_for_tasks', 'request_secret', 'list_schedules', 'nothing_new', 'submit_score', 'loop_evidence', 'list_commands']
         .flatMap(tool => ['-c', `mcp_servers.devtool.tools.${tool}.approval_mode="approve"`])
     ])
   })
@@ -619,6 +619,57 @@ describe('submit_score', () => {
     const stale = loopData()
     stale.projects[0].streams[0].tasks[0].autopilot!.loop!.judging!.taskId = 'someone-else'
     expect((await call(fakeDeps(stale).deps, 'submit_score', { score: 7, findings: 'x' }, 'other-tab')).isError).toBe(true)
+  })
+
+  it('keeps a judge\'s screenshots and numbers for its round, and never lets a bad one block the score', async () => {
+    const fake = fakeDeps(loopData(2))
+    const saved: unknown[][] = []
+    fake.deps.saveLoopShots = async (...args) => { saved.push(args); return [{ file: '2-codex-a-0.png', caption: 'Home' }] }
+    const result = await call(fake.deps, 'submit_score', {
+      score: 7,
+      findings: 'x',
+      screenshots: [{ path: '/tmp/home.png', caption: 'Home' }],
+      metrics: [{ name: 'Start', value: 1.5, unit: 's', better: 'lower' }]
+    }, 'other-tab')
+    expect(result.json).toMatchObject({ recorded: true, screenshots: 1, metrics: 1 })
+    expect(saved[0].slice(0, 4)).toEqual(['parent', 2, 'codex', [{ path: '/tmp/home.png', caption: 'Home' }]])
+    const loop = fake.deps.peek().projects[0].streams[0].tasks[0].autopilot!.loop!
+    expect(loop.judging).toMatchObject({ score: 7 })
+    expect(loop.evidence).toMatchObject([{ round: 2, by: 'codex', shots: [{ file: '2-codex-a-0.png' }], metrics: [{ name: 'Start', value: 1.5, unit: 's', better: 'lower' }] }])
+
+    const failing = fakeDeps(loopData(2))
+    failing.deps.saveLoopShots = async () => { throw new Error('/tmp/x.png: no such file.') }
+    const refused = await call(failing.deps, 'submit_score', { score: 6, findings: 'x', screenshots: [{ path: '/tmp/x.png', caption: 'X' }] }, 'other-tab')
+    expect(refused.json).toMatchObject({ recorded: true, evidenceNotSaved: '/tmp/x.png: no such file.' })
+    expect(failing.deps.peek().projects[0].streams[0].tasks[0].autopilot!.loop!.judging).toMatchObject({ score: 6 })
+  })
+})
+
+describe('loop_evidence', () => {
+  function workerData(round = 2, phase: 'working' | 'stopped' = 'working'): ProjectsData {
+    const d = data()
+    const tasks = d.projects[0].streams[0].tasks
+    tasks[0] = { ...tasks[0], autopilot: { phase, loop: { target: 8, rounds: 3, judges: ['codex'], brief: 'b', round, history: [] } } }
+    return d
+  }
+
+  it('records the worker\'s round, or the original state as round 0, replacing what it showed before', async () => {
+    const fake = fakeDeps(workerData())
+    expect((await call(fake.deps, 'loop_evidence', { baseline: true, metrics: [{ name: 'Bundle', value: 900, unit: 'kB', better: 'lower' }] })).json).toMatchObject({ round: 0 })
+    expect((await call(fake.deps, 'loop_evidence', { metrics: [{ name: 'Bundle', value: 700 }] })).json).toMatchObject({ round: 2 })
+    expect((await call(fake.deps, 'loop_evidence', { metrics: [{ name: 'Bundle', value: 650 }] })).json).toMatchObject({ round: 2 })
+    const loop = fake.deps.peek().projects[0].streams[0].tasks[0].autopilot!.loop!
+    expect(loop.evidence?.map(e => [e.round, e.by, e.metrics[0].value])).toEqual([[0, 'worker', 900], [2, 'worker', 650]])
+  })
+
+  it('refuses a task with no running loop, the rubric round, nothing to show, and bad metrics', async () => {
+    expect((await call(fakeDeps(data()).deps, 'loop_evidence', { metrics: [{ name: 'a', value: 1 }] })).isError).toBe(true)
+    expect((await call(fakeDeps(workerData(2, 'stopped')).deps, 'loop_evidence', { metrics: [{ name: 'a', value: 1 }] })).isError).toBe(true)
+    expect((await call(fakeDeps(workerData(0)).deps, 'loop_evidence', { metrics: [{ name: 'a', value: 1 }] })).isError).toBe(true)
+    expect((await call(fakeDeps(workerData()).deps, 'loop_evidence', {})).isError).toBe(true)
+    expect((await call(fakeDeps(workerData()).deps, 'loop_evidence', { metrics: [{ name: 'a', value: 'fast' }] })).isError).toBe(true)
+    // No store for screenshots here: said so.
+    expect((await call(fakeDeps(workerData()).deps, 'loop_evidence', { screenshots: [{ path: '/a.png', caption: 'A' }] })).text).toContain('screenshots')
   })
 })
 

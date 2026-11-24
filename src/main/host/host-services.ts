@@ -207,6 +207,8 @@ import type {
   StreamPushResult
 } from '../../shared/types'
 import type { ClientHub } from './client-hub'
+import { LoopEvidenceStore } from '../loop-evidence'
+import { v } from '../ipc/validate'
 import type { HostEnv } from './host-env'
 
 const execFileAsync = promisify(execFile)
@@ -337,6 +339,8 @@ export class HostServices {
   private readonly gitRunner = new LocalGitRunner()
   /** Secrets the user chose to remember, encrypted per project (`<configDir>/secrets.json`). */
   private readonly secretStore: SecretStore
+  /** Autopilot loops' screenshots (`<configDir>/loop-evidence`). */
+  private readonly loopEvidence: LoopEvidenceStore
   /** Open `request_secret` prompts, and the values given this run (for redaction). */
   private readonly secretRequests: SecretRequests
   /** Each online server's open prompts (DesktopRouting), shown with this desktop's own. */
@@ -397,6 +401,7 @@ export class HostServices {
     const identity = new IdentityStore(path.join(configDir, 'mobile'), env.secrets, (message) => this.logDebug(message))
     this.identity = identity
     this.secretStore = new SecretStore(configDir, env.secrets, (message) => this.logDebug(message))
+    this.loopEvidence = new LoopEvidenceStore(path.join(configDir, 'loop-evidence'))
     this.externalMcp = this.isServer
       ? null
       : new ExternalMcpService({
@@ -1500,7 +1505,8 @@ export class HostServices {
       redact: (text) => redactSecrets(text, this.secretRequests.redactionList()),
       reported: (taskIds) => this.delegation.reported(taskIds),
       landTask: (tabId, endpoint, summary) => this.landForAgent(endpoint, tabId, summary),
-      modelsFor: (agent) => (agent === 'codex' ? readCodexModels() : null)
+      modelsFor: (agent) => (agent === 'codex' ? readCodexModels() : null),
+      saveLoopShots: (taskId, round, by, shots, base) => this.loopEvidence.save(taskId, round, by, shots, base)
     }
   }
 
@@ -2374,6 +2380,7 @@ export class HostServices {
     registerClaudeModelsHandlers(ipc, { list: () => this.claudeModels.list() })
     // A server answers its own machine (its desktop merges it); a desktop every host it knows.
     registerTaskUsageHandlers(ipc, { snapshot: () => this.isServer ? this.taskUsage.own() : this.taskUsage.snapshot() })
+    ipc.handle('loop-shot-read', [v.string({ max: 80 }), v.string({ max: 120 })], (_ctx, taskId, file) => this.loopEvidence.read(taskId, file))
     registerOutputStyleHandlers(ipc, {
       set: (outputStyle) => { if (this.config.outputStyle !== outputStyle) this.applyConfig({ outputStyle }) }
     })

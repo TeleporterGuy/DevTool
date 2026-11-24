@@ -247,7 +247,13 @@ export class LoopDriver {
   }
 
   private setLoop(taskId: string, fn: (loop: TaskLoop, autopilot: TaskAutopilot) => Partial<TaskAutopilot> & { loop: TaskLoop }): void {
-    this.host.update(taskId, autopilot => (autopilot.loop ? { ...autopilot, ...fn(autopilot.loop, autopilot) } : autopilot))
+    this.host.update(taskId, autopilot => {
+      if (!autopilot.loop) return autopilot
+      const changes = fn(autopilot.loop, autopilot)
+      // Evidence comes in over MCP while a step is under way: a loop built from an older snapshot keeps it.
+      const evidence = autopilot.loop.evidence
+      return { ...autopilot, ...changes, loop: evidence ? { ...changes.loop, evidence } : changes.loop }
+    })
   }
 
   // ---- git ----------------------------------------------------------------------------

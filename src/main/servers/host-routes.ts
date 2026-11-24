@@ -238,6 +238,7 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   'claude-models-get': 'local',
   // CPU and memory per tab (ipc/task-usage.ts): this desktop's usage already holds its servers'.
   'task-usage-get': 'local',
+  'loop-shot-read': task0,
   // the response style (ipc/output-style.ts): a desktop sets it on its servers itself, never routed
   'output-style-set': 'local',
   // a task's title from its first prompt (ipc/task-names.ts): this desktop's claude names it

@@ -4,7 +4,7 @@ import type { ArchivedTask, ProjectArchive } from '../shared/archive'
 import { autopilotActive, autopilotBusy, autopilotLine, autopilotNeedsYou, autopilotTab } from '../shared/autopilot'
 import { landingNeedsYou, statusTabs, taskStatus } from '../shared/inbox-state'
 import { mapTaskInProject, taskDirectory, taskTabs } from '../shared/streams'
-import { AI_TAB_META, AI_TAB_TYPES, isShellCommandProject, type AiTabType, type RunCommand, type Project, type ProjectsData, type Schedule, type ScheduleUnit, type Stream, type Tab, type TabStatusValue, type Task } from '../shared/types'
+import { AI_TAB_META, AI_TAB_TYPES, isShellCommandProject, type AiTabType, type RunCommand, type Project, type ProjectsData, type Schedule, type ScheduleUnit, type Stream, type Tab, type TabStatusValue, type Task, type LoopEvidence, type LoopShot } from '../shared/types'
 import {
   applyScheduleOp,
   cadenceError,
@@ -21,7 +21,7 @@ import { resolveModel, type AgentModel } from './agent-models'
 import { DEFAULT_SECRET_FILE, SECRET_REASON_MAX, isDotenvFile, safeSecretFile, validSecretName } from '../shared/secrets'
 import type { SecretOutcome } from './secrets/secret-requests'
 import { childProgress, childProgressLine, delegationTree, waitingOnChildren } from '../shared/delegation'
-import { validScore } from '../shared/loop'
+import { parseMetrics, parseShotArgs, validScore, withEvidence } from '../shared/loop'
 import { newRunCommandId, projectRunCommands, streamOwnRunCommands, streamRunCommands, withProjectRunCommands, withStreamRunCommands } from '../shared/stream-run'
 import { ChatLimits } from '../../protocol/ts/index.ts'
 
@@ -50,7 +50,7 @@ export interface DevtoolMcpEndpoint {
  * messaging one go through the tab's own permission mode (in auto mode Claude's
  * classifier decides, so an Autopilot run isn't stopped by them).
  */
-export const MCP_ALLOWED_TOOLS = ['list_tasks', 'get_task', 'wait_for_tasks', 'request_secret', 'list_schedules', 'nothing_new', 'submit_score', 'list_commands'] as const
+export const MCP_ALLOWED_TOOLS = ['list_tasks', 'get_task', 'wait_for_tasks', 'request_secret', 'list_schedules', 'nothing_new', 'submit_score', 'loop_evidence', 'list_commands'] as const
 export const MCP_ALLOW_RULES = MCP_ALLOWED_TOOLS.map(tool => `mcp__${MCP_SERVER_NAME}__${tool}`)
 
 /** The server as Claude's MCP config (`--mcp-config`, the Agent SDK's `mcpServers`) names it. */
@@ -151,6 +151,11 @@ export interface DevtoolMcpDeps {
   reported?(taskIds: readonly string[]): void
   /** The models `agent` offers, its preferred first; null (or absent) when DevTool can't tell, and `model` goes through unchecked. */
   modelsFor?(agent: AiTabType): AgentModel[] | null
+  /**
+   * Copies an Autopilot loop's screenshots into DevTool's store (relative paths
+   * from `base`); throws an Error saying what's wrong. Absent: screenshots are refused.
+   */
+  saveLoopShots?(taskId: string, round: number, by: string, shots: { path: string; caption: string }[], base: string): Promise<LoopShot[]>
   now?(): number
 }
 
@@ -686,9 +691,79 @@ export const TOOLS: ToolDef[] = [
       properties: {
         score: { type: 'number', minimum: 0, maximum: 10, description: 'Your score from 1 to 10 against the rubric.' },
         findings: { type: 'string', description: 'What keeps it from 10, most important first, each one concrete: where, what is wrong, what to do. Markdown.' },
-        rubric: { type: 'string', description: 'Round 0 only: the rubric as Markdown (3-5 criteria, and for each what you check and how).' }
+        rubric: { type: 'string', description: 'Round 0 only: the rubric as Markdown (3-5 criteria, and for each what you check and how).' },
+        screenshots: {
+          type: 'array',
+          description: 'Images you took (absolute paths), for the user who follows the loop. Same captions every round so they line up.',
+          items: {
+            type: 'object',
+            properties: {
+              path: { type: 'string', description: 'Absolute path of a .png, .jpg, .webp or .gif file.' },
+              caption: { type: 'string', description: 'The screen it shows, e.g. "Settings › Models (dark)".' }
+            },
+            required: ['path', 'caption'],
+            additionalProperties: false
+          }
+        },
+        metrics: {
+          type: 'array',
+          description: 'Numbers you measured. Same names and units every round.',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              value: { type: 'number' },
+              unit: { type: 'string', description: 'e.g. "ms", "MB", "%".' },
+              better: { type: 'string', enum: ['higher', 'lower'] }
+            },
+            required: ['name', 'value'],
+            additionalProperties: false
+          }
+        }
       },
       required: ['score', 'findings'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'loop_evidence',
+    title: 'Show an Autopilot loop round\'s progress',
+    description:
+      'Only in the working task of an Autopilot loop (your prompt says so): screenshots and measurements that show the user how this round looks next to the original state. ' +
+      'Call it with `baseline: true` for the original state before you change anything, and again when the round\'s work is done. A later call for the same round replaces the earlier one.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        baseline: { type: 'boolean', description: 'This shows the original state, before any change.' },
+        screenshots: {
+          type: 'array',
+          description: 'Images you took (absolute paths), for the user who follows the loop. Same captions every round so they line up.',
+          items: {
+            type: 'object',
+            properties: {
+              path: { type: 'string', description: 'Absolute path of a .png, .jpg, .webp or .gif file.' },
+              caption: { type: 'string', description: 'The screen it shows, e.g. "Settings › Models (dark)".' }
+            },
+            required: ['path', 'caption'],
+            additionalProperties: false
+          }
+        },
+        metrics: {
+          type: 'array',
+          description: 'Numbers you measured. Same names and units every round.',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              value: { type: 'number' },
+              unit: { type: 'string', description: 'e.g. "ms", "MB", "%".' },
+              better: { type: 'string', enum: ['higher', 'lower'] }
+            },
+            required: ['name', 'value'],
+            additionalProperties: false
+          }
+        }
+      },
       additionalProperties: false
     }
   },
@@ -1072,12 +1147,34 @@ async function callTool(name: string, args: Record<string, unknown>, caller: Cal
       const rubric = str(args, 'rubric')?.trim()
       if (judgeOf.round === 0 && !rubric) throw new ToolError('Round 0 needs the `rubric` too.')
       if (findings.length > PROMPT_LIMIT || (rubric?.length ?? 0) > PROMPT_LIMIT) throw new ToolError(`Keep \`findings\` and \`rubric\` under ${PROMPT_LIMIT} characters.`)
+      // Evidence is for the user to look at: a bad screenshot is dropped with a note, never blocks the score.
+      const evidence = await loopEvidence(args, deps, worker.task.id, judgeOf.round, judgeOf.agent, taskDirectory(project, me.task)).catch((err: unknown) => err instanceof ToolError ? err.message : String(err))
       deps.commit(mapProjectIn(deps.peek(), project.id, p => mapTaskInProject(p, worker.task.id, task => {
         const loop = task.autopilot?.loop
         if (!task.autopilot || !loop?.judging || loop.judging.taskId !== me.task.id) return task
-        return { ...task, autopilot: { ...task.autopilot, loop: { ...loop, judging: { ...loop.judging, score, findings, ...(rubric ? { rubric } : {}) } } } }
+        const judged = { ...loop, judging: { ...loop.judging, score, findings, ...(rubric ? { rubric } : {}) } }
+        return { ...task, autopilot: { ...task.autopilot, loop: typeof evidence === 'string' || !evidence ? judged : withEvidence(judged, evidence) } }
       })))
-      return { recorded: true, score, note: 'DevTool closes this task once your turn ends. End your turn now with one short line.' }
+      return {
+        recorded: true,
+        score,
+        ...(typeof evidence === 'string' ? { evidenceNotSaved: evidence } : evidence ? { screenshots: evidence.shots.length, metrics: evidence.metrics.length } : {}),
+        note: 'DevTool closes this task once your turn ends. End your turn now with one short line.'
+      }
+    }
+
+    case 'loop_evidence': {
+      const loop = me.task.autopilot?.loop
+      if (!loop || me.task.autopilot?.phase === 'stopped') throw new ToolError('Only the working task of a running Autopilot loop shows its progress this way.')
+      if (loop.round === 0) throw new ToolError('The judge is still writing the rubric; you start once it is done.')
+      const round = bool(args, 'baseline', false) ? 0 : loop.round
+      const evidence = await loopEvidence(args, deps, me.task.id, round, 'worker', taskDirectory(project, me.task))
+      if (!evidence) throw new ToolError('Give `screenshots`, `metrics`, or both.')
+      deps.commit(mapProjectIn(deps.peek(), project.id, p => mapTaskInProject(p, me.task.id, task => {
+        const current = task.autopilot?.loop
+        return current && task.autopilot ? { ...task, autopilot: { ...task.autopilot, loop: withEvidence(current, evidence) } } : task
+      })))
+      return { recorded: true, round, screenshots: evidence.shots.length, metrics: evidence.metrics.length }
     }
 
     case 'land_task':
@@ -1099,6 +1196,25 @@ async function callTool(name: string, args: Record<string, unknown>, caller: Cal
   }
 }
 
+
+/** The `screenshots` and `metrics` an agent gave, saved; null when it gave neither. */
+async function loopEvidence(args: Record<string, unknown>, deps: DevtoolMcpDeps, taskId: string, round: number, by: LoopEvidence['by'], base: string): Promise<LoopEvidence | null> {
+  const shotArgs = parseShotArgs(args.screenshots)
+  if (typeof shotArgs === 'string') throw new ToolError(shotArgs)
+  const metrics = parseMetrics(args.metrics)
+  if (typeof metrics === 'string') throw new ToolError(metrics)
+  if (shotArgs.length === 0 && metrics.length === 0) return null
+  let shots: LoopShot[] = []
+  if (shotArgs.length > 0) {
+    if (!deps.saveLoopShots) throw new ToolError('DevTool can\'t keep screenshots here. Give `metrics` only.')
+    try {
+      shots = await deps.saveLoopShots(taskId, round, by, shotArgs, base)
+    } catch (err) {
+      throw new ToolError(err instanceof Error ? err.message : String(err))
+    }
+  }
+  return { round, by, shots, metrics, at: deps.now?.() ?? Date.now() }
+}
 
 /**
  * Resolves true once `until` of the tasks have settled, false at the timeout or
