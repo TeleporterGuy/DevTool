@@ -100,7 +100,7 @@ A few channels are the server's own rather than a host channel. A desktop calls 
 | `server-info` | none | `{update}`: `null`, or `{state: "staged" \| "restarting", version, commit, builtAt}` (§10) |
 | `server-restart` | none | `{restarting: true}`: switch to a staged bundle if there is one, and restart now, working tabs or not |
 | `server-uninstall` | `{deleteData?: boolean}` | `{ok: true}`, then the server stops, removes its service and files (`data/` too with `deleteData`, after revoking every desktop at the relay) |
-| `server-bootstrap-done` | `{uploaded: boolean}` | `{ok: true}`: only a bootstrap serves it (§11) |
+| `server-bootstrap-done` | `{uploaded: boolean, error?: string}` | `{ok: true}`: only a bootstrap serves it (§11) |
 
 The server pushes the event `server-status` with the same payload as `server-info` to `*` whenever its update state changes. The desktop keeps it for itself and doesn't hand it to windows.
 
@@ -281,7 +281,7 @@ The desktop shows `updating` from `restarting` until the server's next handshake
 - The link handshake (§2) as the server, with `features: ["bootstrap"]` and the build of the bundle already installed (`current/manifest.json`), or an empty build.
 - The `bundle` stream (§10.1) and the link calls `server-info` (`{update: null}`) and `server-bootstrap-done`.
 
-A desktop that connects to a server with the `bootstrap` feature runs its update check (§10.2; an empty build always uploads), then calls `server-bootstrap-done {uploaded}`. The bootstrap then checks that `current/main.js --check` runs, gives up its relay socket and installs the service, which connects with the same identity. Any future desktop must keep accepting bootstrap protocol 1 like this, or bump `BOOTSTRAP_PROTOCOL` together with a new `site/server/bootstrap.mjs`.
+A desktop that connects to a server with the `bootstrap` feature runs its update check (§10.2; an empty build always uploads), then calls `server-bootstrap-done {uploaded, error?}`; `error` says why an upload it started failed, so the installer can show that instead of guessing (an installer that predates it ignores it). The bootstrap then checks that `current/main.js --check` runs, gives up its relay socket and installs the service, which connects with the same identity. Any future desktop must keep accepting bootstrap protocol 1 like this, or bump `BOOTSTRAP_PROTOCOL` together with a new `site/server/bootstrap.mjs`.
 
 ## 12. Phones on a server
 

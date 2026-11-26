@@ -114,3 +114,23 @@ describe.skipIf(!bundle || process.platform === 'win32')('bootstrap', () => {
     await expect(runBootstrap({ token: device, allowRoot: false, noService: true })).rejects.toBeInstanceOf(InstallError)
   })
 })
+
+describe.skipIf(process.platform === 'win32')('bootstrap when the upload fails', () => {
+  it('says why the desktop could not send the server, not that it has none', { timeout: 60_000 }, async () => {
+    const { relay } = await startTestRelay()
+    cleanups.push(() => relay.close())
+    // A manifest whose files are gone: packing the bundle throws.
+    const missing = path.join(os.tmpdir(), `devtool-no-bundle-${process.pid}-${Date.now()}`)
+    const manifest = { version: '0.0.0', commit: 'abc', builtAt: new Date().toISOString(), protocol: 1, node: '24.21.0', sha256: 'a'.repeat(64) }
+    const d = startTestDesktop(relay.url, { bundle: () => ({ dir: missing, manifest }) })
+    cleanups.push(() => d.close())
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'devtool-bootstrap-'))
+    cleanups.push(() => fs.rmSync(home, { recursive: true, force: true }))
+    process.env.DEVTOOL_SERVER_HOME = home
+    const invite = d.hub.createInvite()
+    await waitFor(() => d.hub.getState().relay.kind === 'online', 'desktop online')
+    const run = runBootstrap({ token: invite.token, name: 'box', allowRoot: false, noService: true }, { out: () => {} })
+    await expect(run).rejects.toThrow(/^test-mac could not send the DevTool server: .+\. Keep DevTool open/)
+    expect(fs.readFileSync(path.join(home, 'logs', 'install.log'), 'utf8')).toMatch(/bootstrap done .* uploaded=false error=/)
+  })
+})

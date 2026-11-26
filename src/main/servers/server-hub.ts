@@ -416,17 +416,23 @@ export class ServerHub {
   private async afterConnect(serverId: string, reply: HostLinkReply): Promise<void> {
     const bootstrap = reply.features.includes('bootstrap')
     let uploaded = false
+    let error: string | undefined
+    // Running the installer again is a retry: don't skip a bundle that failed before.
+    if (bootstrap) this.failedUploads.delete(serverId)
     try {
       if (!bootstrap) await this.refreshInfo(serverId)
       const decision = await this.maybeUpload(serverId, reply.build)
       uploaded = decision.upload
+      error = decision.error
     } catch (err) {
-      this.deps.log(`servers server=${serverId} update check failed: ${errorMessage(err)}`)
+      error = errorMessage(err)
+      this.deps.log(`servers server=${serverId} update check failed: ${error}`)
     }
     if (!bootstrap) return
     // The bootstrap installs the service once the desktop says it is done.
     try {
-      await this.call(serverId, HUB_CLIENT, LinkChannel.BootstrapDone, [{ uploaded }])
+      // `error` tells the installer why nothing arrived; one from before it reads only `uploaded`.
+      await this.call(serverId, HUB_CLIENT, LinkChannel.BootstrapDone, [{ uploaded, ...(error ? { error } : {}) }])
     } catch (err) {
       this.deps.log(`servers server=${serverId} bootstrap-done failed: ${errorMessage(err)}`)
     }
@@ -462,15 +468,16 @@ export class ServerHub {
     }
     if (this.failedUploads.get(serverId) === bundle.manifest.sha256) {
       this.deps.log(`servers server=${serverId} update=${decision.reason} skipped: this bundle failed before`)
-      return { upload: false, reason: decision.reason }
+      return { upload: false, reason: decision.reason, error: 'it failed before with this build; use Update now to try again' }
     }
     if (this.uploads.has(serverId)) return { upload: false, reason: decision.reason }
     this.deps.log(`servers server=${serverId} update=${decision.reason} uploading version=${bundle.manifest.version} sha=${bundle.manifest.sha256.slice(0, 12)}`)
-    const ok = await this.upload(serverId, bundle)
-    return { upload: ok, reason: decision.reason }
+    const error = await this.upload(serverId, bundle)
+    return error === null ? { upload: true, reason: decision.reason } : { upload: false, reason: decision.reason, error }
   }
 
-  private async upload(serverId: string, bundle: LocalBundle): Promise<boolean> {
+  /** Sends the bundle: null when the server took it, else why not. */
+  private async upload(serverId: string, bundle: LocalBundle): Promise<string | null> {
     const archive = packBundle(bundle.dir)
     const progress = { sent: 0, total: archive.total }
     this.uploads.set(serverId, progress)
@@ -500,14 +507,15 @@ export class ServerHub {
       this.deps.log(`servers server=${serverId} uploaded ${archive.total} bytes in ${this.timers.now() - started} ms state=${result.state}`)
       if (result.state === 'restarting') this.startRestarting(serverId)
       else if (result.state === 'staged') await this.refreshInfo(serverId).catch(() => {})
-      return true
+      return null
     } catch (err) {
       stream?.destroy()
       // Offline or stalled: worth another try on the next connect. Anything else (the server refused it): not this bundle again.
       const transient = err instanceof LinkError && (err.code === LinkErrorCode.ServerOffline || err.code === LinkErrorCode.Aborted)
       if (!transient) this.failedUploads.set(serverId, bundle.manifest.sha256)
-      this.deps.log(`servers server=${serverId} upload failed: ${errorMessage(err)}`)
-      return false
+      const why = errorMessage(err)
+      this.deps.log(`servers server=${serverId} upload failed after ${progress.sent} of ${progress.total} bytes: ${why}`)
+      return why
     } finally {
       this.uploads.delete(serverId)
       this.emitState()

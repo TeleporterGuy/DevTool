@@ -114,6 +114,8 @@ export interface ServerRemoveOptions {
 export interface ServerUpdateResult {
   upload: boolean
   reason: 'server-empty' | 'same' | 'desktop-newer' | 'server-newer' | 'no-bundle' | 'source' | 'unknown-age'
+  /** Why an upload this desktop started did not go through (`upload` is then false). */
+  error?: string
 }
 
 /** Add server › Install over SSH: where to run the installer (`-l user -p port -i keyFile host`). */

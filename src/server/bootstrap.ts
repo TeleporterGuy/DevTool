@@ -188,8 +188,8 @@ export async function runBootstrap(args: BootstrapArgs, io: BootstrapIo = { out:
   const mux = new RelayMux(client, log)
 
   let desktop: PeerRecord | null = null
-  let finish: (value: { desktopId: string; uploaded: boolean }) => void = () => {}
-  const done = new Promise<{ desktopId: string; uploaded: boolean }>((resolve) => { finish = resolve })
+  let finish: (value: { desktopId: string; uploaded: boolean; error: string }) => void = () => {}
+  const done = new Promise<{ desktopId: string; uploaded: boolean; error: string }>((resolve) => { finish = resolve })
   let pairedWith: (record: PeerRecord) => void = () => {}
   const paired = new Promise<PeerRecord>((resolve) => { pairedWith = resolve })
 
@@ -212,9 +212,12 @@ export async function runBootstrap(args: BootstrapArgs, io: BootstrapIo = { out:
     }]]),
     linkCall: (call) => {
       if (call.ch === LinkChannel.BootstrapDone) {
-        const uploaded = (call.args[0] as { uploaded?: unknown } | undefined)?.uploaded === true
+        const arg = call.args[0] as { uploaded?: unknown; error?: unknown } | undefined
+        const uploaded = arg?.uploaded === true
+        // Why the desktop's upload failed; a desktop from before it sends none.
+        const error = typeof arg?.error === 'string' ? arg.error.slice(0, 500) : ''
         // Let the answer reach the desktop before this link goes away.
-        setTimeout(() => finish({ desktopId: call.desktopId, uploaded }), 300)
+        setTimeout(() => finish({ desktopId: call.desktopId, uploaded, error }), 300)
         return Promise.resolve({ ok: true })
       }
       if (call.ch === LinkChannel.Info) return Promise.resolve({ update: null })
@@ -260,9 +263,10 @@ export async function runBootstrap(args: BootstrapArgs, io: BootstrapIo = { out:
       done,
       new Promise<never>((_, reject) => setTimeout(() => reject(new InstallError(`${desktop ? printable(desktop.name) : 'DevTool'} paired but did not finish sending the server. Keep DevTool open and run the command again.`)), DONE_TIMEOUT_MS).unref())
     ])
-    log(`bootstrap done desktop=${result.desktopId} uploaded=${result.uploaded}`)
+    log(`bootstrap done desktop=${result.desktopId} uploaded=${result.uploaded}${result.error ? ` error=${result.error}` : ''}`)
     const bundle = installed()
     if (!bundle && updater.lastRefusal) throw new InstallError(`The server from ${printable(desktop.name)} was refused: ${printable(updater.lastRefusal)}. Update DevTool and run the command again.`)
+    if (!bundle && result.error) throw new InstallError(`${printable(desktop.name)} could not send the DevTool server: ${printable(result.error)}. Keep DevTool open and run the command again.`)
     if (!bundle) throw new InstallError(`${printable(desktop.name)} has no server bundle to send. Update DevTool (a dev build needs npm run build:server) and run the command again.`)
     io.out(`DevTool server ${bundle.manifest.version} (${bundle.manifest.commit.slice(0, 12)}) is in ${paths.home}.`)
   } catch (err) {

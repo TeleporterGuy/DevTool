@@ -262,7 +262,7 @@ function ServerRow({ server, now, projects, onRemove }: { server: ServerStatus; 
           title={offlineTitle ?? 'Send this DevTool build to the server if it is newer'}
           onClick={() => act('update', async () => {
             const result = await window.api.serversUpdate(server.id)
-            setMessage({ text: UPDATE_RESULT[result.reason] })
+            setMessage(result.error ? { text: `The upload failed: ${result.error}`, bad: true } : { text: UPDATE_RESULT[result.reason] })
           })}
         >{busy === 'update' ? 'Checking…' : 'Update now'}</ActionButton>
         <button
