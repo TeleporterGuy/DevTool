@@ -8,6 +8,7 @@ import { projectTasks } from '../src/shared/streams'
 import { fixtureProject } from './helpers/streams-fixtures'
 import { resetProjectMovesForTests, moveFreezeText } from '../src/renderer/projectMoves'
 import MoveProjectDialog from '../src/renderer/components/move/MoveProjectDialog'
+import { groupLabel, skippedText } from '../src/renderer/components/move/moveText'
 import ProjectMoveCard from '../src/renderer/components/move/ProjectMoveCard'
 import DeskMoves from '../src/renderer/components/move/DeskMoves'
 import { carryingSummary, formatBytes, moveStatus } from '../src/renderer/components/move/moveText'
@@ -96,6 +97,20 @@ describe('move words', () => {
     expect(failed.title).toBe('Move to Lab failed')
     expect(failed.detail).toBe('git clone failed. Nothing changed: the project stays on This Mac.')
     expect(moveStatus(view({ state: 'done', phase: 'switching' })).title).toBe('Moved to Lab')
+  })
+})
+
+describe('move file rows', () => {
+  it('names a denylist pattern once with how many places matched, and sums what stays behind in one line', () => {
+    const modules = { id: 'main:ignored:node_modules', path: 'node_modules', kind: 'ignored' as const, files: 900, bytes: 300_000_000, skipped: 'denylist' as const, places: 14 }
+    const logs = { id: 'main:ignored:*.log', path: '*.log', kind: 'ignored' as const, files: 135, bytes: 1024, skipped: 'denylist' as const, places: 135 }
+    const bundle = { id: 'main:ignored:vendor/bundle', path: 'vendor/bundle', kind: 'ignored' as const, files: 9, bytes: 2048, skipped: 'denylist' as const, places: 1 }
+    const build = { id: 'main:ignored:build', path: 'build', kind: 'ignored' as const, files: 4, bytes: 512, skipped: 'denylist' as const, places: 2 }
+    expect(groupLabel(modules)).toBe('node_modules/ ×14')
+    expect(groupLabel(logs)).toBe('*.log ×135')
+    expect(groupLabel(bundle)).toBe('vendor/bundle/')
+    expect(skippedText([logs, modules, bundle, build], 'Lab')).toBe('Skipped node_modules/ ×14, vendor/bundle/, *.log ×135 and 1 more (300 MB) — rebuild on Lab')
+    expect(skippedText([], 'Lab')).toBeNull()
   })
 })
 

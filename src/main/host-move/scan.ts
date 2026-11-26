@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import type { ProjectArchive } from '../../shared/archive'
 import {
-  MOVE_FILE_CAP_BYTES, defaultMoveTarget, isGroupChosen, isMoveSkipName,
+  MOVE_FILE_CAP_BYTES, defaultMoveTarget, isGroupChosen, moveSkipPattern,
   type MoveBranchInfo, type MoveBranchRef, type MoveChange, type MoveChoices, type MoveFileGroup,
   type MoveRemote, type MoveRepoScan, type MoveScan
 } from '../../shared/host-move'
@@ -141,6 +141,16 @@ interface WalkContext {
   choices: MoveChoices | null
   groups: Map<string, MoveFileGroup>
   items: MoveFileItem[]
+  /** Paths already visited, so no file is counted or carried twice. */
+  seen: Set<string>
+}
+
+/** Whether a folder above `rel` is in `listed` (it is walked under that folder). */
+function hasListedAncestor(rel: string, listed: Set<string>): boolean {
+  for (let i = rel.lastIndexOf('/'); i > 0; i = rel.lastIndexOf('/', i - 1)) {
+    if (listed.has(rel.slice(0, i))) return true
+  }
+  return false
 }
 
 function groupFor(ctx: WalkContext, kind: MoveFileItem['kind'], groupPath: string, skipped?: MoveFileGroup['skipped']): MoveFileGroup {
@@ -166,14 +176,19 @@ function countFiles(p: string): number {
   return n
 }
 
+/** A folder git lists below the top level gets its own tickbox from this size (1 MiB). */
+const MOVE_OWN_GROUP_BYTES = 1024 * 1024
+
 /**
  * Lists `rel` (a file or a folder git called untracked or ignored) into groups
  * and, for what is chosen, items. `carry` is set below a skipped item the user
  * ticked back: everything under it goes, without the denylist or the cap.
  */
-function visit(ctx: WalkContext, rel: string, kind: MoveFileItem['kind'], carry: MoveFileGroup | null): void {
+function visit(ctx: WalkContext, rel: string, kind: MoveFileItem['kind'], carry: MoveFileGroup | null, home?: string): void {
   if (ctx.exclude.has(rel)) return
   if (kind === 'untracked' && ctx.ignored?.has(rel)) return
+  if (ctx.seen.has(rel)) return
+  ctx.seen.add(rel)
   const name = rel.slice(rel.lastIndexOf('/') + 1)
   // Another repository's metadata is never carried (a nested clone's files are).
   if (name === '.git') return
@@ -186,8 +201,10 @@ function visit(ctx: WalkContext, rel: string, kind: MoveFileItem['kind'], carry:
   }
   let group = carry
   if (!group) {
-    if (isMoveSkipName(name)) {
-      const skipped = groupFor(ctx, kind, rel, 'denylist')
+    const pattern = moveSkipPattern(rel)
+    if (pattern) {
+      const skipped = groupFor(ctx, kind, pattern, 'denylist')
+      skipped.places = (skipped.places ?? 0) + 1
       skipped.files += countFiles(abs)
       skipped.bytes += treeBytes(abs)
       if (!ctx.choices || !isGroupChosen(skipped, ctx.choices)) return
@@ -200,12 +217,14 @@ function visit(ctx: WalkContext, rel: string, kind: MoveFileItem['kind'], carry:
       group = big
     }
   }
+  // The group a travelling file joins: its top-level folder, or a big folder git listed deeper down.
+  const groupPath = home ?? (rel.includes('/') && stat.isDirectory() && treeBytes(abs) >= MOVE_OWN_GROUP_BYTES ? rel : rel.split('/')[0])
   if (stat.isDirectory()) {
-    for (const child of fs.readdirSync(abs).sort()) visit(ctx, `${rel}/${child}`, kind, group)
+    for (const child of fs.readdirSync(abs).sort()) visit(ctx, `${rel}/${child}`, kind, group, groupPath)
     return
   }
   if (!stat.isFile() && !stat.isSymbolicLink()) return
-  const own = group ?? groupFor(ctx, kind, rel.split('/')[0])
+  const own = group ?? groupFor(ctx, kind, groupPath)
   if (!carry && !own.skipped) {
     own.files += 1
     own.bytes += stat.size
@@ -231,13 +250,15 @@ async function walkRepoFiles(
   exclude: Set<string>,
   choices: MoveChoices | null
 ): Promise<{ groups: MoveFileGroup[]; items: MoveFileItem[] }> {
-  const ctx: WalkContext = { repoKey, root: dir, exclude, choices, groups: new Map(), items: [] }
+  const ctx: WalkContext = { repoKey, root: dir, exclude, choices, groups: new Map(), items: [], seen: new Set() }
   if (git) {
     const untracked = await listOthers(git, dir, false)
     const ignored = await listOthers(git, dir, true)
     ctx.ignored = new Set(ignored)
     for (const rel of untracked) visit(ctx, rel, 'untracked', null)
-    for (const rel of ignored) visit(ctx, rel, 'ignored', null)
+    // git can list an ignored folder and a file in it (`.claude/` and
+    // `.claude/settings.local.json`): the file is walked under the folder.
+    for (const rel of ignored) if (!hasListedAncestor(rel, ctx.ignored)) visit(ctx, rel, 'ignored', null)
   } else {
     for (const name of fs.readdirSync(dir).sort()) visit(ctx, name, 'untracked', null)
   }

@@ -165,7 +165,7 @@ export default function MoveProjectDialog({ project, workingTasks = 0, initialTa
   }
 
   const groups = scan ? scanGroups(scan) : []
-  const skipped = groups.filter(group => group.skipped && !isGroupChosen(group, choices))
+  const skippedLine = skippedText(groups.filter(group => group.skipped && !isGroupChosen(group, choices)), targetName || 'the other side')
   const agentsNote = scan && probed ? missingAgentsNote(scan, probed, targetName) : null
   const working = workingNote(workingTasks)
   // The pack lands next to the clone: twice what travels is the least it needs.
@@ -279,9 +279,7 @@ export default function MoveProjectDialog({ project, workingTasks = 0, initialTa
             <HelperText>
               {scan.cloneRemote && !fullBundle ? `The rest ${targetName || 'the target'} clones from ${scan.cloneRemote.name}. ` : ''}Every task, chat and note keeps its place.
             </HelperText>
-            {skipped.map(group => (
-              <HelperText key={group.id}><span data-testid="move-skipped">{skippedText(group, targetName || 'the other side')}</span></HelperText>
-            ))}
+            {skippedLine && <HelperText><span data-testid="move-skipped">{skippedLine}</span></HelperText>}
             {groups.length > 0 && (
               <div className="flex flex-col">
                 <button
@@ -292,7 +290,7 @@ export default function MoveProjectDialog({ project, workingTasks = 0, initialTa
                   data-testid="move-files-toggle"
                 >
                   <ChevronRight size={13} className={`transition-transform duration-(--motion-fast) ${listOpen ? 'rotate-90' : ''}`} />
-                  Files outside git ({groups.length})
+                  Choose the files outside git ({groups.length})
                 </button>
                 {listOpen && (
                   <div className="flex flex-col max-h-[220px] overflow-y-auto rounded-md border border-border bg-field" data-testid="move-files">

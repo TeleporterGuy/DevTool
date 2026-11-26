@@ -27,9 +27,25 @@ export const MOVE_SKIP_SUFFIXES: readonly string[] = ['.log', '.pyc']
 /** A single file bigger than this stays behind unless ticked (50 MiB). */
 export const MOVE_FILE_CAP_BYTES = 50 * 1024 * 1024
 
+/** Folder paths (their last two parts) left behind like {@link MOVE_SKIP_NAMES}: Ruby gems `bundle install` rebuilds. */
+export const MOVE_SKIP_PATHS: readonly string[] = ['vendor/bundle']
+
 /** A file or folder name the move leaves behind by default. */
 export function isMoveSkipName(name: string): boolean {
   return MOVE_SKIP_NAMES.includes(name) || MOVE_SKIP_SUFFIXES.some(suffix => name.endsWith(suffix))
+}
+
+/**
+ * The denylist entry `rel` (a POSIX path in the repo) matches, as the skipped
+ * group's path: `node_modules`, `*.log`, `vendor/bundle`; null when it travels.
+ * Every match of one entry is one group, so 14 `node_modules` folders are one row.
+ */
+export function moveSkipPattern(rel: string): string | null {
+  const name = rel.slice(rel.lastIndexOf('/') + 1)
+  if (MOVE_SKIP_NAMES.includes(name)) return name
+  const suffix = MOVE_SKIP_SUFFIXES.find(s => name.endsWith(s))
+  if (suffix) return `*${suffix}`
+  return MOVE_SKIP_PATHS.find(p => rel === p || rel.endsWith(`/${p}`)) ?? null
 }
 
 function trimSeparators(p: string): string {
@@ -93,12 +109,18 @@ export interface MoveChange {
 export interface MoveFileGroup {
   /** `<repo key>:<path>`: what {@link MoveChoices} names. */
   id: string
-  /** POSIX path relative to the repo: a top-level folder or file, or the skipped item's own path. */
+  /**
+   * POSIX path relative to the repo: a top-level folder or file, a big folder
+   * git listed deeper down, a too-large file's own path, or (denylist) the
+   * pattern every match shares: `node_modules`, `*.log`.
+   */
   path: string
   kind: 'untracked' | 'ignored'
   files: number
   bytes: number
   skipped?: 'denylist' | 'too-large'
+  /** A denylist group: how many folders or files matched its pattern. */
+  places?: number
 }
 
 /** The main folder or one worktree of the project. */

@@ -67,6 +67,11 @@ export function estimatedBytes(scan: MoveScan, choices: MoveChoices): number {
 
 /** A group's name as the preview lists it: its path, with `/` after a folder of many files. */
 export function groupLabel(group: MoveFileGroup): string {
+  if (group.skipped === 'denylist' && group.places) {
+    // A pattern every match shares: `node_modules/ ×14`, `*.log ×135`.
+    const folder = !group.path.startsWith('*') && group.path !== '.DS_Store' && !group.path.endsWith('/')
+    return `${group.path}${folder ? '/' : ''}${group.places > 1 ? ` ×${group.places}` : ''}`
+  }
   return group.files > 1 && !group.path.endsWith('/') ? `${group.path}/` : group.path
 }
 
@@ -88,11 +93,18 @@ export function carryingSummary(scan: MoveScan, choices: MoveChoices): string {
   return `Carrying over: ${parts.join(', ')} — ${size}`
 }
 
-/** "Skipped node_modules (480 MB) — rebuild on Lab". */
-export function skippedText(group: MoveFileGroup, targetName: string): string {
-  const what = `${groupLabel(group)} (${formatBytes(group.bytes)})`
-  if (group.skipped === 'too-large') return `Skipped ${what} — bigger than ${formatBytes(MOVE_FILE_CAP_BYTES)}`
-  return `Skipped ${what} — rebuild on ${targetName}`
+/**
+ * One line for everything left behind: "Skipped node_modules/ ×14, *.log ×135
+ * and 2 more (1.2 GB) — rebuild on Lab". Null when nothing is.
+ */
+export function skippedText(groups: MoveFileGroup[], targetName: string): string | null {
+  if (groups.length === 0) return null
+  const sorted = [...groups].sort((a, b) => b.bytes - a.bytes)
+  const named = sorted.slice(0, 3).map(groupLabel)
+  const what = `${named.join(', ')}${sorted.length > 3 ? ` and ${sorted.length - 3} more` : ''}`
+  const bytes = formatBytes(groups.reduce((n, g) => n + g.bytes, 0))
+  if (groups.every(g => g.skipped === 'too-large')) return `Skipped ${what} (${bytes}) — bigger than ${formatBytes(MOVE_FILE_CAP_BYTES)}`
+  return `Skipped ${what} (${bytes}) — rebuild on ${targetName}`
 }
 
 const AGENT_NAMES: Record<MoveSessionKind, string> = { claude: 'Claude', codex: 'Codex', pi: 'Pi' }
