@@ -14,6 +14,10 @@ import { firstLine } from '../../../shared/agent-activity'
  *   subagent, a dev server) stays open until that work is done and the turn it
  *   resumes ends: Claude's answer so far shows, and the card says what still runs.
  *
+ * - A hook that wakes Claude after the answer (a Stop-hook security review) starts a
+ *   follow-up: the answer to your message stays the turn's answer, and the
+ *   follow-up folds to its own line under it, with its answer inside.
+ *
  * Error and warning notices at the end of a turn stay visible under the answer.
  * A `!command` you ran is yours, not Claude's work, so it stands on its own.
  */
@@ -36,30 +40,68 @@ export interface Turn {
   startedAt?: number
   /** When the last row arrived; with `startedAt`, how long it worked. */
   endedAt?: number
+  /** Work a hook woke Claude for after the answer, oldest first. Its `live` is its own. */
+  followUps: FollowUp[]
+}
+
+/** A follow-up: what woke Claude (`note`), and that work as a turn of its own. */
+export interface FollowUp extends Omit<Turn, 'user' | 'followUps'> {
+  key: string
+  note: string
+}
+
+/** The turn, or one of its follow-ups, is still in flight. */
+export function turnLive(turn: Turn): boolean {
+  return turn.live || turn.followUps.some((followUp) => followUp.live)
+}
+
+/** The folded line for a finished follow-up: "Commit security review found: … · Worked 2m · edited 1 file". */
+export function followUpLine(followUp: FollowUp): string {
+  return `${followUp.note} · ${foldedLine(followUp)}`
 }
 
 function hasText(item: ChatItem): boolean {
   return (item.kind !== 'text' && item.kind !== 'thinking') || item.text.trim().length > 0
 }
 
-function closeTurn(items: ChatItem[], user: Turn['user'], live: boolean): Turn {
-  const visible = items.filter(hasText)
+export type Segment = Pick<Turn, 'work' | 'answer' | 'tail' | 'startedAt' | 'endedAt'>
+
+function isWake(item: ChatItem): item is Extract<ChatItem, { kind: 'notice' }> {
+  return item.kind === 'notice' && item.wake === true
+}
+
+function closeSegment(visible: ChatItem[], first?: Turn['user'] | ChatItem): Segment {
   let end = visible.length
   const tail: Turn['tail'] = []
   while (end > 0 && visible[end - 1].kind === 'notice') tail.unshift(visible[--end] as Turn['tail'][number])
   const answer: Turn['answer'] = []
   while (end > 0 && visible[end - 1].kind === 'text') answer.unshift(visible[--end] as Turn['answer'][number])
   const work = visible.slice(0, end)
-  const stamps = [user, ...visible].map((item) => item?.at).filter((at): at is number => at !== undefined)
+  const stamps = [first, ...visible].map((item) => item?.at).filter((at): at is number => at !== undefined)
   return {
-    user,
     work,
     answer,
     tail,
-    live,
     startedAt: stamps.length > 0 ? Math.min(...stamps) : undefined,
     endedAt: stamps.length > 0 ? Math.max(...stamps) : undefined
   }
+}
+
+function closeTurn(items: ChatItem[], user: Turn['user'], live: boolean): Turn {
+  const visible = items.filter(hasText)
+  const wakes = visible.flatMap((item, index) => isWake(item) ? [index] : [])
+  const main = closeSegment(wakes.length > 0 ? visible.slice(0, wakes[0]) : visible, user)
+  const followUps = wakes.map((at, index): FollowUp => {
+    const wake = visible[at] as Extract<ChatItem, { kind: 'notice' }>
+    const last = index === wakes.length - 1
+    return {
+      key: wake.id,
+      note: wake.text,
+      ...closeSegment(visible.slice(at + 1, last ? undefined : wakes[index + 1]), wake),
+      live: live && last
+    }
+  })
+  return { user, ...main, live: live && followUps.length === 0, followUps }
 }
 
 /** `background`: tasks the agent left running past its turn are still live. */
@@ -71,7 +113,11 @@ export function buildConversation(items: ChatItem[], busy: boolean, background =
   const flush = (live: boolean): void => {
     if (!user && pending.every((item) => !hasText(item))) return
     const turn = closeTurn(pending, user, live)
-    if (live && !busy) turn.background = true
+    if (live && !busy) {
+      const followUp = turn.followUps[turn.followUps.length - 1]
+      if (followUp) followUp.background = true
+      else turn.background = true
+    }
     blocks.push({ type: 'turn', key, turn })
     user = undefined
     pending = []
@@ -94,8 +140,8 @@ export function buildConversation(items: ChatItem[], busy: boolean, background =
   // to start has no rows yet, but the card should already say it is working.
   if (busy) {
     const last = blocks[blocks.length - 1]
-    if (last?.type !== 'turn' || !last.turn.live) {
-      blocks.push({ type: 'turn', key: 'live', turn: { work: [], answer: [], tail: [], live: true } })
+    if (last?.type !== 'turn' || !turnLive(last.turn)) {
+      blocks.push({ type: 'turn', key: 'live', turn: { work: [], answer: [], tail: [], live: true, followUps: [] } })
     }
   }
   return blocks
@@ -224,7 +270,7 @@ export function workedFor(ms: number): string {
 }
 
 /** The folded line for a finished turn: "Worked 6m · read 7 files, edited 3 files". */
-export function foldedLine(turn: Turn): string {
+export function foldedLine(turn: Segment): string {
   const tools = turn.work.filter((item): item is ChatToolItem => item.kind === 'tool')
   const summary = summarizeWork(tools)
   const duration = turn.startedAt !== undefined && turn.endedAt !== undefined && turn.endedAt > turn.startedAt

@@ -3,7 +3,7 @@ import { Check, ChevronRight, CircleSlash, GitFork, X } from 'lucide-react'
 import type { ChatBashItem, ChatImage, ChatItem, ChatTask, ChatToolItem } from '../../../shared/claude-chat'
 import { firstLine } from '../../../shared/agent-activity'
 import { buildTimeline, summarizeGroup, type TimelineRow } from './timelineRows'
-import { buildConversation, foldedLine, latestTodos, progressSteps, type Turn } from './turns'
+import { buildConversation, foldedLine, followUpLine, latestTodos, progressSteps, type FollowUp, type Segment, type Turn } from './turns'
 import { renderChatMarkdown } from './markdown'
 import { diffLines, diffStats, editPairs } from './diff'
 import DiffView from './DiffView'
@@ -488,7 +488,11 @@ function WorkingLine({ compacting, waiting, since, tool }: { compacting: boolean
   )
 }
 
-/** Desk layout: your message, the work (a live card, or one folded line), then the answer. */
+/**
+ * Desk layout: your message, the work (a live card, or one folded line), then the
+ * answer. Follow-ups a hook woke Claude for come after it, each folded to a line,
+ * so the answer to your message stays the one you read.
+ */
 const TurnBlock = memo(function TurnBlock({ turnKey, turn, compacting, waiting, since, backgroundTasks, onStopTask }: {
   turnKey: string
   turn: Turn
@@ -498,50 +502,78 @@ const TurnBlock = memo(function TurnBlock({ turnKey, turn, compacting, waiting, 
   backgroundTasks: readonly ChatTask[]
   onStopTask?: (taskId: string) => void
 }): React.ReactElement {
+  const card = (key: string, segment: Segment & { background?: boolean }): React.ReactElement => (
+    <ProgressCard
+      turnKey={key}
+      turn={segment}
+      compacting={compacting}
+      waiting={waiting}
+      since={segment.background ? segment.startedAt : since ?? segment.startedAt}
+      backgroundTasks={segment.background ? backgroundTasks : NO_TASKS}
+      onStopTask={onStopTask}
+    />
+  )
   return (
     <>
       {turn.user && <UserMessage item={turn.user} />}
-      {turn.live
-        ? <ProgressCard
-            turnKey={turnKey}
-            turn={turn}
-            compacting={compacting}
-            waiting={waiting}
-            since={turn.background ? turn.startedAt : since ?? turn.startedAt}
-            backgroundTasks={turn.background ? backgroundTasks : NO_TASKS}
-            onStopTask={onStopTask}
-          />
-        : turn.work.length > 0 && <FoldedWork turnKey={turnKey} turn={turn} />}
+      {turn.live ? card(turnKey, turn) : turn.work.length > 0 && <FoldedWork turnKey={turnKey} turn={turn} />}
       {turn.answer.map((item) => <AssistantText key={item.id} id={item.id} text={item.text} streaming={item.streaming} uuid={item.uuid} />)}
       {turn.tail.map((item) => <Notice key={item.id} id={item.id} text={item.text} tone={item.tone} />)}
+      {turn.followUps.map((followUp) => <FollowUpBlock key={followUp.key} followUp={followUp} card={card} />)}
     </>
   )
 })
 
+/**
+ * A follow-up in flight is a live card whose steps include its text so far; done,
+ * it is one line, and its answer opens with its work. Notices it ended on stay out.
+ */
+function FollowUpBlock({ followUp, card }: {
+  followUp: FollowUp
+  card: (key: string, segment: Segment & { background?: boolean }) => React.ReactElement
+}): React.ReactElement {
+  const inFlight = useMemo(() => ({ ...followUp, work: [...followUp.work, ...followUp.answer], answer: [] }), [followUp])
+  return (
+    <>
+      {followUp.live ? card(followUp.key, inFlight) : <FoldedWork turnKey={followUp.key} turn={followUp} line={followUpLine(followUp)} withAnswer />}
+      {followUp.tail.map((item) => <Notice key={item.id} id={item.id} text={item.text} tone={item.tone} />)}
+    </>
+  )
+}
+
 /** A finished turn's work as one line; open, it is the classic timeline of that turn. */
-function FoldedWork({ turnKey, turn }: { turnKey: string; turn: Turn }): React.ReactElement {
+function FoldedWork({ turnKey, turn, line, withAnswer = false }: {
+  turnKey: string
+  turn: Segment
+  /** The line to show instead of "Worked …". */
+  line?: string
+  /** Open, the answer shows after the work (a follow-up's, which stays folded). */
+  withAnswer?: boolean
+}): React.ReactElement {
   const [open, setOpen] = useState(false)
   const { focus } = useContext(TimelineContext)
   const openedFor = useRef(-1)
+  const inside = useMemo(() => withAnswer ? [...turn.work, ...turn.answer] : turn.work, [withAnswer, turn.work, turn.answer])
   // Jumping to a call in here opens the fold; the row then scrolls and flashes.
   useEffect(() => {
-    if (!focus || openedFor.current >= focus.seq || !turn.work.some((item) => item.id === focus.toolId)) return
+    if (!focus || openedFor.current >= focus.seq || !inside.some((item) => item.id === focus.toolId)) return
     openedFor.current = focus.seq
     setOpen(true)
-  }, [focus, turn.work])
-  useReveal((reveal) => turn.work.some((item) => item.id === reveal.item), () => setOpen(true))
+  }, [focus, inside])
+  useReveal((reveal) => inside.some((item) => item.id === reveal.item), () => setOpen(true))
   const rows = useMemo(() => open ? buildTimeline(turn.work) : [], [open, turn.work])
   const failed = turn.work.some((item) => item.kind === 'tool' && item.status === 'error')
   return (
     <div className="text-sm">
       <button type="button" className="chat-row-btn w-full" onClick={() => setOpen(!open)} data-chat-item={`fold:${turnKey}`}>
         <ChevronRight size={12} className={`shrink-0 text-text-subtle transition-transform duration-(--motion-fast) ${open ? 'rotate-90' : ''}`} />
-        <span className="truncate text-text-muted">{foldedLine(turn)}</span>
+        <span className="truncate text-text-muted" title={line}>{line ?? foldedLine(turn)}</span>
         {failed && <span className="ml-auto pl-3 shrink-0 text-xs text-text-subtle" data-find-skip>some calls failed</span>}
       </button>
       {open && (
         <div className="ml-1.5 mt-1 mb-1 flex flex-col gap-1.5 border-l border-border pl-3">
           {rows.map((row) => <Row key={row.key} row={row} />)}
+          {withAnswer && turn.answer.map((item) => <AssistantText key={item.id} id={item.id} text={item.text} uuid={item.uuid} />)}
         </div>
       )}
     </div>
@@ -563,7 +595,7 @@ const CARD_STEPS = 8
  */
 function ProgressCard({ turnKey, turn, compacting, waiting, since, backgroundTasks, onStopTask }: {
   turnKey: string
-  turn: Turn
+  turn: Segment
   compacting: boolean
   waiting: boolean
   since?: number

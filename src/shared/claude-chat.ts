@@ -46,7 +46,12 @@ export type ChatItem =
   | { kind: 'text'; id: string; text: string; streaming?: boolean; at?: number; uuid?: string }
   | { kind: 'thinking'; id: string; text: string; streaming?: boolean; at?: number }
   | ChatToolItem
-  | { kind: 'notice'; id: string; text: string; tone: 'muted' | 'warning' | 'error'; at?: number }
+  /**
+   * `wake`: Claude was woken without a message from you, by a hook that reports
+   * back (the security-guidance plugin's Stop-hook review). What follows is a
+   * follow-up to the answer before it, not a new answer. `text` is its summary.
+   */
+  | { kind: 'notice'; id: string; text: string; tone: 'muted' | 'warning' | 'error'; wake?: boolean; at?: number }
   | ChatBashItem
 
 /**
@@ -472,7 +477,7 @@ const SHELL_EXIT_RE = /<user-shell-exit>(-?\d+|killed)<\/user-shell-exit>/
 const SHELL_PREAMBLE = 'I ran a shell command myself (not a tool call you made):'
 
 type UserTextEntry =
-  | { kind: 'user' | 'notice'; text: string }
+  | { kind: 'user' | 'notice' | 'wake'; text: string }
   | { kind: 'bash'; command: string; stdout?: string; stderr?: string; exitCode?: number | null }
   | { kind: 'bash-output'; stdout: string; stderr: string }
 
@@ -543,6 +548,11 @@ function classifyUserText(text: string): UserTextEntry | null {
   if (stdout) {
     const body = withoutHookLines(stdout[1])
     return body ? { kind: 'notice', text: body } : null
+  }
+  // A hook waking Claude: a background task's notification names its task, a hook's doesn't.
+  if (trimmed.startsWith('<task-notification>') && !trimmed.includes('<task-id>')) {
+    const summary = /<summary>([\s\S]*?)<\/summary>/.exec(trimmed)?.[1]?.trim()
+    return { kind: 'wake', text: summary || 'Follow-up' }
   }
   if (META_TAG_RE.test(trimmed)) return null
   return { kind: 'user', text }
@@ -1020,6 +1030,7 @@ function applyUserMessage(draft: Draft, m: Json, history: boolean): Partial<Chat
   }
   for (const entry of shown) {
     if (entry.kind === 'notice') draft.push({ kind: 'notice', id: draft.nextId(), text: entry.text, tone: 'muted' })
+    else if (entry.kind === 'wake') draft.push({ kind: 'notice', id: draft.nextId(), text: entry.text, tone: 'muted', wake: true })
   }
   return {}
 }

@@ -1,6 +1,6 @@
 import type { ChatItem } from '../../../shared/claude-chat'
 import { itemSegments, matchRanges, type ChatSearchSegment, type MarkdownText } from '../../../shared/chat-search'
-import { buildConversation, foldedLine } from './turns'
+import { buildConversation, foldedLine, followUpLine } from './turns'
 
 /**
  * Find in the desk chat: the thread's segments in the order the desk draws
@@ -9,7 +9,8 @@ import { buildConversation, foldedLine } from './turns'
  *
  * Anchors are `data-chat-item` values: an item's id, `fold:<turn>` for a
  * finished turn's folded line, and `card:<turn>` for the live turn's card,
- * which is where the work of a turn still running shows.
+ * which is where the work of a turn still running shows. A follow-up a hook
+ * woke Claude for has its own, under its wake notice's id.
  */
 
 /** The desk layout's segments: per turn your message, the folded line, the work, the answer. */
@@ -30,6 +31,16 @@ export function conversationSegments(items: ChatItem[], busy: boolean, backgroun
     }
     for (const item of turn.answer) segments.push(...itemSegments(item, markdown))
     for (const item of turn.tail) segments.push(...itemSegments(item, markdown))
+    for (const followUp of turn.followUps) {
+      const inside = [...followUp.work, ...followUp.answer]
+      if (followUp.live) {
+        for (const item of inside) segments.push(...itemSegments(item, markdown, `card:${followUp.key}`))
+      } else {
+        segments.push({ anchor: `fold:${followUp.key}`, text: followUpLine(followUp) })
+        for (const item of inside) segments.push(...itemSegments(item, markdown))
+      }
+      for (const item of followUp.tail) segments.push(...itemSegments(item, markdown))
+    }
   }
   return segments
 }

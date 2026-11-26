@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { emptyChatState, reduceChat, type ChatItem, type ChatToolItem } from '../src/shared/claude-chat'
-import { buildConversation, foldedLine, progressSteps, summarizeWork, workedFor } from '../src/renderer/components/claude-chat/turns'
+import { buildConversation, foldedLine, followUpLine, progressSteps, summarizeWork, workedFor } from '../src/renderer/components/claude-chat/turns'
 
 function tool(id: string, name: string, input: Record<string, unknown> = {}, extra: Partial<ChatToolItem> = {}): ChatToolItem {
   return { kind: 'tool', id, name, label: `${name} label`, input, status: 'done', ...extra }
@@ -70,6 +70,46 @@ describe('buildConversation', () => {
     const blocks = buildConversation(items, true)
     expect(blocks.map((b) => b.type)).toEqual(['bash', 'turn'])
     expect(blocks[1].type === 'turn' && blocks[1].turn.live).toBe(true)
+  })
+
+  it('keeps the answer to your message when a hook wakes Claude after it, and folds the follow-up', () => {
+    const wake: ChatItem = { kind: 'notice', id: 'w', text: 'Commit security review found: XSS in a.ts', tone: 'muted', wake: true, at: 10_000 }
+    const items: ChatItem[] = [
+      user('u1', 'build it', 1000),
+      tool('a', 'Edit', { file_path: '/a.ts' }, { at: 2000 }),
+      text('m1', 'Done: here is what changed.', 3000),
+      wake,
+      tool('b', 'Edit', { file_path: '/a.ts' }, { at: 11_000 }),
+      text('m2', 'Fixed the XSS.', 130_000)
+    ]
+    const live = buildConversation(items.slice(0, 5), true)
+    const during = live[0].type === 'turn' ? live[0].turn : null
+    expect(live).toHaveLength(1)
+    expect(during?.live).toBe(false)
+    expect(during?.answer.map((i) => i.id)).toEqual(['m1'])
+    expect(during?.followUps.map((f) => [f.key, f.live])).toEqual([['w', true]])
+
+    const [block] = buildConversation(items, false)
+    const turn = block.type === 'turn' ? block.turn : null
+    expect(turn?.work.map((i) => i.id)).toEqual(['a'])
+    expect(turn?.answer.map((i) => i.id)).toEqual(['m1'])
+    expect(turn && foldedLine(turn)).toBe('Worked 2s · edited 1 file')
+    const followUp = turn?.followUps[0]
+    expect(followUp?.live).toBe(false)
+    expect(followUp?.work.map((i) => i.id)).toEqual(['b'])
+    expect(followUp?.answer.map((i) => i.id)).toEqual(['m2'])
+    expect(followUp && followUpLine(followUp)).toBe('Commit security review found: XSS in a.ts · Worked 2m · edited 1 file')
+  })
+
+  it('reads a hook\'s wake as a follow-up, and a background task\'s as more of the turn', () => {
+    const wake = (content: string): ChatItem[] => reduceChat(emptyChatState(), {
+      t: 'sdk',
+      at: 1,
+      m: { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null }
+    }).items
+    expect(wake('<task-notification>\n<summary>Commit security review found: XSS</summary>\n</task-notification>\n<system-reminder>Fix it</system-reminder>'))
+      .toMatchObject([{ kind: 'notice', text: 'Commit security review found: XSS', wake: true }])
+    expect(wake('<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Build done</summary>\n</task-notification>')).toEqual([])
   })
 
   it('skips empty thinking blocks', () => {
