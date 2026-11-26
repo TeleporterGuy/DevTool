@@ -309,6 +309,30 @@ describe('pack and apply', { timeout: 30_000 }, () => {
     expect(git(dirB, 'remote')).toBe('')
   })
 
+  it('packs an ignored file inside an untracked folder once', async () => {
+    const root = tmp('host-move-nested-ignored-')
+    const homeA = path.join(root, 'a')
+    const dir = path.join(homeA, 'app')
+    fs.mkdirSync(dir, { recursive: true })
+    git(dir, 'init', '-q', '-b', 'trunk')
+    write(path.join(dir, 'x.txt'), 'x\n')
+    write(path.join(dir, '.gitignore'), 'settings.local.json\n')
+    git(dir, 'add', '.')
+    git(dir, 'commit', '-qm', 'one')
+    // git lists `.claude/` as untracked and `.claude/settings.local.json` as ignored.
+    write(path.join(dir, '.claude', 'settings.json'), '{}\n')
+    write(path.join(dir, '.claude', 'settings.local.json'), '{"local":true}\n')
+    const project: Project = { id: 'n', name: 'app', directory: dir, streams: [createMainStream('n')] }
+    const hostA = hostAt(homeA)
+    const packed = await packMove({ moveId: 'm6', configDir: path.join(root, 'ca'), project, archive: emptyArchive(), choices: { fullBundle: true }, host: hostA })
+    expect(packed.manifest.repos[0].fileCount).toBe(2)
+    const dirB = path.join(root, 'b', 'app')
+    const job = await applyMove({ moveId: 'm6', configDir: path.join(root, 'cb'), targetDir: dirB, host: hostAt(path.join(root, 'b')), packFile: packed.file })
+    expect(job.error).toBeUndefined()
+    expect(fs.readFileSync(path.join(dirB, '.claude', 'settings.json'), 'utf8')).toBe('{}\n')
+    expect(fs.readFileSync(path.join(dirB, '.claude', 'settings.local.json'), 'utf8')).toBe('{"local":true}\n')
+  })
+
   it('resumes after a crash in the middle and gets the same result', async () => {
     const fx = sourceFixture()
     const packed = await packMove({ moveId: 'm3', configDir: fx.configA, project: fx.project, archive: fx.archive, choices: {}, host: fx.hostA })

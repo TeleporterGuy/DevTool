@@ -132,6 +132,12 @@ interface WalkContext {
   root: string
   /** Paths (relative, POSIX) never listed: other worktrees, `.worktrees`. */
   exclude: Set<string>
+  /**
+   * Paths git listed as ignored: skipped while walking an untracked folder (git
+   * collapses `.claude/` to one entry even when `.claude/settings.local.json` in
+   * it is ignored), so the ignored walk lists them once.
+   */
+  ignored?: Set<string>
   choices: MoveChoices | null
   groups: Map<string, MoveFileGroup>
   items: MoveFileItem[]
@@ -167,6 +173,7 @@ function countFiles(p: string): number {
  */
 function visit(ctx: WalkContext, rel: string, kind: MoveFileItem['kind'], carry: MoveFileGroup | null): void {
   if (ctx.exclude.has(rel)) return
+  if (kind === 'untracked' && ctx.ignored?.has(rel)) return
   const name = rel.slice(rel.lastIndexOf('/') + 1)
   // Another repository's metadata is never carried (a nested clone's files are).
   if (name === '.git') return
@@ -226,8 +233,11 @@ async function walkRepoFiles(
 ): Promise<{ groups: MoveFileGroup[]; items: MoveFileItem[] }> {
   const ctx: WalkContext = { repoKey, root: dir, exclude, choices, groups: new Map(), items: [] }
   if (git) {
-    for (const rel of await listOthers(git, dir, false)) visit(ctx, rel, 'untracked', null)
-    for (const rel of await listOthers(git, dir, true)) visit(ctx, rel, 'ignored', null)
+    const untracked = await listOthers(git, dir, false)
+    const ignored = await listOthers(git, dir, true)
+    ctx.ignored = new Set(ignored)
+    for (const rel of untracked) visit(ctx, rel, 'untracked', null)
+    for (const rel of ignored) visit(ctx, rel, 'ignored', null)
   } else {
     for (const name of fs.readdirSync(dir).sort()) visit(ctx, name, 'untracked', null)
   }
