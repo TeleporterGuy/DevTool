@@ -17,9 +17,26 @@
     "generatedAt": { "$ref": "#/$defs/unixMs" },
     "projects": { "type": "array", "items": { "$ref": "#/$defs/project" } },
     "pinned": { "type": "array", "items": { "$ref": "#/$defs/pin" }, "description": "The desktop sidebar's Pinned list, in its order (SPEC.md §4.4). Absent when nothing is pinned." },
-    "limits": { "type": "array", "items": { "$ref": "#/$defs/planLimit" }, "description": "Claude plan windows per claude.ai login, sorted by account (SPEC.md §4.4). Absent when none is known." }
+    "limits": { "type": "array", "items": { "$ref": "#/$defs/planLimit" }, "description": "Claude plan windows per claude.ai login, sorted by account (SPEC.md §4.4). Absent when none is known." },
+    "moves": { "type": "array", "items": { "$ref": "#/$defs/move" }, "description": "Project moves the desktop drives, oldest first (SPEC.md §8.30). Absent when there are none." }
   },
   "$defs": {
+    "move": {
+      "type": "object",
+      "required": ["id", "projectId", "projectName", "from", "to", "state", "updatedAt"],
+      "properties": {
+        "id": { "type": "string" },
+        "projectId": { "type": "string" },
+        "projectName": { "type": "string", "description": "The project's name when the move started." },
+        "from": { "type": "string", "description": "The source host's name (This Mac or a server's)." },
+        "to": { "type": "string", "description": "The target host's name." },
+        "state": { "type": "string", "description": "Desktops send waiting, packing, sending, applying, switching, paused, done, failed or cancelled; receivers accept any string." },
+        "percent": { "type": "integer", "minimum": 0, "description": "Whole percent of the step it is on (sending, applying), at most 100." },
+        "working": { "type": "integer", "minimum": 1, "description": "waiting: the tasks still working." },
+        "message": { "type": "string", "maxLength": 1000, "description": "paused: why; failed or cancelled: what went wrong." },
+        "updatedAt": { "$ref": "#/$defs/unixMs" }
+      }
+    },
     "limitWindow": {
       "type": "object",
       "required": ["used"],
@@ -162,7 +179,8 @@
         "tasks": { "type": "array", "items": { "$ref": "#/$defs/task" }, "description": "Open tasks, stream by stream." },
         "queue": { "type": "array", "items": { "$ref": "#/$defs/queuedPrompt" }, "description": "Project Home's queued prompts, first to run first (SPEC.md §4.4). Absent when empty." },
         "schedules": { "type": "array", "items": { "$ref": "#/$defs/schedule" }, "description": "The project's schedules (SPEC.md §4.4, §8.23). Absent when none." },
-        "missingFolder": { "const": true, "description": "The project's folder is gone from the desktop (SPEC.md §4.4). Absent otherwise." }
+        "missingFolder": { "const": true, "description": "The project's folder is gone from the desktop (SPEC.md §4.4). Absent otherwise." },
+        "moving": { "const": true, "description": "The project is moving away from this host; nothing new starts in it (SPEC.md §8.30). Absent otherwise." }
       }
     },
     "task": {

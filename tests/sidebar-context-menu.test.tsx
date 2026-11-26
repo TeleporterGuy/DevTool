@@ -165,7 +165,7 @@ describe('Inbox row menu and project menu', () => {
     })
   })
 
-  it('offers Move to a DevTool server on SSH projects only, and opens its dialog', async () => {
+  it('offers Move to… on folder, server and SSH projects; an SSH one opens its server dialog', async () => {
     const server = 'a'.repeat(32)
     const ssh = { ...fixtureProject({ id: 'p-ssh', name: 'Remote Repo', directory: '' }), ssh: { host: 'box', port: 22, username: 'me', remoteDir: '/home/me/repo' } }
     const onServer = fixtureProject({ id: 'p-srv', name: 'Server Repo', directory: '/srv/repo' })
@@ -177,12 +177,13 @@ describe('Inbox row menu and project menu', () => {
     const menuFor = async (projectId: string) => {
       await openProjectMenu(projectId)
       await screen.findByRole('button', { name: /^Rename/ })
-      return screen.queryByRole('button', { name: 'Move to a DevTool server…' })
+      return screen.queryByRole('button', { name: 'Move to…' })
     }
-    expect(await menuFor('p1')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Move to a DevTool server…' })).toBeNull()
+    expect(await menuFor('p1')).toBeTruthy()
     // A folder project renames through the dialog (folder too); an SSH one by name only.
     expect(screen.getByRole('button', { name: 'Rename…' })).toBeTruthy()
-    expect(await menuFor('p-srv')).toBeNull()
+    expect(await menuFor('p-srv')).toBeTruthy()
     const move = await menuFor('p-ssh')
     expect(screen.getByRole('button', { name: 'Rename' })).toBeTruthy()
     expect(move).toBeTruthy()

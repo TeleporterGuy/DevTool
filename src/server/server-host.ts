@@ -6,6 +6,7 @@ import { ServerLink, type ServerLinkOptions } from './server-link'
 import { LinkChannel } from '../main/host/link/link-channels'
 import { loadDirect, stunServersFor } from '../main/host/link/direct'
 import { errorMessage } from '../main/host/link/errors'
+import { MOVE_FEATURE } from '../main/host/link/move-streams'
 import { DATACHANNEL_MANIFEST, prepareDatachannel } from './datachannel-binary'
 import { ProcessPowerSave } from './power-save'
 import { createServerHostEnv, ensureServerDirs, serverHostInfo, type ServerHostEnv, type ServerManifest, type ServerPaths } from './server-env'
@@ -105,6 +106,8 @@ export function createServerLink(server: ServerHost, overrides: Partial<ServerLi
     host: serverHostInfo,
     log: server.env.log,
     linkCall: (call) => (call.ch === LinkChannel.PairCode ? pairCodeForDesktop(link) : undefined),
+    // Project moves (protocol/SERVER.md §14): the host channels and the stream kinds the daemon registers.
+    features: [MOVE_FEATURE],
     direct: {
       load: async () => {
         try {

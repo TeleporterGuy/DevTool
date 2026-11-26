@@ -138,7 +138,9 @@ export async function runDaemon({ bundleDir, relayUrl }: DaemonOptions): Promise
       ...diagnosticStreamKinds(),
       [BUNDLE_STREAM_KIND, updater.streamHandler()],
       // Browser tabs on the server's ports and Open in IDE's ssh (plan step 9).
-      [TCP_STREAM_KIND, tcpStreamHandler()]
+      [TCP_STREAM_KIND, tcpStreamHandler()],
+      // A project's move pack, out of and into this server's staging (§14).
+      ...server.host.moveStreamKinds()
     ]),
     linkCall: (call) => daemonLinkCall(call, { link: link!, updater, uninstall })
   })

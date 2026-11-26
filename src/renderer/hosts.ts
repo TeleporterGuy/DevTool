@@ -197,19 +197,20 @@ export function removeSavedHost(saved: readonly SavedHost[], key: string): Saved
 }
 
 /**
- * The hosts an existing project can be switched to from its settings. Moving
- * between kinds would strand its tasks' worktrees and tabs on the old machine,
- * so only these: its own host; for a custom shell, the other shells (the
- * command only runs when a tab opens); for an SSH project that can move, the
- * online servers (that runs Move to a DevTool server…, which copies it there).
+ * The hosts an existing project can be switched to from its settings: its own
+ * host; for a custom shell, the other shells (the command only runs when a tab
+ * opens); for a project that can move (`canMove`), the online servers, and This
+ * Mac for a server's project. Picking one of those opens Move to…, which
+ * carries the project, its worktrees and chats there.
  */
-export function hostChoicesFor(project: Project, hosts: readonly HostEntry[], canMoveToServer: boolean): HostEntry[] {
+export function hostChoicesFor(project: Project, hosts: readonly HostEntry[], canMove: boolean): HostEntry[] {
   const own = projectHostKey(project)
   return hosts.filter(host => {
     if (host.key === own) return true
     if (project.shellCommand && !project.host && !project.ssh) return host.kind === 'shell'
-    if (project.ssh && canMoveToServer) return host.kind === 'server' && host.server?.state === 'online'
-    return false
+    if (!canMove) return false
+    if (host.kind === 'server') return host.server?.state === 'online'
+    return host.kind === 'mac' && !!project.host
   })
 }
 

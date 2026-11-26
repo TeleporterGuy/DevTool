@@ -51,6 +51,7 @@ import { removeTaskView, selectNewTaskView } from './viewState'
 import { reportRefusedWorkspaceDelete } from './useProjects'
 import { resolveLandingTaskId } from '../taskNavigation'
 import { renameTaskIfStill } from '../../../shared/task-name'
+import { refuseWhileMoving } from '../../projectMoves'
 
 /** A reopened stream's worktree came back, but its setup failed or waits for approval. */
 export interface ReopenedStreamSetup {
@@ -159,6 +160,8 @@ export function useTasks(
       ...(extra?.ownWorktree ? { ownWorktree: true as const } : {}),
       ...(extra?.sharesStreamWorktree ? { sharesStreamWorktree: true as const } : {})
     }
+    // A moving project takes nothing new (the windows' save would add it on the old host).
+    if (refuseWhileMoving(projectId, 'New tasks wait until it is there.')) return task
     mutateProjects(prev => appendTaskToProject(prev, projectId, task, streamId))
     // A queued task waits in Snoozed: you stay where you were.
     if (!task.queued) updateWindowViewState(prev => selectNewTaskView(prev, projectId, task))

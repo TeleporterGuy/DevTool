@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { useApp } from '../context/AppContext'
 import { isRemoteProject, isShellCommandProject } from '../../shared/types'
 import type { Project } from '../../shared/types'
+import type { MoveEndpoint } from '../../shared/host-move'
 import { closeEntityDialog, onCloseStreamRequest, openEntityDialog, useEntityDialog } from '../entityActions'
 import { paletteEvents } from '../palette/paletteEvents'
 import { useMissingProjectDirs } from '../hooks/useMissingProjectDirs'
@@ -9,6 +10,9 @@ import { useCloseStream } from './sidebar/useCloseStream'
 import ProjectSettings from './ProjectSettings'
 import RenameProjectModal from './RenameProjectModal'
 import MoveToServerDialog from './servers/MoveToServerDialog'
+import MoveProjectDialog from './move/MoveProjectDialog'
+import { useAllTabStatuses } from '../context/TabStatusContext'
+import { taskTabs } from '../../shared/streams'
 import StreamSetupModal from './StreamSetupModal'
 import AddRemoteProject from './AddRemoteProject'
 import AddShellCommandProject from './AddShellCommandProject'
@@ -43,7 +47,7 @@ export default function EntityActionsHost(): React.ReactElement {
 
 function dialogKey(dialog: NonNullable<ReturnType<typeof useEntityDialog>>): string {
   switch (dialog.kind) {
-    case 'move-to-server': return `${dialog.kind}:${dialog.project.id}`
+    case 'move-project': return `${dialog.kind}:${dialog.project.id}`
     case 'rename': return `${dialog.kind}:${dialog.projectId}:${dialog.streamId ?? ''}`
     case 'stream-setup': return `${dialog.kind}:${dialog.streamId}`
     default: return `${dialog.kind}:${dialog.projectId}`
@@ -54,8 +58,10 @@ function EntityDialogView(): React.ReactElement | null {
   const { projects, updateProject } = useApp()
   const dialog = useEntityDialog()
   if (!dialog) return null
-  if (dialog.kind === 'move-to-server') {
-    return <MoveToServerDialog project={dialog.project} onClose={closeEntityDialog} />
+  if (dialog.kind === 'move-project') {
+    // An SSH project goes onto the server on its machine (installed there first when there is none).
+    if (dialog.project.ssh) return <MoveToServerDialog project={dialog.project} onClose={closeEntityDialog} />
+    return <MoveProject project={projects.find(p => p.id === dialog.project.id) ?? dialog.project} target={dialog.target} />
   }
   if (dialog.kind === 'stream-setup') {
     return (
@@ -78,7 +84,7 @@ function EntityDialogView(): React.ReactElement | null {
           project={project}
           onSave={(payload) => updateProject(project.id, payload)}
           onClose={closeEntityDialog}
-          onMoveToServer={() => openEntityDialog({ kind: 'move-to-server', project })}
+          onMove={(target) => openEntityDialog({ kind: 'move-project', project, ...(target ? { target } : {}) })}
         />
       )
     case 'rename-project':
@@ -88,6 +94,14 @@ function EntityDialogView(): React.ReactElement | null {
     case 'duplicate-project':
       return <DuplicateProject project={project} />
   }
+}
+
+/** Move to…, told how many of the project's tasks work now (the move waits for their turn). */
+function MoveProject({ project, target }: { project: Project; target?: MoveEndpoint }): React.ReactElement {
+  const statuses = useAllTabStatuses()
+  const working = project.streams.reduce((n, stream) =>
+    n + stream.tasks.filter(task => taskTabs(task).some(tab => statuses[tab.id] === 'working')).length, 0)
+  return <MoveProjectDialog project={project} workingTasks={working} initialTarget={target} onClose={closeEntityDialog} />
 }
 
 /** Rename… for a project with a folder; whether the folder is still there decides if it can follow. */

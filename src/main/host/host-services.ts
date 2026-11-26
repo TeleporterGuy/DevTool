@@ -78,12 +78,18 @@ import { registerNotebookHandlers } from '../ipc/notebooks'
 import { registerHostFsHandlers } from '../ipc/host-fs'
 import { registerHostAgentHandlers } from '../ipc/host-agents'
 import { registerHostSshHandlers } from '../ipc/host-ssh'
+import { MOVE_PROGRESS_EVENT, guardMovingProjects, guardMovingTabs, registerHostMoveHandlers } from '../ipc/host-move'
+import { HostMoves } from '../host-move/host-moves'
+import { MobileMoveFeed } from '../mobile/moves'
+import { moveStreamKinds } from './link/move-streams'
+import type { StreamHandler } from './link/stream'
 import { detectAgentClis } from '../agent-clis'
 import { chatTabAgent, isChatTabType, isRemoteProject, isShellCommandProject, type AiTabType, type TaskForkResult } from '../../shared/types'
 import {
-  archiveTasksInData, archivedTabIds, archivedTaskEntry, doneRetentionCutoff, pruneArchive, syncArchiveCounts, vanishedProjectIds, withArchivedTasks,
-  type ProjectArchive
+  archiveTasksInData, archivedTabIds, archivedTaskEntry, doneRetentionCutoff, pruneArchive, syncArchiveCounts, vanishedProjectIds, withArchivedStream,
+  withArchivedTasks, type ProjectArchive
 } from '../../shared/archive'
+import type { MoveHostProgress } from '../../shared/host-move'
 import {
   NOTEBOOK_ERROR_REMOTE,
   NOTEBOOK_ERROR_SHELL_PROJECT,
@@ -183,6 +189,7 @@ import {
   TASK_TRIAGE_FEATURE,
   QUEUE_FEATURE,
   SCHEDULES_FEATURE,
+  PROJECT_MOVE_FEATURE,
   TOKENS_USAGE_FEATURE,
   TASK_CHILDREN_FEATURE,
   SERVER_APP_NAME
@@ -367,6 +374,12 @@ export class HostServices {
   private readonly queuedTasks: QueuedTaskRunner
   /** Projects' schedules (`shared/schedules.ts`). */
   private readonly schedules: ScheduleRunner
+  /** Moving projects to and from other hosts (`host-move/`), and the freeze on those moving away. */
+  readonly moves: HostMoves
+  /** The moves a desktop drives, for its phones (SPEC.md §8.30); the desktop attaches its orchestrator. */
+  readonly mobileMoves = new MobileMoveFeed()
+  /** This host's own `move-progress`, for a desktop's move orchestrator (a server's goes over the link). */
+  private readonly moveProgressListeners = new Set<(event: MoveHostProgress) => void>()
   /** Autopilot tasks, from their first turn to Done (desk redesign decision 7). */
   private readonly autopilot: AutopilotRunner
   private readonly delegation: DelegationDelivery
@@ -502,6 +515,8 @@ export class HostServices {
       onState: (taskId, landing) => this.clients.broadcast('task-landing-state', taskId, landing),
       onResumed: (projectId, taskId, intent, result) => this.autopilot.landingResumed(projectId, taskId, intent, result),
       setAsideDir: path.join(configDir, 'set-aside'),
+      // A moving project's worktrees stay as they were packed (windows, phones and agents alike).
+      refusal: (projectId) => this.moves.frozenReason(projectId),
       log: (message) => this.logDebug(message)
     })
     this.autopilot = new AutopilotRunner({
@@ -578,6 +593,7 @@ export class HostServices {
       statusOf: (tabId) => this.activityRegistry.getStatus(tabId),
       subscribe: (listener) => this.activityRegistry.subscribe(listener),
       blocker: (project) => this.chatTaskBlocker(project),
+      paused: (projectId) => this.moves.freezes.isFrozen(projectId),
       ensureWorktree: async (projectId, taskId) => {
         const result = await this.taskWorktrees.ensureTaskWorktree(projectId, taskId)
         return result.status === 'failed' ? { ok: false, error: result.error } : { ok: true }
@@ -599,6 +615,38 @@ export class HostServices {
       blocker: (project) => this.chatTaskBlocker(project),
       startRun: (project, schedule, now) => this.startScheduledRun(project, schedule, now),
       closeQuietRun: (project, task) => this.closeQuietRun(project, task),
+      // A project moving away runs nothing; its due runs fire on the target.
+      paused: (projectId) => this.moves.freezes.isFrozen(projectId),
+      log: (message) => this.logDebug(message)
+    })
+    this.moves = new HostMoves({
+      configDir,
+      isServer: this.isServer,
+      moveHost: () => ({ homeDir: os.homedir(), env: getShellEnv() }),
+      peek: () => this.projectsStore.peek(),
+      commit: (data) => { this.commitProjects(data) },
+      archive: (projectId) => this.archiveStorage.load(projectId),
+      notes: (projectId) => this.notesStore.peek()[projectId],
+      forgetNotes: (projectId) => {
+        const notes = this.notesStore.peek()
+        if (!(projectId in notes)) return
+        const { [projectId]: _gone, ...rest } = notes
+        this.notesStore.commit(rest)
+      },
+      statusOf: (tabId) => this.activityRegistry.getStatus(tabId),
+      subscribeStatus: (listener) => this.activityRegistry.subscribe(() => listener()),
+      liveTabs: (tabIds) => this.liveTabs(tabIds),
+      stopTabs: async (project) => {
+        for (const stream of project.streams) {
+          for (const task of stream.tasks) await this.stopTaskTabs(project, task)
+        }
+      },
+      endTabs: (project) => this.endProjectTabs(project),
+      agentClis: () => detectAgentClis({ env: getShellEnv(), config: this.config }),
+      progress: (event) => {
+        this.clients.broadcast(MOVE_PROGRESS_EVENT, event)
+        for (const listener of [...this.moveProgressListeners]) listener(event)
+      },
       log: (message) => this.logDebug(message)
     })
     this.forgetArchivesOfVanishedProjects()
@@ -708,6 +756,7 @@ export class HostServices {
     this.promptQueue.start()
     this.queuedTasks.start()
     this.schedules.start()
+    this.moves.resumeInterrupted()
     this.taskUsage.start()
     this.autopilot.start()
     this.delegation.start()
@@ -760,6 +809,7 @@ export class HostServices {
       log,
       onPhoneSend: (phoneId, tabId) => push.phoneSent(phoneId, tabId),
       onInterrupt: (tabId) => this.autopilot.interrupted(tabId),
+      startRefusal: (tabId, always) => this.moves.tabStartRefusal(tabId, always),
       worktrees: { ensure: (projectId, taskId) => this.taskWorktrees.ensureTaskWorktree(projectId, taskId) },
       images: this.env.images,
       // The same folder check as the chat tab's /permissions IPC.
@@ -792,7 +842,7 @@ export class HostServices {
         // A phone shows a server as one (SPEC.md §4.3).
         app: `${this.isServer ? SERVER_APP_NAME : 'devtool'}/${this.env.appVersion}`,
         desktopName,
-        features: () => [TASK_NEW_FEATURE, CHAT_SETTINGS_FEATURE, TASK_CLOSE_FEATURE, TASK_CLOSE_CHOICE_FEATURE, TAB_CLOSE_FEATURE, CHAT_IMAGE_FEATURE, CHAT_IMAGE_USER_FEATURE, PIN_FEATURE, TASK_TRIAGE_FEATURE, STREAM_NEW_FEATURE, PROJECT_NEW_FEATURE, BRANCHES_LIST_FEATURE, CHAT_COMMANDS_FEATURE, TASK_LAND_FEATURE, SEND_IMAGES_FEATURE, TASK_BUSY_FEATURE, TASK_FOLDER_FEATURE, QUEUE_FEATURE, CHAT_BASH_FEATURE, CHAT_QUEUE_FEATURE, CHAT_SEARCH_FEATURE, STREAM_RUN_FEATURE, STREAM_RUN_TASK_FEATURE, STREAM_RUN_COMMANDS_FEATURE, STREAM_PUSH_FEATURE, STREAM_COMMANDS_FEATURE, CHAT_TASKS_FEATURE, TOKENS_USAGE_FEATURE, SCHEDULES_FEATURE, TASK_CHILDREN_FEATURE, CHAT_FORK_FEATURE, CHAT_PLUGINS_FEATURE],
+        features: () => [TASK_NEW_FEATURE, CHAT_SETTINGS_FEATURE, TASK_CLOSE_FEATURE, TASK_CLOSE_CHOICE_FEATURE, TAB_CLOSE_FEATURE, CHAT_IMAGE_FEATURE, CHAT_IMAGE_USER_FEATURE, PIN_FEATURE, TASK_TRIAGE_FEATURE, STREAM_NEW_FEATURE, PROJECT_NEW_FEATURE, BRANCHES_LIST_FEATURE, CHAT_COMMANDS_FEATURE, TASK_LAND_FEATURE, SEND_IMAGES_FEATURE, TASK_BUSY_FEATURE, TASK_FOLDER_FEATURE, QUEUE_FEATURE, CHAT_BASH_FEATURE, CHAT_QUEUE_FEATURE, CHAT_SEARCH_FEATURE, STREAM_RUN_FEATURE, STREAM_RUN_TASK_FEATURE, STREAM_RUN_COMMANDS_FEATURE, STREAM_PUSH_FEATURE, STREAM_COMMANDS_FEATURE, CHAT_TASKS_FEATURE, TOKENS_USAGE_FEATURE, SCHEDULES_FEATURE, TASK_CHILDREN_FEATURE, CHAT_FORK_FEATURE, CHAT_PLUGINS_FEATURE, PROJECT_MOVE_FEATURE],
         log
       }),
       createInvite: (options) => createInvite(identity.get(), options),
@@ -808,6 +858,8 @@ export class HostServices {
         if (this.missingFolders.peek().has(projectId)) {
           return { ok: false, code: AppErrorCode.Unsupported, message: 'This project\'s folder is gone. Point it at its new place in DevTool\'s Project settings.' }
         }
+        const moving = this.moves.frozenReason(projectId)
+        if (moving) return { ok: false, code: AppErrorCode.Unsupported, message: moving }
         const added = addTaskWithChat(this.projectsStore.peek(), projectId, prompt, streamId, undefined, undefined, { start, mode, streamFolder })
         if (!added.ok) return added
         this.commitProjects(added.data)
@@ -902,6 +954,14 @@ export class HostServices {
         return result.ok ? result : { ok: false, code: AppErrorCode.Internal, message: result.error }
       },
       missingFolders: this.missingFolders,
+      projectMoves: {
+        moving: () => new Set(this.moves.freezes.list().map(f => f.projectId)),
+        list: () => this.mobileMoves.peek(),
+        subscribe: (listener) => {
+          const stops = [this.moves.freezes.onChange(listener), this.mobileMoves.subscribe(listener)]
+          return () => { for (const stop of stops) stop() }
+        }
+      },
       taskDiffs: this.taskDiffs,
       planLimits: { peek: () => this.planLimits.accounts(), subscribe: (listener) => this.planLimits.subscribe(listener) },
       newProject: async ({ name }) => {
@@ -992,6 +1052,9 @@ export class HostServices {
         control: async ({ projectId, streamId, action, commandId, taskId }) => {
           if (!this.mobileStreamExists(projectId, streamId)) return { ok: false, code: AppErrorCode.NotFound, message: 'No such stream' }
           if (taskId && !this.mobileStreamHasTask(projectId, streamId, taskId)) return { ok: false, code: AppErrorCode.NotFound, message: 'No such task' }
+          // A moving project runs nothing new; a run can still be stopped (§8.30).
+          const moving = action === 'stop' ? null : this.moves.frozenReason(projectId)
+          if (moving) return { ok: false, code: AppErrorCode.Unsupported, message: moving }
           const id = commandId ?? this.mobileRunCommandId(projectId, streamId)
           // A command that was removed while it ran can still be stopped.
           if (!id || (action !== 'stop' && !this.mobileStreamHasCommand(projectId, streamId, id))) {
@@ -1151,8 +1214,9 @@ export class HostServices {
           this.logDebug(`archiveForget projectId=${projectId} error=${err instanceof Error ? err.message : String(err)}`)
         }
         try {
-          // Its remembered secrets go with it.
-          this.secretStore.deleteProject(projectId)
+          // Its remembered secrets go with it, unless it moved to another host: a
+          // server can't store them, and they work again if it comes back.
+          if (!this.moves.freezes.isFrozen(projectId)) this.secretStore.deleteProject(projectId)
         } catch (err) {
           this.logDebug(`secretsForget projectId=${projectId} error=${err instanceof Error ? err.message : String(err)}`)
         }
@@ -1226,6 +1290,52 @@ export class HostServices {
   /** A project's archive on this host (Move to a DevTool server copies it to the server's). */
   archiveOf(projectId: string): ProjectArchive {
     return this.archiveStorage.load(projectId)
+  }
+
+  /** A moved project's archive arriving here (before the project itself): added to whatever is there. */
+  addArchive(projectId: string, archive: ProjectArchive): void {
+    this.archiveStorage.update(projectId, (current) => {
+      let next = current
+      for (const entry of archive.streams) next = withArchivedStream(next, entry)
+      return withArchivedTasks(next, archive.tasks)
+    })
+    this.clients.broadcast('archive-changed', projectId)
+  }
+
+  /** A moved project's archive that never got its project (the move rolled back). */
+  forgetArchive(projectId: string): void {
+    if (this.projectsStore.peek().projects.some(p => p.id === projectId)) return
+    for (const tabId of archivedTabIds(this.archiveStorage.load(projectId))) this.scrollbackStorage.delete(tabId)
+    this.archiveStorage.delete(projectId)
+  }
+
+  /** The project's notes here, or undefined. */
+  notesOf(projectId: string): unknown {
+    return this.notesStore.peek()[projectId]
+  }
+
+  /** A moved project's notes, kept only when this host has none of its own for it. */
+  adoptNotes(projectId: string, notes: unknown): boolean {
+    const current = this.notesStore.peek()
+    if (!Array.isArray(notes) || notes.length === 0 || projectId in current) return false
+    this.notesStore.commit({ ...current, [projectId]: notes as NotesRecord[string] })
+    return true
+  }
+
+  /** How many secrets the user remembered for the project here. */
+  savedSecretCount(projectId: string): number {
+    return this.secretStore.list(projectId).length
+  }
+
+  /** Starts one of a stream's named commands in its run dock (as the stream's Run menu does). */
+  startStreamRun(projectId: string, streamId: string, commandId: string): Promise<unknown> {
+    return this.streamRuns.control(projectId, streamId, commandId, 'start')
+  }
+
+  /** Every `move-progress` of this host's own HostMoves. */
+  onMoveProgress(listener: (event: MoveHostProgress) => void): () => void {
+    this.moveProgressListeners.add(listener)
+    return () => { this.moveProgressListeners.delete(listener) }
   }
 
   /** Of these tabs, the ones whose process (a PTY or a chat) runs here. */
@@ -1314,6 +1424,8 @@ export class HostServices {
   }
 
   private chatTaskBlocker(project: Project): string | null {
+    const moving = this.moves.frozenReason(project.id)
+    if (moving) return moving
     if (isShellCommandProject(project)) return 'A shell-command project runs one command, not Claude.'
     // A server has no Claude switch: its desktops' settings are theirs.
     if (!this.isServer && !this.config.enableClaude) return 'Claude is turned off in Settings.'
@@ -1405,6 +1517,15 @@ export class HostServices {
     return this.ptySessions.heldBy(holder)
   }
 
+  /** The `move-pack` and `move-unpack` stream kinds on this host's staging (protocol/SERVER.md §14). */
+  moveStreamKinds(): Map<string, StreamHandler> {
+    return moveStreamKinds({
+      configDir: this.env.configDir,
+      onReceiving: (moveId, done, total) => this.clients.broadcast(MOVE_PROGRESS_EVENT, { moveId, phase: 'receiving', done, total }),
+      log: (message) => this.logDebug(message)
+    })
+  }
+
   /** Every tab's status as this host has it (hooks, reports, or its own terminal heuristics). */
   tabStatuses(): Record<string, TabStatusValue> {
     return this.activityRegistry.getSnapshot()
@@ -1422,6 +1543,7 @@ export class HostServices {
     this.promptQueue.dispose()
     this.queuedTasks.dispose()
     this.schedules.dispose()
+    this.moves.dispose()
     this.autopilot.dispose()
     this.delegation.stop()
     this.ptySessions.saveAllScrollback()
@@ -1840,6 +1962,8 @@ export class HostServices {
   /** Why an agent can't start a `agent` chat task in `project`, or null. */
   private agentTaskBlocker(project: Project, agent: AiTabType): string | null {
     if (agent === 'claude') return this.chatTaskBlocker(project)
+    const moving = this.moves.frozenReason(project.id)
+    if (moving) return moving
     if (isShellCommandProject(project)) return 'A shell-command project runs one command, not agents.'
     if (!this.isServer && agent === 'codex' && !this.config.enableCodex) return 'Codex is turned off in DevTool\'s Settings.'
     if (!this.isServer && agent === 'pi' && !this.config.enablePi) return 'Pi is turned off in DevTool\'s Settings.'
@@ -2275,7 +2399,9 @@ export class HostServices {
       getProjectTunnel: (projectId) => this.getProjectTunnel(projectId)
     })
 
-    registerAgentHandlers(ipc, {
+    // A project moving away starts no tab and takes no prompt (host-move/host-moves.ts).
+    const tabIpc = guardMovingTabs(ipc, (tabId, always) => this.moves.tabStartRefusal(tabId, always))
+    registerAgentHandlers(tabIpc, {
       sshManager: () => this.sshManager,
       hookInjector: () => this.hookInjector,
       codexSessionManager: this.codexSessionManager,
@@ -2295,8 +2421,10 @@ export class HostServices {
       assertAllowedDirectory: resolveRoot
     })
 
-    registerTerminalHandlers(ipc, { ptySessions: this.ptySessions, log })
-    registerStreamRunHandlers(ipc, {
+    registerTerminalHandlers(tabIpc, { ptySessions: this.ptySessions, log })
+    // A project moving away takes no run, schedule, stream or archive change from a window either.
+    const projectIpc = guardMovingProjects(ipc, (projectId) => this.moves.frozenReason(projectId))
+    registerStreamRunHandlers(projectIpc, {
       streamRuns: this.streamRuns,
       ptySessions: this.ptySessions,
       suggestCommands: (projectId, streamId, current) => this.suggestRunCommands(projectId, streamId, current)
@@ -2312,12 +2440,12 @@ export class HostServices {
       rename: (projectId, options) => renameProject(this.renameDeps(), projectId, options)
     })
 
-    registerWorkspaceHandlers(ipc, {
+    registerWorkspaceHandlers(projectIpc, {
       ...this.workspaceGit(),
       deleteWorkspace: (request) => this.deleteWorkspace(request)
     })
 
-    registerArchiveHandlers(ipc, {
+    registerArchiveHandlers(projectIpc, {
       archive: this.archiveStorage,
       broadcastChanged: (projectId) => this.clients.broadcast('archive-changed', projectId),
       deleteScrollback: (tabId) => this.scrollbackStorage.delete(tabId),
@@ -2360,7 +2488,7 @@ export class HostServices {
       streamPushStatus: (projectId, streamId) => streamPushStatus({ projects: this.projectsStore, runner: this.gitRunner }, projectId, streamId)
     })
     registerPromptQueueHandlers(ipc, { promptQueue: this.promptQueue })
-    registerScheduleHandlers(ipc, {
+    registerScheduleHandlers(projectIpc, {
       update: (projectId, req) => {
         const result = this.updateSchedule(projectId, req)
         return result.ok ? result : { ok: false, error: result.error }
@@ -2393,6 +2521,7 @@ export class HostServices {
       refreshEnv: () => this.refreshLoginEnv()
     })
     registerHostSshHandlers(ipc, { isServer: this.isServer })
+    registerHostMoveHandlers(ipc, { moves: () => this.moves })
   }
 
   /**

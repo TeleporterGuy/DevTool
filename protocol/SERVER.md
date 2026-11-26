@@ -36,7 +36,7 @@ The desktop's `build` is the server bundle it carries (§10): its commit, build 
 
 Rules:
 - The server accepts a desktop only when its pairings (`<data>/desktops.json`) have a record for the relay-authenticated sender ID and that record's `x25519Pub` equals the static key message 1 revealed. The sender ID is the hash of the Ed25519 key the relay checked, so this binds both keys.
-- Unknown fields are ignored. A desktop sends no `features` in version 1. A server being installed says `features: ["bootstrap"]` (§11). A server that can answer direct offers says `"direct"` (§13).
+- Unknown fields are ignored. A desktop sends no `features` in version 1. A server being installed says `features: ["bootstrap"]` (§11). A server that can answer direct offers says `"direct"` (§13). A server that serves project moves says `"move"` (§14).
 
 ### 2.3 Versions
 
@@ -124,7 +124,7 @@ The server pushes the event `server-status` with the same payload as `server-inf
 
 ### 6.3 Kinds
 
-A side serves the kinds in its registry (`StreamKinds`). Version 1 has three diagnostic kinds that every installed server serves (a bootstrap serves only `bundle`, §11). They only move bytes the desktop sends or asks for, so they double as a speed test. Then `bundle` (§10) and `tcp`. A server without a kind answers its `open` with `refused`.
+A side serves the kinds in its registry (`StreamKinds`). Version 1 has three diagnostic kinds that every installed server serves (a bootstrap serves only `bundle`, §11). They only move bytes the desktop sends or asks for, so they double as a speed test. Then `bundle` (§10), `tcp`, and `move-pack` / `move-unpack` (§14.4). A server without a kind answers its `open` with `refused`.
 
 - `echo`: writes back everything it reads, then ends.
 - `sink {delayMs?}`: reads to the end, pausing `delayMs` (at most 1000) after each chunk to play a slow reader. Then it writes `{"bytes":N,"sha256":"<hex>"}` and ends.
@@ -234,8 +234,10 @@ The relay keeps one live offer per host (SPEC §3.2), shared by a desktop's phon
 | `src/main/host/link/direct.ts`, `paths.ts` | §13: the data channel (node-datachannel), the move between paths |
 | `src/server/datachannel-binary.ts` | §13.6: a bundled server's node-datachannel binary |
 | `relay/src/stun.ts` | §13.2: the relay's STUN responder |
+| `src/main/host-move/host-moves.ts`, `src/main/ipc/host-move.ts` | §14: a host's move calls, the freeze (`quiesce.ts`) |
+| `src/main/host/link/move-streams.ts` | §14.4: `move-pack`, `move-unpack`, `pullMovePack`, `pushMovePack` |
 
-Tests: `tests/host-link-wire.test.ts`, `tests/host-link-session.test.ts` and `tests/host-link-tcp.test.ts` (loopback), `tests/server-tcp-e2e.test.ts` (`tcp` through a relay), `tests/relay-mux.test.ts`, `tests/server-link-e2e.test.ts` (desktop, relay and server in one process), `tests/server-pairing.test.ts` (tickets, offers, the pairing handshake, both flows through a relay) and `tests/server-updates.test.ts` (archive, policy, uploads through a relay). Direct paths: `tests/host-link-paths.test.ts` (ordering across the move), `tests/relay-stun.test.ts` and `tests/server-direct-e2e.test.ts` (the move, the relay going away, falling back) and `tests/server-datachannel-binary.test.ts`.
+Tests: `tests/host-link-wire.test.ts`, `tests/host-link-session.test.ts` and `tests/host-link-tcp.test.ts` (loopback), `tests/server-tcp-e2e.test.ts` (`tcp` through a relay), `tests/relay-mux.test.ts`, `tests/server-link-e2e.test.ts` (desktop, relay and server in one process), `tests/server-pairing.test.ts` (tickets, offers, the pairing handshake, both flows through a relay) and `tests/server-updates.test.ts` (archive, policy, uploads through a relay). Direct paths: `tests/host-link-paths.test.ts` (ordering across the move), `tests/relay-stun.test.ts` and `tests/server-direct-e2e.test.ts` (the move, the relay going away, falling back) and `tests/server-datachannel-binary.test.ts`. Project moves: `tests/host-move.test.ts` (the engine), `tests/host-move-host.test.ts` (quiesce, the freeze, the calls) and `tests/server-move-e2e.test.ts` (pull and push through a relay, resumed).
 
 ## 10. Updates
 
@@ -333,3 +335,59 @@ A session starts on the relay and stays there until a direct path works. There i
 - A packaged desktop carries `node-datachannel` with its own platform's prebuild (unpacked from the asar).
 - The server bundle carries node-datachannel's JS, bundled into `server.js` with its loader replaced by one that returns `globalThis.__devtoolNodeDatachannel`, and `datachannel.json`: the npm tarball URL and `sha512` integrity of each prebuild (`darwin-arm64`, `darwin-x64`, `linux-{x64,arm64}-{gnu,musl}`), taken from `package-lock.json`. The prebuilds are about 9 MB each, three times the rest of the bundle.
 - On its first start, a bundled server downloads its own platform's tarball from the npm registry, checks the hash, keeps `node_datachannel.node` in `<home>/native/node-datachannel-<version>-<platform>/` and loads it. If any of that fails it logs why and stays relay-only. A server run from a source checkout loads the npm package as installed.
+
+## 14. Project move
+
+A whole project moves between this Mac and a server, or from one server to another, with every id kept (plan `docs/plans/2026-11-26-project-move.md`). The desktop orchestrates. Each host runs the same `HostMoves` (`src/main/host-move/host-moves.ts`): a server for the desktop, and the desktop for its own projects, in process. The bytes go source → desktop → target. Server-to-server links don't exist.
+
+### 14.1 Capability
+
+- A server that serves this section says `"move"` in its hello's `features` (§2.2). The link version stays 1. A desktop must not offer a server without `move` as a source or a target: it says "Update the server first" and waits for its bundle update (§10).
+
+### 14.2 Calls
+
+Host channels (§5), registered by every host. A server answers them only for a desktop's main client (`link:<desktopId>:main`, `MAIN_CLIENT_ID` on the desktop). A window's call is refused with `remote-error`, and a desktop's router keeps them on the desktop itself (`'local'` in `host-routes.ts`), where they are refused the same way. Every call takes one object. `moveId` is `[A-Za-z0-9_-]{1,64}`.
+
+| channel | args | result |
+|---|---|---|
+| `move-scan` | `{projectId, choices?}` | `MoveScan`: the preview of moving one of this host's projects |
+| `move-probe` | `{targetPath, remoteUrl?}` | `MoveProbe`. `targetPath` is absolute or `~/…` (this host's home). Without `remoteUrl`, `remoteReachable` is null |
+| `move-quiesce` | `{projectId, moveId, force?}` | `{stopped: tabId[]}` once every tab of the project stopped. Freezes the project first. A second call for the same move joins the first; `force: true` stops at once |
+| `move-release` | `{projectId, moveId}` | `{released}`. Cancels the source side: the wait ends, the freeze goes, the staged pack goes. Nothing restarts; tabs start when a window shows them |
+| `move-pack` | `{moveId, projectId, choices}` | `{bytes, sha256}` of `<cfg>/moves/<id>/pack.dtmove`. Only after `move-quiesce` for this move |
+| `move-staged-bytes` | `{moveId}` | `{bytes, complete}`: what this host has of the pack (the push's resume point) |
+| `move-apply` | `{moveId, targetDir}` | The `MoveJob`, or null before its first save. Starts or resumes the apply job in the background and answers at once. A job runs without the desktop and resumes when its host restarts |
+| `move-status` | `{moveId, brief?}` | The `MoveJob` (with `result`, the rewritten records, once `ready`), or null. `brief: true` leaves `result` out: with a big archive it can pass the 4 MiB message limit |
+| `move-result` | `{moveId, offset}` | `{total, text}`: `JSON.stringify(job.result)` from character `offset`, at most 512 Ki characters (never ending inside a surrogate pair). The desktop asks from 0 until it has `total` characters. Refused unless the job is `ready` |
+| `move-abort` | `{moveId}` | The `MoveJob` as `aborted`, or null. A running job stops before its next step, then its folder and session files go |
+| `move-finish-source` | `{moveId, projectId, movedTo?}` | `{leftover}`. After the switch: the project leaves this host's projects (its archive goes with it, a server's notes too) but its folder and worktrees stay, listed as a leftover. Remembered secrets stay (a server can't store them; they work again if the project comes back). A server also drops the project from its order and pins; a desktop keeps them (the project is one of its servers' now). Calling it again answers the same leftover |
+| `move-cleanup` | `{moveId}` | `{ok: true}`: the target's staging goes |
+| `move-leftovers` | none | `MoveLeftover[]` |
+| `move-leftover-delete` | `{id}` | `{ok: true}` once the folder and its outside worktrees are gone. Refused for a folder a project of this host uses |
+| `move-public-key` | none | `MovePublicKey` `{publicKey, file, created}`: the host's `~/.ssh/id_ed25519.pub` (or `id_ecdsa`, `id_rsa`), made with `ssh-keygen -t ed25519` when it has none. For "Set up git access" (a deploy key) |
+
+The host pushes `move-progress` with one `MoveHostProgress` `{moveId, projectId?, phase, done?, total?, message?, working?}` to every client (`*`). Phases: `waiting` (with `working`, the tasks still at work), `stopping`, `stopped`, `packing`, `receiving` (bytes), `applying` (steps, `message` the step), `ready`, `failed`, `aborted`. A desktop keeps it for its orchestrator (`ServerHub.onEvent`) and doesn't forward it to windows.
+
+### 14.3 The freeze
+
+- From `move-quiesce` until `move-release` or `move-finish-source`, the project is frozen: schedules neither run nor advance (they fire on the target), the prompt queue and queued tasks wait, and every start from main is refused (`start_task`, a schedule run, a fork, a loop's judge). `pty-spawn` and `chat-attach` of a tab whose process isn't running here, and every `chat-send`, answer `remote-error` "This project is moving…".
+- Changes to the project's folder or record after the pack would be lost on the target, so they are refused too: landing of any kind (`task-land`, `task-landing-*`, `task-update-from-stream`, `task-worktree-close`, and the agents' `land_task`/`update_task`) answers `{status: 'failed', error}`; `stream-run-control` start/restart and `schedule-update` answer `{ok: false, error}` (stop still works); `workspace-create` for the project, `archive-add-tasks` and `archive-add-stream` answer `remote-error`. The phone's ops get the same message (SPEC.md §8.30).
+- The freeze is kept in `<cfg>/move-frozen.json`, so a host restart doesn't thaw it.
+- `move-quiesce` waits while any tab of the project has status `working` (Claude hooks, terminal heuristics), then stops each tab: processes end, scrollback stays, hooks are released. `attention` doesn't hold it back.
+
+### 14.4 Stream kinds
+
+Both are served by a server (`src/main/host/link/move-streams.ts`). A host on the desktop's side reads and writes its staging files directly.
+
+- `move-pack {moveId, offset}`: the server writes `<cfg>/moves/<id>/pack.dtmove` from `offset` to the end, then ends. The desktop sends nothing and ends its side at once. No pack, or `offset` past its end, aborts.
+- `move-unpack {moveId, offset, bytes, sha256}`: the desktop writes the pack from `offset` and ends. The server writes into `pack.dtmove.part` (cut to `offset` first; `offset: 0` drops a finished pack too). When the part has `bytes` bytes and its sha256 is `sha256`, it becomes `pack.dtmove` and the server writes `{"ok":true}` and ends. Errors abort the stream with `close {reason: "error", message: "<CODE>: <text>"}`: `EINVAL` (params), `EBUSY` (an apply job exists for the move), `EEXIST` (resuming onto a finished pack), `ERANGE` (`offset` past what it has), `EFBIG` (more than `bytes`), `ESHORT` (ended early; the part stays for a resume), `EBADSUM` (sha256 differs; the part is deleted).
+- One `move-unpack` writes a move at a time: a new one waits until the one it replaces has let go of the file.
+
+Resume rules:
+- Pull (`pullMovePack`): into the desktop's `<cfg>/moves/<id>/pack.dtmove.part`, from its size. Size and sha256 must match what `move-pack` answered, else the part is deleted and the pull starts over.
+- Push (`pushMovePack`): `move-staged-bytes` first. A complete pack of the same size is not sent again. Otherwise the push starts at the part's size (0 when the part is longer than the pack).
+- Staging folders are 0700 and pack files 0600: a pack carries `.env` files and transcripts.
+
+### 14.5 Security
+
+The target trusts nothing in a pack. `checkManifest` (`src/main/host-move/manifest-check.ts`) checks every value the apply job hands to git or the file system (repo keys, `.worktrees/` paths, entry paths, remote names and URLs, branch and ref names, SHAs, session names), `readMovePack` opens no symlinked path and refuses `.git`-like components, and the apply's git runs with `protocol.ext.allow=never`, an empty hooks folder and no fsmonitor. `move-probe` refuses a URL starting with `-` or `ext::`, runs `git ls-remote` with the host's own credentials, no prompts (`GIT_TERMINAL_PROMPT=0`, ssh `BatchMode=yes`, new host keys accepted) and a 20 s limit. A target folder that isn't missing or empty is refused, never merged into.

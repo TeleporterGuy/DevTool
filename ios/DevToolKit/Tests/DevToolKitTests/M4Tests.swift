@@ -628,7 +628,7 @@ import Testing
             DesktopFeature.chatBash, DesktopFeature.chatQueue, DesktopFeature.projectNew, DesktopFeature.streamRun,
             DesktopFeature.streamRunTask, DesktopFeature.streamRunCommands, DesktopFeature.streamCommands, DesktopFeature.chatTasks,
             DesktopFeature.tokensUsage, DesktopFeature.chatSearch, DesktopFeature.schedules, DesktopFeature.taskChildren,
-            DesktopFeature.chatFork, DesktopFeature.chatPlugins, DesktopFeature.streamPush,
+            DesktopFeature.chatFork, DesktopFeature.chatPlugins, DesktopFeature.streamPush, DesktopFeature.projectMove,
         ]) }
         try await events.waitFor(RelayConnectionTests.isInbox)
         let listed = try await mock.listBranches(projectId: "p-api")

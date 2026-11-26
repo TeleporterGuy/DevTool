@@ -146,6 +146,11 @@ export interface ChatBridgeDeps {
   /** A phone pressed Stop in a chat (Autopilot hands the task back, as for a window's Stop). */
   onInterrupt?(tabId: string): void
   /**
+   * Why the tab's chat may not start (or, with `always`, take new work) now: its
+   * project is moving to another host (SPEC.md §8.30). Null when it may.
+   */
+  startRefusal?(tabId: string, always: boolean): string | null
+  /**
    * Makes a task's own worktree before its chat starts there (`task-worktree.ts`).
    * Without it a task still to get one starts in its stream's worktree.
    */
@@ -298,6 +303,12 @@ export class ChatBridge {
   // ---- ops -------------------------------------------------------------------------
 
   private async run(state: PhoneState, op: string, params: ChatParams): Promise<unknown> {
+    // A moving project's chats start nothing: a stopped one stays stopped, a live one
+    // finishes what it does but takes no new message or command (§8.30).
+    if (op !== ChatOp.Close) {
+      const refusal = this.deps.startRefusal?.(params.tabId, op === ChatOp.Send || op === CHAT_BASH_OP || op === CHAT_QUEUE_OP || op === CHAT_BTW_OP)
+      if (refusal) throw new OpError(AppErrorCode.Unsupported, refusal)
+    }
     // Every op but close may start the chat's process, so its folder must exist first.
     const resolved = op === ChatOp.Close ? this.resolve(params.tabId) : await this.resolveReady(params.tabId)
     if (!resolved) throw new OpError(AppErrorCode.NotFound, 'No such chat')

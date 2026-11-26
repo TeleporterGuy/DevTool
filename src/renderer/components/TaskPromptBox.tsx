@@ -15,6 +15,7 @@ import {
   taskNameFromPrompt
 } from './promptBox'
 import { TERMINAL_TASK_NAME } from './newTask'
+import { useMoveFreeze } from '../projectMoves'
 
 interface Props {
   project: Project
@@ -34,6 +35,8 @@ const linkCls = 'bg-transparent border-0 p-0 text-sm text-text-muted underline d
  */
 export default function TaskPromptBox({ project, taskId, taskName, projectDir, visible }: Props): React.ReactElement {
   const { config, addTab, renameTask, titleTaskFromPrompt, updateConfig } = useApp()
+  // A moving project starts nothing new until it is there.
+  const frozen = useMoveFreeze(project.id)
   const agents = useMemo(() => (config ? availablePromptAgents(config, project) : []), [config, project])
   const [picked, setPicked] = useState<PromptBoxAgent | null>(null)
   const agent = pickPromptAgent(picked ?? config?.promptBoxAgent, agents)
@@ -87,11 +90,11 @@ export default function TaskPromptBox({ project, taskId, taskName, projectDir, v
   }
 
   const takesMode = agentTakesMode(agent)
-  const canSend = draft.trim().length > 0
+  const canSend = draft.trim().length > 0 && !frozen
 
   const send = (): void => {
     const text = draft.trim()
-    if (!text) return
+    if (!text || frozen) return
     const tab = addTab(project.id, taskId, 0, agent)
     if (!tab) return
     setPendingPrompt(tab.id, {
@@ -127,6 +130,7 @@ export default function TaskPromptBox({ project, taskId, taskName, projectDir, v
         <div className="text-center select-none">
           <div className="text-md text-text">What should we work on?</div>
           <div className="text-sm text-text-subtle mt-0.5 font-mono truncate">{projectDir || project.ssh?.remoteDir || '~'}</div>
+          {frozen && <div className="text-sm text-text-muted mt-1" data-testid="prompt-box-moving">{frozen}. Prompts wait until it is there.</div>}
         </div>
         <div
           className="relative rounded-xl border-[0.5px] bg-field shadow-[0_1px_3px_rgba(0,0,0,0.12)] border-border-strong focus-within:border-border-focus transition-colors duration-(--motion-fast)"

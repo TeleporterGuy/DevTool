@@ -104,6 +104,16 @@ describe('buildInbox', () => {
     expect('missingFolder' in inbox.projects[0]).toBe(false)
   })
 
+  it('marks the projects moving away and lists the moves last (SPEC.md §8.30)', () => {
+    const move = { id: 'mv-1', projectId: 'p2', projectName: 'project p2', from: 'This Mac', to: 'Lab', state: 'waiting', working: 1, updatedAt: 5 }
+    const inbox = buildInbox(data([project('p1', []), project('p2', [])]), lookup(), DESKTOP, NOW, new Set(), undefined, undefined, [], { moving: new Set(['p2']), list: [move] })
+    expect(inbox.projects.map(p => p.moving)).toEqual([undefined, true])
+    expect('moving' in inbox.projects[0]).toBe(false)
+    expect(inbox.moves).toEqual([move])
+    expect(Object.keys(inbox).at(-1)).toBe('moves')
+    expect('moves' in buildInbox(data([project('p1', [])]), lookup(), DESKTOP, NOW)).toBe(false)
+  })
+
   it('omits optional fields that are absent', () => {
     const inbox = buildInbox(data([project('p1', [task('t1', [tab('a', 'terminal')])])]), lookup(), DESKTOP, NOW)
     const [p] = inbox.projects

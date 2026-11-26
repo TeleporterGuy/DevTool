@@ -13,6 +13,7 @@ import {
 import type { GitDiffSummary, ProjectsData, TabStatusValue } from '../../shared/types'
 import type { PlanAccount } from '../../shared/plan-limits'
 import { buildInbox, inboxContentKey } from './inbox'
+import { MOVE_FROZEN_REASON } from '../host-move/quiesce'
 import type { ChatBridge, ChatPhone } from './chat-bridge'
 import type { MobilePairing, MobilePushRegistration } from './pairings-store'
 import {
@@ -27,6 +28,7 @@ import {
   parseStreamLogsParams,
   parseStreamPushParams,
   type StreamPushParams,
+  type InboxMove,
   type StreamPushResult as MobileStreamPushResult,
   type StreamPushStatusResult,
   parseStreamCommandsParams,
@@ -274,6 +276,11 @@ export interface MobileServiceDeps {
   newProject?(params: ProjectNewParams): Promise<{ ok: true; projectId: string } | { ok: false; code: string; message: string }>
   /** Local projects whose folder is gone (§4.4 `missingFolder`); a change sends a fresh inbox. */
   missingFolders?: { peek(): ReadonlySet<string>; subscribe(listener: () => void): () => void }
+  /**
+   * Project moves (SPEC.md §8.30): the projects this host froze to move them away,
+   * and the moves a desktop drives (a server has none). A change sends a fresh inbox.
+   */
+  projectMoves?: { moving(): ReadonlySet<string>; list(): InboxMove[]; subscribe(listener: () => void): () => void }
   /** Plan windows per claude.ai login (§4.4 `limits`); a change sends a fresh inbox. */
   planLimits?: { peek(): PlanAccount[]; subscribe(listener: () => void): () => void }
   /** Tasks' lines added and removed (§4.4 `diff`); a change sends a fresh inbox. */
@@ -431,7 +438,8 @@ export class MobileService {
       ...(this.deps.missingFolders ? [this.deps.missingFolders.subscribe(() => this.scheduleInbox())] : []),
       ...(this.deps.streamRuns ? [this.deps.streamRuns.subscribe(() => this.scheduleInbox())] : []),
       ...(this.deps.taskDiffs ? [this.deps.taskDiffs.subscribe(() => this.scheduleInbox())] : []),
-      ...(this.deps.planLimits ? [this.deps.planLimits.subscribe(() => this.scheduleInbox())] : [])
+      ...(this.deps.planLimits ? [this.deps.planLimits.subscribe(() => this.scheduleInbox())] : []),
+      ...(this.deps.projectMoves ? [this.deps.projectMoves.subscribe(() => this.scheduleInbox())] : [])
     ]
     if (this.deps.getConfig().enabled) this.connect()
     this.emitState()
@@ -650,6 +658,20 @@ export class MobileService {
    * Parse `params` (`bad-request` on failure), run `work`, and answer once it settles,
    * unless this phone's session has been replaced by then.
    */
+  /**
+   * A phone op that would change a project moving away (SPEC.md §8.30): the
+   * move packed it after the freeze, so the change would be lost on the target.
+   */
+  private movingRefusal(projectId: string | undefined): { ok: false; code: string; message: string } | null {
+    if (!projectId || !this.deps.projectMoves?.moving().has(projectId)) return null
+    return { ok: false, code: AppErrorCode.Unsupported, message: MOVE_FROZEN_REASON }
+  }
+
+  private projectOfTask(taskId: string): string | undefined {
+    return this.deps.projects.peek().projects
+      .find(p => p.streams.some(s => s.tasks.some(t => t.id === taskId)))?.id
+  }
+
   private answerLater<P>(
     session: Session,
     id: number,
@@ -985,6 +1007,8 @@ export class MobileService {
     if (message.op === AppOp.TaskClose && this.deps.closeTask) {
       const closeTask = this.deps.closeTask
       this.answerLater(session, id, message.op, () => parseTaskCloseParams(message.params), async (params) => {
+        const moving = this.movingRefusal(this.projectOfTask(params.taskId))
+        if (moving) return moving
         const outcome = await closeTask(params, { version: session.version })
         return outcome.ok ? { ok: true, result: outcome.result, log: `task=${params.taskId} closed=${outcome.result.closed}` } : outcome
       })
@@ -993,6 +1017,8 @@ export class MobileService {
     if (message.op === AppOp.TaskLand && this.deps.landTask) {
       const landTask = this.deps.landTask
       this.answerLater(session, id, message.op, () => parseTaskLandParams(message.params), async (params) => {
+        const moving = this.movingRefusal(this.projectOfTask(params.taskId))
+        if (moving) return moving
         const outcome = await landTask(params)
         return outcome.ok ? { ok: true, result: outcome.result, log: `task=${params.taskId} action=${params.action} status=${outcome.result.status}` } : outcome
       })
@@ -1025,6 +1051,8 @@ export class MobileService {
     if (message.op === AppOp.StreamNew && this.deps.newStream) {
       const newStream = this.deps.newStream
       this.answerLater(session, id, message.op, () => parseStreamNewParams(message.params), async (params) => {
+        const moving = this.movingRefusal(params.projectId)
+        if (moving) return moving
         const outcome = await newStream(params)
         return outcome.ok
           ? { ok: true, result: { streamId: outcome.streamId }, log: `project=${params.projectId} worktree=${params.worktree} stream=${outcome.streamId}` }
@@ -1075,6 +1103,8 @@ export class MobileService {
     if (message.op === AppOp.StreamCommandsSet && this.deps.streamCommands) {
       const commands = this.deps.streamCommands
       this.answerLater(session, id, message.op, () => parseStreamCommandsSetParams(message.params), async (params) => {
+        const moving = this.movingRefusal(params.projectId)
+        if (moving) return moving
         const outcome = commands.set(params)
         return outcome.ok ? { ok: true, result: {}, log: `project=${params.projectId} stream=${params.streamId ?? '-'} commands=${params.commands.length}` } : outcome
       })
@@ -1111,6 +1141,8 @@ export class MobileService {
     if (message.op === AppOp.QueueUpdate && this.deps.updateQueue) {
       const updateQueue = this.deps.updateQueue
       this.answerLater(session, id, message.op, () => parseQueueUpdateParams(message.params), async (params) => {
+        const moving = this.movingRefusal(params.projectId)
+        if (moving) return moving
         const outcome = updateQueue(params)
         if (!outcome.ok) return outcome
         return { ok: true, result: outcome.itemId !== undefined ? { itemId: outcome.itemId } : {}, log: `project=${params.projectId} action=${params.action}` }
@@ -1128,6 +1160,8 @@ export class MobileService {
     if (message.op === AppOp.ScheduleUpdate && this.deps.updateSchedule) {
       const updateSchedule = this.deps.updateSchedule
       this.answerLater(session, id, message.op, () => parseScheduleUpdateParams(message.params), async (params) => {
+        const moving = this.movingRefusal(params.projectId)
+        if (moving) return moving
         const outcome = updateSchedule(params)
         if (!outcome.ok) return outcome
         return { ok: true, result: { scheduleId: outcome.scheduleId }, log: `project=${params.projectId} action=${params.action} schedule=${outcome.scheduleId}` }
@@ -1239,7 +1273,8 @@ export class MobileService {
       this.deps.missingFolders?.peek(),
       (streamId) => this.deps.streamRuns?.states(streamId) ?? [],
       (taskId) => this.deps.taskDiffs?.peek().get(taskId),
-      this.deps.planLimits?.peek()
+      this.deps.planLimits?.peek(),
+      this.deps.projectMoves ? { moving: this.deps.projectMoves.moving(), list: this.deps.projectMoves.list() } : undefined
     )
   }
 

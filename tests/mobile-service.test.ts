@@ -15,7 +15,7 @@ import {
   type VerifiedHello
 } from '../src/main/mobile/mobile-service'
 import type { MobilePairing, MobilePushRegistration } from '../src/main/mobile/pairings-store'
-import { b64uEncode, deviceId, type PhoneHello } from '../protocol/ts/index.ts'
+import { b64uEncode, deviceId, type InboxMove, type PhoneHello } from '../protocol/ts/index.ts'
 import { DEFAULT_MOBILE_CONFIG, type MobileConfig, type MobileState } from '../src/shared/mobile'
 import { mainStreamId, type ProjectsData, type TabStatusValue } from '../src/shared/types'
 import type { StreamRunState } from '../src/shared/stream-run'
@@ -142,7 +142,7 @@ function hello(
   }
 }
 
-function setup(options: { enabled?: boolean; projects?: ProjectsData; newProject?: MobileServiceDeps['newProject']; missingFolders?: MobileServiceDeps['missingFolders']; streamRuns?: MobileServiceDeps['streamRuns']; streamCommands?: MobileServiceDeps['streamCommands']; newStream?: MobileServiceDeps['newStream']; listBranches?: MobileServiceDeps['listBranches']; tokensUsage?: MobileServiceDeps['tokensUsage']; newTask?: MobileServiceDeps['newTask']; closeTask?: MobileServiceDeps['closeTask']; landTask?: MobileServiceDeps['landTask']; closeTab?: MobileServiceDeps['closeTab']; setPin?: MobileServiceDeps['setPin']; triageTask?: MobileServiceDeps['triageTask']; updateQueue?: MobileServiceDeps['updateQueue']; runQueued?: MobileServiceDeps['runQueued']; updateSchedule?: MobileServiceDeps['updateSchedule']; runSchedule?: MobileServiceDeps['runSchedule']; chat?: MobileServiceDeps['chat'] } = {}) {
+function setup(options: { enabled?: boolean; projects?: ProjectsData; newProject?: MobileServiceDeps['newProject']; missingFolders?: MobileServiceDeps['missingFolders']; projectMoves?: MobileServiceDeps['projectMoves']; streamRuns?: MobileServiceDeps['streamRuns']; streamCommands?: MobileServiceDeps['streamCommands']; newStream?: MobileServiceDeps['newStream']; listBranches?: MobileServiceDeps['listBranches']; tokensUsage?: MobileServiceDeps['tokensUsage']; newTask?: MobileServiceDeps['newTask']; closeTask?: MobileServiceDeps['closeTask']; landTask?: MobileServiceDeps['landTask']; closeTab?: MobileServiceDeps['closeTab']; setPin?: MobileServiceDeps['setPin']; triageTask?: MobileServiceDeps['triageTask']; updateQueue?: MobileServiceDeps['updateQueue']; runQueued?: MobileServiceDeps['runQueued']; updateSchedule?: MobileServiceDeps['updateSchedule']; runSchedule?: MobileServiceDeps['runSchedule']; chat?: MobileServiceDeps['chat'] } = {}) {
   const timers = new FakeTimers()
   let config: MobileConfig = { ...DEFAULT_MOBILE_CONFIG, enabled: options.enabled ?? false }
   let projects: ProjectsData = options.projects ?? {
@@ -193,6 +193,7 @@ function setup(options: { enabled?: boolean; projects?: ProjectsData; newProject
     newStream: options.newStream,
     newProject: options.newProject,
     missingFolders: options.missingFolders,
+    projectMoves: options.projectMoves,
     streamRuns: options.streamRuns,
     streamCommands: options.streamCommands,
     listBranches: options.listBranches,
@@ -225,7 +226,7 @@ function setup(options: { enabled?: boolean; projects?: ProjectsData; newProject
   }
 }
 
-function pairedSetup(options: { newProject?: MobileServiceDeps['newProject']; missingFolders?: MobileServiceDeps['missingFolders']; streamRuns?: MobileServiceDeps['streamRuns']; streamCommands?: MobileServiceDeps['streamCommands']; newStream?: MobileServiceDeps['newStream']; listBranches?: MobileServiceDeps['listBranches']; tokensUsage?: MobileServiceDeps['tokensUsage']; newTask?: MobileServiceDeps['newTask']; closeTask?: MobileServiceDeps['closeTask']; landTask?: MobileServiceDeps['landTask']; closeTab?: MobileServiceDeps['closeTab']; setPin?: MobileServiceDeps['setPin']; triageTask?: MobileServiceDeps['triageTask']; updateQueue?: MobileServiceDeps['updateQueue']; runQueued?: MobileServiceDeps['runQueued']; updateSchedule?: MobileServiceDeps['updateSchedule']; runSchedule?: MobileServiceDeps['runSchedule']; chat?: MobileServiceDeps['chat'] } = {}) {
+function pairedSetup(options: { newProject?: MobileServiceDeps['newProject']; missingFolders?: MobileServiceDeps['missingFolders']; projectMoves?: MobileServiceDeps['projectMoves']; streamRuns?: MobileServiceDeps['streamRuns']; streamCommands?: MobileServiceDeps['streamCommands']; newStream?: MobileServiceDeps['newStream']; listBranches?: MobileServiceDeps['listBranches']; tokensUsage?: MobileServiceDeps['tokensUsage']; newTask?: MobileServiceDeps['newTask']; closeTask?: MobileServiceDeps['closeTask']; landTask?: MobileServiceDeps['landTask']; closeTab?: MobileServiceDeps['closeTab']; setPin?: MobileServiceDeps['setPin']; triageTask?: MobileServiceDeps['triageTask']; updateQueue?: MobileServiceDeps['updateQueue']; runQueued?: MobileServiceDeps['runQueued']; updateSchedule?: MobileServiceDeps['updateSchedule']; runSchedule?: MobileServiceDeps['runSchedule']; chat?: MobileServiceDeps['chat'] } = {}) {
   const env = setup({ enabled: true, ...options })
   const keys = phoneKeys(1)
   env.pairings.add({ id: keys.id, name: 'Phone', x25519Pub: keys.x, ed25519Pub: keys.ed, pairedAt: 1, lastSeen: null })
@@ -838,6 +839,74 @@ describe('MobileService project.new and missingFolder (SPEC.md §8.18, §4.4)', 
     expect(env.channel.inboxEvents().at(-1)?.inbox.projects[0].missingFolder).toBe(true)
     env.service.stop()
     expect(listeners.size).toBe(0)
+  })
+})
+
+describe('MobileService project moves (SPEC.md §8.30)', () => {
+  it('flags a moving project, lists the moves, and sends the inbox again when they change', () => {
+    let moving: ReadonlySet<string> = new Set()
+    let list: InboxMove[] = []
+    const listeners = new Set<() => void>()
+    const env = pairedSetup({
+      projectMoves: { moving: () => moving, list: () => list, subscribe: (l) => { listeners.add(l); return () => listeners.delete(l) } }
+    })
+    env.channel.hooks.onAppMessage({ t: 'req', id: 1, op: 'inbox.get' })
+    const first = env.channel.sent.at(-1) as { result: Record<string, unknown> & { projects: Record<string, unknown>[] } }
+    expect('moving' in first.result.projects[0]).toBe(false)
+    expect('moves' in first.result).toBe(false)
+    moving = new Set(['p1'])
+    list = [{ id: 'mv-1', projectId: 'p1', projectName: 'api', from: 'This Mac', to: 'Lab', state: 'sending', percent: 45, updatedAt: 5 }]
+    for (const l of listeners) l()
+    env.timers.advance(INBOX_THROTTLE_MS)
+    const inbox = env.channel.inboxEvents().at(-1)?.inbox
+    expect(inbox?.projects[0].moving).toBe(true)
+    expect(inbox?.moves).toEqual(list)
+    env.service.stop()
+    expect(listeners.size).toBe(0)
+  })
+
+  it('refuses ops that would change a moving project, and lets them through once it is not', async () => {
+    let moving: ReadonlySet<string> = new Set(['p1'])
+    const calls: string[] = []
+    const env = pairedSetup({
+      projectMoves: { moving: () => moving, list: () => [], subscribe: () => () => {} },
+      newStream: async () => { calls.push('stream.new'); return { ok: true, streamId: 's9' } },
+      closeTask: async () => { calls.push('task.close'); return { ok: true, result: { closed: true } } },
+      landTask: async () => { calls.push('task.land'); return { ok: true, result: { status: 'aborted' } } },
+      updateQueue: () => { calls.push('queue.update'); return { ok: true, itemId: 'q9' } },
+      updateSchedule: () => { calls.push('schedule.update'); return { ok: true, scheduleId: 'sc9' } },
+      streamCommands: {
+        get: () => ({ ok: true, result: { commands: [] } }),
+        set: () => { calls.push('stream.commands.set'); return { ok: true } },
+        suggest: async () => ({ ok: true, result: { commands: [] } })
+      }
+    })
+    const ops: [string, Record<string, unknown>][] = [
+      ['stream.new', { projectId: 'p1', name: 'x', worktree: false }],
+      ['task.close', { taskId: 't1' }],
+      ['task.land', { taskId: 't1', action: 'abort' }],
+      ['queue.update', { projectId: 'p1', action: 'add', text: 'next' }],
+      ['schedule.update', { projectId: 'p1', action: 'add', name: 'Check', prompt: 'Go', every: 1, unit: 'week' }],
+      ['stream.commands.set', { projectId: 'p1', commands: [{ name: 'run', command: 'make' }] }]
+    ]
+    let id = 0
+    for (const [op, params] of ops) {
+      env.channel.hooks.onAppMessage({ t: 'req', id: ++id, op, params })
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(env.channel.sent.at(-1)).toEqual({
+        t: 'res', id, ok: false,
+        error: { code: 'unsupported', message: expect.stringMatching(/^This project is moving to another host;/) }
+      })
+    }
+    expect(calls).toEqual([])
+
+    moving = new Set()
+    for (const [op, params] of ops) {
+      env.channel.hooks.onAppMessage({ t: 'req', id: ++id, op, params })
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(env.channel.sent.at(-1)).toMatchObject({ t: 'res', id, ok: true })
+    }
+    expect(calls).toEqual(ops.map(([op]) => op))
   })
 })
 

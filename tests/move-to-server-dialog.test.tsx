@@ -5,6 +5,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { ServerStatus, ServersState, SshHostProbeResult } from '../src/shared/servers'
 import type { Project } from '../src/shared/types'
 import { resetServersStateForTests } from '../src/renderer/serversState'
+import { resetProjectMovesForTests } from '../src/renderer/projectMoves'
+import type { ProjectMoveView } from '../src/shared/host-move'
 import { fixtureProject } from './helpers/streams-fixtures'
 
 void React
@@ -33,7 +35,8 @@ const RELAY = 'ws://192.168.1.101:8787'
 const api = {
   serversSshProbe: vi.fn(),
   socksProxyStatus: vi.fn(),
-  serversMoveProject: vi.fn(),
+  projectMoveStart: vi.fn(),
+  projectMoveDismiss: vi.fn(),
   serversCreateInvite: vi.fn(),
   serversCancelInvite: vi.fn(),
   mobileGetState: vi.fn(),
@@ -63,6 +66,21 @@ function probeAnswer(answer: SshHostProbeResult): void {
   api.serversSshProbe.mockResolvedValue(answer)
 }
 
+let moveCount = 0
+
+/** Main's SSH move job, already over: the window hears it through `project-moves-changed`. */
+function endedMove(projectId: string, serverId: string, state: 'done' | 'failed', message?: string): { moveId: string } {
+  const moveId = `m${++moveCount}`
+  const view: ProjectMoveView = {
+    moveId, projectId, projectName: 'repo', from: { kind: 'local' }, to: { kind: 'server', serverId },
+    fromName: 'This Mac', toName: 'devtool-srv-test', state, phase: 'switching', targetPath: '', progress: null,
+    working: [], forced: false, warnings: [], ssh: true, startedAt: 1, updatedAt: 1,
+    ...(message ? { error: { step: 'switching' as const, message, rollback: 'done' as const } } : {})
+  }
+  resetProjectMovesForTests([view])
+  return { moveId }
+}
+
 const onClose = vi.fn()
 
 /** The button once the host check is in (it is disabled until then). */
@@ -79,7 +97,8 @@ beforeEach(() => {
   api.onMobileStateChanged.mockImplementation(() => () => {})
   api.mobileGetState.mockResolvedValue({ enabled: false, relayUrl: RELAY, desktopName: 'mac', connection: { kind: 'off' }, invite: null, pending: null, devices: [] })
   api.socksProxyStatus.mockResolvedValue({ enabled: false })
-  api.serversMoveProject.mockImplementation(async (projectId: string, serverId: string) => ({ projectId, serverId, directory: '/home/join3r/repo', restarted: [] }))
+  api.projectMoveStart.mockImplementation(async (projectId: string, target: { serverId: string }) => endedMove(projectId, target.serverId, 'done'))
+  api.projectMoveDismiss.mockResolvedValue(undefined)
   api.serversCreateInvite.mockResolvedValue({ oneLiner: 'curl …', token: 't', expiresAt: Date.now() + 900_000 })
   api.serversCancelInvite.mockResolvedValue(undefined)
   terminal.start.mockReset()
@@ -91,6 +110,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  resetProjectMovesForTests([])
 })
 
 describe('Move to a DevTool server', () => {
@@ -101,7 +121,7 @@ describe('Move to a DevTool server', () => {
     expect(await screen.findByText('It goes to devtool-srv-test, which already runs on devtool-srv-test@orb. Nothing gets installed.')).toBeTruthy()
     expect(screen.getByTestId('move-summary').textContent).toContain('Open terminals and agent tabs restart on the server, and agents resume their sessions.')
     fireEvent.click(await ready('Move'))
-    await waitFor(() => expect(api.serversMoveProject).toHaveBeenCalledWith('p-ssh', ID_A))
+    await waitFor(() => expect(api.projectMoveStart).toHaveBeenCalledWith('p-ssh', { kind: 'server', serverId: ID_A }))
     expect(await screen.findByTestId('move-done')).toBeTruthy()
     expect(api.serversCreateInvite).not.toHaveBeenCalled()
     expect(terminal.start).not.toHaveBeenCalled()
@@ -113,9 +133,9 @@ describe('Move to a DevTool server', () => {
     render(<MoveToServerDialog project={project()} onClose={onClose} />)
     fireEvent.click(await ready('Move'))
     expect(await screen.findByText('Waiting for devtool-srv-test to come online…')).toBeTruthy()
-    expect(api.serversMoveProject).not.toHaveBeenCalled()
+    expect(api.projectMoveStart).not.toHaveBeenCalled()
     push({ servers: [server(ID_A)] })
-    await waitFor(() => expect(api.serversMoveProject).toHaveBeenCalledWith('p-ssh', ID_A))
+    await waitFor(() => expect(api.projectMoveStart).toHaveBeenCalledWith('p-ssh', { kind: 'server', serverId: ID_A }))
   })
 
   it('installs over the project\'s own SSH connection, then moves to the new server', async () => {
@@ -128,9 +148,9 @@ describe('Move to a DevTool server', () => {
     expect(api.serversCreateInvite).toHaveBeenCalledTimes(1)
     // The installer pairs, the bootstrap installs, the service connects.
     push({ servers: [server(ID_A, { installing: true })], invite: { oneLiner: '', token: 't', expiresAt: Date.now() + 60_000, status: 'paired', serverId: ID_A } })
-    expect(api.serversMoveProject).not.toHaveBeenCalled()
+    expect(api.projectMoveStart).not.toHaveBeenCalled()
     push({ servers: [server(ID_A)], invite: { oneLiner: '', token: 't', expiresAt: Date.now() + 60_000, status: 'paired', serverId: ID_A } })
-    await waitFor(() => expect(api.serversMoveProject).toHaveBeenCalledWith('p-ssh', ID_A))
+    await waitFor(() => expect(api.projectMoveStart).toHaveBeenCalledWith('p-ssh', { kind: 'server', serverId: ID_A }))
     cleanup()
     // Closing cancels the invite it made.
     expect(api.serversCancelInvite).toHaveBeenCalled()
@@ -161,18 +181,19 @@ describe('Move to a DevTool server', () => {
     await waitFor(() => expect(screen.getAllByRole('radio')[2].getAttribute('aria-checked')).toBe('true'))
     fireEvent.click(screen.getAllByRole('radio')[1])
     fireEvent.click(await ready('Move'))
-    await waitFor(() => expect(api.serversMoveProject).toHaveBeenCalledWith('p-ssh', ID_A))
+    await waitFor(() => expect(api.projectMoveStart).toHaveBeenCalledWith('p-ssh', { kind: 'server', serverId: ID_A }))
   })
 
   it('says why a move failed and tries again', async () => {
     push({ servers: [server(ID_A)] })
     probeAnswer({ ok: true, probe: { hostname: 'devtool-srv-test', user: 'join3r', installed: true, serverId: ID_A } })
-    api.serversMoveProject.mockRejectedValueOnce(new Error("Error invoking remote method 'servers-move-project': Error: The server has no folder /home/join3r/repo"))
+    api.projectMoveStart.mockImplementationOnce(async (projectId: string, target: { serverId: string }) =>
+      endedMove(projectId, target.serverId, 'failed', 'The server has no folder /home/join3r/repo'))
     render(<MoveToServerDialog project={project()} onClose={onClose} />)
     fireEvent.click(await ready('Move'))
     expect((await screen.findByTestId('move-error')).textContent).toBe('The server has no folder /home/join3r/repo')
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    await waitFor(() => expect(api.serversMoveProject).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(api.projectMoveStart).toHaveBeenCalledTimes(2))
     expect(await screen.findByTestId('move-done')).toBeTruthy()
   })
 

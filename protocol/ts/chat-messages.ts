@@ -346,6 +346,13 @@ export const SCHEDULE_UPDATE_OP = 'schedule.update'
 export const SCHEDULE_RUN_OP = 'schedule.run'
 /** The handshake feature (§8.1) a desktop lists when it answers both and sends `schedules` (§4.4). */
 export const SCHEDULES_FEATURE = 'schedules'
+
+/**
+ * Project moves (SPEC.md §8.30): the handshake feature a host lists when its inbox
+ * carries `moving` on a project moving away and, on a desktop, the `moves` it drives.
+ * Status only: a phone starts no move.
+ */
+export const PROJECT_MOVE_FEATURE = 'project.move'
 export const SCHEDULE_ACTIONS = ['add', 'edit', 'pause', 'remove'] as const
 export type ScheduleAction = (typeof SCHEDULE_ACTIONS)[number]
 export const SCHEDULE_UPDATE_UNITS = ['hour', 'day', 'week'] as const

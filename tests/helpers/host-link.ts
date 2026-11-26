@@ -110,7 +110,8 @@ export interface TestServer {
 
 export async function startTestServer(
   relayUrl: string,
-  overrides: Partial<ServerLinkOptions> = {},
+  /** Link options over the defaults; a function sees the started host (for its stream kinds). */
+  overrides: Partial<ServerLinkOptions> | ((server: ServerHost) => Partial<ServerLinkOptions>) = {},
   /** The host's `config.json` before it starts (AppConfig fields over the defaults). */
   config?: Partial<AppConfig>
 ): Promise<TestServer> {
@@ -132,7 +133,7 @@ export async function startTestServer(
     log: (line) => log.push(line)
   })
   saveServerConfig(server.env.paths.dataDir, { relayUrl, name: 'test-server' })
-  const link = createServerLink(server, overrides)
+  const link = createServerLink(server, typeof overrides === 'function' ? overrides(server) : overrides)
   link.start()
   return {
     home, server, link, log,

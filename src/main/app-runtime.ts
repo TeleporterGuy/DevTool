@@ -10,6 +10,10 @@ import { DesktopRouting } from './servers/desktop-routing'
 import { registerProjectMoveHandlers, registerServerHandlers, registerSshInstallHandlers, type ProjectMoveControl, type SshInstallControl } from './ipc/servers'
 import { SshInstallSessions } from './servers/ssh-install'
 import { ProjectMover } from './servers/project-move'
+import { ProjectMoves, moveEndpoint, type MoveEndpointsDeps } from './servers/project-move-job'
+import { registerProjectMovesHandlers } from './ipc/project-moves'
+import { MOVE_PROGRESS_EVENT } from './ipc/host-move'
+import type { MoveHostProgress } from '../shared/host-move'
 import { probeSshHost } from './servers/ssh-probe'
 import { MAIN_CLIENT_ID } from './servers/server-projects'
 import { sshInstallTargetOf } from '../shared/project-move'
@@ -81,6 +85,8 @@ export class AppRuntime {
   private sshInstalls!: SshInstallSessions
   /** Move to a DevTool server: an SSH project becomes a server's. */
   private mover!: ProjectMover
+  /** Move to…: a project between this Mac and its servers, with its data (plan 2026-11-26). */
+  private moves!: ProjectMoves
   /** Server projects and the router that sends a server project's calls to its server. */
   private readonly routing: DesktopRouting
   private readonly windowStates = new Map<number, PersistedWindowState>()
@@ -116,10 +122,21 @@ export class AppRuntime {
     this.servers = this.createServerHub()
     this.sshInstalls = this.createSshInstalls()
     this.mover = this.createProjectMover()
+    this.moves = this.createProjectMoves()
+    // The phones see the moves too (SPEC.md §8.30), minus projects hidden from them.
+    this.host.mobileMoves.attach({
+      list: () => this.moves.list(),
+      hidden: (projectId) => {
+        const project = this.host.getProjectsData().projects.find(p => p.id === projectId)
+          ?? this.routing.foreignProjects().find(p => p.id === projectId)
+        return !!project?.hideFromMobile
+      }
+    })
     this.updates = this.createUpdates()
     this.createServerTools()
     this.registerEventForwarders()
     this.registerIpcHandlers()
+    this.moves.start()
     this.updates.start()
   }
 
@@ -159,6 +176,59 @@ export class AppRuntime {
       tabsMoved: (event) => this.clients.broadcast('tabs-moved', event),
       closeSsh: (projectId, ssh) => this.closeSshProject(projectId, ssh),
       log: (message) => this.logDebug(message)
+    })
+  }
+
+  private createProjectMoves(): ProjectMoves {
+    const log = (message: string) => this.logDebug(message)
+    const serverName = (serverId: string) => this.servers.getState().servers.find(s => s.id === serverId)?.name ?? 'a removed server'
+    const endpoints: MoveEndpointsDeps = {
+      configDir: this.env.configDir,
+      local: {
+        moves: this.host.moves,
+        peek: () => this.host.getProjectsData(),
+        commit: (data) => { this.host.commitProjects(data) },
+        addArchive: (projectId, archive) => this.host.addArchive(projectId, archive),
+        forgetArchive: (projectId) => this.host.forgetArchive(projectId),
+        savedSecretCount: (projectId) => this.host.savedSecretCount(projectId),
+        startStreamRun: (projectId, streamId, commandId) => this.host.startStreamRun(projectId, streamId, commandId)
+      },
+      hub: this.servers,
+      servers: this.routing.projects,
+      serverName,
+      log
+    }
+    return new ProjectMoves({
+      configDir: this.env.configDir,
+      endpoint: (endpoint) => moveEndpoint(endpoints, endpoint),
+      servers: () => this.servers.getState().servers.map(s => ({ id: s.id, name: s.name, online: s.state === 'online' && this.routing.projects.isOnline(s.id) })),
+      findProject: (projectId) => {
+        const local = this.host.getProjectsData().projects.find(p => p.id === projectId)
+        if (local) return { project: local, from: { kind: 'local' } }
+        const foreign = this.routing.foreignProjects().find(p => p.id === projectId)
+        return foreign?.host ? { project: foreign, from: { kind: 'server', serverId: foreign.host } } : null
+      },
+      tabsMoved: (event) => this.clients.broadcast('tabs-moved', event),
+      unpin: (tabId) => this.routing.index.unpin(tabId),
+      adoptNotes: (projectId, notes) => { this.host.adoptNotes(projectId, notes) },
+      onProgress: (listener) => {
+        const stops = [
+          this.host.onMoveProgress((event) => listener({ kind: 'local' }, event)),
+          this.servers.onEvent((event) => {
+            if (event.ch === MOVE_PROGRESS_EVENT && event.args[0] && typeof event.args[0] === 'object') {
+              listener({ kind: 'server', serverId: event.serverId }, event.args[0] as MoveHostProgress)
+            }
+          })
+        ]
+        return () => { for (const stop of stops) stop() }
+      },
+      onServersChanged: (listener) => this.servers.onStateChange(() => listener()),
+      sshMove: (projectId, serverId) => this.mover.move(projectId, serverId),
+      changed: (moves) => {
+        this.clients.broadcast('project-moves-changed', moves)
+        this.host.mobileMoves.changed()
+      },
+      log
     })
   }
 
@@ -384,6 +454,7 @@ export class AppRuntime {
     this.persistWindowSession()
     this.updates?.close()
     this.sshInstalls?.stopAll()
+    await this.moves?.dispose()
     this.servers?.stop()
     await Promise.all([this.serverBrowser?.stop(), this.serverIde?.stop()]).catch(() => {})
     await this.host.shutdown()
@@ -524,6 +595,7 @@ export class AppRuntime {
     registerServerHandlers(ipc, { servers: () => this.servers })
     registerSshInstallHandlers(ipc, { sshInstalls: () => this.sshInstallControl() })
     registerProjectMoveHandlers(ipc, { moves: () => this.projectMoveControl() })
+    registerProjectMovesHandlers(ipc, { moves: () => this.moves })
   }
 
   /** This desktop's projects plus every server's, as the windows list them. */

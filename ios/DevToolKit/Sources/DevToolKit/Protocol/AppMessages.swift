@@ -267,6 +267,9 @@ public enum DesktopFeature {
     public static let streamPush = "stream.push"
     /// The desktop answers `tokens.usage` (§8.22).
     public static let tokensUsage = "tokens.usage"
+    /// The host's inbox carries `moving` on a project moving away and, on a
+    /// desktop, the `moves` it drives (§8.30). Status only.
+    public static let projectMove = "project.move"
     /// Tasks carry `parentTaskId`, `children` and `waiting`, and `task.close`
     /// takes `children` (§8.26).
     public static let taskChildren = "task.children"
@@ -377,7 +380,23 @@ extension Inbox {
             projects: try o.array("projects").map { (v) throws(ProtocolError) in try parseProject(v) },
             pinned: o.isUnset("pinned") ? [] : try o.array("pinned").map { (v) throws(ProtocolError) in try parsePin(v) },
             // A malformed account is dropped, not the inbox.
-            limits: o.isUnset("limits") ? nil : (try? o.array("limits"))?.compactMap { try? parsePlanLimit($0) }
+            limits: o.isUnset("limits") ? nil : (try? o.array("limits"))?.compactMap { try? parsePlanLimit($0) },
+            moves: o.isUnset("moves") ? [] : try o.array("moves").map { (v) throws(ProtocolError) in try parseMove(v) }
+        )
+    }
+
+    /// A move's state is kept as it is (§8.30): a newer desktop's reads as moving.
+    private static func parseMove(_ value: JSONValue) throws(ProtocolError) -> InboxMove {
+        let o = try Fields(value, "move")
+        let working = try optInt(o, "working")
+        let message = try optStr(o, "message")
+        return InboxMove(
+            id: try o.str("id"), projectId: try o.str("projectId"), projectName: try o.str("projectName"),
+            from: try o.str("from"), to: try o.str("to"), state: try o.str("state"),
+            percent: try optInt(o, "percent").map { Int(min($0, 100)) },
+            working: working.flatMap { $0 > 0 ? Int($0) : nil },
+            message: message?.isEmpty == false ? message : nil,
+            updatedAt: try o.int("updatedAt")
         )
     }
 
@@ -469,7 +488,8 @@ extension Inbox {
             tasks: try o.array("tasks").map { (v) throws(ProtocolError) in try parseTask(v) },
             queue: o.isUnset("queue") ? [] : try o.array("queue").map { (v) throws(ProtocolError) in try parseQueuedPrompt(v) },
             schedules: o.isUnset("schedules") ? [] : try parseSchedules(o.array("schedules")),
-            missingFolder: o["missingFolder"] == .bool(true)
+            missingFolder: o["missingFolder"] == .bool(true),
+            moving: o["moving"] == .bool(true)
         )
     }
 
@@ -525,6 +545,7 @@ extension Inbox {
         ]
         if !pinned.isEmpty { o["pinned"] = .array(pinned.map(\.json)) }
         if let limits, !limits.isEmpty { o["limits"] = .array(limits.map(\.json)) }
+        if !moves.isEmpty { o["moves"] = .array(moves.map(\.json)) }
         return .object(o)
     }
 }
@@ -536,6 +557,18 @@ extension InboxPlanLimit {
         if let fiveHour { o["fiveHour"] = fiveHour.json }
         if let sevenDay { o["sevenDay"] = sevenDay.json }
         if !models.isEmpty { o["models"] = .array(models.map(\.json)) }
+        return .object(o)
+    }
+}
+
+extension InboxMove {
+    var json: JSONValue {
+        var o: JSONObject = ["id": .string(id), "projectId": .string(projectId), "projectName": .string(projectName),
+                             "from": .string(from), "to": .string(to), "state": .string(state)]
+        if let percent { o["percent"] = .int(Int64(percent)) }
+        if let working { o["working"] = .int(Int64(working)) }
+        if let message { o["message"] = .string(message) }
+        o["updatedAt"] = .int(updatedAt)
         return .object(o)
     }
 }
@@ -560,6 +593,7 @@ extension InboxProject {
         if !queue.isEmpty { o["queue"] = .array(queue.map(\.json)) }
         if !schedules.isEmpty { o["schedules"] = .array(schedules.map(\.json)) }
         if missingFolder { o["missingFolder"] = .bool(true) }
+        if moving { o["moving"] = .bool(true) }
         return .object(o)
     }
 }

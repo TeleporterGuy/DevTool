@@ -1517,7 +1517,7 @@ public actor MockDesktopConnection: DesktopConnection {
             DesktopFeature.chatBash, DesktopFeature.chatQueue, DesktopFeature.projectNew, DesktopFeature.streamRun,
             DesktopFeature.streamRunTask, DesktopFeature.streamRunCommands, DesktopFeature.streamCommands, DesktopFeature.chatTasks,
             DesktopFeature.tokensUsage, DesktopFeature.chatSearch, DesktopFeature.schedules, DesktopFeature.taskChildren,
-            DesktopFeature.chatFork, DesktopFeature.chatPlugins, DesktopFeature.streamPush,
+            DesktopFeature.chatFork, DesktopFeature.chatPlugins, DesktopFeature.streamPush, DesktopFeature.projectMove,
         ]))
         set(.online)
         continuation.yield(.lastSeen(Date()))
@@ -1770,6 +1770,8 @@ public enum MockInbox {
                 InboxProject(id: "p-dotfiles", name: "dotfiles", streams: [InboxStream(id: "s-dot-main", name: "main", isMain: true)], tasks: []),
                 // Its folder was moved on the desktop (§4.4 `missingFolder`).
                 InboxProject(id: "p-blog", name: "blog", emoji: "📚", streams: [InboxStream(id: "s-blog-main", name: "main", isMain: true)], tasks: [], missingFolder: true),
+                // On its way to the Lab server (§8.30 `moving`): New task is off.
+                InboxProject(id: "p-docs", name: "docs-site", emoji: "📖", streams: [InboxStream(id: "s-docs-main", name: "main", isMain: true)], tasks: [], moving: true),
             ],
             pinned: [
                 InboxPin(projectId: "p-web", streamId: webMain.id, taskId: "t-charts"),
@@ -1786,6 +1788,12 @@ public enum MockInbox {
                 InboxPlanLimit(account: "ops@company.dev", plan: "team",
                                fiveHour: ChatLimitWindow(used: 88, resetsAt: ahead(47)),
                                sevenDay: ChatLimitWindow(used: 34, resetsAt: ahead(4 * 1440 + 600))),
+            ],
+            // Project moves this desktop drives (§8.30): docs-site is on its way
+            // to Lab, and *notes* moved there earlier (it left this inbox).
+            moves: [
+                InboxMove(id: "mv-notes", projectId: "p-notes", projectName: "notes", from: "This Mac", to: "Lab", state: "done", updatedAt: ago(40)),
+                InboxMove(id: "mv-docs", projectId: "p-docs", projectName: "docs-site", from: "This Mac", to: "Lab", state: "sending", percent: 45, updatedAt: ago(1)),
             ]
         )
     }

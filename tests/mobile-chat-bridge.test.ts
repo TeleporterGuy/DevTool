@@ -271,6 +271,28 @@ describe('ChatBridge', () => {
     expect(events()).toMatchObject([{ upserts: [{ id: 'i5', markdown: 'edited again' }], removes: [] }])
   })
 
+  it('starts nothing in a moving project: sends refused, a stopped chat stays stopped (§8.30)', async () => {
+    const asked: string[] = []
+    const reason = 'This project is moving to another host; nothing new starts in it until the move ends.'
+    bridge = new ChatBridge({
+      chats,
+      projects: { peek: () => data },
+      timers: { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
+      log: () => {},
+      // As HostMoves.tabStartRefusal: `always` refuses a live tab too, else only one with no process.
+      startRefusal: (tabId, always) => { asked.push(`${tabId}:${always}`); return always || !chats.runtimes.has(tabId) ? reason : null }
+    })
+    expect(await req('chat.open', { tabId: 'tab-chat' })).toEqual({ t: 'res', id: expect.any(Number), ok: false, error: { code: 'unsupported', message: reason } })
+    expect(chats.runtimes.size).toBe(0)
+    chats.update('tab-chat', (s) => ({ ...s, busy: true }))
+    expect(await req('chat.open', { tabId: 'tab-chat' })).toMatchObject({ ok: true })
+    expect(await req('chat.interrupt', { tabId: 'tab-chat' })).toMatchObject({ ok: true })
+    expect(await req('chat.send', { tabId: 'tab-chat', text: 'hi' })).toMatchObject({ ok: false, error: { code: 'unsupported', message: reason } })
+    expect(chats.sent).toEqual([])
+    expect(await req('chat.close', { tabId: 'tab-chat' })).toMatchObject({ ok: true })
+    expect(asked).toEqual(['tab-chat:false', 'tab-chat:false', 'tab-chat:false', 'tab-chat:true'])
+  })
+
   it('tells the host about a phone Stop before interrupting (Autopilot hands the task back)', async () => {
     const order: string[] = []
     const interrupt = chats.interrupt.bind(chats)

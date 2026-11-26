@@ -85,7 +85,7 @@
       }
     },
     {
-      "json": "{\"t\":\"res\",\"id\":1,\"ok\":true,\"result\":{\"desktop\":{\"id\":\"20671253fbf6054273bb719d3a34999b\",\"name\":\"join3r-mbp\"},\"generatedAt\":1790000000000,\"projects\":[{\"id\":\"p1\",\"name\":\"api-server\",\"emoji\":\"🚀\",\"remote\":false,\"streams\":[{\"id\":\"s-main\",\"name\":\"main\",\"main\":true,\"runCommand\":\"npm run dev\",\"run\":{\"status\":\"running\",\"startedAt\":1789999000000},\"commands\":[{\"id\":\"run\",\"name\":\"run\",\"command\":\"npm run dev\"},{\"id\":\"c-install\",\"name\":\"install\",\"command\":\"npm ci\"},{\"id\":\"c-staging\",\"name\":\"run (staging)\",\"command\":\"npm run dev -- --mode staging\"}],\"runs\":[{\"commandId\":\"run\",\"name\":\"run\",\"command\":\"npm run dev\",\"status\":\"running\",\"startedAt\":1789999000000},{\"commandId\":\"c-install\",\"name\":\"install\",\"command\":\"npm ci\",\"status\":\"exited\",\"startedAt\":1789998000000,\"endedAt\":1789998060000,\"exitCode\":0}]},{\"id\":\"s-050\",\"name\":\"0.5.0\",\"branch\":\"0.5.0\",\"queueAutoRun\":true,\"queueTaskId\":\"t2\",\"runCommand\":\"npm run dev -- --port 5180\",\"run\":{\"status\":\"exited\",\"startedAt\":1789990000000,\"endedAt\":1789990500000,\"exitCode\":1,\"taskId\":\"t2\"}},{\"id\":\"s-bugs\",\"name\":\"bugfixes\",\"queueAutoRun\":true,\"runCommand\":\"npm run dev\",\"run\":{\"status\":\"stopped\",\"startedAt\":1789980000000,\"endedAt\":1789980100000}}],\"lastStreamId\":\"s-050\",\"tasks\":[{\"id\":\"t1\",\"name\":\"fix-auth\",\"streamId\":\"s-main\",\"streamName\":\"main\",\"status\":\"working\",\"since\":1790000000000,\"activity\":\"Running Bash\",\"lastInteractedAt\":1790000000000,\"attentionAt\":1790000000000,\"eventAt\":1790000000000,\"unread\":true,\"tabs\":[{\"id\":\"tab1\",\"type\":\"claude-chat\",\"title\":\"Claude\",\"status\":\"working\",\"since\":1790000000000,\"activity\":\"Running Bash\",\"topic\":\"Fix the login redirect\"},{\"id\":\"tab2\",\"type\":\"terminal\",\"title\":\"zsh\",\"status\":\"idle\"}]},{\"id\":\"t2\",\"name\":\"Fix the login redirect\",\"streamId\":\"s-050\",\"streamName\":\"0.5.0\",\"status\":\"idle\",\"branch\":\"0.5.0--fix-the-login-redirect\",\"landing\":{\"state\":\"conflict\",\"files\":[\"src/auth.ts\",\"src/login.ts\"],\"fileCount\":2},\"tabs\":[{\"id\":\"tab3\",\"type\":\"claude-chat\",\"title\":\"Claude\",\"status\":\"idle\"},{\"id\":\"tab5\",\"type\":\"codex\",\"title\":\"Codex\",\"status\":\"idle\",\"chat\":true}]},{\"id\":\"t3\",\"name\":\"bump-deps\",\"streamId\":\"s-050\",\"streamName\":\"0.5.0\",\"status\":\"exited\",\"since\":1789990000000,\"snoozedUntil\":1790003600000,\"branch\":\"0.5.0--bump-deps\",\"landing\":{\"state\":\"blocked\",\"intent\":\"land\",\"files\":[\"package.json\"],\"fileCount\":1,\"message\":\"error: Your local changes to the following files would be overwritten by merge\"},\"tabs\":[]},{\"id\":\"t4\",\"name\":\"Terminal\",\"streamId\":\"s-main\",\"streamName\":\"main\",\"status\":\"attention\",\"snoozeUntilAttention\":true,\"scheduled\":\"Hourly smoke\",\"tabs\":[{\"id\":\"tab4\",\"type\":\"terminal\",\"title\":\"zsh\",\"status\":\"attention\"}]}],\"queue\":[{\"id\":\"q1\",\"text\":\"Add rate limiting to the login route\",\"streamId\":\"s-main\"},{\"id\":\"q2\",\"text\":\"Bump the version to 0.5.1\\nand tag it\",\"streamId\":\"s-050\"}],\"schedules\":[{\"id\":\"sc1\",\"name\":\"SDK usage check\",\"prompt\":\"Check whether the Agent SDK usage bug is fixed\",\"every\":1,\"unit\":\"week\",\"nextRunAt\":1790600000000,\"lastRun\":{\"at\":1789995000000,\"outcome\":\"quiet\",\"taskId\":\"t9\",\"note\":\"Issue still open\"}},{\"id\":\"sc2\",\"name\":\"Dependency audit\",\"prompt\":\"Run npm audit\",\"streamId\":\"s-050\",\"every\":2,\"unit\":\"day\",\"nextRunAt\":1790100000000,\"paused\":true},{\"id\":\"sc3\",\"name\":\"Hourly smoke\",\"prompt\":\"Run the smoke test\",\"every\":6,\"unit\":\"hour\",\"nextRunAt\":1790010000000,\"lastRun\":{\"at\":1790000000000,\"outcome\":\"running\",\"taskId\":\"t4\"}}]},{\"id\":\"p2\",\"name\":\"remote-box\",\"remote\":true,\"streams\":[{\"id\":\"s-main-2\",\"name\":\"main\",\"main\":true}],\"tasks\":[]},{\"id\":\"p3\",\"name\":\"moved-away\",\"remote\":false,\"streams\":[{\"id\":\"s-main-3\",\"name\":\"main\",\"main\":true}],\"tasks\":[],\"missingFolder\":true}],\"pinned\":[{\"projectId\":\"p1\",\"streamId\":\"s-050\",\"taskId\":\"t2\"},{\"projectId\":\"p1\",\"streamId\":\"s-bugs\"},{\"projectId\":\"p2\"}]}}",
+      "json": "{\"t\":\"res\",\"id\":1,\"ok\":true,\"result\":{\"desktop\":{\"id\":\"20671253fbf6054273bb719d3a34999b\",\"name\":\"join3r-mbp\"},\"generatedAt\":1790000000000,\"projects\":[{\"id\":\"p1\",\"name\":\"api-server\",\"emoji\":\"🚀\",\"remote\":false,\"streams\":[{\"id\":\"s-main\",\"name\":\"main\",\"main\":true,\"runCommand\":\"npm run dev\",\"run\":{\"status\":\"running\",\"startedAt\":1789999000000},\"commands\":[{\"id\":\"run\",\"name\":\"run\",\"command\":\"npm run dev\"},{\"id\":\"c-install\",\"name\":\"install\",\"command\":\"npm ci\"},{\"id\":\"c-staging\",\"name\":\"run (staging)\",\"command\":\"npm run dev -- --mode staging\"}],\"runs\":[{\"commandId\":\"run\",\"name\":\"run\",\"command\":\"npm run dev\",\"status\":\"running\",\"startedAt\":1789999000000},{\"commandId\":\"c-install\",\"name\":\"install\",\"command\":\"npm ci\",\"status\":\"exited\",\"startedAt\":1789998000000,\"endedAt\":1789998060000,\"exitCode\":0}]},{\"id\":\"s-050\",\"name\":\"0.5.0\",\"branch\":\"0.5.0\",\"queueAutoRun\":true,\"queueTaskId\":\"t2\",\"runCommand\":\"npm run dev -- --port 5180\",\"run\":{\"status\":\"exited\",\"startedAt\":1789990000000,\"endedAt\":1789990500000,\"exitCode\":1,\"taskId\":\"t2\"}},{\"id\":\"s-bugs\",\"name\":\"bugfixes\",\"queueAutoRun\":true,\"runCommand\":\"npm run dev\",\"run\":{\"status\":\"stopped\",\"startedAt\":1789980000000,\"endedAt\":1789980100000}}],\"lastStreamId\":\"s-050\",\"tasks\":[{\"id\":\"t1\",\"name\":\"fix-auth\",\"streamId\":\"s-main\",\"streamName\":\"main\",\"status\":\"working\",\"since\":1790000000000,\"activity\":\"Running Bash\",\"lastInteractedAt\":1790000000000,\"attentionAt\":1790000000000,\"eventAt\":1790000000000,\"unread\":true,\"tabs\":[{\"id\":\"tab1\",\"type\":\"claude-chat\",\"title\":\"Claude\",\"status\":\"working\",\"since\":1790000000000,\"activity\":\"Running Bash\",\"topic\":\"Fix the login redirect\"},{\"id\":\"tab2\",\"type\":\"terminal\",\"title\":\"zsh\",\"status\":\"idle\"}]},{\"id\":\"t2\",\"name\":\"Fix the login redirect\",\"streamId\":\"s-050\",\"streamName\":\"0.5.0\",\"status\":\"idle\",\"branch\":\"0.5.0--fix-the-login-redirect\",\"landing\":{\"state\":\"conflict\",\"files\":[\"src/auth.ts\",\"src/login.ts\"],\"fileCount\":2},\"tabs\":[{\"id\":\"tab3\",\"type\":\"claude-chat\",\"title\":\"Claude\",\"status\":\"idle\"},{\"id\":\"tab5\",\"type\":\"codex\",\"title\":\"Codex\",\"status\":\"idle\",\"chat\":true}]},{\"id\":\"t3\",\"name\":\"bump-deps\",\"streamId\":\"s-050\",\"streamName\":\"0.5.0\",\"status\":\"exited\",\"since\":1789990000000,\"snoozedUntil\":1790003600000,\"branch\":\"0.5.0--bump-deps\",\"landing\":{\"state\":\"blocked\",\"intent\":\"land\",\"files\":[\"package.json\"],\"fileCount\":1,\"message\":\"error: Your local changes to the following files would be overwritten by merge\"},\"tabs\":[]},{\"id\":\"t4\",\"name\":\"Terminal\",\"streamId\":\"s-main\",\"streamName\":\"main\",\"status\":\"attention\",\"snoozeUntilAttention\":true,\"scheduled\":\"Hourly smoke\",\"tabs\":[{\"id\":\"tab4\",\"type\":\"terminal\",\"title\":\"zsh\",\"status\":\"attention\"}]}],\"queue\":[{\"id\":\"q1\",\"text\":\"Add rate limiting to the login route\",\"streamId\":\"s-main\"},{\"id\":\"q2\",\"text\":\"Bump the version to 0.5.1\\nand tag it\",\"streamId\":\"s-050\"}],\"schedules\":[{\"id\":\"sc1\",\"name\":\"SDK usage check\",\"prompt\":\"Check whether the Agent SDK usage bug is fixed\",\"every\":1,\"unit\":\"week\",\"nextRunAt\":1790600000000,\"lastRun\":{\"at\":1789995000000,\"outcome\":\"quiet\",\"taskId\":\"t9\",\"note\":\"Issue still open\"}},{\"id\":\"sc2\",\"name\":\"Dependency audit\",\"prompt\":\"Run npm audit\",\"streamId\":\"s-050\",\"every\":2,\"unit\":\"day\",\"nextRunAt\":1790100000000,\"paused\":true},{\"id\":\"sc3\",\"name\":\"Hourly smoke\",\"prompt\":\"Run the smoke test\",\"every\":6,\"unit\":\"hour\",\"nextRunAt\":1790010000000,\"lastRun\":{\"at\":1790000000000,\"outcome\":\"running\",\"taskId\":\"t4\"}}]},{\"id\":\"p2\",\"name\":\"remote-box\",\"remote\":true,\"streams\":[{\"id\":\"s-main-2\",\"name\":\"main\",\"main\":true}],\"tasks\":[]},{\"id\":\"p3\",\"name\":\"moved-away\",\"remote\":false,\"streams\":[{\"id\":\"s-main-3\",\"name\":\"main\",\"main\":true}],\"tasks\":[],\"missingFolder\":true},{\"id\":\"p4\",\"name\":\"web-dashboard\",\"remote\":false,\"streams\":[{\"id\":\"s-main-4\",\"name\":\"main\",\"main\":true}],\"tasks\":[],\"moving\":true}],\"pinned\":[{\"projectId\":\"p1\",\"streamId\":\"s-050\",\"taskId\":\"t2\"},{\"projectId\":\"p1\",\"streamId\":\"s-bugs\"},{\"projectId\":\"p2\"}],\"moves\":[{\"id\":\"mv-1\",\"projectId\":\"p4\",\"projectName\":\"web-dashboard\",\"from\":\"This Mac\",\"to\":\"Lab\",\"state\":\"sending\",\"percent\":45,\"updatedAt\":1790000000000},{\"id\":\"mv-2\",\"projectId\":\"p9\",\"projectName\":\"docs-site\",\"from\":\"Lab\",\"to\":\"Cloud\",\"state\":\"waiting\",\"working\":2,\"updatedAt\":1789999000000},{\"id\":\"mv-3\",\"projectId\":\"p8\",\"projectName\":\"infra\",\"from\":\"This Mac\",\"to\":\"Cloud\",\"state\":\"paused\",\"message\":\"Cloud is offline.\",\"updatedAt\":1789998000000},{\"id\":\"mv-4\",\"projectId\":\"p7\",\"projectName\":\"blog\",\"from\":\"Cloud\",\"to\":\"This Mac\",\"state\":\"done\",\"updatedAt\":1789997000000}]}}",
       "expected": {
         "t": "res",
         "id": 1,
@@ -354,6 +354,20 @@
               ],
               "tasks": [],
               "missingFolder": true
+            },
+            {
+              "id": "p4",
+              "name": "web-dashboard",
+              "remote": false,
+              "streams": [
+                {
+                  "id": "s-main-4",
+                  "name": "main",
+                  "main": true
+                }
+              ],
+              "tasks": [],
+              "moving": true
             }
           ],
           "pinned": [
@@ -368,6 +382,47 @@
             },
             {
               "projectId": "p2"
+            }
+          ],
+          "moves": [
+            {
+              "id": "mv-1",
+              "projectId": "p4",
+              "projectName": "web-dashboard",
+              "from": "This Mac",
+              "to": "Lab",
+              "state": "sending",
+              "percent": 45,
+              "updatedAt": 1790000000000
+            },
+            {
+              "id": "mv-2",
+              "projectId": "p9",
+              "projectName": "docs-site",
+              "from": "Lab",
+              "to": "Cloud",
+              "state": "waiting",
+              "working": 2,
+              "updatedAt": 1789999000000
+            },
+            {
+              "id": "mv-3",
+              "projectId": "p8",
+              "projectName": "infra",
+              "from": "This Mac",
+              "to": "Cloud",
+              "state": "paused",
+              "message": "Cloud is offline.",
+              "updatedAt": 1789998000000
+            },
+            {
+              "id": "mv-4",
+              "projectId": "p7",
+              "projectName": "blog",
+              "from": "Cloud",
+              "to": "This Mac",
+              "state": "done",
+              "updatedAt": 1789997000000
             }
           ]
         }
@@ -386,7 +441,7 @@
       }
     },
     {
-      "json": "{\"t\":\"evt\",\"e\":\"inbox\",\"seq\":1,\"inbox\":{\"desktop\":{\"id\":\"20671253fbf6054273bb719d3a34999b\",\"name\":\"join3r-mbp\"},\"generatedAt\":1790000000000,\"projects\":[{\"id\":\"p1\",\"name\":\"api-server\",\"emoji\":\"🚀\",\"remote\":false,\"streams\":[{\"id\":\"s-main\",\"name\":\"main\",\"main\":true,\"runCommand\":\"npm run dev\",\"run\":{\"status\":\"running\",\"startedAt\":1789999000000},\"commands\":[{\"id\":\"run\",\"name\":\"run\",\"command\":\"npm run dev\"},{\"id\":\"c-install\",\"name\":\"install\",\"command\":\"npm ci\"},{\"id\":\"c-staging\",\"name\":\"run (staging)\",\"command\":\"npm run dev -- --mode staging\"}],\"runs\":[{\"commandId\":\"run\",\"name\":\"run\",\"command\":\"npm run dev\",\"status\":\"running\",\"startedAt\":1789999000000},{\"commandId\":\"c-install\",\"name\":\"install\",\"command\":\"npm ci\",\"status\":\"exited\",\"startedAt\":1789998000000,\"endedAt\":1789998060000,\"exitCode\":0}]},{\"id\":\"s-050\",\"name\":\"0.5.0\",\"branch\":\"0.5.0\",\"queueAutoRun\":true,\"queueTaskId\":\"t2\",\"runCommand\":\"npm run dev -- --port 5180\",\"run\":{\"status\":\"exited\",\"startedAt\":1789990000000,\"endedAt\":1789990500000,\"exitCode\":1,\"taskId\":\"t2\"}},{\"id\":\"s-bugs\",\"name\":\"bugfixes\",\"queueAutoRun\":true,\"runCommand\":\"npm run dev\",\"run\":{\"status\":\"stopped\",\"startedAt\":1789980000000,\"endedAt\":1789980100000}}],\"lastStreamId\":\"s-050\",\"tasks\":[{\"id\":\"t1\",\"name\":\"fix-auth\",\"streamId\":\"s-main\",\"streamName\":\"main\",\"status\":\"working\",\"since\":1790000000000,\"activity\":\"Running Bash\",\"lastInteractedAt\":1790000000000,\"attentionAt\":1790000000000,\"eventAt\":1790000000000,\"unread\":true,\"tabs\":[{\"id\":\"tab1\",\"type\":\"claude-chat\",\"title\":\"Claude\",\"status\":\"working\",\"since\":1790000000000,\"activity\":\"Running Bash\",\"topic\":\"Fix the login redirect\"},{\"id\":\"tab2\",\"type\":\"terminal\",\"title\":\"zsh\",\"status\":\"idle\"}]},{\"id\":\"t2\",\"name\":\"Fix the login redirect\",\"streamId\":\"s-050\",\"streamName\":\"0.5.0\",\"status\":\"idle\",\"branch\":\"0.5.0--fix-the-login-redirect\",\"landing\":{\"state\":\"conflict\",\"files\":[\"src/auth.ts\",\"src/login.ts\"],\"fileCount\":2},\"tabs\":[{\"id\":\"tab3\",\"type\":\"claude-chat\",\"title\":\"Claude\",\"status\":\"idle\"},{\"id\":\"tab5\",\"type\":\"codex\",\"title\":\"Codex\",\"status\":\"idle\",\"chat\":true}]},{\"id\":\"t3\",\"name\":\"bump-deps\",\"streamId\":\"s-050\",\"streamName\":\"0.5.0\",\"status\":\"exited\",\"since\":1789990000000,\"snoozedUntil\":1790003600000,\"branch\":\"0.5.0--bump-deps\",\"landing\":{\"state\":\"blocked\",\"intent\":\"land\",\"files\":[\"package.json\"],\"fileCount\":1,\"message\":\"error: Your local changes to the following files would be overwritten by merge\"},\"tabs\":[]},{\"id\":\"t4\",\"name\":\"Terminal\",\"streamId\":\"s-main\",\"streamName\":\"main\",\"status\":\"attention\",\"snoozeUntilAttention\":true,\"scheduled\":\"Hourly smoke\",\"tabs\":[{\"id\":\"tab4\",\"type\":\"terminal\",\"title\":\"zsh\",\"status\":\"attention\"}]}],\"queue\":[{\"id\":\"q1\",\"text\":\"Add rate limiting to the login route\",\"streamId\":\"s-main\"},{\"id\":\"q2\",\"text\":\"Bump the version to 0.5.1\\nand tag it\",\"streamId\":\"s-050\"}],\"schedules\":[{\"id\":\"sc1\",\"name\":\"SDK usage check\",\"prompt\":\"Check whether the Agent SDK usage bug is fixed\",\"every\":1,\"unit\":\"week\",\"nextRunAt\":1790600000000,\"lastRun\":{\"at\":1789995000000,\"outcome\":\"quiet\",\"taskId\":\"t9\",\"note\":\"Issue still open\"}},{\"id\":\"sc2\",\"name\":\"Dependency audit\",\"prompt\":\"Run npm audit\",\"streamId\":\"s-050\",\"every\":2,\"unit\":\"day\",\"nextRunAt\":1790100000000,\"paused\":true},{\"id\":\"sc3\",\"name\":\"Hourly smoke\",\"prompt\":\"Run the smoke test\",\"every\":6,\"unit\":\"hour\",\"nextRunAt\":1790010000000,\"lastRun\":{\"at\":1790000000000,\"outcome\":\"running\",\"taskId\":\"t4\"}}]},{\"id\":\"p2\",\"name\":\"remote-box\",\"remote\":true,\"streams\":[{\"id\":\"s-main-2\",\"name\":\"main\",\"main\":true}],\"tasks\":[]},{\"id\":\"p3\",\"name\":\"moved-away\",\"remote\":false,\"streams\":[{\"id\":\"s-main-3\",\"name\":\"main\",\"main\":true}],\"tasks\":[],\"missingFolder\":true}],\"pinned\":[{\"projectId\":\"p1\",\"streamId\":\"s-050\",\"taskId\":\"t2\"},{\"projectId\":\"p1\",\"streamId\":\"s-bugs\"},{\"projectId\":\"p2\"}]}}",
+      "json": "{\"t\":\"evt\",\"e\":\"inbox\",\"seq\":1,\"inbox\":{\"desktop\":{\"id\":\"20671253fbf6054273bb719d3a34999b\",\"name\":\"join3r-mbp\"},\"generatedAt\":1790000000000,\"projects\":[{\"id\":\"p1\",\"name\":\"api-server\",\"emoji\":\"🚀\",\"remote\":false,\"streams\":[{\"id\":\"s-main\",\"name\":\"main\",\"main\":true,\"runCommand\":\"npm run dev\",\"run\":{\"status\":\"running\",\"startedAt\":1789999000000},\"commands\":[{\"id\":\"run\",\"name\":\"run\",\"command\":\"npm run dev\"},{\"id\":\"c-install\",\"name\":\"install\",\"command\":\"npm ci\"},{\"id\":\"c-staging\",\"name\":\"run (staging)\",\"command\":\"npm run dev -- --mode staging\"}],\"runs\":[{\"commandId\":\"run\",\"name\":\"run\",\"command\":\"npm run dev\",\"status\":\"running\",\"startedAt\":1789999000000},{\"commandId\":\"c-install\",\"name\":\"install\",\"command\":\"npm ci\",\"status\":\"exited\",\"startedAt\":1789998000000,\"endedAt\":1789998060000,\"exitCode\":0}]},{\"id\":\"s-050\",\"name\":\"0.5.0\",\"branch\":\"0.5.0\",\"queueAutoRun\":true,\"queueTaskId\":\"t2\",\"runCommand\":\"npm run dev -- --port 5180\",\"run\":{\"status\":\"exited\",\"startedAt\":1789990000000,\"endedAt\":1789990500000,\"exitCode\":1,\"taskId\":\"t2\"}},{\"id\":\"s-bugs\",\"name\":\"bugfixes\",\"queueAutoRun\":true,\"runCommand\":\"npm run dev\",\"run\":{\"status\":\"stopped\",\"startedAt\":1789980000000,\"endedAt\":1789980100000}}],\"lastStreamId\":\"s-050\",\"tasks\":[{\"id\":\"t1\",\"name\":\"fix-auth\",\"streamId\":\"s-main\",\"streamName\":\"main\",\"status\":\"working\",\"since\":1790000000000,\"activity\":\"Running Bash\",\"lastInteractedAt\":1790000000000,\"attentionAt\":1790000000000,\"eventAt\":1790000000000,\"unread\":true,\"tabs\":[{\"id\":\"tab1\",\"type\":\"claude-chat\",\"title\":\"Claude\",\"status\":\"working\",\"since\":1790000000000,\"activity\":\"Running Bash\",\"topic\":\"Fix the login redirect\"},{\"id\":\"tab2\",\"type\":\"terminal\",\"title\":\"zsh\",\"status\":\"idle\"}]},{\"id\":\"t2\",\"name\":\"Fix the login redirect\",\"streamId\":\"s-050\",\"streamName\":\"0.5.0\",\"status\":\"idle\",\"branch\":\"0.5.0--fix-the-login-redirect\",\"landing\":{\"state\":\"conflict\",\"files\":[\"src/auth.ts\",\"src/login.ts\"],\"fileCount\":2},\"tabs\":[{\"id\":\"tab3\",\"type\":\"claude-chat\",\"title\":\"Claude\",\"status\":\"idle\"},{\"id\":\"tab5\",\"type\":\"codex\",\"title\":\"Codex\",\"status\":\"idle\",\"chat\":true}]},{\"id\":\"t3\",\"name\":\"bump-deps\",\"streamId\":\"s-050\",\"streamName\":\"0.5.0\",\"status\":\"exited\",\"since\":1789990000000,\"snoozedUntil\":1790003600000,\"branch\":\"0.5.0--bump-deps\",\"landing\":{\"state\":\"blocked\",\"intent\":\"land\",\"files\":[\"package.json\"],\"fileCount\":1,\"message\":\"error: Your local changes to the following files would be overwritten by merge\"},\"tabs\":[]},{\"id\":\"t4\",\"name\":\"Terminal\",\"streamId\":\"s-main\",\"streamName\":\"main\",\"status\":\"attention\",\"snoozeUntilAttention\":true,\"scheduled\":\"Hourly smoke\",\"tabs\":[{\"id\":\"tab4\",\"type\":\"terminal\",\"title\":\"zsh\",\"status\":\"attention\"}]}],\"queue\":[{\"id\":\"q1\",\"text\":\"Add rate limiting to the login route\",\"streamId\":\"s-main\"},{\"id\":\"q2\",\"text\":\"Bump the version to 0.5.1\\nand tag it\",\"streamId\":\"s-050\"}],\"schedules\":[{\"id\":\"sc1\",\"name\":\"SDK usage check\",\"prompt\":\"Check whether the Agent SDK usage bug is fixed\",\"every\":1,\"unit\":\"week\",\"nextRunAt\":1790600000000,\"lastRun\":{\"at\":1789995000000,\"outcome\":\"quiet\",\"taskId\":\"t9\",\"note\":\"Issue still open\"}},{\"id\":\"sc2\",\"name\":\"Dependency audit\",\"prompt\":\"Run npm audit\",\"streamId\":\"s-050\",\"every\":2,\"unit\":\"day\",\"nextRunAt\":1790100000000,\"paused\":true},{\"id\":\"sc3\",\"name\":\"Hourly smoke\",\"prompt\":\"Run the smoke test\",\"every\":6,\"unit\":\"hour\",\"nextRunAt\":1790010000000,\"lastRun\":{\"at\":1790000000000,\"outcome\":\"running\",\"taskId\":\"t4\"}}]},{\"id\":\"p2\",\"name\":\"remote-box\",\"remote\":true,\"streams\":[{\"id\":\"s-main-2\",\"name\":\"main\",\"main\":true}],\"tasks\":[]},{\"id\":\"p3\",\"name\":\"moved-away\",\"remote\":false,\"streams\":[{\"id\":\"s-main-3\",\"name\":\"main\",\"main\":true}],\"tasks\":[],\"missingFolder\":true},{\"id\":\"p4\",\"name\":\"web-dashboard\",\"remote\":false,\"streams\":[{\"id\":\"s-main-4\",\"name\":\"main\",\"main\":true}],\"tasks\":[],\"moving\":true}],\"pinned\":[{\"projectId\":\"p1\",\"streamId\":\"s-050\",\"taskId\":\"t2\"},{\"projectId\":\"p1\",\"streamId\":\"s-bugs\"},{\"projectId\":\"p2\"}],\"moves\":[{\"id\":\"mv-1\",\"projectId\":\"p4\",\"projectName\":\"web-dashboard\",\"from\":\"This Mac\",\"to\":\"Lab\",\"state\":\"sending\",\"percent\":45,\"updatedAt\":1790000000000},{\"id\":\"mv-2\",\"projectId\":\"p9\",\"projectName\":\"docs-site\",\"from\":\"Lab\",\"to\":\"Cloud\",\"state\":\"waiting\",\"working\":2,\"updatedAt\":1789999000000},{\"id\":\"mv-3\",\"projectId\":\"p8\",\"projectName\":\"infra\",\"from\":\"This Mac\",\"to\":\"Cloud\",\"state\":\"paused\",\"message\":\"Cloud is offline.\",\"updatedAt\":1789998000000},{\"id\":\"mv-4\",\"projectId\":\"p7\",\"projectName\":\"blog\",\"from\":\"Cloud\",\"to\":\"This Mac\",\"state\":\"done\",\"updatedAt\":1789997000000}]}}",
       "expected": {
         "t": "evt",
         "e": "inbox",
@@ -655,6 +710,20 @@
               ],
               "tasks": [],
               "missingFolder": true
+            },
+            {
+              "id": "p4",
+              "name": "web-dashboard",
+              "remote": false,
+              "streams": [
+                {
+                  "id": "s-main-4",
+                  "name": "main",
+                  "main": true
+                }
+              ],
+              "tasks": [],
+              "moving": true
             }
           ],
           "pinned": [
@@ -670,12 +739,53 @@
             {
               "projectId": "p2"
             }
+          ],
+          "moves": [
+            {
+              "id": "mv-1",
+              "projectId": "p4",
+              "projectName": "web-dashboard",
+              "from": "This Mac",
+              "to": "Lab",
+              "state": "sending",
+              "updatedAt": 1790000000000,
+              "percent": 45
+            },
+            {
+              "id": "mv-2",
+              "projectId": "p9",
+              "projectName": "docs-site",
+              "from": "Lab",
+              "to": "Cloud",
+              "state": "waiting",
+              "updatedAt": 1789999000000,
+              "working": 2
+            },
+            {
+              "id": "mv-3",
+              "projectId": "p8",
+              "projectName": "infra",
+              "from": "This Mac",
+              "to": "Cloud",
+              "state": "paused",
+              "updatedAt": 1789998000000,
+              "message": "Cloud is offline."
+            },
+            {
+              "id": "mv-4",
+              "projectId": "p7",
+              "projectName": "blog",
+              "from": "Cloud",
+              "to": "This Mac",
+              "state": "done",
+              "updatedAt": 1789997000000
+            }
           ]
         }
       }
     },
     {
-      "json": "{\"t\":\"evt\",\"e\":\"inbox\",\"seq\":2,\"inbox\":{\"desktop\":{\"id\":\"20671253fbf6054273bb719d3a34999b\",\"name\":\"join3r-mbp\",\"color\":\"blue\"},\"generatedAt\":1790000000000,\"layout\":\"grid\",\"projects\":[{\"id\":\"p1\",\"name\":\"api-server\",\"remote\":false,\"emoji\":null,\"pinned\":true,\"lastStreamId\":null,\"missingFolder\":\"yes\",\"streams\":[{\"id\":\"s-main\",\"name\":\"main\",\"main\":\"yes\",\"branch\":null,\"color\":\"green\",\"queueAutoRun\":\"yes\",\"queueTaskId\":null,\"runCommand\":null,\"run\":null},{\"id\":\"s-2\",\"name\":\"two\",\"runCommand\":\"make run\",\"run\":{\"status\":\"exited\",\"startedAt\":5,\"endedAt\":null,\"exitCode\":-15,\"pid\":42}}],\"queue\":[{\"id\":\"q1\",\"text\":\"Add rate limiting\",\"streamId\":\"s-main\",\"author\":\"me\"}],\"schedules\":[{\"id\":\"sc1\",\"name\":\"Check\",\"prompt\":\"Go\",\"every\":1,\"unit\":\"week\",\"nextRunAt\":5,\"paused\":\"yes\",\"streamId\":null,\"color\":\"red\",\"lastRun\":{\"at\":4,\"outcome\":\"cancelled\"}},{\"id\":\"sc2\",\"name\":\"Monthly\",\"prompt\":\"Go\",\"every\":1,\"unit\":\"month\",\"nextRunAt\":5},{\"id\":\"sc3\",\"name\":\"Daily\",\"prompt\":\"Go\",\"every\":1,\"unit\":\"day\",\"nextRunAt\":5,\"lastRun\":{\"at\":4,\"outcome\":\"failed\",\"taskId\":null,\"note\":\"Claude is off\"}}],\"tasks\":[{\"id\":\"t1\",\"name\":\"fix-auth\",\"streamId\":\"s-main\",\"streamName\":\"main\",\"status\":\"thinking\",\"since\":null,\"activity\":null,\"notes\":\"x\",\"attentionAt\":null,\"branch\":null,\"unread\":false,\"settledAt\":1789990000000,\"snoozeUntilAttention\":\"yes\",\"landing\":{\"state\":\"queued\",\"intent\":\"squash\",\"files\":null,\"fileCount\":null,\"message\":null,\"eta\":5},\"tabs\":[{\"id\":\"tab1\",\"type\":\"gemini\",\"title\":\"Gemini\",\"status\":\"thinking\",\"since\":5,\"badge\":3},{\"id\":\"tab2\",\"type\":\"pi\",\"title\":\"Pi\",\"status\":\"attention\",\"activity\":null}]}]}],\"pinned\":[{\"projectId\":\"p1\",\"streamId\":null,\"taskId\":null,\"color\":\"red\"}]},\"compressed\":false}",
+      "json": "{\"t\":\"evt\",\"e\":\"inbox\",\"seq\":2,\"inbox\":{\"desktop\":{\"id\":\"20671253fbf6054273bb719d3a34999b\",\"name\":\"join3r-mbp\",\"color\":\"blue\"},\"generatedAt\":1790000000000,\"layout\":\"grid\",\"projects\":[{\"id\":\"p1\",\"name\":\"api-server\",\"remote\":false,\"emoji\":null,\"pinned\":true,\"lastStreamId\":null,\"missingFolder\":\"yes\",\"moving\":\"yes\",\"streams\":[{\"id\":\"s-main\",\"name\":\"main\",\"main\":\"yes\",\"branch\":null,\"color\":\"green\",\"queueAutoRun\":\"yes\",\"queueTaskId\":null,\"runCommand\":null,\"run\":null},{\"id\":\"s-2\",\"name\":\"two\",\"runCommand\":\"make run\",\"run\":{\"status\":\"exited\",\"startedAt\":5,\"endedAt\":null,\"exitCode\":-15,\"pid\":42}}],\"queue\":[{\"id\":\"q1\",\"text\":\"Add rate limiting\",\"streamId\":\"s-main\",\"author\":\"me\"}],\"schedules\":[{\"id\":\"sc1\",\"name\":\"Check\",\"prompt\":\"Go\",\"every\":1,\"unit\":\"week\",\"nextRunAt\":5,\"paused\":\"yes\",\"streamId\":null,\"color\":\"red\",\"lastRun\":{\"at\":4,\"outcome\":\"cancelled\"}},{\"id\":\"sc2\",\"name\":\"Monthly\",\"prompt\":\"Go\",\"every\":1,\"unit\":\"month\",\"nextRunAt\":5},{\"id\":\"sc3\",\"name\":\"Daily\",\"prompt\":\"Go\",\"every\":1,\"unit\":\"day\",\"nextRunAt\":5,\"lastRun\":{\"at\":4,\"outcome\":\"failed\",\"taskId\":null,\"note\":\"Claude is off\"}}],\"tasks\":[{\"id\":\"t1\",\"name\":\"fix-auth\",\"streamId\":\"s-main\",\"streamName\":\"main\",\"status\":\"thinking\",\"since\":null,\"activity\":null,\"notes\":\"x\",\"attentionAt\":null,\"branch\":null,\"unread\":false,\"settledAt\":1789990000000,\"snoozeUntilAttention\":\"yes\",\"landing\":{\"state\":\"queued\",\"intent\":\"squash\",\"files\":null,\"fileCount\":null,\"message\":null,\"eta\":5},\"tabs\":[{\"id\":\"tab1\",\"type\":\"gemini\",\"title\":\"Gemini\",\"status\":\"thinking\",\"since\":5,\"badge\":3},{\"id\":\"tab2\",\"type\":\"pi\",\"title\":\"Pi\",\"status\":\"attention\",\"activity\":null}]}]}],\"pinned\":[{\"projectId\":\"p1\",\"streamId\":null,\"taskId\":null,\"color\":\"red\"}],\"moves\":[{\"id\":\"mv-1\",\"projectId\":\"p1\",\"projectName\":\"api-server\",\"from\":\"This Mac\",\"to\":\"Lab\",\"state\":\"verifying\",\"percent\":140,\"working\":0,\"message\":null,\"eta\":5,\"updatedAt\":5}]},\"compressed\":false}",
       "expected": {
         "t": "evt",
         "e": "inbox",
@@ -770,6 +880,18 @@
             {
               "projectId": "p1"
             }
+          ],
+          "moves": [
+            {
+              "id": "mv-1",
+              "projectId": "p1",
+              "projectName": "api-server",
+              "from": "This Mac",
+              "to": "Lab",
+              "state": "verifying",
+              "updatedAt": 5,
+              "percent": 100
+            }
           ]
         }
       }
@@ -800,7 +922,7 @@
     }
   ],
   "inboxWithUnknownFields": {
-    "json": "{\"desktop\":{\"id\":\"20671253fbf6054273bb719d3a34999b\",\"name\":\"join3r-mbp\",\"color\":\"blue\"},\"generatedAt\":1790000000000,\"layout\":\"grid\",\"projects\":[{\"id\":\"p1\",\"name\":\"api-server\",\"remote\":false,\"emoji\":null,\"pinned\":true,\"lastStreamId\":null,\"missingFolder\":\"yes\",\"streams\":[{\"id\":\"s-main\",\"name\":\"main\",\"main\":\"yes\",\"branch\":null,\"color\":\"green\",\"queueAutoRun\":\"yes\",\"queueTaskId\":null,\"runCommand\":null,\"run\":null},{\"id\":\"s-2\",\"name\":\"two\",\"runCommand\":\"make run\",\"run\":{\"status\":\"exited\",\"startedAt\":5,\"endedAt\":null,\"exitCode\":-15,\"pid\":42}}],\"queue\":[{\"id\":\"q1\",\"text\":\"Add rate limiting\",\"streamId\":\"s-main\",\"author\":\"me\"}],\"schedules\":[{\"id\":\"sc1\",\"name\":\"Check\",\"prompt\":\"Go\",\"every\":1,\"unit\":\"week\",\"nextRunAt\":5,\"paused\":\"yes\",\"streamId\":null,\"color\":\"red\",\"lastRun\":{\"at\":4,\"outcome\":\"cancelled\"}},{\"id\":\"sc2\",\"name\":\"Monthly\",\"prompt\":\"Go\",\"every\":1,\"unit\":\"month\",\"nextRunAt\":5},{\"id\":\"sc3\",\"name\":\"Daily\",\"prompt\":\"Go\",\"every\":1,\"unit\":\"day\",\"nextRunAt\":5,\"lastRun\":{\"at\":4,\"outcome\":\"failed\",\"taskId\":null,\"note\":\"Claude is off\"}}],\"tasks\":[{\"id\":\"t1\",\"name\":\"fix-auth\",\"streamId\":\"s-main\",\"streamName\":\"main\",\"status\":\"thinking\",\"since\":null,\"activity\":null,\"notes\":\"x\",\"attentionAt\":null,\"branch\":null,\"unread\":false,\"settledAt\":1789990000000,\"snoozeUntilAttention\":\"yes\",\"landing\":{\"state\":\"queued\",\"intent\":\"squash\",\"files\":null,\"fileCount\":null,\"message\":null,\"eta\":5},\"tabs\":[{\"id\":\"tab1\",\"type\":\"gemini\",\"title\":\"Gemini\",\"status\":\"thinking\",\"since\":5,\"badge\":3},{\"id\":\"tab2\",\"type\":\"pi\",\"title\":\"Pi\",\"status\":\"attention\",\"activity\":null}]}]}],\"pinned\":[{\"projectId\":\"p1\",\"streamId\":null,\"taskId\":null,\"color\":\"red\"}]}",
+    "json": "{\"desktop\":{\"id\":\"20671253fbf6054273bb719d3a34999b\",\"name\":\"join3r-mbp\",\"color\":\"blue\"},\"generatedAt\":1790000000000,\"layout\":\"grid\",\"projects\":[{\"id\":\"p1\",\"name\":\"api-server\",\"remote\":false,\"emoji\":null,\"pinned\":true,\"lastStreamId\":null,\"missingFolder\":\"yes\",\"moving\":\"yes\",\"streams\":[{\"id\":\"s-main\",\"name\":\"main\",\"main\":\"yes\",\"branch\":null,\"color\":\"green\",\"queueAutoRun\":\"yes\",\"queueTaskId\":null,\"runCommand\":null,\"run\":null},{\"id\":\"s-2\",\"name\":\"two\",\"runCommand\":\"make run\",\"run\":{\"status\":\"exited\",\"startedAt\":5,\"endedAt\":null,\"exitCode\":-15,\"pid\":42}}],\"queue\":[{\"id\":\"q1\",\"text\":\"Add rate limiting\",\"streamId\":\"s-main\",\"author\":\"me\"}],\"schedules\":[{\"id\":\"sc1\",\"name\":\"Check\",\"prompt\":\"Go\",\"every\":1,\"unit\":\"week\",\"nextRunAt\":5,\"paused\":\"yes\",\"streamId\":null,\"color\":\"red\",\"lastRun\":{\"at\":4,\"outcome\":\"cancelled\"}},{\"id\":\"sc2\",\"name\":\"Monthly\",\"prompt\":\"Go\",\"every\":1,\"unit\":\"month\",\"nextRunAt\":5},{\"id\":\"sc3\",\"name\":\"Daily\",\"prompt\":\"Go\",\"every\":1,\"unit\":\"day\",\"nextRunAt\":5,\"lastRun\":{\"at\":4,\"outcome\":\"failed\",\"taskId\":null,\"note\":\"Claude is off\"}}],\"tasks\":[{\"id\":\"t1\",\"name\":\"fix-auth\",\"streamId\":\"s-main\",\"streamName\":\"main\",\"status\":\"thinking\",\"since\":null,\"activity\":null,\"notes\":\"x\",\"attentionAt\":null,\"branch\":null,\"unread\":false,\"settledAt\":1789990000000,\"snoozeUntilAttention\":\"yes\",\"landing\":{\"state\":\"queued\",\"intent\":\"squash\",\"files\":null,\"fileCount\":null,\"message\":null,\"eta\":5},\"tabs\":[{\"id\":\"tab1\",\"type\":\"gemini\",\"title\":\"Gemini\",\"status\":\"thinking\",\"since\":5,\"badge\":3},{\"id\":\"tab2\",\"type\":\"pi\",\"title\":\"Pi\",\"status\":\"attention\",\"activity\":null}]}]}],\"pinned\":[{\"projectId\":\"p1\",\"streamId\":null,\"taskId\":null,\"color\":\"red\"}],\"moves\":[{\"id\":\"mv-1\",\"projectId\":\"p1\",\"projectName\":\"api-server\",\"from\":\"This Mac\",\"to\":\"Lab\",\"state\":\"verifying\",\"percent\":140,\"working\":0,\"message\":null,\"eta\":5,\"updatedAt\":5}]}",
     "expected": {
       "desktop": {
         "id": "20671253fbf6054273bb719d3a34999b",
@@ -891,6 +1013,18 @@
         {
           "projectId": "p1"
         }
+      ],
+      "moves": [
+        {
+          "id": "mv-1",
+          "projectId": "p1",
+          "projectName": "api-server",
+          "from": "This Mac",
+          "to": "Lab",
+          "state": "verifying",
+          "percent": 100,
+          "updatedAt": 5
+        }
       ]
     }
   },
@@ -912,6 +1046,7 @@
       "{\"t\":\"evt\",\"e\":\"inbox\",\"seq\":1,\"inbox\":{\"desktop\":{\"id\":\"20671253fbf6054273bb719d3a34999b\",\"name\":\"join3r-mbp\"},\"generatedAt\":1,\"projects\":[{\"id\":\"p\",\"name\":\"p\",\"remote\":false,\"tasks\":[]}]}}",
       "{\"t\":\"evt\",\"e\":\"inbox\",\"seq\":1,\"inbox\":{\"desktop\":{\"id\":\"20671253fbf6054273bb719d3a34999b\",\"name\":\"join3r-mbp\"},\"generatedAt\":1,\"projects\":[{\"id\":\"p\",\"name\":\"p\",\"remote\":false,\"streams\":[],\"tasks\":[{\"id\":\"t\",\"name\":\"t\",\"tabs\":[]}]}]}}",
       "{\"t\":\"evt\",\"e\":\"pairing\",\"status\":\"maybe\"}",
+      "{\"t\":\"evt\",\"e\":\"inbox\",\"seq\":1,\"inbox\":{\"desktop\":{\"id\":\"20671253fbf6054273bb719d3a34999b\",\"name\":\"join3r-mbp\"},\"generatedAt\":1,\"projects\":[],\"moves\":[{\"id\":\"mv\",\"projectId\":\"p\",\"projectName\":\"p\",\"state\":\"done\",\"updatedAt\":1}]}}",
       "[1,2,3]",
       "not json"
     ]

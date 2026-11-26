@@ -30,7 +30,8 @@ import type {
   InboxStream as MobileInboxStream,
   InboxStreamRun as MobileInboxStreamRun,
   InboxTab as MobileInboxTab,
-  InboxTask as MobileInboxTask
+  InboxTask as MobileInboxTask,
+  InboxMove as MobileMove
 } from '../../../protocol/ts/index.ts'
 
 type MobileTabType = typeof INBOX_TAB_TYPES[number]
@@ -261,7 +262,7 @@ export function isVisibleOnMobile(project: Project): boolean {
  * Archived streams and tasks live outside `project.streams` (`archive/<id>.json`),
  * so only open ones are ever sent.
  */
-function buildProject(project: Project, lookup: InboxTabLookup, now: number, missingFolder: boolean, runs: StreamRunLookup, diffs: TaskDiffLookup): MobileInboxProject {
+function buildProject(project: Project, lookup: InboxTabLookup, now: number, missingFolder: boolean, runs: StreamRunLookup, diffs: TaskDiffLookup, moving: boolean): MobileInboxProject {
   const lastStream = project.streams.find((stream) => stream.id === project.lastStreamId)
   const queue = buildQueue(project)
   const schedules = buildSchedules(project)
@@ -276,7 +277,8 @@ function buildProject(project: Project, lookup: InboxTabLookup, now: number, mis
     tasks: project.streams.flatMap((stream) => stream.tasks.map((task) => buildTask(stream, task, lookup, now, diffs, tree))),
     ...(queue.length > 0 ? { queue } : {}),
     ...(schedules.length > 0 ? { schedules } : {}),
-    ...(missingFolder ? { missingFolder: true as const } : {})
+    ...(missingFolder ? { missingFolder: true as const } : {}),
+    ...(moving ? { moving: true as const } : {})
   }
 }
 
@@ -348,18 +350,21 @@ export function buildInbox(
   /** Tasks' lines added and removed (§4.4 `diff`). */
   diffs: TaskDiffLookup = () => undefined,
   /** Plan windows per claude.ai login (§4.4 `limits`). */
-  planAccounts: readonly PlanAccount[] = []
+  planAccounts: readonly PlanAccount[] = [],
+  /** Project moves (§8.30): this host's projects moving away, and the moves a desktop drives. */
+  moves: { moving: ReadonlySet<string>; list: readonly MobileMove[] } = { moving: new Set(), list: [] }
 ): MobileInbox {
   const visible = orderedProjects(data).filter(isVisibleOnMobile)
   const inbox: MobileInbox = {
     desktop: { id: desktop.id, name: desktop.name },
     generatedAt: now,
-    projects: visible.map((project) => buildProject(project, lookup, now, missingFolders.has(project.id), runs, diffs))
+    projects: visible.map((project) => buildProject(project, lookup, now, missingFolders.has(project.id), runs, diffs, moves.moving.has(project.id)))
   }
   const pinned = buildPinned(data, visible)
   if (pinned.length > 0) inbox.pinned = pinned
   const limits = planAccounts.map(wirePlanLimit)
   if (limits.length > 0) inbox.limits = limits
+  if (moves.list.length > 0) inbox.moves = [...moves.list]
   return inbox
 }
 

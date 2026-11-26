@@ -287,6 +287,26 @@ describe('TaskLandingManager', () => {
     expect(git(ws.worktreePath, 'status', '--porcelain')).toContain('c.txt')
   })
 
+  it('refuses every landing call while the project moves to another host, and touches nothing', async () => {
+    const ws = taskWorktree('t1')
+    write(ws.worktreePath, 'c.txt', 'x\n')
+    let frozen: string | null = 'This project is moving to another host; nothing new starts in it until the move ends.'
+    setTasks([task('t1', 'Moving', ws)], { deps: { refusal: (projectId) => (projectId === 'p1' ? frozen : null) } })
+    const refused = { status: 'failed', error: frozen }
+
+    expect(await manager.landTask('p1', 't1')).toEqual(refused)
+    expect(await manager.landTask('p1', 't1', { keepWorktree: true, byAgent: true })).toEqual(refused)
+    expect(await manager.updateFromStream('p1', 't1', { byAgent: true })).toEqual(refused)
+    expect(await manager.retryLanding('p1', 't1')).toEqual(refused)
+    expect(await manager.closeWorktree('p1', 't1', 'discard')).toEqual(refused)
+    expect(fs.existsSync(ws.worktreePath)).toBe(true)
+    expect(git(ws.worktreePath, 'status', '--porcelain')).toContain('c.txt')
+    expect(subjectsSinceMaster(repo, 'release')).toEqual([])
+
+    frozen = null
+    expect(await manager.landTask('p1', 't1', { keepWorktree: true })).toEqual({ status: 'landed' })
+  })
+
   it('lands mid-turn when the task\'s own agent asks, with its summary', async () => {
     const ws = taskWorktree('t1')
     write(ws.worktreePath, 'c.txt', 'x\n')

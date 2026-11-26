@@ -95,12 +95,14 @@ struct InboxView: View {
     private func list(now: Date) -> some View {
         let partition = model.inboxPartition(now: now)
         let apps = model.inboxApps()
+        let moves = model.projectMoves()
         return List(selection: $selection) {
             DesktopBanners(desktops: model.desktops)
             limitsSection(now: now)
-            if partition.isEmpty && apps.isEmpty {
+            if partition.isEmpty && apps.isEmpty && moves.isEmpty {
                 emptyState
             }
+            movesSection(moves)
             appsSection(apps, now: now)
             if grouped {
                 byProject(partition, now: now)
@@ -170,6 +172,23 @@ struct InboxView: View {
                 PlanLimitTiles(limits: limits, now: now)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
+            }
+        }
+    }
+
+    /// Moves (§8.30): the project moves the desktops drive, as the desktop
+    /// Inbox's Moves group lists them. Status only: Resume, Cancel and
+    /// Dismiss are on the desktop.
+    @ViewBuilder
+    private func movesSection(_ moves: [InboxMove]) -> some View {
+        if !moves.isEmpty {
+            Section {
+                ForEach(moves) { move in
+                    InboxMoveRow(move: move, onOpen: onOpenProject)
+                }
+            } header: {
+                GroupHeader(title: "Moves", count: moves.count,
+                            tint: moves.contains(where: \.needsLook) ? (moves.contains { $0.state == "failed" } ? .red : .orange) : .primary)
             }
         }
     }
@@ -540,6 +559,7 @@ struct InboxRow: View {
                     Text(entry.project.name)
                         .font(.body.weight(.bold))
                         .layoutPriority(1)
+                    ProjectMoveMark(project: entry.project)
                     if let place = streamAndDesktop {
                         Text(place)
                             .font(.subheadline)
@@ -754,6 +774,7 @@ struct ProjectCardHeader: View {
                 .font(.headline)
                 .lineLimit(1)
             if group.project.missingFolder { MissingFolderMark() }
+            ProjectMoveMark(project: group.project)
             if let desktopName {
                 Text(desktopName)
                     .font(.subheadline)

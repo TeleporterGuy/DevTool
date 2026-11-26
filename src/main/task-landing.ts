@@ -82,6 +82,11 @@ export interface TaskLandingDeps {
    */
   onResumed?(projectId: string, taskId: string, intent: TaskLandingIntent, result: TaskLandingResult): void
   log?(message: string): void
+  /**
+   * Why nothing may change the project's worktrees now (it is moving to another
+   * host: `HostMoves.frozenReason`), or null. Every call is then `failed` with it.
+   */
+  refusal?(projectId: string): string | null
   /** Rebase-and-fast-forward rounds before giving up on a stream that keeps moving. */
   maxAttempts?: number
   /**
@@ -822,15 +827,19 @@ export class TaskLandingManager {
   private enqueue(projectId: string, taskId: string, run: (at: Located) => Promise<TaskLandingResult>): Promise<TaskLandingResult> {
     const found = this.locate(projectId, taskId)
     if (typeof found === 'string') return Promise.resolve(failed(found))
+    const refused = this.deps.refusal?.(projectId)
+    if (refused) return Promise.resolve(failed(refused))
     if (this.busy.has(taskId)) return Promise.resolve(failed('This task is already landing'))
     this.busy.add(taskId)
     const key = found.stream.id
     const previous = this.queues.get(key) ?? Promise.resolve()
     const result = previous
       .then(async () => {
-        // Re-read: the queue may have waited a while.
+        // Re-read: the queue may have waited a while (and the project may have frozen meanwhile).
         const at = this.locate(projectId, taskId)
-        return typeof at === 'string' ? failed(at) : run(at)
+        if (typeof at === 'string') return failed(at)
+        const frozen = this.deps.refusal?.(projectId)
+        return frozen ? failed(frozen) : run(at)
       })
       .catch((err: unknown) => {
         const error = errorMessage(err)

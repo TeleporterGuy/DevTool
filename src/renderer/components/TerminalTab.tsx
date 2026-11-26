@@ -59,6 +59,18 @@ interface TerminalEntry {
   restoring: boolean
   pendingData: string[]
   suppressResizeEvents: number
+  /** Where its process runs (a server id, or `local`). */
+  host: string
+}
+
+/**
+ * The tab's xterm, unless it belongs to another host: a project moved to this Mac
+ * mounts its tab body anew while the old host's copy is still mounted for a
+ * moment, and that copy must not take the new xterm into its own (dying) element.
+ */
+function hostEntry(tabId: string, host: string): TerminalEntry | undefined {
+  const entry = terminals.get(tabId)
+  return entry && entry.host === host ? entry : undefined
 }
 
 const terminals = new Map<string, TerminalEntry>()
@@ -160,6 +172,7 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, project
   // A server tab waits for its server, and attaches again (a new xterm, fed the
   // scrollback) each time the server comes back.
   const serverOnline = useServerOnline(serverId)
+  const host = serverId ?? 'local'
   const prevServerOnlineRef = useRef(serverOnline)
   const [attachEpoch, setAttachEpoch] = useState(0)
 
@@ -204,11 +217,11 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, project
   useEffect(() => {
     if (visible) return
     focusClaimRef.current = false
-    if (!terminals.has(tabId)) return
+    if (!hostEntry(tabId, host)) return
     disposeTerminal(tabId, { killRuntime: false, persistScrollback: false })
     initializedRef.current = false
     spawnedRef.current = false
-  }, [visible, tabId])
+  }, [visible, tabId, host])
 
   // Poll SSH status (tracks both connection and disconnection for remote tabs)
   useEffect(() => {
@@ -230,13 +243,13 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, project
     const wasOnline = prevServerOnlineRef.current
     prevServerOnlineRef.current = serverOnline
     if (!serverId || !serverOnline || wasOnline) return
-    if (!terminals.has(tabId)) return
+    if (!hostEntry(tabId, host)) return
     disposeTerminal(tabId, { killRuntime: false, persistScrollback: false })
     initializedRef.current = false
     spawnedRef.current = false
     statusStore.setStatus(tabId, null, 'server-reattach')
     setAttachEpoch(n => n + 1)
-  }, [serverOnline, serverId, tabId, statusStore])
+  }, [serverOnline, serverId, tabId, statusStore, host])
 
   // Respawn PTY after SSH reconnection (detect false→true transition)
   useEffect(() => {
@@ -264,6 +277,7 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, project
     if (!hostRef.current || !config || !visible) return
 
     const existingEntry = terminals.get(tabId)
+    if (existingEntry && existingEntry.host !== host) return
     if (existingEntry) {
       const terminalElement = existingEntry.term.element
       if (terminalElement && terminalElement.parentElement !== hostRef.current) {
@@ -351,6 +365,7 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, project
       scrollbarBinding: null,
       linkContextMenuBinding,
       restoring: false,
+      host,
       pendingData: [],
       suppressResizeEvents: 0
     })
@@ -391,7 +406,7 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, project
     ensurePtyExitListener()
     ensurePtySizeListener()
     ensureBeforeUnloadHandler()
-  }, [tabId, config, effectiveTerminalTheme, terminalZoomDelta, addTab, projectId, taskId, visible, markTaskInteracted, attachEpoch])
+  }, [tabId, config, effectiveTerminalTheme, terminalZoomDelta, addTab, projectId, taskId, visible, markTaskInteracted, attachEpoch, host])
 
   // Manage WebGL addon lifecycle based on visibility
   useEffect(() => {
@@ -428,7 +443,7 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, project
     const container = containerRef.current
     const ro = new ResizeObserver(() => {
       if (container.clientWidth === 0 || container.clientHeight === 0) return
-      const entry = terminals.get(tabId)
+      const entry = hostEntry(tabId, host)
       if (entry) {
         if (!spawnedRef.current || (visible && document.hasFocus() && focusClaimRef.current)) {
           entry.fitAddon.fit()
@@ -495,7 +510,7 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, project
     })
     ro.observe(container)
     return () => ro.disconnect()
-  }, [tabId, config, sshReady, sshConfig, shellCommand, projectId, visible, serverOnline, attachEpoch])
+  }, [tabId, config, sshReady, sshConfig, shellCommand, projectId, visible, serverOnline, attachEpoch, host])
 
   // Focus terminal on visibility change
   useEffect(() => {
@@ -544,10 +559,14 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, project
       if (removedId !== tabId) return
       // `keepRuntime`: main already ended the process (the project moved to a server); only this copy goes.
       disposeTerminal(tabId, keepRuntime ? { killRuntime: false, persistScrollback: false } : undefined)
+      // Its status goes too: a moved tab mounts again elsewhere with a fresh shell, and
+      // this copy's decay timer dies on unmount, which would leave it "working" for good.
+      if (decayTimerRef.current) window.clearTimeout(decayTimerRef.current)
+      statusStore.removeTab(tabId)
     }
     window.addEventListener('tab-removed', handler)
     return () => window.removeEventListener('tab-removed', handler)
-  }, [tabId])
+  }, [tabId, statusStore])
 
   // Cmd+F to open search
   useEffect(() => {

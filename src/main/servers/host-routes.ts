@@ -270,7 +270,26 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
 
   // Open in IDE's key on a server (ipc/host-ssh.ts): the desktop's main calls these, never a window
   'host-ssh-authorize-key': { by: [{ host: 0 }] },
-  'host-ssh-revoke-key': { by: [{ host: 0 }] }
+  'host-ssh-revoke-key': { by: [{ host: 0 }] },
+
+  // Moving a project between hosts (ipc/host-move.ts, protocol/SERVER.md §14): the desktop's
+  // orchestrator calls a server's as its main client and drives its own in process. A window
+  // never routes them by project: here they reach this desktop's host, which refuses windows.
+  'move-scan': 'local',
+  'move-probe': 'local',
+  'move-quiesce': 'local',
+  'move-release': 'local',
+  'move-pack': 'local',
+  'move-staged-bytes': 'local',
+  'move-apply': 'local',
+  'move-status': 'local',
+  'move-result': 'local',
+  'move-abort': 'local',
+  'move-finish-source': 'local',
+  'move-cleanup': 'local',
+  'move-leftovers': 'local',
+  'move-leftover-delete': 'local',
+  'move-public-key': 'local'
 }
 
 /**
@@ -355,5 +374,7 @@ export const SERVER_PRIVATE_EVENTS: readonly string[] = [
   // A desktop's own windows' list; a server sends its prompts as server-secret-requests-changed.
   'secret-requests-changed',
   // DesktopRouting folds it into this desktop's list.
-  'server-secret-requests-changed'
+  'server-secret-requests-changed',
+  // A move's progress on that server: the desktop's move orchestrator follows it (ServerHub.onEvent).
+  'move-progress'
 ]

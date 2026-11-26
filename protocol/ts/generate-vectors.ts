@@ -276,12 +276,21 @@ function appMessages(): unknown {
       },
       { id: 'p2', name: 'remote-box', remote: true, streams: [{ id: 's-main-2', name: 'main', main: true }], tasks: [] },
       // §4.4: a project whose folder is gone from the desktop.
-      { id: 'p3', name: 'moved-away', remote: false, streams: [{ id: 's-main-3', name: 'main', main: true }], tasks: [], missingFolder: true }
+      { id: 'p3', name: 'moved-away', remote: false, streams: [{ id: 's-main-3', name: 'main', main: true }], tasks: [], missingFolder: true },
+      // §8.30: a project moving away from this host.
+      { id: 'p4', name: 'web-dashboard', remote: false, streams: [{ id: 's-main-4', name: 'main', main: true }], tasks: [], moving: true }
     ],
     pinned: [
       { projectId: 'p1', streamId: 's-050', taskId: 't2' },
       { projectId: 'p1', streamId: 's-bugs' },
       { projectId: 'p2' }
+    ],
+    // §8.30: the moves this desktop drives.
+    moves: [
+      { id: 'mv-1', projectId: 'p4', projectName: 'web-dashboard', from: 'This Mac', to: 'Lab', state: 'sending', percent: 45, updatedAt: 1790000000000 },
+      { id: 'mv-2', projectId: 'p9', projectName: 'docs-site', from: 'Lab', to: 'Cloud', state: 'waiting', working: 2, updatedAt: 1789999000000 },
+      { id: 'mv-3', projectId: 'p8', projectName: 'infra', from: 'This Mac', to: 'Cloud', state: 'paused', message: 'Cloud is offline.', updatedAt: 1789998000000 },
+      { id: 'mv-4', projectId: 'p7', projectName: 'blog', from: 'Cloud', to: 'This Mac', state: 'done', updatedAt: 1789997000000 }
     ]
   }
   const withExtras = {
@@ -290,7 +299,7 @@ function appMessages(): unknown {
     layout: 'grid',
     projects: [{
       // `missingFolder` counts only as `true`.
-      id: 'p1', name: 'api-server', remote: false, emoji: null, pinned: true, lastStreamId: null, missingFolder: 'yes',
+      id: 'p1', name: 'api-server', remote: false, emoji: null, pinned: true, lastStreamId: null, missingFolder: 'yes', moving: 'yes',
       // A null `run` or `runCommand` is absent; a newer desktop's extra run fields are dropped.
       streams: [
         { id: 's-main', name: 'main', main: 'yes', branch: null, color: 'green', queueAutoRun: 'yes', queueTaskId: null, runCommand: null, run: null },
@@ -316,7 +325,11 @@ function appMessages(): unknown {
         ]
       }]
     }],
-    pinned: [{ projectId: 'p1', streamId: null, taskId: null, color: 'red' }]
+    pinned: [{ projectId: 'p1', streamId: null, taskId: null, color: 'red' }],
+    // §8.30: a newer desktop's state is kept, percent is capped at 100, a zero `working` and null fields are absent.
+    moves: [
+      { id: 'mv-1', projectId: 'p1', projectName: 'api-server', from: 'This Mac', to: 'Lab', state: 'verifying', percent: 140, working: 0, message: null, eta: 5, updatedAt: 5 }
+    ]
   }
   const withExtrasExpected = {
     desktop: { id: inbox.desktop.id, name: 'join3r-mbp' },
@@ -341,7 +354,8 @@ function appMessages(): unknown {
         ]
       }]
     }],
-    pinned: [{ projectId: 'p1' }]
+    pinned: [{ projectId: 'p1' }],
+    moves: [{ id: 'mv-1', projectId: 'p1', projectName: 'api-server', from: 'This Mac', to: 'Lab', state: 'verifying', percent: 100, updatedAt: 5 }]
   }
   const phonePair = { v: 2, min: 2, app: 'ios/0.2.0', features: [], kind: 'pair', proof, deviceName: "Vladimir's iPhone", ed: phoneEd }
   const phoneResume = { v: 2, min: 2, app: 'ios/0.2.0', features: ['x'], kind: 'resume', deviceName: 'iPad', ed: phoneEd }
@@ -391,6 +405,8 @@ function appMessages(): unknown {
         text({ t: 'evt', e: 'inbox', seq: 1, inbox: { desktop: inbox.desktop, generatedAt: 1, projects: [{ id: 'p', name: 'p', remote: false, tasks: [] }] } }),
         text({ t: 'evt', e: 'inbox', seq: 1, inbox: { desktop: inbox.desktop, generatedAt: 1, projects: [{ id: 'p', name: 'p', remote: false, streams: [], tasks: [{ id: 't', name: 't', tabs: [] }] }] } }),
         text({ t: 'evt', e: 'pairing', status: 'maybe' }),
+        // §8.30: a move without its hosts.
+        text({ t: 'evt', e: 'inbox', seq: 1, inbox: { desktop: inbox.desktop, generatedAt: 1, projects: [], moves: [{ id: 'mv', projectId: 'p', projectName: 'p', state: 'done', updatedAt: 1 }] } }),
         '[1,2,3]',
         'not json'
       ]

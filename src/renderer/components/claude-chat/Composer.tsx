@@ -35,6 +35,8 @@ interface Props {
   agent?: ChatAgent
   busy: boolean
   disabled?: boolean
+  /** Why it is disabled, in the box's place ("Moving to Lab. Prompts wait until it is there."). */
+  disabledReason?: string
   info: ChatSessionInfo
   usage?: ChatUsage
   models: ChatModelOption[]
@@ -367,7 +369,7 @@ export default function Composer(props: Props): React.ReactElement {
     writeBusySendMode(mode)
     textareaRef.current?.focus()
   }
-  const placeholder = !busy
+  const placeholder = disabled && props.disabledReason ? props.disabledReason : !busy
     ? `Message ${features.label} — @ for files, / for commands, ! for shell`
     : busyMode === 'queue'
       ? `Queue a message — sent when ${features.label} finishes (${modKey}↵ steers now)`

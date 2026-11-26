@@ -9,6 +9,8 @@ export interface QueuedTaskRunnerDeps {
   subscribe(listener: (tabId: string) => void): () => void
   /** Why a Claude chat can't start in the project now (Claude off), or null. */
   blocker(project: Project): string | null
+  /** The project is moving to another host: its queued tasks wait (they start on the target). */
+  paused?(projectId: string): boolean
   ensureWorktree(projectId: string, taskId: string): Promise<{ ok: true } | { ok: false; error: string }>
   sendFirstPrompt(projectId: string, taskId: string, tabId: string, prompt: string, mode: string | undefined, model?: string): Promise<void>
   log(message: string): void
@@ -81,6 +83,7 @@ export class QueuedTaskRunner {
     for (const project of this.deps.peek().projects) {
       // A server's projects are run by the server's own runner.
       if (project.host) continue
+      if (this.deps.paused?.(project.id)) continue
       for (const task of queuedTasksTakenOver(project, tabId => this.deps.statusOf(tabId))) {
         this.deps.commit(mapProject(this.deps.peek(), project.id, p => clearQueued(p, task.id)))
       }

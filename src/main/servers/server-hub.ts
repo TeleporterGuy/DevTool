@@ -234,6 +234,11 @@ export class ServerHub {
     }
   }
 
+  /** Whether the server's last hello listed `feature` (false for a server never reached since DevTool started). */
+  hasFeature(serverId: string, feature: string): boolean {
+    return this.connections.get(serverId)?.features.includes(feature) ?? false
+  }
+
   /** Runs `ch` on the server as the local window `clientId`. Rejects with LinkError (`server-offline` when not connected). */
   call(serverId: string, clientId: string, ch: string, args: unknown[] = [], options: { focused?: boolean } = {}): Promise<unknown> {
     const connection = this.connections.get(serverId)

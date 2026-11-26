@@ -136,6 +136,53 @@ final class AppModel {
         })
     }
 
+    /// Project moves (§8.30): every move the desktops that list `project.move`
+    /// drive, oldest first. A move both a desktop and another of its hosts
+    /// report shows once.
+    func projectMoves() -> [InboxMove] {
+        var seen = Set<String>()
+        return desktops
+            .filter { supports(DesktopFeature.projectMove, on: $0.id) }
+            .flatMap { inboxes[$0.id]?.moves ?? [] }
+            .filter { seen.insert($0.id).inserted }
+            .sorted { $0.updatedAt < $1.updatedAt }
+    }
+
+    /// The move to show on a project (§8.30), found by its id on any host: a
+    /// project keeps its id when it moves, so a server's project shows the move
+    /// its desktop drives.
+    func move(forProject projectId: String) -> InboxMove? {
+        InboxMove.current(for: projectId, in: projectMoves())
+    }
+
+    /// One line on a project while it moves (tiles, rows, pickers): the move's
+    /// detail when a desktop sends it, else "Moving…" for a project its host
+    /// froze (§8.30 `moving`, which only a `project.move` host sends); nil when
+    /// it isn't moving.
+    func moveLine(_ project: InboxProject) -> (text: String, move: InboxMove?)? {
+        let move = self.move(forProject: project.id)
+        if let move, !move.isFinished { return (move.statusText, move) }
+        return project.moving ? ("Moving…", nil) : nil
+    }
+
+    /// Where a moved project is now: the first host whose inbox has it, one
+    /// that isn't moving it away first.
+    func projectRef(forProject projectId: String) -> ProjectRef? {
+        var fallback: ProjectRef?
+        for desktop in desktops {
+            guard let project = inboxes[desktop.id]?.projects.first(where: { $0.id == projectId }) else { continue }
+            let ref = ProjectRef(desktopId: desktop.id, projectId: projectId)
+            if !project.moving { return ref }
+            fallback = fallback ?? ref
+        }
+        return fallback
+    }
+
+    /// The project as some host's inbox has it (for its tile), or nil.
+    func anyProject(_ projectId: String) -> InboxProject? {
+        projectRef(forProject: projectId).flatMap { inboxes[$0.desktopId]?.projects.first(where: { $0.id == projectId }) }
+    }
+
     /// Claude plan limits per account, across the desktops (§4.4 `limits`).
     func planLimits() -> [InboxPlanLimit] {
         InboxPlanLimit.merged(desktops.compactMap { inboxes[$0.id] })

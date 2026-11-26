@@ -162,6 +162,9 @@ struct NewTaskSheet: View {
                         } else if let selection, selectedProject?.missingFolder == true {
                             Text("This project's folder is gone from \(model.desktop(selection.desktopId)?.name ?? "the desktop"). Point the project at its new place in DevTool's Project settings to start tasks in it.")
                                 .foregroundStyle(.red)
+                        } else if let project = selectedProject, project.moving {
+                            Text("\(model.moveLine(project)?.move.map { "\($0.statusText)." } ?? "This project is moving to another host.") Nothing new starts in it until the move ends.")
+                                .foregroundStyle(.orange)
                         } else if inStreamFolder {
                             Text("Works in the \(streamFolderPlace), with no worktree of its own and nothing to land.")
                         } else if let stream = selectedStream, let branch = stream.branch {
@@ -232,6 +235,7 @@ struct NewTaskSheet: View {
                     } else {
                         Button("Start") { Task { await start() } }
                             .disabled(trimmed.isEmpty || selection == nil || offline || selectedProject?.missingFolder == true
+                                      || selectedProject?.moving == true
                                       || creatingProject || (imagesUnsupported != nil && !images.isEmpty))
                     }
                 }
@@ -526,6 +530,7 @@ struct ProjectNameLabel: View {
                     .accessibilityLabel("Remote")
             }
             if project.missingFolder { MissingFolderMark() }
+            ProjectMoveMark(project: project)
         }
         .lineLimit(1)
     }

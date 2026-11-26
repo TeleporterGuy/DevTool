@@ -51,6 +51,9 @@ import type { AgentActivity } from '../shared/agent-activity'
 import type { MobilePairingInvite, MobileState } from '../shared/mobile'
 import type { ExternalMcpMode, ExternalMcpState } from '../shared/external-mcp'
 import type { UpdateStatus } from '../shared/updates'
+import type {
+  MoveChoices, MoveEndpoint, MoveLeftoverEntry, MoveProbe, MovePublicKey, MoveScan, ProjectMoveStartOptions, ProjectMoveTargets, ProjectMoveView
+} from '../shared/host-move'
 import type { ProjectMoveResult, ServerDeviceCode, ServerInvite, ServerRemoveOptions, ServerStatus, ServersState, ServerUpdateResult, SshHostProbeResult, SshInstallExit, SshInstallOptions, SshInstallTarget } from '../shared/servers'
 import type { ProjectsSources, ProjectsUpdate, SourceSaveResult } from '../shared/projects-sources'
 import type { HostCloneResult, HostDirListing, HostRepoDiscovery } from '../shared/host-fs'
@@ -837,6 +840,36 @@ const api = {
   serversSshProbe: (projectId: string): Promise<SshHostProbeResult> => ipcRenderer.invoke('servers-ssh-probe', projectId),
   /** Move the SSH project to that server, keeping its ids. Rejects with a readable message; nothing changed then. */
   serversMoveProject: (projectId: string, serverId: string): Promise<ProjectMoveResult> => ipcRenderer.invoke('servers-move-project', projectId, serverId),
+  // Move to… (plan 2026-11-26): a project between this Mac and its servers. Every change is also broadcast.
+  /** Where the project is and where it can go (an SSH project: only its machine's server). */
+  projectMoveTargets: (projectId: string): Promise<ProjectMoveTargets> => ipcRenderer.invoke('project-move-targets', projectId),
+  /** The preview from the project's host: what travels, what stays, sizes. */
+  projectMoveScan: (projectId: string, choices?: MoveChoices): Promise<MoveScan> => ipcRenderer.invoke('project-move-scan', projectId, choices),
+  /** The target's view of the folder, its disk, its agents and whether it can clone the project's remote. */
+  projectMoveProbe: (projectId: string, target: MoveEndpoint, targetPath: string): Promise<MoveProbe> =>
+    ipcRenderer.invoke('project-move-probe', projectId, target, targetPath),
+  /** Starts the move; follow it with `onProjectMovesChanged`. */
+  projectMoveStart: (projectId: string, target: MoveEndpoint, options?: ProjectMoveStartOptions): Promise<{ moveId: string }> =>
+    ipcRenderer.invoke('project-move-start', projectId, target, options),
+  /** Waiting for working tasks: stop them now. */
+  projectMoveStopNow: (moveId: string): Promise<void> => ipcRenderer.invoke('project-move-stop-now', moveId),
+  projectMoveResume: (moveId: string): Promise<void> => ipcRenderer.invoke('project-move-resume', moveId),
+  /** Rolls the move back (refused once it is switching over). */
+  projectMoveCancel: (moveId: string): Promise<void> => ipcRenderer.invoke('project-move-cancel', moveId),
+  /** Forgets a move that ended. */
+  projectMoveDismiss: (moveId: string): Promise<void> => ipcRenderer.invoke('project-move-dismiss', moveId),
+  projectMovesState: (): Promise<ProjectMoveView[]> => ipcRenderer.invoke('project-moves-state'),
+  onProjectMovesChanged: (callback: (moves: ProjectMoveView[]) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, moves: ProjectMoveView[]) => callback(moves)
+    ipcRenderer.on('project-moves-changed', handler)
+    return () => ipcRenderer.removeListener('project-moves-changed', handler)
+  },
+  /** Old folders projects left behind, on this Mac and the online servers. */
+  projectMoveLeftovers: (): Promise<MoveLeftoverEntry[]> => ipcRenderer.invoke('project-move-leftovers'),
+  /** Delete old folder: the folder and its outside worktrees (sessions stay). */
+  projectMoveLeftoverDelete: (host: MoveEndpoint, id: string): Promise<void> => ipcRenderer.invoke('project-move-leftover-delete', host, id),
+  /** Set up git access: the host's SSH public key (made when it has none). */
+  projectMovePublicKey: (target: MoveEndpoint): Promise<MovePublicKey> => ipcRenderer.invoke('project-move-public-key', target),
   // Updates (Settings → Updates). Main owns the state; every change is also broadcast.
   updatesGetStatus: (): Promise<UpdateStatus> => ipcRenderer.invoke('updates-get-status'),
   updatesCheck: (): Promise<UpdateStatus> => ipcRenderer.invoke('updates-check'),

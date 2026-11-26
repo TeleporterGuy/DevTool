@@ -9,6 +9,7 @@ import { addSavedHost, listHosts, removeSavedHost, shellHostKey, type HostEntry,
 import { parseSshTarget } from '../servers/sshTargets'
 import { Field, Group, HelperText, LinkBtn, PrimaryButton } from '../ui'
 import ServersSettings from './ServersSettings'
+import MoveLeftovers from '../move/MoveLeftovers'
 
 const DOT: Record<HostTone, string> = {
   ok: 'bg-success',
@@ -125,6 +126,8 @@ export default function HostsSettings({ onOpenRelay, focus }: { onOpenRelay: () 
         )}
         {ofKind('shell').length > 0 ? <Group>{rows(ofKind('shell'))}</Group> : adding !== 'shell' && <EmptyLine>No custom shells.</EmptyLine>}
       </HostSection>
+
+      <MoveLeftovers />
 
       <HelperText>
         SSH boxes and shells with no project left go away unless you added them here.

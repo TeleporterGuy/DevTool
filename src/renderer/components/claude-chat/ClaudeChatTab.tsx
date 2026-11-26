@@ -36,6 +36,7 @@ import ServerOfflineOverlay, { useServerOnline } from '../ServerOfflineOverlay'
 import AgentCliMissing from '../AgentCliMissing'
 import { useAgentCliGate } from '../../agentClis'
 import { showToast } from '../../toasts'
+import { useMoveFreeze } from '../../projectMoves'
 
 interface Props {
   /** The agent the chat runs; Claude when absent. */
@@ -75,6 +76,8 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
   const { addTab, updateTabSessionId, markTaskInteracted, markTaskEvent, convertClaudeTab, leaveAfterSend, projects, setActiveTab, switchToTask } = useApp()
   const statusStore = useTabStatusStore()
   const state = useChatState(tabId)
+  // A moving project's chats take no prompts until it is there (the host refuses them too).
+  const frozen = useMoveFreeze(projectId)
   const attachedRef = useRef(false)
   const visibleRef = useRef(visible)
   visibleRef.current = visible
@@ -565,6 +568,8 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
         <Composer
           agent={agent}
           busy={state.busy}
+          disabled={!!frozen}
+          {...(frozen ? { disabledReason: `${frozen}. Prompts wait until it is there.` } : {})}
           info={state.info}
           usage={state.usage}
           models={state.models}

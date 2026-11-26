@@ -81,6 +81,8 @@ export class ServerConnection {
   private pipe: DirectPipe | null = null
   /** The server said it takes direct offers. */
   private serverDirect = false
+  /** What the server's last hello said it serves (§2.2 `features`); empty before the first session. */
+  private serverFeatures: readonly string[] = []
   private directTimer: unknown = null
   private directBackoff = MIN_DIRECT_RETRY_MS
   private directRunning = false
@@ -97,6 +99,11 @@ export class ServerConnection {
 
   get state(): ServerConnectionKind {
     return this.kind
+  }
+
+  /** The `features` of the server's last hello (kept while offline: what it served when last seen). */
+  get features(): readonly string[] {
+    return this.serverFeatures
   }
 
   /** `direct` once this desktop sends over a direct pipe. */
@@ -265,6 +272,7 @@ export class ServerConnection {
     this.session = session
     this.paths = paths
     this.serverDirect = reply.features.includes(DIRECT_FEATURE)
+    this.serverFeatures = [...reply.features]
     this.directBackoff = MIN_DIRECT_RETRY_MS
     this.backoff = MIN_RETRY_MS
     this.deps.log(`server=${this.deps.id} online version=${reply.build.version} commit=${reply.build.commit.slice(0, 12)}`)

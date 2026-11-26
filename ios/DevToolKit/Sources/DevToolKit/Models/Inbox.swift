@@ -15,14 +15,17 @@ public struct Inbox: Codable, Sendable, Equatable {
     /// Claude plan limits per account, in the desktop's order (§4.4 `limits`);
     /// nil when the desktop knows no account or doesn't send them.
     public var limits: [InboxPlanLimit]?
+    /// Project moves the desktop drives, oldest first (§8.30 `moves`).
+    public var moves: [InboxMove]
 
     public init(desktop: InboxDesktop, generatedAt: Int64, projects: [InboxProject], pinned: [InboxPin] = [],
-                limits: [InboxPlanLimit]? = nil) {
+                limits: [InboxPlanLimit]? = nil, moves: [InboxMove] = []) {
         self.desktop = desktop
         self.generatedAt = generatedAt
         self.projects = projects
         self.pinned = pinned
         self.limits = limits
+        self.moves = moves
     }
 
     public init(from decoder: any Decoder) throws {
@@ -33,6 +36,7 @@ public struct Inbox: Codable, Sendable, Equatable {
         pinned = try c.decodeIfPresent([InboxPin].self, forKey: .pinned) ?? []
         // A malformed account drops only itself.
         limits = (try? c.decodeIfPresent([LossyPlanLimit].self, forKey: .limits))?.compactMap(\.value)
+        moves = (try? c.decodeIfPresent([InboxMove].self, forKey: .moves)) ?? []
     }
 
     public var generatedDate: Date { Date(unixMilliseconds: generatedAt) }
@@ -59,6 +63,79 @@ public struct Inbox: Codable, Sendable, Equatable {
             }
             return .project(project)
         }
+    }
+}
+
+/// One project move a desktop drives (§8.30 `moves`): status only, the phone
+/// starts, stops or cancels nothing.
+public struct InboxMove: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var projectId: String
+    /// The project's name as the move knows it (it may be in no inbox now).
+    public var projectName: String
+    /// Host names: "This Mac" for the desktop, else the server's name.
+    public var from: String
+    public var to: String
+    /// `waiting`, `packing`, `sending`, `applying`, `switching`, `paused`,
+    /// `done`, `failed` or `cancelled`; a newer desktop's state is kept and reads as moving.
+    public var state: String
+    /// Whole percent of the step it is on (`sending`, `applying`).
+    public var percent: Int?
+    /// `waiting`: the tasks still working.
+    public var working: Int?
+    /// `paused`: why; `failed`/`cancelled`: what went wrong.
+    public var message: String?
+    /// Unix milliseconds.
+    public var updatedAt: Int64
+
+    public init(id: String, projectId: String, projectName: String, from: String, to: String, state: String,
+                percent: Int? = nil, working: Int? = nil, message: String? = nil, updatedAt: Int64) {
+        self.id = id
+        self.projectId = projectId
+        self.projectName = projectName
+        self.from = from
+        self.to = to
+        self.state = state
+        self.percent = percent
+        self.working = working
+        self.message = message
+        self.updatedAt = updatedAt
+    }
+
+    /// The move is over: done, failed or cancelled.
+    public var isFinished: Bool { ["done", "failed", "cancelled"].contains(state) }
+    /// The move is over and the project is on `to`.
+    public var isDone: Bool { state == "done" }
+    /// Something the user has to look at on the desktop.
+    public var needsLook: Bool { state == "paused" || state == "failed" }
+
+    /// One line for the project's tile, row or screen: "Moving to Lab — 45%",
+    /// "Move to Lab paused", "Move to Lab failed: …", "Moved to Lab".
+    public var statusText: String {
+        switch state {
+        case "waiting":
+            if let working, working > 0 {
+                return "Moving to \(to) — waiting for \(working) \(working == 1 ? "task" : "tasks")"
+            }
+            return "Moving to \(to) — stopping tasks"
+        case "packing": return "Moving to \(to) — packing"
+        case "sending": return percent.map { "Moving to \(to) — \($0)%" } ?? "Moving to \(to) — sending"
+        case "applying": return percent.map { "Moving to \(to) — setting up, \($0)%" } ?? "Moving to \(to) — setting up"
+        case "switching": return "Moving to \(to) — finishing"
+        case "paused": return message.map { "Move to \(to) paused: \($0)" } ?? "Move to \(to) paused"
+        case "failed": return message.map { "Move to \(to) failed: \($0)" } ?? "Move to \(to) failed"
+        case "cancelled": return "Move to \(to) cancelled"
+        case "done": return "Moved to \(to)"
+        default: return "Moving to \(to)"
+        }
+    }
+
+    /// The move to show for a project from every host's inbox (a project keeps
+    /// its id when it moves): a running one first, else the latest finished one.
+    public static func current(for projectId: String, in moves: [InboxMove]) -> InboxMove? {
+        let mine = moves.filter { $0.projectId == projectId }
+        return mine.filter { !$0.isFinished }.max(by: { $0.updatedAt < $1.updatedAt })
+            ?? mine.max(by: { $0.updatedAt < $1.updatedAt })
     }
 }
 
@@ -232,10 +309,13 @@ public struct InboxProject: Codable, Sendable, Equatable, Identifiable {
     public var schedules: [InboxSchedule]
     /// The project's folder is gone from the desktop (§4.4): New task there would fail.
     public var missingFolder: Bool
+    /// The project is moving away from this host (§8.30): nothing new starts in it.
+    public var moving: Bool
 
     public init(id: String, name: String, emoji: String? = nil, remote: Bool = false,
                 streams: [InboxStream] = [], lastStreamId: String? = nil, tasks: [InboxTask],
-                queue: [InboxQueuedPrompt] = [], schedules: [InboxSchedule] = [], missingFolder: Bool = false) {
+                queue: [InboxQueuedPrompt] = [], schedules: [InboxSchedule] = [], missingFolder: Bool = false,
+                moving: Bool = false) {
         self.id = id
         self.name = name
         self.emoji = emoji
@@ -246,6 +326,7 @@ public struct InboxProject: Codable, Sendable, Equatable, Identifiable {
         self.queue = queue
         self.schedules = schedules
         self.missingFolder = missingFolder
+        self.moving = moving
     }
 
     public init(from decoder: any Decoder) throws {
@@ -260,6 +341,7 @@ public struct InboxProject: Codable, Sendable, Equatable, Identifiable {
         queue = try c.decodeIfPresent([InboxQueuedPrompt].self, forKey: .queue) ?? []
         schedules = (try? c.decodeIfPresent([InboxSchedule].self, forKey: .schedules)) ?? []
         missingFolder = (try? c.decodeIfPresent(Bool.self, forKey: .missingFolder)) == true
+        moving = (try? c.decodeIfPresent(Bool.self, forKey: .moving)) == true
     }
 
     /// The queued prompts that run in `stream`, in queue order.

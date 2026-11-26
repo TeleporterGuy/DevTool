@@ -12,6 +12,7 @@ import { autopilotAvailable, busyChoices, busyInSameFolder, canQueueStart, effec
 import { paletteEvents } from '../../palette/paletteEvents'
 import { useAllTabStatuses } from '../../context/TabStatusContext'
 import SameFolderWarning from './SameFolderWarning'
+import { useMoveFreeze } from '../../projectMoves'
 import { AttachmentStrip, toChatImages, useImageAttachments } from '../claude-chat/imageAttachments'
 
 const chipCls = 'flex items-center gap-1.5 h-6 bg-sel border-0 rounded-md px-2 text-sm text-body cursor-pointer hover:bg-row-sel hover:text-text transition-colors duration-(--motion-fast) min-w-0'
@@ -55,6 +56,8 @@ export default function DeskCompose({ projects, scope, config, theme, onCompose 
     () => composeTarget(projects, override ?? scope, readLastWhere()),
     [projects, override, scope]
   )
+  // A moving project takes no new tasks: the text stays until it is there.
+  const frozen = useMoveFreeze(target?.project.id)
   const { agent, isDefault } = deskAgents(config, target?.project, null)
   const canAutopilot = autopilotAvailable(target?.project, agent)
   // Only the chat view takes images; aiming elsewhere hides them rather than dropping them.
@@ -121,7 +124,7 @@ export default function DeskCompose({ projects, scope, config, theme, onCompose 
   /** Sends as the same-folder warning says (`choice`); ⌘↵'s Autopilot doesn't wait in the queue, so it starts here instead. */
   const fire = (onAutopilot: boolean): void => {
     const prompt = text.trim()
-    if (!prompt || !target) return
+    if (!prompt || !target || frozen) return
     writeLastWhere(target.project, target.stream)
     const autopilot = onAutopilot && canAutopilot
     if (choice === 'queue' && !autopilot) {
@@ -222,8 +225,8 @@ export default function DeskCompose({ projects, scope, config, theme, onCompose 
         <button
           type="button"
           className="shrink-0 size-6 inline-flex items-center justify-center rounded-md border-0 bg-accent text-accent-ink cursor-pointer transition-[opacity,transform] duration-(--motion-fast) hover:brightness-110 active:scale-95 disabled:opacity-25 disabled:cursor-default disabled:active:scale-100"
-          disabled={!text.trim() || !target}
-          title={target ? `Start the task (↵)${canAutopilot ? ' · ⌘↵ on Autopilot' : ''}` : 'Pick a project first: type @'}
+          disabled={!text.trim() || !target || !!frozen}
+          title={frozen ? `${frozen}: new tasks wait until it is there` : target ? `Start the task (↵)${canAutopilot ? ' · ⌘↵ on Autopilot' : ''}` : 'Pick a project first: type @'}
           aria-label="Start the task"
           onClick={() => fire(false)}
           data-testid="desk-compose-send"
@@ -231,7 +234,10 @@ export default function DeskCompose({ projects, scope, config, theme, onCompose 
           <ArrowUp size={14} strokeWidth={2.5} />
         </button>
       </div>
-      {target && text.trim() !== '' && (
+      {frozen && (
+        <div className="text-xs text-text-muted" data-testid="desk-compose-moving">{frozen}. New tasks for {target?.project.name} wait until it is there.</div>
+      )}
+      {target && !frozen && text.trim() !== '' && (
         <SameFolderWarning
           project={target.project}
           stream={target.stream}

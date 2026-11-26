@@ -50,8 +50,33 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/**
+ * A project's archive into a server's own (`archive-add-*`): streams first (each
+ * takes its own Done row along), then the tasks, in calls that fit a link message.
+ */
+export async function copyArchiveToServer(call: (ch: string, args: unknown[]) => Promise<unknown>, projectId: string, archive: ProjectArchive): Promise<void> {
+  for (const entry of archive.streams) {
+    await call('archive-add-stream', [projectId, entry])
+  }
+  let chunk: ArchivedTask[] = []
+  let bytes = 0
+  const flush = async (): Promise<void> => {
+    if (chunk.length === 0) return
+    await call('archive-add-tasks', [projectId, chunk])
+    chunk = []
+    bytes = 0
+  }
+  for (const entry of archive.tasks) {
+    const size = JSON.stringify(entry).length
+    if (chunk.length > 0 && (bytes + size > ARCHIVE_CHUNK_BYTES || chunk.length >= 500)) await flush()
+    chunk.push(entry)
+    bytes += size
+  }
+  await flush()
+}
+
 /** Agent tabs that wait for a click before resuming a session (Claude Code, Pi): the rest start on their own. */
-const LAZY_AGENT_TABS = new Set(['claude', 'pi'])
+export const LAZY_AGENT_TABS: ReadonlySet<string> = new Set(['claude', 'pi'])
 
 /**
  * Move to a DevTool server (plan step 11): an SSH project of this desktop
@@ -164,26 +189,8 @@ export class ProjectMover {
     return listing.path
   }
 
-  /** Streams first (each takes its own Done row along), then the tasks, in calls that fit a link message. */
-  private async copyArchive(serverId: string, projectId: string, archive: ProjectArchive): Promise<void> {
-    for (const entry of archive.streams) {
-      await this.deps.call(serverId, 'archive-add-stream', [projectId, entry])
-    }
-    let chunk: ArchivedTask[] = []
-    let bytes = 0
-    const flush = async (): Promise<void> => {
-      if (chunk.length === 0) return
-      await this.deps.call(serverId, 'archive-add-tasks', [projectId, chunk])
-      chunk = []
-      bytes = 0
-    }
-    for (const entry of archive.tasks) {
-      const size = JSON.stringify(entry).length
-      if (chunk.length > 0 && (bytes + size > ARCHIVE_CHUNK_BYTES || chunk.length >= 500)) await flush()
-      chunk.push(entry)
-      bytes += size
-    }
-    await flush()
+  private copyArchive(serverId: string, projectId: string, archive: ProjectArchive): Promise<void> {
+    return copyArchiveToServer((ch, args) => this.deps.call(serverId, ch, args), projectId, archive)
   }
 
   /** Takes the project off the server again (its archive there goes with it) and ends the reservation. */

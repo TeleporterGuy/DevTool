@@ -3,6 +3,7 @@ import { Check } from 'lucide-react'
 import type { DeskScope, Project } from '../../../shared/types'
 import ProjectTileBadge from '../ProjectTileBadge'
 import { useMenuPosition, type MenuAnchor } from '../../hooks/useMenuPosition'
+import { activeMoveOf, useProjectMoves } from '../../projectMoves'
 
 const itemCls = 'flex w-full items-center gap-2 px-2.5 py-1.5 rounded-md bg-transparent border-0 text-base text-text cursor-pointer hover:bg-sel text-left'
 
@@ -26,6 +27,7 @@ export default function DeskScopeMenu({ anchor, projects, pinnedIds, pinnedStrea
   onClose: () => void
 }): React.ReactElement | null {
   const pos = useMenuPosition<HTMLDivElement>(anchor)
+  const moves = useProjectMoves()
   useEffect(() => {
     if (!anchor) return
     const dismiss = (): void => onClose()
@@ -85,6 +87,10 @@ export default function DeskScopeMenu({ anchor, projects, pinnedIds, pinnedStrea
             <ProjectTileBadge project={project} theme={theme} size={16} />
             <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap">{project.name}</span>
             {missingDirIds.has(project.id) && <span className="w-[7px] h-[7px] rounded-full bg-crashed" title={`Folder not found: ${project.directory}`} />}
+            {(() => {
+              const move = activeMoveOf(project.id, moves)
+              return move && <span className="text-2xs text-accent shrink-0" title={`Moving to ${move.toName}`} data-testid="desk-scope-moving">{move.state === 'paused' ? 'move paused' : 'moving'}</span>
+            })()}
             {pinnedIds.has(project.id) && <span className="text-2xs text-text-subtle">pinned</span>}
             {isScope(project.id) && <Check size={13} className="text-text-muted" />}
           </button>

@@ -14,6 +14,9 @@ import { controlStreamRun, openStreamRunLogs, useAllStreamRuns } from '../../str
 import { serverName } from '../../serversState'
 import { paletteEvents } from '../../palette/paletteEvents'
 import { openEntityDialog } from '../../entityActions'
+import { moveFreezeText, shownMoveOf, useProjectMoves } from '../../projectMoves'
+import ProjectMoveCard from '../move/ProjectMoveCard'
+import { canOfferMove } from '../move/moveRules'
 import { useGitPosture } from '../../hooks/useGitPosture'
 import { useCommitHistory } from '../../hooks/useCommitHistory'
 import { useProjectArchive } from '../../hooks/archiveStore'
@@ -166,6 +169,7 @@ function StreamRow({ project, stream, color, graph, local, folderPosture, now, r
   const tip = streamTip(graph, stream)
   const tipDate = tip ? graph?.commits.find(c => c.hash === tip)?.isoDate : undefined
   const quiet = stream.tasks.length === 0
+  const frozen = moveFreezeText(project.id, useProjectMoves())
 
   // The state line: the folder's dirty files and origin; a worktree's base and its own dirty files.
   const state: string[] = []
@@ -213,8 +217,9 @@ function StreamRow({ project, stream, color, graph, local, folderPosture, now, r
       <StreamCommands project={project} stream={stream} runs={runs} />
       <button
         type="button"
-        className="shrink-0 inline-flex items-center gap-1 h-6 px-2 rounded-full border border-dashed border-border-strong bg-transparent text-xs text-text-subtle cursor-pointer hover:text-text hover:border-text-subtle"
-        title={`New task in ${stream.name}`}
+        className="shrink-0 inline-flex items-center gap-1 h-6 px-2 rounded-full border border-dashed border-border-strong bg-transparent text-xs text-text-subtle cursor-pointer hover:text-text hover:border-text-subtle disabled:opacity-50 disabled:cursor-default"
+        title={frozen ?? `New task in ${stream.name}`}
+        disabled={!!frozen}
         onClick={() => paletteEvents.emit('open-new-task-in', { projectId: project.id, streamId: stream.id })}
       >
         <Plus size={12} /> Task
@@ -550,8 +555,11 @@ export default function DeskProjectMap({ projectId }: { projectId: string }): Re
     [project, shownGraph, visible, showDone, expanded, rowLimit]
   )
   const tree = useMemo(() => delegationTree(project ? [project] : []), [project])
+  const moves = useProjectMoves()
 
   if (!project || !model) return null
+  const move = shownMoveOf(project.id, moves)
+  const frozen = moveFreezeText(project.id, moves)
 
   const colors = new Map(project.streams.map(stream => [stream.id, streamColor(project, stream, effectiveTheme)]))
   const colorOf = (streamId: string | undefined) => (streamId && colors.get(streamId)) || NOBODY
@@ -598,19 +606,37 @@ export default function DeskProjectMap({ projectId }: { projectId: string }): Re
           <button type="button" className={`${ghostCls} border-transparent text-text-muted hover:text-text`} onClick={() => openEntityDialog({ kind: 'project-settings', projectId: project.id })} data-testid="map-project-settings">
             <Cog size={14} /> Settings
           </button>
+          {canOfferMove(project) && (
+            <button
+              type="button"
+              className={`${ghostCls} border-transparent text-text-muted hover:text-text disabled:opacity-50 disabled:cursor-default`}
+              disabled={!!frozen}
+              title={frozen ?? 'Move it to this Mac or a DevTool server'}
+              onClick={() => openEntityDialog({ kind: 'move-project', project })}
+              data-testid="map-project-move"
+            >
+              Move to…
+            </button>
+          )}
           <button type="button" className={ghostCls} onClick={() => paletteEvents.emit('open-new-stream', project.id)} title={formatShortcutForApp('CmdOrCtrl+Alt+N')}>
             New stream
           </button>
           <button
             type="button"
-            className={`${ghostCls} border-accent bg-accent text-accent-ink font-semibold hover:bg-accent hover:brightness-105`}
+            className={`${ghostCls} border-accent bg-accent text-accent-ink font-semibold hover:bg-accent hover:brightness-105 disabled:opacity-50 disabled:cursor-default`}
             onClick={() => paletteEvents.emit('open-new-task-in', { projectId: project.id })}
-            title={formatShortcutForApp('CmdOrCtrl+N')}
+            disabled={!!frozen}
+            title={frozen ? `${frozen}: new tasks wait until it is there` : formatShortcutForApp('CmdOrCtrl+N')}
           >
             New task
           </button>
         </div>
       </div>
+      {move && (
+        <div className="px-7 pt-3" data-testid="map-project-move-state">
+          <ProjectMoveCard move={move} project={project} theme={effectiveTheme} showProject={false} />
+        </div>
+      )}
 
       <div className="px-7 pt-4 pb-1.5 border-b border-hair"><span className={headCls}>Streams</span></div>
       {project.streams.map(stream => (

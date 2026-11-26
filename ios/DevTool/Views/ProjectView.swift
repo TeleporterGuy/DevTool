@@ -144,6 +144,7 @@ struct ProjectView: View {
                     .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
             }
             .listSectionSpacing(.compact)
+            ProjectMoveBanner(project: project)
             if project.missingFolder {
                 Section {
                     Label {
@@ -181,6 +182,7 @@ struct ProjectView: View {
                         .font(.title.weight(.bold))
                         .lineLimit(2)
                     if project.missingFolder { MissingFolderMark() }
+                    ProjectMoveMark(project: project)
                 }
                 Text(subtitle(project))
                     .font(.footnote)
@@ -276,7 +278,7 @@ struct ProjectView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
-                .disabled(offline || project.missingFolder)
+                .disabled(offline || project.missingFolder || project.moving)
                 .accessibilityLabel("New task in \(stream.name)")
             }
         }

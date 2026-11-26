@@ -106,6 +106,11 @@ describe('hostChoicesFor', () => {
     expect(keys(projects[2])).toEqual(['shell:a', 'shell:b'])
   })
 
+  it('offers a movable project the other online servers and, from a server, This Mac', () => {
+    expect(keys(projects[0], true)).toEqual(['mac', 'server:s1'])
+    expect(keys(projects[4], true)).toEqual(['mac', 'server:s1'])
+  })
+
   it('offers an SSH project the online servers only when it can move', () => {
     expect(keys(projects[1])).toEqual(['ssh:me@box:22'])
     expect(keys(projects[1], true)).toEqual(['server:s1', 'ssh:me@box:22'])

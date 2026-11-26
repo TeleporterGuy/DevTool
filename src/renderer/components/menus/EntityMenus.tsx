@@ -4,7 +4,8 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { isRemoteProject, isShellCommandProject, pinnedItemKey } from '../../../shared/types'
 import type { PinnedItem, Project } from '../../../shared/types'
-import { canMoveToServer } from '../../../shared/project-move'
+import { canOfferMove } from '../move/moveRules'
+import { activeMoveOf, moveFreezeText, useProjectMoves } from '../../projectMoves'
 import { findStreamOfTask, findTaskInProject, taskMoveBlocker } from '../../../shared/streams'
 import { streamRunCrashed, streamRunTask } from '../../../shared/stream-run'
 import { openStreamRunCommands, useStreamRuns } from '../../streamRuns'
@@ -46,6 +47,22 @@ function revealItem(folder: string | null, projectId: string, onDone: () => void
         window.alert(`Couldn't open ${folder}: ${err instanceof Error ? err.message : String(err)}`)
       })
     }}>{revealInFolderLabel()}</button>
+  )
+}
+
+/** An item that waits while the project moves: greyed, with why ("Moving to Lab"). */
+function FrozenItem({ label, frozen, onClick, testId }: { label: string; frozen: string | null; onClick: () => void; testId?: string }): React.ReactElement {
+  return (
+    <button
+      className={`${menuItemCls} flex items-center gap-6 justify-between disabled:opacity-50 disabled:cursor-default`}
+      disabled={!!frozen}
+      title={frozen ?? undefined}
+      onClick={onClick}
+      data-testid={testId}
+    >
+      <span>{label}</span>
+      {frozen && <span className="text-text-subtle text-xs truncate max-w-[160px]">{frozen}</span>}
+    </button>
   )
 }
 
@@ -176,6 +193,7 @@ export function StreamMenuItems({ project, streamId, onDone, onRenameInline, onC
 }): React.ReactElement | null {
   const { projects, pinnedItems, togglePinnedItem } = useApp()
   const addEmptyTask = useAddEmptyTask()
+  const frozen = moveFreezeText(project.id, useProjectMoves())
   const stream = project.streams.find(s => s.id === streamId)
   if (!stream) return null
   const act = (fn: () => void) => () => { onDone(); fn() }
@@ -183,7 +201,7 @@ export function StreamMenuItems({ project, streamId, onDone, onRenameInline, onC
   return (
     <>
       <div className={sectionCls}>
-        <button className={menuItemCls} onClick={act(() => addEmptyTask(project.id, streamId))}>{newTaskLabel}</button>
+        <FrozenItem label={newTaskLabel} frozen={frozen} onClick={act(() => addEmptyTask(project.id, streamId))} />
       </div>
       {!isShellCommandProject(project) && <StreamRunMenuItems project={project} streamId={streamId} onDone={onDone} />}
       {canPushStream(project) && <StreamPushMenuItem project={project} streamId={streamId} onDone={onDone} />}
@@ -223,7 +241,7 @@ function renamesFolder(project: Project): boolean {
 
 /**
  * A project's menu: New task, New stream…, Rename, Pin, Duplicate, Settings,
- * Reconnect SSH, Move to a DevTool server…, Reveal, Delete…, Delete with
+ * Reconnect SSH, Move to…, Reveal, Delete…, Delete with
  * folder…, and where it lives.
  */
 export function ProjectMenuItems(props: ProjectMenuProps): React.ReactElement {
@@ -239,6 +257,9 @@ function ProjectMenuCheckingFolder(props: ProjectMenuProps): React.ReactElement 
 function ProjectMenuBody({ project, onDone, folderMissing, onRenameInline }: ProjectMenuProps & { folderMissing: boolean }): React.ReactElement {
   const { projects, pinnedItems, togglePinnedItem, connectSsh, removeProject } = useApp()
   const addEmptyTask = useAddEmptyTask()
+  const moves = useProjectMoves()
+  const moving = activeMoveOf(project.id, moves)
+  const frozen = moveFreezeText(project.id, moves)
   const act = (fn: () => void) => () => { onDone(); fn() }
   const pin: PinnedItem = { type: 'project', projectId: project.id }
   const folderRename = renamesFolder(project)
@@ -256,7 +277,7 @@ function ProjectMenuBody({ project, onDone, folderMissing, onRenameInline }: Pro
   return (
     <>
       <div className={sectionCls}>
-        <button className={menuItemCls} onClick={act(() => addEmptyTask(project.id))}>New task</button>
+        <FrozenItem label="New task" frozen={frozen} onClick={act(() => addEmptyTask(project.id))} />
         <button className={menuItemCls} onClick={act(() => paletteEvents.emit('open-new-stream', project.id))}>New stream…</button>
       </div>
       <button className={menuItemCls} onClick={act(() => {
@@ -272,8 +293,13 @@ function ProjectMenuBody({ project, onDone, folderMissing, onRenameInline }: Pro
       {isRemoteProject(project) && (
         <button className={menuItemCls} onClick={act(() => { connectSsh(project.id, project.ssh!).catch(() => {}) })}>Reconnect SSH</button>
       )}
-      {canMoveToServer(project) && (
-        <button className={menuItemCls} onClick={act(() => openEntityDialog({ kind: 'move-to-server', project }))}>Move to a DevTool server…</button>
+      {canOfferMove(project) && (
+        <FrozenItem
+          label="Move to…"
+          frozen={moving ? (moving.state === 'paused' ? `Move to ${moving.toName} paused` : `Moving to ${moving.toName}`) : null}
+          onClick={act(() => openEntityDialog({ kind: 'move-project', project }))}
+          testId="project-menu-move"
+        />
       )}
       {revealItem(revealFolder(projects, project.id), project.id, onDone)}
       <button className={dangerCls} onClick={act(() => {

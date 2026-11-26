@@ -253,6 +253,37 @@ import Testing
         #expect(projects.first?.objectValue?["missingFolder"] == .bool(true))
     }
 
+    @Test func movesDecodeAndRoundTrip() throws {
+        // The cache (Codable) keeps `moving` and `moves`; a bad `moves` drops only the list.
+        let inbox = try decode(#"{ "desktop": { "id": "d", "name": "n" }, "projects": [{ "id": "a", "name": "a", "moving": true }, { "id": "b", "name": "b", "moving": "yes" }], "moves": [{ "id": "mv", "projectId": "a", "projectName": "a", "from": "This Mac", "to": "Lab", "state": "sending", "percent": 45, "updatedAt": 5 }] }"#)
+        #expect(inbox.projects.map(\.moving) == [true, false])
+        #expect(inbox.moves == [InboxMove(id: "mv", projectId: "a", projectName: "a", from: "This Mac", to: "Lab", state: "sending", percent: 45, updatedAt: 5)])
+        let again = try JSONDecoder().decode(Inbox.self, from: try JSONEncoder().encode(inbox))
+        #expect(again == inbox)
+        #expect(try decode(#"{ "desktop": { "id": "d", "name": "n" }, "projects": [], "moves": 3 }"#).moves.isEmpty)
+    }
+
+    @Test func moveStatusText() {
+        func move(_ state: String, percent: Int? = nil, working: Int? = nil, message: String? = nil, at: Int64 = 1) -> InboxMove {
+            InboxMove(id: "mv-\(state)-\(at)", projectId: "p", projectName: "api", from: "This Mac", to: "Lab", state: state,
+                      percent: percent, working: working, message: message, updatedAt: at)
+        }
+        #expect(move("waiting", working: 2).statusText == "Moving to Lab — waiting for 2 tasks")
+        #expect(move("waiting", working: 1).statusText == "Moving to Lab — waiting for 1 task")
+        #expect(move("sending", percent: 45).statusText == "Moving to Lab — 45%")
+        #expect(move("applying", percent: 80).statusText == "Moving to Lab — setting up, 80%")
+        #expect(move("paused", message: "Lab is offline.").statusText == "Move to Lab paused: Lab is offline.")
+        #expect(move("failed", message: "clone failed").statusText == "Move to Lab failed: clone failed")
+        #expect(move("done").statusText == "Moved to Lab")
+        #expect(move("verifying").statusText == "Moving to Lab")
+        #expect(!move("verifying").isFinished && move("cancelled").isFinished)
+        // A running move beats a newer finished one; else the latest.
+        let running = move("sending", at: 1), finished = move("failed", at: 9)
+        #expect(InboxMove.current(for: "p", in: [finished, running]) == running)
+        #expect(InboxMove.current(for: "p", in: [finished, move("done", at: 3)]) == finished)
+        #expect(InboxMove.current(for: "q", in: [running]) == nil)
+    }
+
     @Test func roundTripsUnknownEnumsAsRawStrings() throws {
         let tab = InboxTab(id: "1", type: .unknown("browser"), title: "B", status: .unknown("sleeping"))
         let data = try JSONEncoder().encode(tab)

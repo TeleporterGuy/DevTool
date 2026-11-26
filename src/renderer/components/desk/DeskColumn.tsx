@@ -17,6 +17,7 @@ import { formatRelativeAge, groupInboxByProject, inboxSources, isSnoozed, partit
 import type { NewTaskSubmission } from '../newTask'
 import DeskCompose from './DeskCompose'
 import DeskRunDock from './DeskRunDock'
+import DeskMoves from '../move/DeskMoves'
 import DeskRow, { AutopilotMark, bestActivity, type DeskRowKind } from './DeskRow'
 import DeskScopeMenu from './DeskScopeMenu'
 import DeskSnoozeMenu, { type DeskSnoozeRequest } from './DeskSnoozeMenu'
@@ -644,6 +645,7 @@ export default function DeskColumn({
       </div>
 
       <div className="flex-1 overflow-y-auto pb-2" style={dockHeight ? { paddingBottom: dockHeight } : undefined} data-testid="desk-list">
+        {tab === 'inbox' && <DeskMoves projects={projects} scopeProjectId={scope?.projectId} theme={effectiveTheme} />}
         {grouped && tab !== 'done' && (listed.length === 0
           ? empty(tab === 'inbox' ? (scope ? 'Nothing here. Ask something above.' : 'Inbox zero. Ask something above.') : tab === 'working' ? 'No agent is working.' : 'Nothing snoozed.')
           : groupInboxByProject(listed, [...pinnedIds]).map(group => (

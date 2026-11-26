@@ -25,6 +25,7 @@ import type { AppStateCore } from './useAppStateCore'
 import { ensureRemoteConnected, type ConnectSsh } from './remote'
 import { findTask, insertTabAt, mapTask, patchTab, renameTabInData } from './projectsData'
 import { featureAvailable } from '../../../shared/project-features'
+import { refuseWhileMoving } from '../../projectMoves'
 
 export interface TabsActions {
   /** The new tab, or null when the task already has an agent and `type` is one (a second agent is a new task). */
@@ -82,6 +83,8 @@ export function useTabs(
     type: TabType,
     arg?: string | CreateTabOptions
   ) => {
+    // A moving project takes nothing new: the target checks every tab against the project as it left.
+    if (refuseWhileMoving(projectId, 'New tabs wait until it is there.')) return null
     const task = findTask(projectsRef.current, projectId, taskId)
     if (task && !canAddTabType(task, type)) return null
     const options = typeof arg === 'string' ? { filePath: arg } : (arg ?? {})

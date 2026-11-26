@@ -218,6 +218,7 @@ struct DesktopView: View {
                             Text(project.name)
                                 .lineLimit(1)
                             if project.missingFolder { MissingFolderMark() }
+                            ProjectMoveMark(project: project)
                         }
                     }
                     .opacity(model.isOffline(desktop.id) ? 0.55 : 1)
@@ -318,6 +319,7 @@ struct DesktopView: View {
 /// An Active project: tile, name, and its most urgent task's stream and need,
 /// with how many tasks need you.
 struct ActiveProjectRow: View {
+    @Environment(AppModel.self) private var model
     let summary: ProjectSummary
     let now: Date
 
@@ -335,12 +337,22 @@ struct ActiveProjectRow: View {
                             .accessibilityLabel("Remote")
                     }
                     if summary.project.missingFolder { MissingFolderMark() }
+                    ProjectMoveMark(project: summary.project)
                 }
                 .lineLimit(1)
-                Text(line)
-                    .font(.footnote)
-                    .foregroundStyle(summary.needsYou > 0 ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-                    .lineLimit(1)
+                if let move = model.moveLine(summary.project) {
+                    // A moving project says where it goes (§8.30).
+                    Text(move.text)
+                        .font(.footnote)
+                        .monospacedDigit()
+                        .foregroundStyle(move.move?.tint ?? .blue)
+                        .lineLimit(1)
+                } else {
+                    Text(line)
+                        .font(.footnote)
+                        .foregroundStyle(summary.needsYou > 0 ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 8)
             if summary.needsYou > 0 {

@@ -231,6 +231,33 @@ export interface InboxProject {
   schedules?: InboxSchedule[]
   /** The project's folder is gone from the desktop (moved, renamed or deleted); New task there fails (§4.4). */
   missingFolder?: true
+  /** The project is moving away from this host (§8.30): nothing new starts in it until the move ends. */
+  moving?: true
+}
+
+/** A move's states (§8.30), as the desktop's Inbox shows them. A receiver keeps an unknown one as a string. */
+export const INBOX_MOVE_STATES = ['waiting', 'packing', 'sending', 'applying', 'switching', 'paused', 'done', 'failed', 'cancelled'] as const
+export type InboxMoveState = (typeof INBOX_MOVE_STATES)[number]
+
+/** One project move the desktop drives (§8.30 `moves`). */
+export interface InboxMove {
+  /** The move's id. */
+  id: string
+  projectId: string
+  /** The project's name when the move started (it may be on neither inbox now). */
+  projectName: string
+  /** Host names: "This Mac" or a server's name. */
+  from: string
+  to: string
+  /** One of {@link INBOX_MOVE_STATES}, or a newer desktop's state kept as a string. */
+  state: string
+  /** Whole percent of the step it is on (`sending`, `applying`). */
+  percent?: number
+  /** `waiting`: how many tasks are still working. */
+  working?: number
+  /** `paused`: why; `failed`/`cancelled`: what went wrong. One line, at most 1000 characters. */
+  message?: string
+  updatedAt: number
 }
 
 /**
@@ -251,6 +278,8 @@ export interface Inbox {
   pinned?: InboxPin[]
   /** Claude plan windows per claude.ai login, sorted by `account`; absent when none is known (§4.4). */
   limits?: InboxPlanLimit[]
+  /** Project moves the desktop drives, oldest first; absent when there are none (§8.30). */
+  moves?: InboxMove[]
 }
 
 /** One claude.ai login's plan windows, as the desktop's hosts last read them (§4.4 `limits`). */
@@ -661,7 +690,28 @@ function parseProject(value: unknown): InboxProject {
     if (schedules.length > 0) project.schedules = schedules
   }
   if (o.missingFolder === true) project.missingFolder = true
+  if (o.moving === true) project.moving = true
   return project
+}
+
+function parseMove(value: unknown): InboxMove {
+  const o = obj(value, 'move')
+  const move: InboxMove = {
+    id: str(o, 'id'),
+    projectId: str(o, 'projectId'),
+    projectName: str(o, 'projectName'),
+    from: str(o, 'from'),
+    to: str(o, 'to'),
+    state: str(o, 'state'),
+    updatedAt: int(o, 'updatedAt')
+  }
+  const percent = optInt(o, 'percent')
+  if (percent !== undefined) move.percent = Math.min(percent, 100)
+  const working = optInt(o, 'working')
+  if (working !== undefined && working > 0) move.working = working
+  const message = optStr(o, 'message')
+  if (message !== undefined && message !== '') move.message = message
+  return move
 }
 
 function parsePin(value: unknown): InboxPin {
@@ -703,6 +753,10 @@ export function parseInbox(value: unknown): Inbox {
   if (o.limits !== undefined && o.limits !== null) {
     const limits = arr(o, 'limits').map(parsePlanLimit)
     if (limits.length > 0) inbox.limits = limits
+  }
+  if (o.moves !== undefined && o.moves !== null) {
+    const moves = arr(o, 'moves').map(parseMove)
+    if (moves.length > 0) inbox.moves = moves
   }
   return inbox
 }

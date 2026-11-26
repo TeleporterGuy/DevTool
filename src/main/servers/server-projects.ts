@@ -166,8 +166,8 @@ export class ServerProjects {
   /** The drops last logged, per server. */
   private readonly loggedDrops = new Map<string, string>()
   /**
-   * Projects moving onto a server from this desktop (Move to a DevTool server),
-   * by id, with their server. While this desktop still has its own copy, the
+   * Projects moving onto a server (from this desktop or from another server),
+   * by id, with their server. While the source still has its own copy, the
    * server's stays out of every window and out of routing (no collision drop),
    * yet counts as foreign, so the local store keeps its place in the order, its
    * pins and its tags when the local copy goes.
@@ -282,8 +282,8 @@ export class ServerProjects {
   }
 
   /**
-   * `projectId` is moving from this desktop to `serverId`: until {@link endIncoming},
-   * the server's copy is hidden while this desktop still has the project (see `incoming`).
+   * `projectId` is moving to `serverId`: until {@link endIncoming}, the server's
+   * copy is hidden while this desktop or another server still has the project (see `incoming`).
    */
   reserveIncoming(serverId: string, projectId: string): void {
     this.incoming.set(projectId, serverId)
@@ -451,8 +451,8 @@ export class ServerProjects {
       const dropped: string[] = []
       const projects: Project[] = []
       for (const raw of this.entries.get(serverId)!.data.projects) {
-        if (raw && isId(raw.id) && this.incoming.get(raw.id) === serverId && localIds.has(raw.id)) {
-          // Moving here, and this desktop still has it: not a collision, just not yet.
+        if (raw && isId(raw.id) && this.incoming.get(raw.id) === serverId && (localIds.has(raw.id) || this.elsewhere(raw.id, serverId))) {
+          // Moving here, and its source (this desktop or another server) still has it: not a collision, just not yet.
           const copy = sanitizeProject(raw, serverId, claimedBy([]), [])
           if (copy) handover.push(copy)
           continue
@@ -470,6 +470,19 @@ export class ServerProjects {
     this.view = view
     this.handover = handover
     return view
+  }
+
+  /** Another server's own data (as last seen) has the project. */
+  private elsewhere(projectId: string, serverId: string): boolean {
+    for (const [id, entry] of this.entries) {
+      if (id !== serverId && entry.data.projects.some(p => p?.id === projectId)) return true
+    }
+    return false
+  }
+
+  /** The server's own data (as last seen) has the project, shown or not. */
+  hasProject(serverId: string, projectId: string): boolean {
+    return this.entries.get(serverId)?.data.projects.some(p => p?.id === projectId) ?? false
   }
 
   private offlineRefusal(serverId: string): SourceSaveResult {

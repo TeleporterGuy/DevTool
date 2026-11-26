@@ -4,6 +4,7 @@ import { matchServerForSsh, sshInstallTargetOf, type ServerMatch } from '../../.
 import type { SshHostProbeResult } from '../../../shared/servers'
 import type { Project } from '../../../shared/types'
 import { useServersState } from '../../serversState'
+import { waitForMoveEnd } from '../../projectMoves'
 import { useMobileState, useNow } from '../../hooks/useMobileState'
 import { HelperText, LinkBtn, Modal, PrimaryButton } from '../ui'
 import InstallStatus from './InstallStatus'
@@ -26,7 +27,8 @@ function errorText(err: unknown): string {
  * Move to a DevTool server: an SSH project becomes a project of the DevTool
  * server on the same machine. The dialog checks the host for a server (one
  * already paired is reused), installs over SSH when there is none, waits until
- * the server is online, then has main move the project with all its ids.
+ * the server is online, then has main move the project with all its ids
+ * (`projectMoveStart`, Move to…'s SSH case).
  *
  * `project` is the SSH project as it was when the dialog opened: once moved it
  * has no `ssh` any more.
@@ -100,8 +102,15 @@ export default function MoveToServerDialog({ project, onClose }: { project: Proj
     setTargetServerId(serverId)
     setStage('moving')
     setError(null)
-    window.api.serversMoveProject(project.id, serverId)
-      .then(() => setStage('done'))
+    // Move to…'s one way in: the SSH case is a short job of its own there (metadata only).
+    window.api.projectMoveStart(project.id, { kind: 'server', serverId })
+      .then(({ moveId }) => waitForMoveEnd(moveId))
+      .then((ended) => {
+        // The dialog says how it ended: the Inbox's notice would only repeat it.
+        void window.api.projectMoveDismiss(ended.moveId).catch(() => {})
+        if (ended.state !== 'done') throw new Error(ended.error?.message ?? 'The move did not finish.')
+        setStage('done')
+      })
       .catch((err: unknown) => {
         moveStarted.current = false
         setError(errorText(err))

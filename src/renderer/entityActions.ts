@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { PendingWorktreeSetup, Project } from '../shared/types'
+import type { MoveEndpoint } from '../shared/host-move'
 
 /**
  * The window's one place for the dialogs a project or stream menu opens, so
@@ -14,8 +15,11 @@ export type EntityDialog =
   /** A plain name: a stream, or a project without a folder; `fresh` names a project just added (from the Inbox). */
   | { kind: 'rename'; projectId: string; streamId?: string; fresh?: boolean }
   | { kind: 'duplicate-project'; projectId: string }
-  /** The SSH project as it was when the dialog opened (once moved it has no `ssh`). */
-  | { kind: 'move-to-server'; project: Project }
+  /**
+   * Move to…: the project as it was when the dialog opened (an SSH project has
+   * no `ssh` once moved); `target` preselects where it goes.
+   */
+  | { kind: 'move-project'; project: Project; target?: MoveEndpoint }
   /** A stream's worktree setup commands waiting for approval (a new or reopened stream). */
   | { kind: 'stream-setup'; projectId: string; streamId: string; branch: string; pending: PendingWorktreeSetup }
 

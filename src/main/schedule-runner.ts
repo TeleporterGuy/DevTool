@@ -16,6 +16,8 @@ export interface ScheduleRunnerDeps {
   startRun(project: Project, schedule: Schedule, now: number): Promise<ScheduleRunResult>
   /** Closes a quiet run's task, landing its worktree when it has one. Resolves false when it stayed open. */
   closeQuietRun(project: Project, task: Task): Promise<boolean>
+  /** The project is moving to another host: none of its schedules runs or changes here (they fire on the target). */
+  paused?(projectId: string): boolean
   log(message: string): void
   now?(): number
 }
@@ -103,6 +105,7 @@ export class ScheduleRunner {
     for (const project of this.deps.peek().projects) {
       // A server's projects are run by the server's own runner.
       if (project.host) continue
+      if (this.deps.paused?.(project.id)) continue
       this.closeQuietRuns(project)
       if (!project.schedules?.length) continue
       for (const schedule of project.schedules) {

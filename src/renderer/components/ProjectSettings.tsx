@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { AI_TAB_TYPES, AI_TAB_META, isRemoteProject, isShellCommandProject } from '../../shared/types'
 import { featureAvailable } from '../../shared/project-features'
-import { canMoveToServer } from '../../shared/project-move'
+import { canOfferMove } from './move/moveRules'
+import { useMoveFreeze } from '../projectMoves'
+import type { MoveEndpoint } from '../../shared/host-move'
 import { canHaveMainTaskWorktrees, findMainStream } from '../../shared/streams'
 import type { Project, AiTabType, RunCommand, ShellCommandConfig } from '../../shared/types'
 import { projectRunCommands } from '../../shared/stream-run'
@@ -49,17 +51,19 @@ interface Props {
     shellCommand?: ShellCommandConfig
   }) => void
   onClose: () => void
-  /** An SSH project: Move to a DevTool server… */
-  onMoveToServer?: () => void
+  /** Move to… (preselecting `target` when the Host field picked one). */
+  onMove?: (target?: MoveEndpoint) => void
 }
 
-export default function ProjectSettings({ project, onSave, onClose, onMoveToServer }: Props): React.ReactElement {
+export default function ProjectSettings({ project, onSave, onClose, onMove }: Props): React.ReactElement {
   const { effectiveTheme, tags, addTag, projects, config } = useApp()
   const servers = useServersState()
+  const moving = useMoveFreeze(project.id)
+  const canMove = !!onMove && canOfferMove(project) && !moving
   // The host is one field, picked from Settings › Hosts' list (`hosts.ts`).
   const hostChoices = useMemo(
-    () => hostChoicesFor(project, listHosts(projects, servers.servers, {}, config?.hosts), !!onMoveToServer && canMoveToServer(project)),
-    [project, projects, servers, config?.hosts, onMoveToServer]
+    () => hostChoicesFor(project, listHosts(projects, servers.servers, {}, config?.hosts), canMove),
+    [project, projects, servers, config?.hosts, canMove]
   )
   const [hostKey, setHostKey] = useState(() => projectHostKey(project))
   const pickedHost = hostChoices.find(host => host.key === hostKey)
@@ -207,11 +211,14 @@ export default function ProjectSettings({ project, onSave, onClose, onMoveToServ
           aria-label="Host"
           value={hostKey}
           disabled={hostChoices.length < 2}
-          options={hostChoices.map(host => ({ value: host.key, label: host.kind === 'server' && host.key !== projectHostKey(project) ? `${host.label} · move there…` : host.label }))}
+          options={hostChoices.map(host => ({ value: host.key, label: (host.kind === 'server' || host.kind === 'mac') && host.key !== projectHostKey(project) ? `${host.label} · move there…` : host.label }))}
           onChange={(key) => {
             const host = hostChoices.find(h => h.key === key)
-            // Another server: the move dialog copies the project there; nothing changes here.
-            if (host?.kind === 'server' && key !== projectHostKey(project)) { onMoveToServer?.(); return }
+            // Another host: Move to… carries the project there; nothing changes here.
+            if (host && key !== projectHostKey(project) && (host.kind === 'server' || host.kind === 'mac')) {
+              onMove?.(host.kind === 'mac' ? { kind: 'local' } : { kind: 'server', serverId: host.server!.id })
+              return
+            }
             setHostKey(key)
           }}
         />
@@ -220,7 +227,9 @@ export default function ProjectSettings({ project, onSave, onClose, onMoveToServ
             ? <>On <span className="font-mono">{project.ssh.username}@{project.ssh.host}:{project.ssh.port}</span> in <span className="font-mono">{project.ssh.remoteDir || '~'}</span>.{hostChoices.length > 1 ? ' Pick a DevTool server to move it there.' : ''}</>
             : isShellCommandProject(project)
               ? hostKey !== projectHostKey(project) ? 'New terminals use the other shell once you save; open ones keep theirs.' : <>Terminals open with <span className="font-mono">{project.shellCommand?.command}</span>.</>
-              : 'Its tasks, worktrees and tabs live on this host. To run it somewhere else, add it there with New project.'}
+              : moving ? `${moving}. Its tasks wait until it is there.`
+                : canMove ? 'Its tasks, worktrees and tabs live on this host. Pick another one to move it there.'
+                  : 'Its tasks, worktrees and tabs live on this host.'}
         </HelperText>
       </SetBlock>
 
@@ -261,12 +270,16 @@ export default function ProjectSettings({ project, onSave, onClose, onMoveToServ
         </SetBlock>
       )}
 
-      {/* No online server to pick in Host: the move dialog can still set one up on the SSH box. */}
-      {onMoveToServer && canMoveToServer(project) && !hostChoices.some(host => host.kind === 'server') && (
-        <SetBlock label="DevTool server">
+      {/* Move to… also when Host has nothing to pick: an SSH box's server can be installed from it. */}
+      {onMove && canOfferMove(project) && (
+        <SetBlock label="Move">
           <div className="flex items-center justify-between gap-3">
-            <HelperText>Run this project on a DevTool server on {project.ssh!.host}. Its terminals and agents keep running while this computer sleeps.</HelperText>
-            <LinkBtn onClick={onMoveToServer}>Move to a DevTool server…</LinkBtn>
+            <HelperText>
+              {moving ? `${moving}.`
+                : project.ssh ? `Run this project on a DevTool server on ${project.ssh.host}. Its terminals and agents keep running while this computer sleeps.`
+                  : 'Carry it to this Mac or a DevTool server, with its worktrees, uncommitted work and agent chats.'}
+            </HelperText>
+            <span className="shrink-0"><LinkBtn disabled={!!moving} onClick={() => onMove()}>Move to…</LinkBtn></span>
           </div>
         </SetBlock>
       )}
