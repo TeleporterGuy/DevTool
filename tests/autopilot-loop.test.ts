@@ -7,7 +7,7 @@ import { AutopilotRunner, type AutopilotDeps } from '../src/main/autopilot'
 import { LocalGitRunner } from '../src/main/git-runner'
 import { canonicalFilePath } from '../src/main/workspace-manager'
 import type { AgentActivity } from '../src/shared/agent-activity'
-import { autopilotLine } from '../src/shared/autopilot'
+import { autopilotLine, loopResumable } from '../src/shared/autopilot'
 import {
   betterBest,
   decide,
@@ -383,6 +383,45 @@ describe('Autopilot loop', () => {
     await waitFor(() => worker()?.autopilot?.phase === 'stopped')
     expect(worker()?.autopilot?.reason).toBe('Codex ended its turn without a score')
     await waitFor(() => closed.includes('judge-2'))
+  })
+
+  it('goes on when you write to the worker after its turn failed', async () => {
+    start({ target: 8, rounds: 2, judges: ['codex'] })
+    await score(0, 4, 'slow', 'R')
+    // The turn fails (an API error): handed back, the round kept.
+    setStatus('tab-1', 'working')
+    activities.set('tab-1', { subagents: 0, compacting: false, updatedAt: 0, waiting: { kind: 'error', label: 'API Error: 529', since: 0 } })
+    setStatus('tab-1', 'attention')
+    await waitFor(() => worker()?.autopilot?.phase === 'stopped')
+    expect(worker()?.autopilot).toMatchObject({ reason: 'The turn failed: API Error: 529', stoppedFrom: 'working' })
+    activities.delete('tab-1')
+
+    // "continue": the loop is back, and that turn's end is round 1's checkpoint.
+    await round('b.txt')
+    expect(worker()?.autopilot?.phase).toBe('judging')
+    expect(worker()?.autopilot?.reason).toBeUndefined()
+    expect(judges[1]).toMatchObject({ agent: 'codex', round: 1 })
+    expect(git(own.worktreePath, 'log', '-1', '--format=%s').trim()).toBe('loop: round 1')
+  })
+
+  it('treats a loop stopped before the phase was kept as resumable until its round is scored', () => {
+    const loop = { ...newLoop({ target: 8, rounds: 2, judges: ['codex'] }, 'x', 'auto'), round: 1 }
+    const stopped = { phase: 'stopped' as const, reason: 'The turn failed: API Error', stoppedAt: 2, loop }
+    expect(loopResumable(stopped)).toBe(true)
+    expect(loopResumable({ ...stopped, loop: { ...loop, history: [{ round: 1, scores: [{ judge: 'codex', score: 3, findings: '' }] }] } })).toBe(false)
+  })
+
+  it('stays stopped when a judge stopped it', async () => {
+    start({ target: 8, rounds: 1, judges: ['codex'] })
+    await score(0, 5, 'ok', 'R')
+    await round('b.txt')
+    await score(1, 3)
+    await waitFor(() => worker()?.autopilot?.phase === 'stopped')
+    setStatus('tab-1', 'working')
+    setStatus('tab-1', null, 'more')
+    await new Promise(resolve => setTimeout(resolve, 30))
+    expect(worker()?.autopilot?.phase).toBe('stopped')
+    expect(judges).toHaveLength(2)
   })
 
   it('stops a round that changed nothing', async () => {

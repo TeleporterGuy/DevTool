@@ -13,6 +13,7 @@ import {
   type MetricRow
 } from '../../../shared/loop'
 import { findTaskInProject } from '../../../shared/streams'
+import { loopResumable } from '../../../shared/autopilot'
 import MarkdownPreview from '../MarkdownPreview'
 import { useApp } from '../../context/AppContext'
 import { loopProgress, type LoopSegment } from './statusBar'
@@ -34,7 +35,8 @@ export default function DeskLoopProgress({ project, task }: { project: Project; 
   const judging = loop.judging
   const judge = judging ? findTaskInProject(project, judging.taskId) : undefined
   const since = judging ? elapsed(now - judging.startedAt) : null
-  const line = stopped ? `Stopped · ${progress.line.split(' · ').slice(0, 2).join(' · ')}` : progress.line + (since ? ` · ${since}` : '')
+  const resume = loopResumable(task.autopilot) ? ' · write to the task to go on' : ''
+  const line = stopped ? `Stopped · ${progress.line.split(' · ').slice(0, 2).join(' · ')}${resume}` : progress.line + (since ? ` · ${since}` : '')
   const shown = (loop.evidence ?? []).some(e => e.shots.length > 0 || e.metrics.length > 0)
 
   return (

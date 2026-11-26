@@ -376,6 +376,8 @@ export interface TaskAutopilot {
   reason?: string
   /** `stopped`: when. Writing to the task after it takes it out of Needs you. */
   stoppedAt?: number
+  /** `stopped`: the phase it stopped in. A loop stopped while its worker worked picks up again when the worker does (`loopResumable`). */
+  stoppedFrom?: Exclude<TaskAutopilot['phase'], 'stopped'>
 }
 
 /** An agent that scores an Autopilot loop's rounds. */

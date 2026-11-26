@@ -1,5 +1,5 @@
 import { shellsRunning, type AgentActivity } from '../shared/agent-activity'
-import { autopilotActive, autopilotSupported, autopilotTab, stoppedAutopilot } from '../shared/autopilot'
+import { autopilotActive, autopilotSupported, autopilotTab, loopResumable, resumedAutopilot, stoppedAutopilot } from '../shared/autopilot'
 
 export { autopilotTab }
 import { mapTaskInProject, needsTaskWorktree, streamTakesLandings, taskDirectory, taskWorktreesSupported } from '../shared/streams'
@@ -21,7 +21,9 @@ import type { TaskLandingManager } from './task-landing'
  * the inbox shows as Needs you): a question or a permission, a turn that
  * failed, the agent gone, you pressing Stop, no files changed, Codex still
  * unhappy after the fix round, Codex failing, a landing that won't go through.
- * A stopped run is never picked up again: you take it from there.
+ * A stopped run is never picked up again: you take it from there. A loop is
+ * the exception: stopped while its worker had the turn (an API error, say),
+ * writing to the worker again resumes it (`loopResumable`).
  *
  * A turn is over when the tab leaves `working`, which waits for what the turn
  * left running: background agents and shells (see `statusOf`), and hooks still going after its
@@ -211,6 +213,7 @@ export class AutopilotRunner {
     const status = this.statusOf(tabId)
     this.lastStatus.set(tabId, status)
     if (previous === status) return
+    if (status === 'working') this.resumeLoop(tabId)
     const found = this.findByTab(tabId)
     if (!found) return
     if (status === 'attention') {
@@ -232,6 +235,26 @@ export class AutopilotRunner {
         this.timers.delete(taskId)
         void this.turnEnded(taskId, tabId)
       }, this.deps.settleMs ?? SETTLE_MS))
+    }
+  }
+
+  /** You wrote to a loop's worker after it was handed back mid-round: the loop goes on, and this turn ends the round. */
+  private resumeLoop(tabId: string): void {
+    for (const project of this.deps.peek().projects) {
+      if (!autopilotSupported(project)) continue
+      for (const stream of project.streams) {
+        for (const task of stream.tasks) {
+          if (!loopResumable(task.autopilot) || autopilotTab(task)?.id !== tabId) continue
+          this.deps.commit({
+            ...this.deps.peek(),
+            projects: this.deps.peek().projects.map(p => (p.id === project.id
+              ? mapTaskInProject(p, task.id, t => (t.autopilot ? { ...t, autopilot: resumedAutopilot(t.autopilot) } : t))
+              : p))
+          })
+          this.deps.log(`autopilot task=${task.id} loop resumed in round ${task.autopilot!.loop!.round}`)
+          return
+        }
+      }
     }
   }
 

@@ -59,5 +59,27 @@ export function autopilotSupported(project: Pick<Project, 'ssh' | 'host' | 'shel
 /** The task handed back with `reason`. */
 export function stoppedAutopilot(autopilot: TaskAutopilot, reason: string, now: number): TaskAutopilot {
   const { base: _base, ...rest } = autopilot
-  return { ...rest, phase: 'stopped', reason, stoppedAt: now }
+  const stoppedFrom = autopilot.phase === 'stopped' ? autopilot.stoppedFrom : autopilot.phase
+  return { ...rest, phase: 'stopped', reason, stoppedAt: now, ...(stoppedFrom ? { stoppedFrom } : {}) }
+}
+
+/**
+ * A loop handed back while its worker had the turn (the turn failed, an API
+ * error, a question, Stop, a restart, a round with no changes): writing to the
+ * worker again starts a turn, and the loop goes on from that round. One stopped
+ * while judging, or out of rounds, stays yours.
+ */
+export function loopResumable(autopilot: TaskAutopilot | undefined): boolean {
+  const loop = autopilot?.loop
+  if (!loop || autopilot.phase !== 'stopped') return false
+  if (loop.judging || loop.round < 1 || loop.round > loop.rounds) return false
+  // Stopped before DevTool kept the phase: resumable while the round has no score yet.
+  if (autopilot.stoppedFrom === undefined) return !loop.history.some(r => r.round === loop.round && r.scores.length > 0)
+  return autopilot.stoppedFrom === 'working' || autopilot.stoppedFrom === 'fixing'
+}
+
+/** The stopped loop going again, its worker at work. */
+export function resumedAutopilot(autopilot: TaskAutopilot): TaskAutopilot {
+  const { reason: _reason, stoppedAt: _stoppedAt, stoppedFrom: _stoppedFrom, ...rest } = autopilot
+  return { ...rest, phase: 'working' }
 }
