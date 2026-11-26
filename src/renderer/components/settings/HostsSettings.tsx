@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Container, Laptop, Server, SquareTerminal, type LucideIcon } from 'lucide-react'
+import { Container, Laptop, Plus, Server, SquareTerminal, type LucideIcon } from 'lucide-react'
 import type { SavedHost } from '../../../shared/types'
 import { useApp } from '../../context/AppContext'
 import { useServersState } from '../../serversState'
@@ -105,17 +105,17 @@ export default function HostsSettings({ onOpenRelay, focus }: { onOpenRelay: () 
         <Group>{rows(ofKind('mac'))}</Group>
       </HostSection>
 
-      <HostSection kind="server" sectionRef={serversRef} action={<LinkBtn onClick={() => paletteEvents.emit('open-add-server')}>Add server</LinkBtn>}>
+      <HostSection kind="server" sectionRef={serversRef} action={<AddButton testId="hosts-add-server" onClick={() => paletteEvents.emit('open-add-server')}>Add server</AddButton>}>
         <ServersSettings onOpenRelay={onOpenRelay} projectsOf={projectsOf} />
         {strayServers.length > 0 && <Group>{rows(strayServers)}</Group>}
       </HostSection>
 
-      <HostSection kind="ssh" action={<LinkBtn onClick={() => setAdding(adding === 'ssh' ? null : 'ssh')}>Add SSH box</LinkBtn>}>
+      <HostSection kind="ssh" action={<AddButton testId="hosts-add-ssh" active={adding === 'ssh'} onClick={() => setAdding(adding === 'ssh' ? null : 'ssh')}>Add SSH box</AddButton>}>
         {adding === 'ssh' && <AddSshBox onDone={(box) => { if (box) save(addSavedHost(saved, { kind: 'ssh', ...box })); setAdding(null) }} />}
         {ofKind('ssh').length > 0 ? <Group>{rows(ofKind('ssh'))}</Group> : adding !== 'ssh' && <EmptyLine>No SSH boxes.</EmptyLine>}
       </HostSection>
 
-      <HostSection kind="shell" action={<LinkBtn onClick={() => setAdding(adding === 'shell' ? null : 'shell')}>Add shell</LinkBtn>}>
+      <HostSection kind="shell" action={<AddButton testId="hosts-add-shell" active={adding === 'shell'} onClick={() => setAdding(adding === 'shell' ? null : 'shell')}>Add shell</AddButton>}>
         {adding === 'shell' && (
           <ShellForm
             submitLabel="Add"
@@ -157,6 +157,30 @@ function HostSection({ kind, action, sectionRef, children }: {
       </div>
       <div className="flex flex-col gap-2 pl-10">{children}</div>
     </section>
+  )
+}
+
+/** A section's Add action: a bordered button with a plus, so it reads as the way in rather than a footnote. */
+function AddButton({ onClick, active, testId, children }: {
+  onClick: () => void
+  active?: boolean
+  testId?: string
+  children: React.ReactNode
+}): React.ReactElement {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      data-testid={testId}
+      aria-pressed={active}
+      className={[
+        'inline-flex items-center gap-1.5 h-(--ctl-h) pl-2 pr-3 rounded-md border cursor-pointer text-base font-medium',
+        active ? 'bg-surface-3 border-border text-text' : 'bg-field border-border text-accent hover:border-accent hover:bg-surface-3'
+      ].join(' ')}
+    >
+      <Plus size={14} strokeWidth={2} />
+      {children}
+    </button>
   )
 }
 

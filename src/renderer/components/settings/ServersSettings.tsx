@@ -99,7 +99,7 @@ export default function ServersSettings({ onOpenRelay, projectsOf }: {
             <div className="text-sm text-text-muted">
               Install the DevTool server on a Linux or macOS machine with one command, and its agents keep working while this computer sleeps.
             </div>
-            <div className="pt-1"><LinkBtn onClick={() => paletteEvents.emit('open-add-server')}>Add server…</LinkBtn></div>
+            <div className="pt-1.5"><PrimaryButton onClick={() => paletteEvents.emit('open-add-server')}>Add server…</PrimaryButton></div>
           </div>
         ) : (
           state.servers.map(server => (
