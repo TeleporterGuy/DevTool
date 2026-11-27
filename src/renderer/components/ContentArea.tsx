@@ -9,6 +9,7 @@ import { isRemoteProject, isRenamableTab, isShellCommandProject, type FileBrowse
 import { featureAvailable, openInIdeAvailable } from '../../shared/project-features'
 import { localProjectFolder } from '../../shared/external-editors'
 import DeskTaskBody from './desk/DeskTaskBody'
+import DeskDraftBody from './desk/DeskDraftBody'
 import DeskProjectMap from './desk/DeskProjectMap'
 import { DeskDoneButton, DeskTaskTools } from './desk/DeskTaskHeader'
 import DeskLoopProgress from './desk/DeskLoopProgress'
@@ -504,7 +505,9 @@ export default function ContentArea(): React.ReactElement {
               )}
               <TaskSecretBanner taskId={task.id} />
               <DeskLoopProgress project={project} task={task} />
-              <DeskTaskBody project={project} task={task} visible={isVisible} projectDir={effectiveDir} />
+              {task.draft
+                ? <DeskDraftBody project={project} task={task} />
+                : <DeskTaskBody project={project} task={task} visible={isVisible} projectDir={effectiveDir} />}
             </div>
           )
         })

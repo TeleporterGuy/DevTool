@@ -208,6 +208,15 @@ describe('partitionInbox', () => {
     expect(result.snoozed.map(e => e.task.id)).toEqual(['snoozed'])
   })
 
+  it('lists drafts in their own group, newest first, whatever their tabs say', () => {
+    const older = { ...makeTask('draft-old', undefined, { aiTabIds: ['d1'] }), draft: { prompt: 'a', at: NOW - 5000 } }
+    const newer = { ...makeTask('draft-new'), draft: { prompt: 'b', at: NOW } }
+    const result = partitionInbox([older, newer].map(task => ({ task, project, stream })), { d1: 'attention' }, {}, NOW)
+    expect(result.drafts.map(e => e.task.id)).toEqual(['draft-new', 'draft-old'])
+    expect(result.needsYou).toEqual([])
+    expect(result.ready).toEqual([])
+  })
+
   it('sorts needsYou by longest wait first', () => {
     const result = partitionInbox(entries, statuses, since, NOW)
     expect(result.needsYou[0].task.id).toBe('blocked-long')

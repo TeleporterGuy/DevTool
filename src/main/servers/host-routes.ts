@@ -211,6 +211,7 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   'stream-worktree-setup-run': project0,
   'task-land': project0,
   'task-fork': project0,
+  'task-draft-start': project0,
   'task-landing-retry': project0,
   'task-landing-set-aside': project0,
   'task-landing-abort': project0,

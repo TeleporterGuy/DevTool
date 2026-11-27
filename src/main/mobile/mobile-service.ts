@@ -60,6 +60,8 @@ import {
   parsePinSetParams,
   type PinSetParams,
   parseTaskTriageParams,
+  parseTaskDraftStartParams,
+  type TaskDraftStartParams,
   type TaskTriageParams,
   parseQueueUpdateParams,
   parseQueueRunParams,
@@ -262,6 +264,8 @@ export interface MobileServiceDeps {
   closeTask?(params: TaskCloseParams, phone: { version: number }): Promise<{ ok: true; result: TaskCloseResult } | { ok: false; code: string; message: string }>
   /** `task.land` (SPEC.md §8.15). Without it the op answers `unsupported`. */
   landTask?(params: TaskLandParams): Promise<{ ok: true; result: TaskLandResult } | { ok: false; code: string; message: string }>
+  /** `task.draft.start` (SPEC.md §8.31). Without it the op answers `unsupported`. */
+  startDraft?(params: TaskDraftStartParams): Promise<{ ok: true } | { ok: false; code: string; message: string }>
   /** `chat.fork` (SPEC.md §8.27). Without it the op answers `unsupported`. */
   forkChat?(params: ChatForkParams): Promise<{ ok: true; result: ChatForkResult } | { ok: false; code: string; message: string }>
   /** `tab.close` (SPEC.md §8.8). Without it the op answers `unsupported`. */
@@ -1021,6 +1025,16 @@ export class MobileService {
         if (moving) return moving
         const outcome = await landTask(params)
         return outcome.ok ? { ok: true, result: outcome.result, log: `task=${params.taskId} action=${params.action} status=${outcome.result.status}` } : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.TaskDraftStart && this.deps.startDraft) {
+      const startDraft = this.deps.startDraft
+      this.answerLater(session, id, message.op, () => parseTaskDraftStartParams(message.params), async (params) => {
+        const moving = this.movingRefusal(this.projectOfTask(params.taskId))
+        if (moving) return moving
+        const outcome = await startDraft(params)
+        return outcome.ok ? { ok: true, result: {}, log: `task=${params.taskId}` } : outcome
       })
       return
     }

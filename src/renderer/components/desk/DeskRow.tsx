@@ -25,7 +25,7 @@ import SecretPrompt from '../SecretPrompt'
 import { waitingLine } from '../../../shared/delegation'
 
 /** Which list a row sits in; it decides the preview line and the hover actions. */
-export type DeskRowKind = 'needsYou' | 'answered' | 'waiting' | 'working' | 'snoozed'
+export type DeskRowKind = 'needsYou' | 'answered' | 'waiting' | 'working' | 'snoozed' | 'draft'
 
 /** The newest activity among the task's status tabs, for the preview. */
 export function bestActivity(entry: InboxEntry, activities: Record<string, AgentActivity>): AgentActivity | undefined {
@@ -70,6 +70,11 @@ function preview(kind: DeskRowKind, entry: InboxEntry, agent: TaskActivitySummar
     // The desk's Done hands a conflict to the agent: say it is still landing.
     const line = entry.task.landing?.state === 'fixing' ? 'Landing · fixing conflict' : landing ?? autopilotLine(entry.task.autopilot)
     return { text: `${line ?? agent.line ?? 'Working'}${elapsed}` }
+  }
+  if (kind === 'draft' && entry.task.draft) {
+    // Not the amber lead-in: a draft waits for you, but nothing is blocked on it.
+    const from = entry.task.proposedBy ? `Draft from “${entry.task.proposedBy.name}”` : 'Draft'
+    return { text: `${from} · ${entry.task.draft.prompt}` }
   }
   if (kind === 'snoozed') {
     if (entry.task.queued) return { text: `${queuedLine(entry.task.queued)} · ${entry.task.queued.prompt}` }
@@ -330,7 +335,7 @@ export default function DeskRow({
         onMouseDown={(e) => e.stopPropagation()}
       >
         <button type="button" className={actionCls} title="Done: land the work and close (E)" onClick={onDone} data-testid="desk-row-done"><Check size={13} strokeWidth={2.5} />Done</button>
-        {kind === 'snoozed'
+        {kind === 'draft' ? null : kind === 'snoozed'
           ? entry.task.queued
             ? <button type="button" className={actionCls} title="Start it now, alongside the other agents (W)" onClick={onWake} data-testid="desk-row-start-queued">Start now</button>
             : <button type="button" className={actionCls} title="Wake now (W)" onClick={onWake}>Wake</button>

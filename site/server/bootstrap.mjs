@@ -616,6 +616,7 @@ var TASK_NEW_MODES = ["default", "acceptEdits", "plan", "auto", "bypassPermissio
 var CHAT_SETTINGS_MODES = [...TASK_NEW_MODES, "read-only", "ask", "full-access"];
 var TASK_CLOSE_OP = "task.close";
 var TASK_LAND_OP = "task.land";
+var TASK_DRAFT_START_OP = "task.draft.start";
 var TAB_CLOSE_OP = "tab.close";
 var PIN_SET_OP = "pin.set";
 var TASK_TRIAGE_OP = "task.triage";
@@ -668,6 +669,7 @@ var AppOp = {
   ScheduleRun: SCHEDULE_RUN_OP,
   TaskTriage: TASK_TRIAGE_OP,
   TaskLand: TASK_LAND_OP,
+  TaskDraftStart: TASK_DRAFT_START_OP,
   StreamNew: STREAM_NEW_OP,
   StreamRun: STREAM_RUN_OP,
   StreamLogs: STREAM_LOGS_OP,

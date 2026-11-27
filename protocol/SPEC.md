@@ -483,7 +483,7 @@ Only chat tabs (`claude-chat`, and Codex/Pi chats flagged `chat`, §4.4) in proj
 
 ### 8.1 Features in the handshake
 
-The `features` array of both hellos (§4.3) names optional ops a side supports, so a newer phone can hide what an older desktop can't do. A desktop that implements §8.4 sends `"task.new"`, and one that implements §8.5 adds `"chat.settings"`. §8.7 adds `"task.close"` and `"task.close.choice"`, §8.8 `"tab.close"`, §8.9 `"chat.image"` (and `"chat.image.user"` when it serves user items' images), §8.10 `"pin"`, §8.11 `"task.triage"`, §8.12 `"stream.new"`, §8.13 `"branches.list"`, §8.14 `"chat.commands"`, §8.15 `"task.land"`, §8.16 `"queue"`, §8.17 `"chat.bash"`, §8.18 `"project.new"`, §8.19 `"stream.run"` (and `"stream.run.task"` when it takes `taskId`, `"stream.run.commands"` when streams have named commands) §8.20 `"chat.tasks"`, §8.21 `"stream.commands"`, §8.22 `"tokens.usage"`, §8.23 `"chat.search"`, §8.24 `"chat.queue"`, §8.25 `"schedules"`, §8.26 `"task.children"`, §8.27 `"chat.fork"`, §8.28 `"chat.plugins"`, §8.29 `"stream.push"` and §8.30 `"project.move"`. `"send.images"` marks a desktop whose `chat.send` and `task.new` take `images` (§8.4), `"task.busy"` one whose `task.new` takes `start` (§8.4), and `"task.folder"` one whose `task.new` takes `streamFolder` (§8.4). (Version 1's `"task.workspace"`, §8.6, is gone, and so is `"chat.new"`, §8.2: a current desktop doesn't list it.) A phone shows "New task" only for a desktop that lists `task.new`, "New stream" only for one that lists `stream.new`, and the close actions only for one that lists the matching op. A desktop answers an op it doesn't know `unsupported` anyway. Unknown feature strings are ignored.
+The `features` array of both hellos (§4.3) names optional ops a side supports, so a newer phone can hide what an older desktop can't do. A desktop that implements §8.4 sends `"task.new"`, and one that implements §8.5 adds `"chat.settings"`. §8.7 adds `"task.close"` and `"task.close.choice"`, §8.8 `"tab.close"`, §8.9 `"chat.image"` (and `"chat.image.user"` when it serves user items' images), §8.10 `"pin"`, §8.11 `"task.triage"`, §8.12 `"stream.new"`, §8.13 `"branches.list"`, §8.14 `"chat.commands"`, §8.15 `"task.land"`, §8.16 `"queue"`, §8.17 `"chat.bash"`, §8.18 `"project.new"`, §8.19 `"stream.run"` (and `"stream.run.task"` when it takes `taskId`, `"stream.run.commands"` when streams have named commands) §8.20 `"chat.tasks"`, §8.21 `"stream.commands"`, §8.22 `"tokens.usage"`, §8.23 `"chat.search"`, §8.24 `"chat.queue"`, §8.25 `"schedules"`, §8.26 `"task.children"`, §8.27 `"chat.fork"`, §8.28 `"chat.plugins"`, §8.29 `"stream.push"`, §8.30 `"project.move"` and §8.31 `"task.draft"`. `"send.images"` marks a desktop whose `chat.send` and `task.new` take `images` (§8.4), `"task.busy"` one whose `task.new` takes `start` (§8.4), and `"task.folder"` one whose `task.new` takes `streamFolder` (§8.4). (Version 1's `"task.workspace"`, §8.6, is gone, and so is `"chat.new"`, §8.2: a current desktop doesn't list it.) A phone shows "New task" only for a desktop that lists `task.new`, "New stream" only for one that lists `stream.new`, and the close actions only for one that lists the matching op. A desktop answers an op it doesn't know `unsupported` anyway. Unknown feature strings are ignored.
 
 ### 8.2 `chat.new` (retired)
 
@@ -964,6 +964,23 @@ A desktop moves a whole project between itself and its DevTool servers, or from 
   - A `failed` or `cancelled` move stays until the user dismisses it on the desktop. A `done` one also goes by itself 24 hours after it finished, or once its old folder is deleted while it offers nothing else (no Run install).
 - A phone matches a move to a project by `projectId` across all its hosts (a project keeps its id when it moves) and shows it where it shows the project: "Moving to Lab — 45%", "Move to Lab paused", "Move to Lab failed: …", "Moved to Lab". A move whose project it can't find shows only in its Inbox. Without a `moves` entry a `moving` project reads "Moving…".
 - A host that sends these fields lists `"project.move"` in its features (§8.1). A phone ignores them from a host that doesn't.
+
+### 8.31 Draft tasks (`task.draft`, `task.draft.start`)
+
+An agent can propose a task instead of starting it (DevTool's MCP `start_task` with `draft`): the task exists with its first prompt written but not sent, no agent running and no worktree, until the user reviews the prompt, edits it if they like, and starts it. The proposing agent is never told how it goes.
+
+- `draft: { prompt, agent, model?, autopilot?, proposedBy?, at }` (§4.4 task) is on such a task: the prompt as the agent wrote it (at most 20000 characters), the agent that will do it (`claude`, `codex`, `pi`; keep an unknown one as a string), the model it starts on (absent: the agent's default), whether it starts on Autopilot, the name of the task whose agent proposed it, and when. Its `status` means nothing while `draft` is there.
+- The desktop lists drafts in their own Inbox group, Drafts, newest first by `at`, after everything else; a phone does the same. A draft is never unread, and isn't nested under the task that proposed it.
+- Opening a draft shows its prompt in an editable box with Start and Discard. Discard is `task.close` (§8.7); the draft goes to Done unstarted.
+
+| op | params | result |
+|---|---|---|
+| `task.draft.start` | `{ taskId, prompt }` | `{}` |
+
+Starts the draft with `prompt` (the draft's, as the user left it; 1 to 20000 characters): `draft` goes, Autopilot comes on when the draft asked for it, and the task starts as any agent's task does: in a worktree of its own when it gets one, else where it is, or queued behind an agent already at work in its folder (§8.4 `start`). The answer comes once the prompt is sent or queued.
+
+- Errors: unknown task, or one that is no longer a draft → `not-found`. Missing or malformed params, an empty or overlong prompt → `bad-request`. A start the desktop can't make (a project on another machine, a worktree git refused; the task stays a draft) → `internal`, with the reason as the message. A moving project (§8.30) → `unsupported`.
+- A desktop that sends `draft` and answers this op lists `"task.draft"` in its features (§8.1). An older phone shows a draft as an idle task that never ran.
 
 ## 9. Version 2: streams
 

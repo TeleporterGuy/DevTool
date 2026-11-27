@@ -13,7 +13,7 @@ import type { PairingPayload } from './pairing-uri.ts'
 import { encodeJson, negotiateVersion, parseAppMessage, parseDesktopHello, parsePhoneHello } from './app-messages.ts'
 import type { DesktopHello, PhoneHello } from './app-messages.ts'
 import { FRAGMENT_CHUNK, Reassembler, fragmentMessage } from './fragments.ts'
-import { parseBranchesListParams, parseChatForkParams, parseChatForkResult, parseBranchesListResult, parseStreamNewParams, parseStreamNewResult, parseProjectNewParams, parseProjectNewResult, parseStreamRunParams, parseStreamLogsParams, parseStreamLogsResult, parseStreamPushParams, parseStreamPushStatusResult, parseStreamPushResult, parseStreamCommandsParams, parseStreamCommandsResult, parseStreamCommandsSetParams, parseStreamCommandsSuggestResult, parseChatParams, parseChatResult, parseChatSettingsParams, parseChatImageParams, parseChatImageResult, parseChatCommandsParams, parseChatCommandsResult, parseChatBtwParams, parseChatBtwResult, parseChatBashParams, parseChatQueueParams, parseChatSearchParams, parseChatSearchResult, parseChatTaskStopParams, parseChatPermissionsParams, parseChatPermissionsResult, parseChatPermissionsUpdateParams, parseChatPluginsParams, parseChatPluginsResult, parseChatPluginsChangeParams, parseChatPluginsChangeResult, parseTaskNewParams, parseTaskNewResult, parseTaskCloseParams, parseTaskCloseResult, parseTaskLandParams, parseTaskLandResult, parseTabCloseParams, parsePinSetParams, parseTaskTriageParams, parseQueueUpdateParams, parseQueueUpdateResult, parseQueueRunParams, parseQueueRunResult, parseTokensUsageParams, parseTokensUsageResult, parseScheduleUpdateParams, parseScheduleUpdateResult, parseScheduleRunParams, parseScheduleRunResult } from './chat-messages.ts'
+import { parseBranchesListParams, parseChatForkParams, parseChatForkResult, parseBranchesListResult, parseStreamNewParams, parseStreamNewResult, parseProjectNewParams, parseProjectNewResult, parseStreamRunParams, parseStreamLogsParams, parseStreamLogsResult, parseStreamPushParams, parseStreamPushStatusResult, parseStreamPushResult, parseStreamCommandsParams, parseStreamCommandsResult, parseStreamCommandsSetParams, parseStreamCommandsSuggestResult, parseChatParams, parseChatResult, parseChatSettingsParams, parseChatImageParams, parseChatImageResult, parseChatCommandsParams, parseChatCommandsResult, parseChatBtwParams, parseChatBtwResult, parseChatBashParams, parseChatQueueParams, parseChatSearchParams, parseChatSearchResult, parseChatTaskStopParams, parseChatPermissionsParams, parseChatPermissionsResult, parseChatPermissionsUpdateParams, parseChatPluginsParams, parseChatPluginsResult, parseChatPluginsChangeParams, parseChatPluginsChangeResult, parseTaskNewParams, parseTaskNewResult, parseTaskCloseParams, parseTaskCloseResult, parseTaskLandParams, parseTaskDraftStartParams, parseTaskLandResult, parseTabCloseParams, parsePinSetParams, parseTaskTriageParams, parseQueueUpdateParams, parseQueueUpdateResult, parseQueueRunParams, parseQueueRunResult, parseTokensUsageParams, parseTokensUsageResult, parseScheduleUpdateParams, parseScheduleUpdateResult, parseScheduleRunParams, parseScheduleRunResult } from './chat-messages.ts'
 import { openPushCap, openPushPayload, parsePushParams, pushRegisterMessage, sealPushCap, sealPushPayload, signPushRegister } from './push.ts'
 import type { PushPayload } from './push.ts'
 import { PROJECT_TILE_PALETTE, fnv1a32, projectTile, taskPlace } from './project-tile.ts'
@@ -260,6 +260,11 @@ function appMessages(): unknown {
           id: 't4', name: 'Terminal', streamId: 's-main', streamName: 'main', status: 'attention',
           snoozeUntilAttention: true, scheduled: 'Hourly smoke',
           tabs: [{ id: 'tab4', type: 'terminal', title: 'zsh', status: 'attention' }]
+        }, {
+          // §8.31: a draft an agent proposed, its prompt not sent yet.
+          id: 't5', name: 'Flaky login test', streamId: 's-main', streamName: 'main', status: 'idle',
+          draft: { prompt: 'Make the login test stop flaking:\nit races the redirect.', agent: 'codex', model: 'gpt-6-luna', autopilot: true, proposedBy: 'Fix the login redirect', at: 1789999000000 },
+          tabs: [{ id: 'tab6', type: 'codex', title: 'Codex', status: 'idle', chat: true }]
         }],
         queue: [
           { id: 'q1', text: 'Add rate limiting to the login route', streamId: 's-main' },
@@ -851,6 +856,14 @@ function chatMessages(): unknown {
         params: [text({ action: 'abort' }), text({ taskId: 't2' }), text({ taskId: 't2', action: 'ignore' }), text({ taskId: 7, action: 'abort' }), 'null'],
         results: [text({}), text({ status: 'merged' }), text({ status: 'conflict', landing: 'conflict' }), '[]']
       }
+    },
+    // §8.31: `task.draft.start` starts a draft with the prompt as the user left it; its result is `{}`.
+    taskDraftStart: {
+      params: [
+        text({ taskId: 't5', prompt: 'Make the login test stop flaking' }),
+        text({ taskId: 't5', prompt: 'Two\nlines', extra: 1 })
+      ].map((json) => ({ json, expected: parseTaskDraftStartParams(JSON.parse(json)) })),
+      invalid: { params: [text({ taskId: 't5' }), text({ prompt: 'x' }), text({ taskId: 't5', prompt: '  ' }), text({ taskId: 't5', prompt: 'x'.repeat(20001) }), 'null'] }
     },
     // §8.8: `tab.close` names a tab; its result is `{}`.
     tabClose: {

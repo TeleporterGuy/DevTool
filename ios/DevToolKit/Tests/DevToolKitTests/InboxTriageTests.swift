@@ -69,6 +69,20 @@ import Testing
         #expect(InboxGroup.allCases.filter(\.isOpen) == [.needsYou, .yourTurn, .working, .quiet])
     }
 
+    @Test func listsDraftsOnTheirOwnNewestFirst() {
+        let partition = InboxPartition([("a", inbox("a", [
+            InboxTask(id: "old", name: "", status: .attention, unread: true, draft: InboxTaskDraft(prompt: "a", at: 1), tabs: []),
+            InboxTask(id: "new", name: "", draft: InboxTaskDraft(prompt: "b", agent: "codex", proposedBy: "audit", at: 2), tabs: []),
+            InboxTask(id: "plain", name: "", tabs: []),
+        ]))], now: Self.now)
+        #expect(partition.drafts.map(\.task.id) == ["new", "old"])
+        #expect(partition.needsYou.isEmpty)
+        #expect(partition.ready.map(\.task.id) == ["plain"])
+        // A draft is never counted unread.
+        #expect(partition.unreadCount == 0)
+        #expect(InboxTaskDraft(prompt: "x", agent: "codex", at: 0).agentLabel == "Codex")
+    }
+
     @Test func groupsByProjectInFlatOrder() {
         let a = Inbox(desktop: InboxDesktop(id: "a", name: "a"), generatedAt: 1, projects: [
             InboxProject(id: "p1", name: "claude-project", tasks: [

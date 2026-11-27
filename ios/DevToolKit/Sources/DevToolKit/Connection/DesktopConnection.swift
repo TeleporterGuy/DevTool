@@ -262,6 +262,12 @@ extension DesktopConnection {
         return try decode(result, TaskLandResult.parse)
     }
 
+    /// `task.draft.start` (§8.31): start a draft task with `prompt`. Making its
+    /// worktree can take git a while, so this waits as long as `closeTask`.
+    public func startDraft(taskId: String, prompt: String) async throws {
+        _ = try await request(TaskOp.startDraft, params: .object(["taskId": .string(taskId), "prompt": .string(prompt)]), timeout: .seconds(60))
+    }
+
     /// `tab.close` (§8.8): close one agent or terminal tab; the task stays.
     public func closeTab(tabId: String) async throws {
         _ = try await request(TaskOp.closeTab, params: .object(["tabId": .string(tabId)]))

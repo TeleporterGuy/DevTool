@@ -134,6 +134,7 @@ function inboxKind(lists: DeskLists, entry: InboxEntry): DeskRowKind {
   if (lists.needsYou.includes(entry)) return 'needsYou'
   if (lists.working.includes(entry)) return 'working'
   if (lists.answered.includes(entry)) return 'answered'
+  if (lists.drafts.includes(entry)) return 'draft'
   return 'waiting'
 }
 
@@ -211,15 +212,16 @@ export default function DeskColumn({
         answered: pinnedFirst(top.answered, pinnedTaskIds),
         waiting: pinnedFirst(top.waiting, pinnedTaskIds),
         working: pinnedFirst(top.working, pinnedTaskIds),
-        snoozed: pinnedFirst(top.snoozed, pinnedTaskIds)
+        snoozed: pinnedFirst(top.snoozed, pinnedTaskIds),
+        drafts: top.drafts
       },
       nesting: nest,
-      allRows: [...raw.needsYou, ...raw.answered, ...raw.waiting, ...raw.working, ...raw.snoozed]
+      allRows: [...raw.needsYou, ...raw.answered, ...raw.waiting, ...raw.working, ...raw.snoozed, ...raw.drafts]
     }
   }, [projects, tree, scope, allStatuses, statusSince, now, pinnedTaskIds])
   // Lines added and removed on every row but the snoozed ones, as on the phone.
   const diffSources = useMemo(
-    () => allRows.filter(entry => !lists.snoozed.includes(entry)).map(({ project, task }) => ({ project, task })),
+    () => allRows.filter(entry => !lists.snoozed.includes(entry) && !lists.drafts.includes(entry)).map(({ project, task }) => ({ project, task })),
     [allRows, lists]
   )
   const diffs = useTaskDiffSummaries(diffSources)
@@ -297,7 +299,7 @@ export default function DeskColumn({
   // Pinned tasks stay in the Inbox while their agent works, so a conversation keeps its row.
   const keptWorking = pinnedWorking(lists, pinnedTaskIds)
   const listed: InboxEntry[] = tab === 'inbox'
-    ? [...lists.needsYou, ...keptWorking, ...lists.answered, ...lists.waiting]
+    ? [...lists.needsYou, ...keptWorking, ...lists.answered, ...lists.waiting, ...lists.drafts]
     : tab === 'working' ? lists.working : tab === 'snoozed' ? lists.snoozed : []
 
   const openSnooze = (targets: readonly Target[], at: MenuAnchor): void => {
@@ -655,7 +657,7 @@ export default function DeskColumn({
             </React.Fragment>
           )))}
         {!grouped && tab === 'inbox' && (
-          lists.needsYou.length + keptWorking.length + lists.answered.length + lists.waiting.length === 0
+          lists.needsYou.length + keptWorking.length + lists.answered.length + lists.waiting.length + lists.drafts.length === 0
             ? empty(scope ? 'Nothing here. Ask something above.' : 'Inbox zero. Ask something above.')
             : <>
               {lists.needsYou.length > 0 && <GroupHead label="Needs you" count={lists.needsYou.length} tone="needs" />}
@@ -666,6 +668,8 @@ export default function DeskColumn({
               {drawn(lists.answered).map(row => renderRow(row.entry, row.kind ?? 'answered', row.depth))}
               {lists.waiting.length > 0 && <GroupHead label="Waiting on you" count={lists.waiting.length} />}
               {drawn(lists.waiting).map(row => renderRow(row.entry, row.kind ?? 'waiting', row.depth))}
+              {lists.drafts.length > 0 && <GroupHead label="Drafts" count={lists.drafts.length} />}
+              {lists.drafts.map(entry => renderRow(entry, 'draft', 0))}
             </>
         )}
         {!grouped && tab === 'working' && (lists.working.length === 0 ? empty('No agent is working.') : drawn(lists.working).map(row => renderRow(row.entry, row.kind ?? 'working', row.depth)))}

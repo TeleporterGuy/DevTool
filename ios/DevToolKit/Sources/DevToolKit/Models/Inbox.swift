@@ -609,6 +609,9 @@ public struct InboxTask: Codable, Sendable, Equatable, Identifiable {
     /// Its own agent is quiet but tasks it started still work (§8.26): it
     /// counts as working, not idle.
     public var waiting: Bool
+    /// A draft an agent proposed (§8.31): its prompt isn't sent yet. The
+    /// phone lists it under Drafts and opens it on the draft screen.
+    public var draft: InboxTaskDraft?
     public var tabs: [InboxTab]
 
     public init(
@@ -621,8 +624,10 @@ public struct InboxTask: Codable, Sendable, Equatable, Identifiable {
         diff: InboxTaskDiff? = nil,
         scheduled: String? = nil,
         parentTaskId: String? = nil, children: InboxTaskChildren? = nil, waiting: Bool = false,
+        draft: InboxTaskDraft? = nil,
         tabs: [InboxTab]
     ) {
+        self.draft = draft
         self.parentTaskId = parentTaskId
         self.children = children
         self.waiting = waiting
@@ -669,6 +674,7 @@ public struct InboxTask: Codable, Sendable, Equatable, Identifiable {
         parentTaskId = (try? c.decodeIfPresent(String.self, forKey: .parentTaskId)) ?? nil
         children = (try? c.decodeIfPresent(InboxTaskChildren.self, forKey: .children)) ?? nil
         waiting = (try? c.decodeIfPresent(Bool.self, forKey: .waiting)) == true
+        draft = (try? c.decodeIfPresent(InboxTaskDraft.self, forKey: .draft)) ?? nil
         tabs = try c.decodeIfPresent([InboxTab].self, forKey: .tabs) ?? []
         status = try c.decodeIfPresent(TabStatus.self, forKey: .status)
             ?? tabs.map(\.status).max(by: { $0.priority < $1.priority }) ?? .idle
@@ -692,6 +698,62 @@ public struct InboxTask: Codable, Sendable, Equatable, Identifiable {
         return now.unixMilliseconds < snoozedUntil
     }
 
+}
+
+/// A draft task's first prompt and how it will start (§8.31).
+public struct InboxTaskDraft: Codable, Sendable, Equatable {
+    public var prompt: String
+    /// `claude`, `codex` or `pi`; a newer desktop's agent is kept as it is.
+    public var agent: String
+    /// The model it starts on; nil: the agent's default.
+    public var model: String?
+    /// It starts on Autopilot.
+    public var autopilot: Bool
+    /// The task whose agent proposed it, as it was named then.
+    public var proposedBy: String?
+    /// Unix milliseconds: when it was proposed.
+    public var at: Int64
+
+    public init(prompt: String, agent: String = "claude", model: String? = nil, autopilot: Bool = false, proposedBy: String? = nil, at: Int64) {
+        self.prompt = prompt
+        self.agent = agent
+        self.model = model
+        self.autopilot = autopilot
+        self.proposedBy = proposedBy
+        self.at = at
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        prompt = try c.decode(String.self, forKey: .prompt)
+        agent = try c.decodeIfPresent(String.self, forKey: .agent) ?? "claude"
+        model = try? c.decodeIfPresent(String.self, forKey: .model)
+        autopilot = (try? c.decodeIfPresent(Bool.self, forKey: .autopilot)) == true
+        proposedBy = try? c.decodeIfPresent(String.self, forKey: .proposedBy)
+        at = try c.decodeIfPresent(Int64.self, forKey: .at) ?? 0
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(prompt, forKey: .prompt)
+        try c.encode(agent, forKey: .agent)
+        try c.encodeIfPresent(model, forKey: .model)
+        if autopilot { try c.encode(true, forKey: .autopilot) }
+        try c.encodeIfPresent(proposedBy, forKey: .proposedBy)
+        try c.encode(at, forKey: .at)
+    }
+
+    private enum CodingKeys: String, CodingKey { case prompt, agent, model, autopilot, proposedBy, at }
+
+    /// "Codex", "Claude", "Pi": the agent's name as the phone shows it.
+    public var agentLabel: String {
+        switch agent {
+        case "claude": "Claude"
+        case "codex": "Codex"
+        case "pi": "Pi"
+        default: agent.capitalized
+        }
+    }
 }
 
 /// How the tasks a task started stand (§8.26): every one, closed ones

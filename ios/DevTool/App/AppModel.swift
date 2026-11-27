@@ -275,6 +275,12 @@ final class AppModel {
         return try await connection.landTask(params)
     }
 
+    /// `task.draft.start` (§8.31). The task's chat comes with the next inbox.
+    func startDraft(_ ref: TaskRef, prompt: String) async throws {
+        guard let connection = connections[ref.desktopId] else { throw DesktopConnectionError.notConnected }
+        try await connection.startDraft(taskId: ref.taskId, prompt: prompt)
+    }
+
     /// `tab.close` (§8.8). The tab leaves with the next inbox.
     func closeTab(desktopId: String, tabId: String) async throws {
         guard let connection = connections[desktopId] else { throw DesktopConnectionError.notConnected }

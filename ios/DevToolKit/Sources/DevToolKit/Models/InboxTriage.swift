@@ -38,9 +38,11 @@ public enum InboxGroup: Sendable, Equatable, CaseIterable {
     /// Nothing pending either way: you had the last word, or nothing has happened yet.
     case quiet
     case snoozed
+    /// A draft an agent proposed (§8.31): nothing runs until you start it.
+    case draft
 
-    /// Still in the inbox: not snoozed.
-    public var isOpen: Bool { self != .snoozed }
+    /// Still in the inbox: not snoozed, and not a draft nobody has started.
+    public var isOpen: Bool { self != .snoozed && self != .draft }
 }
 
 extension InboxTask {
@@ -57,6 +59,8 @@ extension InboxTask {
 
     /// A live agent wins over snooze, as on the desktop.
     public func inboxGroup(now: Date) -> InboxGroup {
+        // Its tabs mean nothing yet: it waits for you to start it.
+        if draft != nil { return .draft }
         if status == .attention { return .needsYou }
         // As the desktop's `partitionInbox`: ahead of working and snooze.
         if landing?.needsYou == true { return .yourTurn }
@@ -79,6 +83,8 @@ public struct InboxPartition: Sendable, Equatable {
     public var working: [InboxEntry] = []
     /// Soonest wake first; "until it needs me" last.
     public var snoozed: [InboxEntry] = []
+    /// Drafts an agent proposed (§8.31), newest first.
+    public var drafts: [InboxEntry] = []
 
     public init() {}
 
@@ -114,11 +120,12 @@ public struct InboxPartition: Sendable, Equatable {
         ready = sorted(.yourTurn, by: \.lastActivityAt, descending: true)
             + sorted(.quiet, by: \.lastActivityAt, descending: true)
         working = sorted(.working, by: \.lastActivityAt, descending: true)
+        drafts = sorted(.draft, by: { $0.draft?.at ?? 0 }, descending: true)
         snoozed = sorted(.snoozed, by: { $0.snoozeUntilAttention ? Int64.max : ($0.snoozedUntil ?? Int64.max) }, descending: false)
     }
 
     public var isEmpty: Bool {
-        needsYou.isEmpty && ready.isEmpty && working.isEmpty && snoozed.isEmpty
+        needsYou.isEmpty && ready.isEmpty && working.isEmpty && snoozed.isEmpty && drafts.isEmpty
     }
 
     /// The project's tasks as rows: those another open task started sit in

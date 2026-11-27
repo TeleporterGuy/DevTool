@@ -66,7 +66,7 @@ public struct ProjectSummary: Sendable, Equatable, Identifiable {
         switch task.inboxGroup(now: now) {
         case .needsYou: 0
         case .working: 1
-        case .yourTurn, .quiet: 2
+        case .yourTurn, .quiet, .draft: 2
         case .snoozed: 3
         }
     }

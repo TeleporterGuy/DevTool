@@ -33,7 +33,10 @@ struct TaskScreen: View {
             let task = found.task
             let openProject = onOpenProject.map { open in { open(ProjectRef(desktopId: ref.desktopId, projectId: found.project.id)) } }
             Group {
-                if let chat = chatTab(task) {
+                if let draft = task.draft, model.supports(DesktopFeature.taskDraft, on: ref.desktopId) {
+                    DraftScreen(ref: ref, project: found.project, task: task, draft: draft, onProject: openProject)
+                        .id(task.id)
+                } else if let chat = chatTab(task) {
                     ChatScreen(route: ChatRoute(desktopId: ref.desktopId, tabId: chat.id), app: model, onInfo: { showInfo = true }, onProject: openProject)
                         .id(chat.id)
                         // Above the transcript, as on the desktop: a landing that stopped waits for you.
@@ -412,6 +415,8 @@ struct TaskInfoSheet: View {
             if calendar.isDateInToday(date) { return "Snoozed until \(time)" }
             if calendar.isDateInTomorrow(date) { return "Snoozed until tomorrow \(time)" }
             return "Snoozed until \(date.formatted(.dateTime.weekday(.wide).hour().minute()))"
+        case .draft:
+            return "Draft"
         case .needsYou, .yourTurn, .working, .quiet:
             return task.unread ? "Unread" : nil
         }

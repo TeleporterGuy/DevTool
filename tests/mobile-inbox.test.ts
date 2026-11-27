@@ -64,6 +64,23 @@ describe('buildInbox limits', () => {
   })
 })
 
+describe('buildInbox drafts', () => {
+  it('sends a draft task\'s prompt, agent, model, Autopilot and proposer', () => {
+    const p = project('p1', [])
+    p.streams[0].tasks.push(fixtureTask({
+      id: 't1',
+      name: 'Follow-up',
+      draft: { prompt: 'Fix the flaky test', model: 'luna', autopilot: true, at: 5 },
+      proposedBy: { taskId: 't0', name: 'Refactor' },
+      tabs: { left: [tab('a', 'codex-chat')], right: [] }
+    }))
+    p.streams[0].tasks.push(fixtureTask({ id: 't2', name: 'Plain', tabs: { left: [tab('b', 'claude-chat')], right: [] } }))
+    const [wire] = buildInbox(data([p]), lookup(), DESKTOP, NOW).projects
+    expect(wire.tasks.find(t => t.id === 't1')?.draft).toEqual({ prompt: 'Fix the flaky test', agent: 'codex', model: 'luna', autopilot: true, proposedBy: 'Refactor', at: 5 })
+    expect(wire.tasks.find(t => t.id === 't2')).not.toHaveProperty('draft')
+  })
+})
+
 describe('buildInbox', () => {
   it('stamps the desktop and generation time', () => {
     const inbox = buildInbox(data([]), lookup(), DESKTOP, NOW)

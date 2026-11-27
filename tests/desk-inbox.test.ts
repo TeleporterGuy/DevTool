@@ -260,7 +260,7 @@ describe('pins, grouping and row keys', () => {
 
   it('keeps pinned working tasks for the Inbox tab, and only those', () => {
     const rows = entries()
-    const lists = { needsYou: [], answered: [], waiting: [], working: rows, snoozed: [] }
+    const lists = { needsYou: [], answered: [], waiting: [], working: rows, snoozed: [], drafts: [] }
     expect(pinnedWorking(lists, new Set(['a2'])).map(e => e.task.id)).toEqual(['a2'])
     expect(pinnedWorking(lists, new Set())).toEqual([])
   })

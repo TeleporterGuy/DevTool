@@ -898,6 +898,8 @@ public enum TaskOp {
     public static let newProject = "project.new"
     /// `task.land` (§8.15): a stopped landing's Ask agent to fix, Abort and Retry.
     public static let land = "task.land"
+    /// `task.draft.start` (§8.31): start a draft with the prompt as the user left it.
+    public static let startDraft = "task.draft.start"
     /// `queue.update` (§8.16): add, edit, remove or move a queued prompt, or switch auto-run.
     public static let updateQueue = "queue.update"
     /// `queue.run` (§8.16): start a queued prompt now.

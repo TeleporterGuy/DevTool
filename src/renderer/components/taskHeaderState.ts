@@ -53,6 +53,7 @@ export function taskStatusChip(
   if (status === 'working') return { label: 'Working', tone: 'working' }
   if (landing === 'landing') return { label: task.landing?.intent === 'update' ? 'Updating…' : 'Landing…', tone: 'working' }
   if (waitingOn > 0) return { label: waitingLine(waitingOn), tone: 'working' }
+  if (task.draft) return { label: 'Draft', tone: 'quiet' }
   if (task.queued) return { label: 'Queued', tone: 'quiet' }
   if (isSnoozed(task, now)) return { label: 'Snoozed', tone: 'quiet' }
   if (isYourTurn(task, status)) return { label: 'Your turn', tone: 'turn' }

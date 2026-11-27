@@ -309,6 +309,15 @@ export interface Task {
    * (`main/queued-task-runner.ts`).
    */
   queued?: TaskQueuedStart
+  /**
+   * A draft another task's agent proposed (MCP `start_task` with `draft`): its
+   * first prompt, written but not sent. It waits in the Inbox's Drafts group
+   * until the user opens it, edits the prompt if needed and starts it
+   * (`startDraftTask` in main); no worktree is made and no agent runs until then.
+   */
+  draft?: TaskDraft
+  /** Proposed as a draft by another task's agent: that task, as it was named then. It is the user's task, so that agent is never woken by it. */
+  proposedBy?: { taskId: string; name: string }
   /** Started by another task's agent through DevTool's MCP tools (`main/devtool-mcp.ts`): that task, as it was named then. */
   delegatedFrom?: { taskId: string; name: string }
   /**
@@ -334,6 +343,21 @@ export interface Task {
    * each), oldest first, closed ones included: what "2 of 3 done" counts.
    */
   startedTaskIds?: string[]
+}
+
+/** A draft task's first prompt and how it starts (see `Task.draft`). Its agent is its chat tab's. */
+export interface TaskDraft {
+  prompt: string
+  /** The permission mode it starts in (Claude's, or Codex's own); none for Pi. */
+  mode?: string
+  /** The model the chat starts on; unset keeps the agent's default. */
+  model?: string
+  /** Start it on Autopilot (asked for, and allowed by `mode`). */
+  autopilot?: true
+  /** Autopilot's Codex review before landing. */
+  review?: true
+  /** When it was proposed. */
+  at: number
 }
 
 /** A queued task's first prompt, held until its folder is free (see `Task.queued`). */

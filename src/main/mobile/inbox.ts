@@ -2,6 +2,8 @@ import { streamRunCommands, type StreamRunState } from '../../shared/stream-run'
 import { describeActivity, type AgentActivity } from '../../shared/agent-activity'
 import { isSnoozed, isUnread, statusTabs, taskStatus } from '../../shared/inbox-state'
 import {
+  chatTabAgent,
+  isChatTabType,
   isSpentEphemeralProject,
   type Project,
   type GitDiffSummary,
@@ -18,7 +20,7 @@ import { promptQueue, promptQueueWatchedTask, queuedPromptStream } from '../../s
 import { projectSchedules, scheduleStreamId } from '../../shared/schedules'
 import type { PlanAccount } from '../../shared/plan-limits'
 import { limitWindow as wireLimitWindow, modelLimitWindows as wireModelLimitWindows } from './chat-view'
-import { INBOX_TAB_TYPES, TaskLandingLimits } from '../../../protocol/ts/index.ts'
+import { INBOX_TAB_TYPES, TASK_DRAFT_PROMPT_LIMIT, TaskLandingLimits } from '../../../protocol/ts/index.ts'
 import type {
   TaskLanding as WireLanding,
   Inbox as MobileInbox,
@@ -176,6 +178,18 @@ function buildTask(stream: Stream, task: Task, lookup: InboxTabLookup, now: numb
   const children = childProgress(tree, task, lookup.statusOf)
   if (children) out.children = children
   if (waitingOnChildren(tree, task, lookup.statusOf) > 0) out.waiting = true
+  // A draft an agent proposed (§8.31): its prompt, waiting for the user to start it.
+  if (task.draft) {
+    const chat = taskTabs(task).find(tab => isChatTabType(tab.type))
+    out.draft = {
+      prompt: task.draft.prompt.slice(0, TASK_DRAFT_PROMPT_LIMIT),
+      agent: chat && isChatTabType(chat.type) ? chatTabAgent(chat.type) : 'claude',
+      at: task.draft.at
+    }
+    if (task.draft.model) out.draft.model = task.draft.model
+    if (task.draft.autopilot) out.draft.autopilot = true
+    if (task.proposedBy) out.draft.proposedBy = task.proposedBy.name
+  }
   const tabs = taskTabs(task)
     .filter(isMobileTab)
     .map((tab) => buildTab(tab, lookup))

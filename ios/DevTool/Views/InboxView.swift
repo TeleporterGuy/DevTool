@@ -106,6 +106,7 @@ struct InboxView: View {
             appsSection(apps, now: now)
             if grouped {
                 byProject(partition, now: now)
+                drafts(partition, now: now)
             } else {
                 flat(partition, now: now)
             }
@@ -132,6 +133,19 @@ struct InboxView: View {
                 ForEach(nested(partition.ready, now: now)) { row($0.entry, group: $0.entry.task.inboxGroup(now: now), now: now, depth: $0.depth) }
             } header: {
                 GroupHeader(title: "Ready", count: partition.ready.count, tint: .primary)
+            }
+        }
+        drafts(partition, now: now)
+    }
+
+    /// Drafts an agent proposed (§8.31), newest first: open one to review its prompt and start it.
+    @ViewBuilder
+    private func drafts(_ partition: InboxPartition, now: Date) -> some View {
+        if !partition.drafts.isEmpty {
+            Section {
+                ForEach(partition.drafts) { row($0, group: .draft, now: now) }
+            } header: {
+                GroupHeader(title: "Drafts", count: partition.drafts.count, tint: .secondary)
             }
         }
     }
@@ -369,7 +383,7 @@ struct InboxView: View {
                 }
                 .tint(.green)
             }
-            if canTriage {
+            if canTriage && group != .draft {
                 if group == .snoozed {
                     Button {
                         triage(.unsnooze, entry)

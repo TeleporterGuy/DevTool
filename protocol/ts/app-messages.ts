@@ -1,6 +1,6 @@
 import { b64uDecode, utf8Decode, utf8Encode } from './encoding.ts'
 import { ProtocolError } from './errors.ts'
-import { BRANCHES_LIST_OP, CHAT_BASH_OP, CHAT_FORK_OP, CHAT_SEARCH_OP, CHAT_QUEUE_OP, CHAT_BTW_OP, CHAT_COMMANDS_OP, CHAT_IMAGE_OP, CHAT_PERMISSIONS_OP, CHAT_PERMISSIONS_UPDATE_OP, CHAT_PLUGINS_OP, CHAT_PLUGINS_CHANGE_OP, CHAT_SETTINGS_OP, CHAT_TASK_STOP_OP, ChatOp, PIN_SET_OP, QUEUE_RUN_OP, QUEUE_UPDATE_OP, PROJECT_NEW_OP, STREAM_COMMANDS_GET_OP, STREAM_COMMANDS_SET_OP, STREAM_COMMANDS_SUGGEST_OP, STREAM_LOGS_OP, STREAM_NEW_OP, STREAM_PUSH_OP, STREAM_PUSH_STATUS_OP, STREAM_RUN_OP, TAB_CLOSE_OP, TASK_CLOSE_OP, TASK_LAND_OP, TASK_NEW_OP, TASK_TRIAGE_OP, TOKENS_USAGE_OP, parseChatViewEvent, parseLimitWindow, parseModelLimitWindows, parseTaskLanding, SCHEDULE_RUN_OP, SCHEDULE_UPDATE_OP } from './chat-messages.ts'
+import { BRANCHES_LIST_OP, CHAT_BASH_OP, CHAT_FORK_OP, CHAT_SEARCH_OP, CHAT_QUEUE_OP, CHAT_BTW_OP, CHAT_COMMANDS_OP, CHAT_IMAGE_OP, CHAT_PERMISSIONS_OP, CHAT_PERMISSIONS_UPDATE_OP, CHAT_PLUGINS_OP, CHAT_PLUGINS_CHANGE_OP, CHAT_SETTINGS_OP, CHAT_TASK_STOP_OP, ChatOp, PIN_SET_OP, QUEUE_RUN_OP, QUEUE_UPDATE_OP, PROJECT_NEW_OP, STREAM_COMMANDS_GET_OP, STREAM_COMMANDS_SET_OP, STREAM_COMMANDS_SUGGEST_OP, STREAM_LOGS_OP, STREAM_NEW_OP, STREAM_PUSH_OP, STREAM_PUSH_STATUS_OP, STREAM_RUN_OP, TAB_CLOSE_OP, TASK_CLOSE_OP, TASK_LAND_OP, TASK_DRAFT_START_OP, TASK_NEW_OP, TASK_TRIAGE_OP, TOKENS_USAGE_OP, parseChatViewEvent, parseLimitWindow, parseModelLimitWindows, parseTaskLanding, SCHEDULE_RUN_OP, SCHEDULE_UPDATE_OP } from './chat-messages.ts'
 import type { ChatViewEvent, ChatViewLimitWindow, ChatViewModelLimitWindow, TaskLanding } from './chat-messages.ts'
 import { PushOp } from './push.ts'
 
@@ -114,7 +114,25 @@ export interface InboxTask {
   children?: InboxTaskChildren
   /** `task.children`: its own agent is quiet but tasks it started still work. */
   waiting?: true
+  /** `task.draft` (§8.31): a draft an agent proposed, its prompt not sent yet. */
+  draft?: InboxTaskDraft
   tabs: InboxTab[]
+}
+
+/** A draft task's first prompt and how it will start (§8.31). */
+export interface InboxTaskDraft {
+  /** The prompt as the agent wrote it, at most 20000 characters. */
+  prompt: string
+  /** The agent: `claude`, `codex` or `pi` (a newer desktop's kept as a string). */
+  agent: string
+  /** The model it starts on; absent: the agent's default. */
+  model?: string
+  /** It starts on Autopilot. */
+  autopilot?: true
+  /** The task whose agent proposed it, as it was named then. */
+  proposedBy?: string
+  /** When it was proposed. */
+  at: number
 }
 
 /** How the tasks a task started stand (§8.26): `done` closed or finished, `working` still at it, `needsYou` waiting on the user. */
@@ -356,6 +374,7 @@ export const AppOp = {
   ScheduleRun: SCHEDULE_RUN_OP,
   TaskTriage: TASK_TRIAGE_OP,
   TaskLand: TASK_LAND_OP,
+  TaskDraftStart: TASK_DRAFT_START_OP,
   StreamNew: STREAM_NEW_OP,
   StreamRun: STREAM_RUN_OP,
   StreamLogs: STREAM_LOGS_OP,
@@ -575,6 +594,16 @@ function parseTask(value: unknown): InboxTask {
     task.children = { total: int(c, 'total'), done: int(c, 'done'), working: int(c, 'working'), needsYou: int(c, 'needsYou') }
   }
   if (o.waiting === true) task.waiting = true
+  if (o.draft !== undefined && o.draft !== null) {
+    const d = obj(o.draft, 'draft')
+    const draft: InboxTaskDraft = { prompt: str(d, 'prompt'), agent: str(d, 'agent'), at: int(d, 'at') }
+    const model = optStr(d, 'model')
+    if (model !== undefined) draft.model = model
+    if (d.autopilot === true) draft.autopilot = true
+    const proposedBy = optStr(d, 'proposedBy')
+    if (proposedBy !== undefined) draft.proposedBy = proposedBy
+    task.draft = draft
+  }
   return task
 }
 

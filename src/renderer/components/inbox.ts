@@ -110,6 +110,8 @@ export interface InboxPartition {
   /** The agent is running: nothing for you to do yet. */
   working: InboxEntry[]
   snoozed: InboxEntry[]
+  /** Drafts an agent proposed (`Task.draft`): a prompt waiting for you to review and start it. Newest first. */
+  drafts: InboxEntry[]
 }
 
 /**
@@ -129,7 +131,7 @@ export function partitionInbox(
    */
   waitingOn: (task: Task) => number = () => 0
 ): InboxPartition {
-  const partition: InboxPartition = { needsYou: [], ready: [], working: [], snoozed: [] }
+  const partition: InboxPartition = { needsYou: [], ready: [], working: [], snoozed: [], drafts: [] }
   const yourTurn: InboxEntry[] = []
   const idle: InboxEntry[] = []
 
@@ -144,7 +146,8 @@ export function partitionInbox(
       unread: isUnread(task),
       yourTurn: false
     }
-    if (status === 'attention') {
+    if (task.draft) partition.drafts.push(entry)
+    else if (status === 'attention') {
       entry.yourTurn = true
       partition.needsYou.push(entry)
     } else if (landingNeedsYou(task) || autopilotNeedsYou(task)) {
@@ -171,6 +174,7 @@ export function partitionInbox(
   // Newest start first, so a task you just sent a prompt to lands at the top.
   partition.working.sort((a, b) => (b.since ?? lastActivityAt(b.task)) - (a.since ?? lastActivityAt(a.task)))
   partition.snoozed.sort((a, b) => wakeAt(a.task) - wakeAt(b.task))
+  partition.drafts.sort((a, b) => (b.task.draft?.at ?? 0) - (a.task.draft?.at ?? 0))
 
   return partition
 }

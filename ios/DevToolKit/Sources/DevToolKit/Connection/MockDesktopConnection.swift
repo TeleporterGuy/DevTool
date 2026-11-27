@@ -399,6 +399,9 @@ public actor MockDesktopConnection: DesktopConnection {
                 throw DesktopConnectionError.remote(code: AppErrorCode.badRequest, message: error.message)
             }
             return try removeTask(parsed).json
+        case TaskOp.startDraft:
+            try applyDraftStart(taskId: try string("taskId"), prompt: try string("prompt"))
+            return .object([:])
         case TaskOp.land:
             let parsed: TaskLandParams
             do {
@@ -1007,6 +1010,25 @@ public actor MockDesktopConnection: DesktopConnection {
         }
     }
 
+    /// `task.draft.start` (§8.31): the draft goes and its chat "starts" on the prompt.
+    private func applyDraftStart(taskId: String, prompt: String) throws {
+        guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw DesktopConnectionError.remote(code: AppErrorCode.badRequest, message: "prompt must not be empty")
+        }
+        for p in inbox.projects.indices {
+            guard let t = inbox.projects[p].tasks.firstIndex(where: { $0.id == taskId && $0.draft != nil }) else { continue }
+            let now = Date().unixMilliseconds
+            inbox.projects[p].tasks[t].draft = nil
+            inbox.projects[p].tasks[t].status = .working
+            inbox.projects[p].tasks[t].since = now
+            inbox.projects[p].tasks[t].lastInteractedAt = now
+            inbox.generatedAt = now
+            continuation.yield(.inbox(inbox))
+            return
+        }
+        throw DesktopConnectionError.remote(code: AppErrorCode.notFound, message: "No such draft")
+    }
+
     /// `task.land` (§8.15): Abort clears the landing, Retry finds a conflict
     /// still there (a blocked stream lets it through), and the "agent" asked
     /// to fix it lands the task three seconds later.
@@ -1518,6 +1540,7 @@ public actor MockDesktopConnection: DesktopConnection {
             DesktopFeature.streamRunTask, DesktopFeature.streamRunCommands, DesktopFeature.streamCommands, DesktopFeature.chatTasks,
             DesktopFeature.tokensUsage, DesktopFeature.chatSearch, DesktopFeature.schedules, DesktopFeature.taskChildren,
             DesktopFeature.chatFork, DesktopFeature.chatPlugins, DesktopFeature.streamPush, DesktopFeature.projectMove,
+            DesktopFeature.taskDraft,
         ]))
         set(.online)
         continuation.yield(.lastSeen(Date()))
@@ -1751,6 +1774,16 @@ public enum MockInbox {
                         ])
                         child.parentTaskId = "t-audit"
                         return child
+                    }(),
+                    // A draft theme-audit's agent proposed (§8.31): nothing runs until it is started.
+                    {
+                        var draft = task("t-audit-print", "print-stylesheet", webMain, lastInteractedAt: ago(7), tabs: [
+                            InboxTab(id: "tab-17", type: .claudeChat, title: "Claude", status: .idle),
+                        ])
+                        draft.draft = InboxTaskDraft(
+                            prompt: "Add a print stylesheet for the dashboard: hide the sidebar and the charts' hover cards, and print the tables in black on white.",
+                            proposedBy: "theme-audit", at: ago(7))
+                        return draft
                     }(),
                     task("t-login", "login-redesign", webLogin, lastInteractedAt: ago(60 * 26), snoozedUntil: t + 3 * 3_600_000, tabs: [
                         InboxTab(id: "tab-8", type: .claudeChat, title: "Claude", status: .idle, since: ago(60 * 26)),

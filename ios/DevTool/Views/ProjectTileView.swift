@@ -179,6 +179,9 @@ enum TaskText {
         switch task.inboxGroup(now: now) {
         case .snoozed:
             parts.append("Snoozed")
+        case .draft:
+            parts.append(task.draft?.proposedBy.map { "Draft from “\($0)”" } ?? "Draft")
+            if let prompt = task.draft?.prompt { parts.append(prompt) }
         case .working where task.waiting && task.status != .working:
             // Quiet itself, waiting for tasks it started (§8.26).
             let count = task.children?.working ?? 0

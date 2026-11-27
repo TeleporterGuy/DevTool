@@ -107,10 +107,12 @@ export interface StartTaskInput {
   callerTabId: string
   /** The task asking; the new task names it as where it came from. */
   from: { taskId: string; name: string }
+  /** Propose it as a draft: the prompt waits, unsent, for the user to review and start (`Task.draft`). */
+  draft?: boolean
 }
 
 export type StartTaskResult =
-  | { ok: true; taskId: string; queued: boolean; ownWorktree: boolean; autopilot: boolean; mode?: string }
+  | { ok: true; taskId: string; queued: boolean; ownWorktree: boolean; autopilot: boolean; mode?: string; draft?: boolean }
   | { ok: false; error: string }
 
 export interface DevtoolMcpDeps {
@@ -302,8 +304,9 @@ export function conversationTab(task: Task): Tab | undefined {
  *  - `exited`: its agent's process is gone.
  *  - `done`: closed; with Autopilot that means its work landed.
  */
-export type McpTaskState = 'starting' | 'queued' | 'working' | 'needs_you' | 'idle' | 'exited' | 'done'
+export type McpTaskState = 'draft' | 'starting' | 'queued' | 'working' | 'needs_you' | 'idle' | 'exited' | 'done'
 
+/** A draft is settled too: nothing happens to it until the user starts it, so waiting on one would never end. */
 export function settled(state: McpTaskState): boolean {
   return state !== 'starting' && state !== 'queued' && state !== 'working'
 }
@@ -313,6 +316,7 @@ export function settled(state: McpTaskState): boolean {
  * waiting for them is `working`, not idle: it isn't done until they are.
  */
 export function liveTaskState(task: Task, deps: Pick<DevtoolMcpDeps, 'statusOf' | 'activityOf'>, now: number, waitingOn = 0): { state: McpTaskState; detail?: string } {
+  if (task.draft) return { state: 'draft', detail: 'A draft: it waits for the user to review its prompt and start it' }
   if (task.queued) {
     return { state: 'queued', detail: task.queued.error ? `Its start failed: ${task.queued.error}` : 'Waits until no other agent works in its folder' }
   }
@@ -504,7 +508,8 @@ export const TOOLS: ToolDef[] = [
       'It gets a git worktree of its own when the stream or project allows; if it would share a folder with an agent already working there, it gets its own worktree or waits its turn (state `queued`). ' +
       'Pi asks no permissions, so only an agent that runs with none either (Claude bypassing permissions, Codex full access) can start one. ' +
       'When it finishes (lands, goes idle, stops on a question, or fails) DevTool sends you a short message saying so, which starts your next turn: you can end your turn instead of waiting. wait_for_tasks and get_task still work. ' +
-      'The user sees it under your task. Returns its taskId. Each task costs the user agent usage, so start one only for work worth a separate agent.',
+      'The user sees it under your task. Returns its taskId. Each task costs the user agent usage, so start one only for work worth a separate agent. ' +
+      'With `draft: true` nothing starts: the task is proposed as a draft (state `draft`), its prompt written but not sent, and waits in the user\'s Inbox until they review it, edit it if they like, and start it themselves. Use drafts for follow-up work your task turned up (next steps, related fixes, ideas worth doing later) that the user should look at before it runs, rather than for work you split off to do in parallel and wait on. A draft is the user\'s: you are not told when it finishes, and wait_for_tasks returns at once for it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -513,7 +518,8 @@ export const TOOLS: ToolDef[] = [
         agent: { type: 'string', enum: [...AI_TAB_TYPES], description: 'The agent that does the task. Default `claude`. `codex` and `pi` need turning on in DevTool\'s Settings.' },
         model: { type: 'string', description: 'The model it starts on, as that agent names it (Claude: an alias like `opus` or `sonnet`, or a full model id; Codex: a model id from its list, e.g. `gpt-6-luna`, or a short name like `luna` that DevTool turns into the best fitting id, and an unknown name is refused with the list; Pi: `provider/model` from its config). Default: the agent\'s own default.' },
         autopilot: { type: 'boolean', description: 'Default true. False leaves the finished task open for the user (state `idle`) instead of landing it.' },
-        codexReview: { type: 'boolean', description: 'Autopilot only, default false: a Codex review of its diff before landing, its findings sent back to the agent once.' }
+        codexReview: { type: 'boolean', description: 'Autopilot only, default false: a Codex review of its diff before landing, its findings sent back to the agent once.' },
+        draft: { type: 'boolean', description: 'Default false. True proposes the task as a draft the user reviews and starts, instead of starting it now.' }
       },
       required: ['prompt'],
       additionalProperties: false
@@ -940,7 +946,8 @@ async function callTool(name: string, args: Record<string, unknown>, caller: Cal
         autopilot: bool(args, 'autopilot', true),
         review: bool(args, 'codexReview', false),
         callerTabId: caller.tabId,
-        from: { taskId: me.task.id, name: me.task.name }
+        from: { taskId: me.task.id, name: me.task.name },
+        ...(bool(args, 'draft', false) ? { draft: true } : {})
       })
       if (!result.ok) throw new ToolError(result.error)
       const found = find(deps.peek(), result.taskId)
@@ -948,7 +955,8 @@ async function callTool(name: string, args: Record<string, unknown>, caller: Cal
         resolved?.ok && resolved.note ? resolved.note : '',
         result.ownWorktree ? 'It works in a git worktree of its own.' : '',
         result.queued ? 'Another agent works in its folder, so it waits its turn (state `queued`).' : '',
-        !result.autopilot && bool(args, 'autopilot', true)
+        result.draft ? 'It is a draft: nothing runs until the user reviews its prompt and starts it, and you are not told when it does.' : '',
+        !result.draft && !result.autopilot && bool(args, 'autopilot', true)
           ? 'Autopilot is off: it needs auto or bypass permissions, and your mode is stricter. The finished task stays open for the user.'
           : ''
       ].filter(Boolean)

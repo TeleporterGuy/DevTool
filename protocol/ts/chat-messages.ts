@@ -190,6 +190,18 @@ export interface TaskLandResult {
   landing?: TaskLanding
 }
 
+/**
+ * `task.draft.start` (SPEC.md §8.31): start a draft task (`draft` on its inbox task)
+ * with `prompt`, the draft's as the user left it.
+ */
+export const TASK_DRAFT_START_OP = 'task.draft.start'
+/** The handshake feature (§8.1) a desktop lists when it sends `draft` (§4.4) and answers `task.draft.start`. */
+export const TASK_DRAFT_FEATURE = 'task.draft'
+/** The longest prompt `task.draft.start` takes. */
+export const TASK_DRAFT_PROMPT_LIMIT = 20000
+
+export interface TaskDraftStartParams { taskId: string; prompt: string }
+
 /** `tab.close` (SPEC.md §8.8): close one agent or terminal tab of a task. */
 export const TAB_CLOSE_OP = 'tab.close'
 /** The handshake feature (§8.1) a desktop lists when it answers `tab.close`. */
@@ -1547,6 +1559,15 @@ export function parseTaskLanding(value: unknown): TaskLanding {
 export function parseTaskLandParams(params: unknown): TaskLandParams {
   const o = obj(params, 'params')
   return { taskId: str(o, 'taskId'), action: oneOf(o, 'action', TASK_LAND_ACTIONS) }
+}
+
+/** `task.draft.start` params (the desktop's side): an empty or overlong prompt is malformed. */
+export function parseTaskDraftStartParams(params: unknown): TaskDraftStartParams {
+  const o = obj(params, 'params')
+  const prompt = str(o, 'prompt')
+  if (!prompt.trim()) fail('prompt must not be empty')
+  if (prompt.length > TASK_DRAFT_PROMPT_LIMIT) fail(`prompt must be at most ${TASK_DRAFT_PROMPT_LIMIT} characters`)
+  return { taskId: str(o, 'taskId'), prompt }
 }
 
 /** `task.land` result (the phone's side). A status outside {@link TASK_LAND_STATUSES} throws. */

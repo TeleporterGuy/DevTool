@@ -619,6 +619,9 @@ const api = {
   /** Fork the task's Claude chat `tabId` after its agent's message `messageUuid` (`main/task-fork.ts`). */
   taskFork: (projectId: string, taskId: string, tabId: string, messageUuid: string): Promise<TaskForkResult> =>
     ipcRenderer.invoke('task-fork', projectId, taskId, tabId, messageUuid),
+  /** Start a draft task (`Task.draft`) with `prompt`, the draft's as the user edited it (main's `startDraftTask`). */
+  taskDraftStart: (projectId: string, taskId: string, prompt: string): Promise<{ ok: true } | { ok: false; error: string }> =>
+    ipcRenderer.invoke('task-draft-start', projectId, taskId, prompt),
   taskLand: (projectId: string, taskId: string, options?: { keepWorktree?: boolean }): Promise<TaskLandingResult> =>
     ipcRenderer.invoke('task-land', projectId, taskId, options),
   taskLandingRetry: (projectId: string, taskId: string): Promise<TaskLandingResult> =>

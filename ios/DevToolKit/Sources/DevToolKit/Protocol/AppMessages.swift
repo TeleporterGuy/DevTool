@@ -273,6 +273,8 @@ public enum DesktopFeature {
     /// Tasks carry `parentTaskId`, `children` and `waiting`, and `task.close`
     /// takes `children` (§8.26).
     public static let taskChildren = "task.children"
+    /// Tasks carry `draft`, and the desktop answers `task.draft.start` (§8.31).
+    public static let taskDraft = "task.draft"
 }
 
 /// `res.error.code` values. Receivers treat the code as an open string.
@@ -513,7 +515,17 @@ extension Inbox {
             // Malformed counts drop the counts, not the task.
             diff: o.isUnset("diff") ? nil : try? parseDiff(o["diff"]),
             scheduled: try optStr(o, "scheduled"),
+            draft: o.isUnset("draft") ? nil : try parseDraft(o["draft"]),
             tabs: tabs
+        )
+    }
+
+    /// §8.31: an unknown agent is kept as it is.
+    private static func parseDraft(_ value: JSONValue?) throws(ProtocolError) -> InboxTaskDraft {
+        let o = try Fields(value, "draft")
+        return InboxTaskDraft(
+            prompt: try o.str("prompt"), agent: try o.str("agent"), model: try optStr(o, "model"),
+            autopilot: o["autopilot"] == .bool(true), proposedBy: try optStr(o, "proposedBy"), at: try o.int("at")
         )
     }
 
@@ -652,6 +664,14 @@ extension InboxTask {
         if let landing { o["landing"] = landing.json }
         if let diff { o["diff"] = .object(["added": .int(Int64(diff.added)), "deleted": .int(Int64(diff.deleted))]) }
         if let scheduled { o["scheduled"] = .string(scheduled) }
+        if let draft {
+            var d: JSONObject = ["prompt": .string(draft.prompt), "agent": .string(draft.agent)]
+            if let model = draft.model { d["model"] = .string(model) }
+            if draft.autopilot { d["autopilot"] = .bool(true) }
+            if let proposedBy = draft.proposedBy { d["proposedBy"] = .string(proposedBy) }
+            d["at"] = .int(draft.at)
+            o["draft"] = .object(d)
+        }
         o["tabs"] = .array(tabs.map(\.json))
         return .object(o)
     }

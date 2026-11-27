@@ -38,6 +38,8 @@ export interface DeskLists {
   waiting: InboxEntry[]
   working: InboxEntry[]
   snoozed: InboxEntry[]
+  /** Drafts an agent proposed, listed last in the Inbox tab. */
+  drafts: InboxEntry[]
 }
 
 /** Only the tasks inside `scope` (all of them when it is null). */
@@ -56,11 +58,11 @@ export function deskLists(partition: InboxPartition): DeskLists {
     else if (entry.yourTurn) answered.push(entry)
     else waiting.push(entry)
   }
-  return { needsYou, answered, waiting, working: partition.working, snoozed: partition.snoozed }
+  return { needsYou, answered, waiting, working: partition.working, snoozed: partition.snoozed, drafts: partition.drafts }
 }
 
-/** The tab badges: Inbox counts unread rows only (like mail), Working counts rows; the rest show none. */
-export function deskTabCounts(lists: DeskLists): Record<DeskTab, number | null> {
+/** The tab badges: Inbox counts unread rows only (like mail), not drafts; Working counts rows; the rest show none. */
+export function deskTabCounts(lists: Omit<DeskLists, 'drafts'>): Record<DeskTab, number | null> {
   const inboxRows = [...lists.needsYou, ...lists.answered, ...lists.waiting]
   return {
     inbox: inboxRows.filter(entry => entry.unread || entry.status === 'attention').length,
@@ -73,7 +75,7 @@ export function deskTabCounts(lists: DeskLists): Record<DeskTab, number | null> 
 /** The rows a tab lists, in order (Done has its own source). */
 export function deskTabEntries(lists: DeskLists, tab: DeskTab): InboxEntry[] {
   switch (tab) {
-    case 'inbox': return [...lists.needsYou, ...lists.answered, ...lists.waiting]
+    case 'inbox': return [...lists.needsYou, ...lists.answered, ...lists.waiting, ...lists.drafts]
     case 'working': return lists.working
     case 'snoozed': return lists.snoozed
     case 'done': return []
@@ -350,7 +352,9 @@ export function nestDeskLists(
     answered: [],
     waiting: [],
     working: [],
-    snoozed: []
+    snoozed: [],
+    // Drafts name who proposed them (`proposedBy`) but are nobody's children: they keep rows of their own.
+    drafts: lists.drafts
   }
   for (const [list] of LIST_KINDS.slice(1)) {
     for (const entry of roots(lists[list])) {

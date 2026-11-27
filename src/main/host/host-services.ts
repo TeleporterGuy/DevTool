@@ -26,6 +26,7 @@ import { AutoSetupApprovals, FileSetupApprovals } from '../worktree-setup-approv
 import { TaskWorktreeManager } from '../task-worktree'
 import { deleteForkedSession, forkClaudeSession, forkExcerpt, forkTaskName, moveForkedSession } from '../task-fork'
 import { registerTaskForkHandlers } from '../ipc/task-fork'
+import { registerTaskDraftHandlers } from '../ipc/task-draft'
 import { patchTabInTask } from '../../shared/panes'
 import { recordSetupArtifacts, TaskLandingManager } from '../task-landing'
 import { mergeStream } from '../stream-merge'
@@ -132,6 +133,7 @@ import { ChatBridge } from '../mobile/chat-bridge'
 import { PushEmitter } from '../mobile/push-emitter'
 import { createStream, listProjectBranches, type StreamGit } from '../mobile/new-stream'
 import { addChatTaskToProject, addTaskWithChat, type NewTaskExtra } from '../mobile/new-task'
+import { queuedTaskTab } from '../../shared/queued-tasks'
 import { SecretStore } from '../secrets/secret-store'
 import { SecretRequests, type SecretOutcome } from '../secrets/secret-requests'
 import { checkSecretFile, writeSecretFile } from '../secrets/secret-file'
@@ -192,6 +194,7 @@ import {
   PROJECT_MOVE_FEATURE,
   TOKENS_USAGE_FEATURE,
   TASK_CHILDREN_FEATURE,
+  TASK_DRAFT_FEATURE,
   SERVER_APP_NAME
 } from '../../../protocol/ts/index.ts'
 import { normalizeMobileConfig, normalizeRelayUrl, type MobileConfig } from '../../shared/mobile'
@@ -211,7 +214,10 @@ import type {
   NotesRecord,
   HostTabStatus,
   TabStatusValue,
-  StreamPushResult
+  StreamPushResult,
+  Stream,
+  TaskDraft,
+  TaskQueuedStart
 } from '../../shared/types'
 import type { ClientHub } from './client-hub'
 import { LoopEvidenceStore } from '../loop-evidence'
@@ -842,7 +848,7 @@ export class HostServices {
         // A phone shows a server as one (SPEC.md §4.3).
         app: `${this.isServer ? SERVER_APP_NAME : 'devtool'}/${this.env.appVersion}`,
         desktopName,
-        features: () => [TASK_NEW_FEATURE, CHAT_SETTINGS_FEATURE, TASK_CLOSE_FEATURE, TASK_CLOSE_CHOICE_FEATURE, TAB_CLOSE_FEATURE, CHAT_IMAGE_FEATURE, CHAT_IMAGE_USER_FEATURE, PIN_FEATURE, TASK_TRIAGE_FEATURE, STREAM_NEW_FEATURE, PROJECT_NEW_FEATURE, BRANCHES_LIST_FEATURE, CHAT_COMMANDS_FEATURE, TASK_LAND_FEATURE, SEND_IMAGES_FEATURE, TASK_BUSY_FEATURE, TASK_FOLDER_FEATURE, QUEUE_FEATURE, CHAT_BASH_FEATURE, CHAT_QUEUE_FEATURE, CHAT_SEARCH_FEATURE, STREAM_RUN_FEATURE, STREAM_RUN_TASK_FEATURE, STREAM_RUN_COMMANDS_FEATURE, STREAM_PUSH_FEATURE, STREAM_COMMANDS_FEATURE, CHAT_TASKS_FEATURE, TOKENS_USAGE_FEATURE, SCHEDULES_FEATURE, TASK_CHILDREN_FEATURE, CHAT_FORK_FEATURE, CHAT_PLUGINS_FEATURE, PROJECT_MOVE_FEATURE],
+        features: () => [TASK_NEW_FEATURE, CHAT_SETTINGS_FEATURE, TASK_CLOSE_FEATURE, TASK_CLOSE_CHOICE_FEATURE, TAB_CLOSE_FEATURE, CHAT_IMAGE_FEATURE, CHAT_IMAGE_USER_FEATURE, PIN_FEATURE, TASK_TRIAGE_FEATURE, STREAM_NEW_FEATURE, PROJECT_NEW_FEATURE, BRANCHES_LIST_FEATURE, CHAT_COMMANDS_FEATURE, TASK_LAND_FEATURE, SEND_IMAGES_FEATURE, TASK_BUSY_FEATURE, TASK_FOLDER_FEATURE, QUEUE_FEATURE, CHAT_BASH_FEATURE, CHAT_QUEUE_FEATURE, CHAT_SEARCH_FEATURE, STREAM_RUN_FEATURE, STREAM_RUN_TASK_FEATURE, STREAM_RUN_COMMANDS_FEATURE, STREAM_PUSH_FEATURE, STREAM_COMMANDS_FEATURE, CHAT_TASKS_FEATURE, TOKENS_USAGE_FEATURE, SCHEDULES_FEATURE, TASK_CHILDREN_FEATURE, TASK_DRAFT_FEATURE, CHAT_FORK_FEATURE, CHAT_PLUGINS_FEATURE, PROJECT_MOVE_FEATURE],
         log
       }),
       createInvite: (options) => createInvite(identity.get(), options),
@@ -900,6 +906,12 @@ export class HostServices {
         closeChildren: (projectId, taskId, action) => this.closeChildTasks(projectId, taskId, action)
       }, params, phone),
       landTask: (params) => landTask({ peek: () => this.projectsStore.peek(), landing: this.taskLanding }, params),
+      startDraft: async ({ taskId, prompt }) => {
+        const project = this.projectsStore.peek().projects.find(p => isVisibleOnMobile(p) && findTaskInProject(p, taskId)?.draft)
+        if (!project) return { ok: false, code: AppErrorCode.NotFound, message: 'No such draft.' }
+        const started = await this.startDraftTask(project.id, taskId, prompt)
+        return started.ok ? { ok: true } : { ok: false, code: AppErrorCode.Internal, message: started.error }
+      },
       forkChat: async ({ tabId, itemId }) => {
         const owner = this.projectsStore.peek().projects.flatMap(p => p.streams.flatMap(st => st.tasks.map(t => ({ p, t }))))
           .find(({ t }) => taskTabs(t).some(tab => tab.id === tabId))
@@ -1735,6 +1747,25 @@ export class HostServices {
       return { ok: false, error: 'Pi asks no permissions, so only an agent that runs with none either (Claude bypassing permissions, Codex full access) can start a Pi task.' }
     }
     const autopilot = input.autopilot && claudeMode === 'auto' && autopilotSupported(project)
+    if (input.draft) {
+      const drafted = this.addDraftTask({
+        project,
+        streamId: input.streamId,
+        agent: input.agent,
+        draft: {
+          prompt: input.prompt,
+          ...(mode ? { mode } : {}),
+          ...(input.model ? { model: input.model } : {}),
+          ...(autopilot ? { autopilot: true as const } : {}),
+          ...(autopilot && input.review ? { review: true as const } : {}),
+          at: Date.now()
+        },
+        from: input.from,
+        log: `mcpDraftTask from=${input.from.taskId} agent=${input.agent} model=${input.model ?? '-'} mode=${mode ?? '-'} autopilot=${autopilot}`
+      })
+      if (!drafted.ok) return drafted
+      return { ok: true, taskId: drafted.taskId, queued: false, ownWorktree: false, autopilot, draft: true, ...(mode ? { mode } : {}) }
+    }
     const started = await this.startChatTaskFromMain({
       project,
       streamId: input.streamId,
@@ -1753,6 +1784,133 @@ export class HostServices {
     })
     if (!started.ok) return started
     return { ...started, autopilot, ...(mode ? { mode } : {}) }
+  }
+
+  /**
+   * Where a task about to start in `stream` goes when it would share a folder
+   * with an agent at work there: a `main` task gets a worktree of its own when
+   * the project allows, any other waits its turn (`Task.queued`, holding
+   * `start`). Undefined: it starts where it is.
+   */
+  private startPlacement(project: Project, stream: Stream | undefined, start: TaskQueuedStart, exceptTaskId?: string): NewTaskExtra | undefined {
+    if (streamGivesTaskWorktrees(stream) && taskWorktreesSupported(project)) return undefined
+    const dir = streamDirectory(project, stream)
+    const busy = project.streams.flatMap(s => s.tasks).some(task => {
+      if (task.id === exceptTaskId || taskDirectory(project, task) !== dir) return false
+      if (autopilotActive(task)) return true
+      const statuses: Record<string, TabStatusValue> = {}
+      for (const tab of statusTabs(task)) statuses[tab.id] = this.activityRegistry.getStatus(tab.id)
+      const status = taskStatus(task, statuses)
+      return status === 'working' || status === 'attention'
+    })
+    if (!busy) return undefined
+    return (stream ?? findMainStream(project))?.isMain && canHaveMainTaskWorktrees(project)
+      ? { ownWorktree: true }
+      : { queued: { prompt: start.prompt, ...(start.mode ? { mode: start.mode } : {}), ...(start.model ? { model: start.model } : {}), at: start.at } }
+  }
+
+  /**
+   * A draft task (an agent's `start_task` with `draft`): a chat task holding its
+   * first prompt (`Task.draft`), with no worktree and nothing sent. The user
+   * starts it (`startDraftTask`). It is theirs, so its proposer is only named
+   * (`proposedBy`), never woken by it, and doesn't count it among what it started.
+   */
+  private addDraftTask(opts: {
+    project: Project
+    streamId?: string
+    agent: AiTabType
+    draft: TaskDraft
+    from: { taskId: string; name: string }
+    log: string
+  }): { ok: true; taskId: string } | { ok: false; error: string } {
+    const data = this.projectsStore.peek()
+    const project = data.projects.find(p => p.id === opts.project.id)
+    if (!project) return { ok: false, error: 'No such project.' }
+    if (project.ssh || project.host) return { ok: false, error: 'That project runs on another machine; DevTool starts tasks by itself only in projects on this one.' }
+    const blocked = this.agentTaskBlocker(project, opts.agent)
+    if (blocked) return { ok: false, error: blocked }
+    const streamId = opts.streamId ?? currentStreamId(project)
+    const added = addChatTaskToProject(data, project, opts.draft.prompt, streamId, undefined, opts.draft.at, undefined, opts.agent)
+    this.commitProjects({
+      ...added.data,
+      projects: added.data.projects.map(p => p.id !== project.id ? p : mapTaskInProject(p, added.taskId, task => ({
+        ...task,
+        draft: opts.draft,
+        proposedBy: opts.from
+      })))
+    })
+    this.nameTaskInBackground(project.id, added.taskId, opts.draft.prompt)
+    this.logDebug(`${opts.log} project=${project.id} task=${added.taskId}`)
+    return { ok: true, taskId: added.taskId }
+  }
+
+  /**
+   * The user starts a draft task with `prompt` (the draft's, as they edited it):
+   * the draft goes, Autopilot comes on when the draft asked for it, and the task
+   * starts as an agent's would: in a worktree of its own when it gets one, else
+   * where it is, or queued behind an agent already at work in its folder.
+   */
+  async startDraftTask(projectId: string, taskId: string, prompt: string): Promise<{ ok: true } | { ok: false; error: string }> {
+    const text = prompt.trim()
+    if (!text) return { ok: false, error: 'The prompt is empty.' }
+    const data = this.projectsStore.peek()
+    const project = data.projects.find(p => p.id === projectId)
+    const task = findTaskInProject(project, taskId)
+    if (!project || !task) return { ok: false, error: 'The task is gone.' }
+    const draft = task.draft
+    if (!draft) return { ok: false, error: 'That task is not a draft.' }
+    const tab = queuedTaskTab(task)
+    if (!tab) return { ok: false, error: 'The draft has no chat to start.' }
+    if (project.ssh || project.host) return { ok: false, error: 'That project runs on another machine; DevTool starts tasks by itself only in projects on this one.' }
+    if (!isChatTabType(tab.type)) return { ok: false, error: 'The draft has no chat to start.' }
+    const agent = chatTabAgent(tab.type)
+    const blocked = this.agentTaskBlocker(project, agent)
+    if (blocked) return { ok: false, error: blocked }
+    if (this.missingFolders.peek().has(project.id)) return { ok: false, error: 'That project\'s folder is gone.' }
+    const stream = findStreamOfTask(project, taskId)
+    const now = Date.now()
+    const extra = this.startPlacement(project, stream, { prompt: text, mode: draft.mode, model: draft.model, at: now }, taskId)
+    const autopilot = !!draft.autopilot && autopilotSupported(project)
+    this.commitProjects({
+      ...data,
+      projects: data.projects.map(p => p.id !== projectId ? p : mapTaskInProject(p, taskId, t => {
+        const { draft: _draft, ...rest } = t
+        return {
+          ...rest,
+          lastInteractedAt: now,
+          ...(extra?.ownWorktree ? { ownWorktree: true as const } : {}),
+          ...(extra?.queued ? { queued: extra.queued } : {}),
+          ...(autopilot ? { autopilot: { phase: 'working' as const, ...(draft.review ? { review: true } : {}) } } : {})
+        }
+      }))
+    })
+    this.logDebug(`startDraftTask project=${projectId} task=${taskId} agent=${agent} start=${extra?.queued ? 'queue' : extra?.ownWorktree ? 'worktree' : 'here'} edited=${text !== draft.prompt.trim()}`)
+    // Queued: the queue runner sends the prompt (and makes any worktree) once its folder is free.
+    if (extra?.queued) return { ok: true }
+    const worktree = await this.taskWorktrees.ensureTaskWorktree(projectId, taskId)
+    if (worktree.status === 'failed') {
+      // Back to a draft, so the prompt isn't lost and Start can be tried again.
+      const after = this.projectsStore.peek()
+      this.commitProjects({ ...after, projects: after.projects.map(p => p.id !== projectId ? p : mapTaskInProject(p, taskId, t => {
+        const { autopilot: _autopilot, ...rest } = t
+        return { ...rest, draft: { ...draft, prompt: text } }
+      })) })
+      return { ok: false, error: `Couldn't create the task's worktree: ${worktree.error}` }
+    }
+    try {
+      await this.sendFirstChatPrompt(projectId, taskId, tab.id, text, draft.mode, draft.model)
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err)
+      this.logDebug(`startDraftTask start tab=${tab.id} error=${error}`)
+      // Nothing reached the agent: back to a draft, so the prompt isn't lost and Start can be tried again.
+      const after = this.projectsStore.peek()
+      this.commitProjects({ ...after, projects: after.projects.map(p => p.id !== projectId ? p : mapTaskInProject(p, taskId, t => {
+        const { autopilot: _autopilot, ...rest } = t
+        return { ...rest, draft: { ...draft, prompt: text } }
+      })) })
+      return { ok: false, error }
+    }
+    return { ok: true }
   }
 
   /**
@@ -1788,23 +1946,7 @@ export class HostServices {
     const stream = project.streams.find(s => s.id === streamId)
 
     const now = Date.now()
-    let extra: NewTaskExtra | undefined
-    if (!opts.here && !(streamGivesTaskWorktrees(stream) && taskWorktreesSupported(project))) {
-      const dir = streamDirectory(project, stream)
-      const busy = project.streams.flatMap(s => s.tasks).some(task => {
-        if (taskDirectory(project, task) !== dir) return false
-        if (autopilotActive(task)) return true
-        const statuses: Record<string, TabStatusValue> = {}
-        for (const tab of statusTabs(task)) statuses[tab.id] = this.activityRegistry.getStatus(tab.id)
-        const status = taskStatus(task, statuses)
-        return status === 'working' || status === 'attention'
-      })
-      if (busy) {
-        extra = (stream ?? findMainStream(project))?.isMain && canHaveMainTaskWorktrees(project)
-          ? { ownWorktree: true }
-          : { queued: { prompt: opts.prompt, ...(opts.mode ? { mode: opts.mode } : {}), ...(opts.model ? { model: opts.model } : {}), at: now } }
-      }
-    }
+    const extra: NewTaskExtra | undefined = opts.here ? undefined : this.startPlacement(project, stream, { prompt: opts.prompt, mode: opts.mode, model: opts.model, at: now })
     const added = addChatTaskToProject(data, project, opts.prompt, streamId, undefined, now, extra, opts.agent)
     this.commitProjects({
       ...added.data,
@@ -2473,6 +2615,7 @@ export class HostServices {
     registerHostMobileHandlers(ipc, { mobile: () => this.mobileService })
     registerTaskWorktreeHandlers(ipc, { taskWorktrees: this.taskWorktrees })
     registerTaskForkHandlers(ipc, { forkTask: (projectId, taskId, tabId, messageUuid) => this.forkTask(projectId, taskId, tabId, messageUuid) })
+    registerTaskDraftHandlers(ipc, { startDraftTask: (projectId, taskId, prompt) => this.startDraftTask(projectId, taskId, prompt) })
     registerTaskLandingHandlers(ipc, {
       taskLanding: this.taskLanding,
       closeChildTasks: (projectId, taskId, action) => this.closeChildTasks(projectId, taskId, action),

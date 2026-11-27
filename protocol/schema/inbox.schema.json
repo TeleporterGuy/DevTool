@@ -225,6 +225,19 @@
           }
         },
         "waiting": { "const": true, "description": "task.children: its own agent is quiet but tasks it started still work (SPEC.md §8.26)." },
+        "draft": {
+          "description": "task.draft: a draft an agent proposed, its first prompt not sent yet (SPEC.md §8.31).",
+          "type": "object",
+          "required": ["prompt", "agent", "at"],
+          "properties": {
+            "prompt": { "type": "string", "maxLength": 20000 },
+            "agent": { "type": "string", "description": "claude, codex or pi; receivers keep a newer desktop's value as a string." },
+            "model": { "type": "string" },
+            "autopilot": { "const": true },
+            "proposedBy": { "type": "string", "description": "The task whose agent proposed it, as it was named then." },
+            "at": { "$ref": "#/$defs/unixMs" }
+          }
+        },
         "tabs": { "type": "array", "items": { "$ref": "#/$defs/tab" } }
       }
     },

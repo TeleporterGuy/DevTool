@@ -10,6 +10,7 @@ import {
   handleMcpMessage,
   lastReplyFromTranscript,
   liveTaskState,
+  settled,
   tail,
   TOOLS,
   waitUntilSettled,
@@ -246,6 +247,12 @@ describe('liveTaskState', () => {
     expect(liveTaskState(task(), lookup({ tab: 'working' }), 0).state).toBe('working')
     expect(liveTaskState(task(), lookup({ tab: 'attention' }), 0).state).toBe('needs_you')
     expect(liveTaskState(task(), lookup({}), 0).state).toBe('idle')
+  })
+
+  it('reads a draft as settled, so waiting on one returns at once', () => {
+    const state = liveTaskState(task({ draft: { prompt: 'p', at: 1 } }), lookup({ tab: 'working' }), 0).state
+    expect(state).toBe('draft')
+    expect(settled(state)).toBe(true)
   })
 
   it('keeps an Autopilot run working between its steps, and reads its hand-back', () => {

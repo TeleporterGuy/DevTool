@@ -20,7 +20,7 @@
         "t": { "const": "req" },
         "id": { "$ref": "#/$defs/id" },
         "op": { "type": "string", "description": "inbox.get, a chat.* op (SPEC.md §6.3), or a §7.4/§8 op such as task.new or stream.new" },
-        "params": { "description": "Op-specific (SPEC.md §6.3, §8); the chat ops take an object with tabId, stream.new #/$defs/streamNewParams, project.new #/$defs/projectNewParams, branches.list #/$defs/branchesListParams, task.land #/$defs/taskLandParams, queue.update #/$defs/queueUpdateParams, queue.run #/$defs/queueRunParams, schedule.update #/$defs/scheduleUpdateParams, schedule.run #/$defs/scheduleRunParams, stream.run #/$defs/streamRunParams, stream.logs #/$defs/streamLogsParams, stream.commands.get and stream.commands.suggest #/$defs/streamCommandsParams, stream.commands.set #/$defs/streamCommandsSetParams, tokens.usage #/$defs/tokensUsageParams." }
+        "params": { "description": "Op-specific (SPEC.md §6.3, §8); the chat ops take an object with tabId, stream.new #/$defs/streamNewParams, project.new #/$defs/projectNewParams, branches.list #/$defs/branchesListParams, task.land #/$defs/taskLandParams, task.draft.start #/$defs/taskDraftStartParams, queue.update #/$defs/queueUpdateParams, queue.run #/$defs/queueRunParams, schedule.update #/$defs/scheduleUpdateParams, schedule.run #/$defs/scheduleRunParams, stream.run #/$defs/streamRunParams, stream.logs #/$defs/streamLogsParams, stream.commands.get and stream.commands.suggest #/$defs/streamCommandsParams, stream.commands.set #/$defs/streamCommandsSetParams, tokens.usage #/$defs/tokensUsageParams." }
       }
     },
     "resOk": {
@@ -336,6 +336,15 @@
       "properties": {
         "taskId": { "type": "string" },
         "action": { "enum": ["fix-with-agent", "abort", "retry", "set-aside"] }
+      }
+    },
+    "taskDraftStartParams": {
+      "description": "task.draft.start params (SPEC.md §8.31): the draft's prompt as the user left it. The result is {}.",
+      "type": "object",
+      "required": ["taskId", "prompt"],
+      "properties": {
+        "taskId": { "type": "string" },
+        "prompt": { "type": "string", "minLength": 1, "maxLength": 20000 }
       }
     },
     "taskLandResult": {
