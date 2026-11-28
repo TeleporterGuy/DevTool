@@ -8,6 +8,7 @@ import {
   emptyChatState,
   isChatPermissionMode,
   reduceChat,
+  answerBeforeWake,
   lastReplyFromItems,
   CHAT_AGENT_FEATURES,
   type ChatAgent,
@@ -689,7 +690,10 @@ export class ClaudeChatManager {
       ...(remote ? {} : { detectServers: () => detectServerTasks(config.sessionId) }),
       onEvent,
       onHook: (body) => {
-        if (runtime.session === session) this.deps.onHook(tabId, body)
+        if (runtime.session !== session) return
+        // A hook's follow-up (a security review's fixes) ends on its own message: the answer stays yours.
+        const answer = body.hook_event_name === 'Stop' ? answerBeforeWake(runtime.state.items) : undefined
+        this.deps.onHook(tabId, answer ? { ...body, last_assistant_message: answer } : body)
       },
       onPromptResolved: (prompt, allowed) => {
         if (runtime.session === session) this.deps.onPromptResolved(tabId, prompt, allowed)

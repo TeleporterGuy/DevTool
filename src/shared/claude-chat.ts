@@ -290,6 +290,12 @@ export interface ChatState {
   login?: ChatLogin
   /** Messages waiting for the turn to end (`chat-send-queue.ts`); absent when none. */
   queue?: ChatQueuedMessage[]
+  /**
+   * A hook reported back to wake Claude (`asyncRewake`, the security-guidance
+   * review): what it said, until Claude's next turn starts. The live stream has
+   * no message for the wake itself, so that turn opens with a wake notice from this.
+   */
+  wake?: string
 }
 
 /** How `/login` signs in: the `claude auth login` flags. */
@@ -1329,6 +1335,22 @@ function noticeLine(summary: string, task: ChatTask | undefined, status: unknown
   return task ? `${task.description} ${outcome}` : firstLine(summary) ?? summary
 }
 
+/**
+ * The line a hook's wake folds to: the summary its stdout JSON gives
+ * (`rewakeSummary`), else the first line it printed.
+ */
+function hookWakeSummary(m: Json): string {
+  for (const line of (str(m.stdout) ?? '').split('\n')) {
+    if (!line.trim().startsWith('{')) continue
+    try {
+      const summary = str(obj(JSON.parse(line))?.rewakeSummary)?.trim()
+      if (summary) return summary
+    } catch { /* not JSON */ }
+  }
+  const printed = (str(m.stderr) ?? '').trim() || (str(m.output) ?? '').trim()
+  return firstLine(printed, 160) ?? `${str(m.hook_name) ?? 'A'} hook woke Claude`
+}
+
 const TASK_SUBTYPES = new Set(['task_started', 'task_progress', 'task_updated', 'task_notification', 'background_tasks_changed'])
 
 function applySystemMessage(draft: Draft, state: ChatState, m: Json, history: boolean, at: number | undefined): Partial<ChatState> {
@@ -1383,6 +1405,11 @@ function applySystemMessage(draft: Draft, state: ChatState, m: Json, history: bo
       }
       return {}
     }
+    case 'hook_response': {
+      // Exit 2 from an async hook wakes Claude with what it printed, once the turn is over.
+      if (history || m.exit_code !== 2) return taskPatch
+      return { ...taskPatch, wake: hookWakeSummary(m) }
+    }
     case 'permission_denied': {
       const index = draft.tool(str(m.tool_use_id))
       if (index !== undefined) {
@@ -1392,6 +1419,8 @@ function applySystemMessage(draft: Draft, state: ChatState, m: Json, history: bo
       return {}
     }
     case 'task_notification': {
+      // A background task woke Claude this time, not the hook: its turn is more of the last one.
+      const patch = state.wake !== undefined && str(m.task_id) ? { ...taskPatch, wake: undefined } : taskPatch
       const summary = str(m.summary)?.trim()
       // A foreground or subagent-owned task's summary is just its command line or
       // description, which its tool row already shows; only background work that
@@ -1403,7 +1432,7 @@ function applySystemMessage(draft: Draft, state: ChatState, m: Json, history: bo
         const tone = m.status === 'failed' ? 'warning' : 'muted'
         draft.push({ kind: 'notice', id: draft.nextId(str(m.uuid)), text: noticeLine(summary, task, m.status), tone })
       }
-      return taskPatch
+      return patch
     }
     default:
       return taskPatch
@@ -1456,20 +1485,56 @@ function applyResult(draft: Draft, state: ChatState, m: Json, at: number | undef
   return { busy: false, turnStartedAt: undefined, compacting: false, interrupting: false, ...(tasks !== state.tasks ? { tasks } : {}) }
 }
 
+/**
+ * The answer to your last message, when a hook has woken Claude since: the text
+ * that ended the turn before the first wake. Undefined when nothing woke it, so
+ * the turn's last message is its answer.
+ */
+export function answerBeforeWake(items: readonly ChatItem[]): string | undefined {
+  let wake = -1
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index]
+    if (item.kind === 'user') break
+    if (item.kind === 'notice' && item.wake) wake = index
+  }
+  if (wake < 0) return undefined
+  const texts: string[] = []
+  for (let index = wake - 1; index >= 0; index--) {
+    const item = items[index]
+    if (item.kind === 'notice') continue
+    if (item.kind !== 'text') break
+    if (item.text.trim()) texts.unshift(item.text)
+  }
+  return texts.length > 0 ? texts.join('\n\n') : undefined
+}
+
+/**
+ * Claude starts a turn nobody sent while a hook's wake waits: that hook woke it.
+ * The wake notice goes first, so the turn reads as a follow-up to the answer before.
+ */
+function startWokenTurn(draft: Draft, state: ChatState): Partial<ChatState> {
+  if (state.busy || state.wake === undefined) return {}
+  draft.push({ kind: 'notice', id: draft.nextId(), text: state.wake, tone: 'muted', wake: true })
+  return { wake: undefined }
+}
+
 function applySdkMessage(state: ChatState, raw: unknown, at: number | undefined, history: boolean, draft: Draft): Partial<ChatState> {
   const m = obj(raw)
   if (!m) return {}
   switch (m.type) {
     case 'stream_event': {
       if (history || m.parent_tool_use_id) return {}
+      const woke = startWokenTurn(draft, state)
       const event = obj(m.event)
       const patch = event ? applyStreamEvent(draft, event, state.streamMessage ?? '') : {}
-      return state.busy ? patch : { ...patch, busy: true, turnStartedAt: at ?? state.turnStartedAt }
+      return state.busy ? patch : { ...patch, ...woke, busy: true, turnStartedAt: at ?? state.turnStartedAt }
     }
     case 'assistant': {
+      const parent = str(m.parent_tool_use_id) ?? null
+      const woke = history || parent ? {} : startWokenTurn(draft, state)
       const message = obj(m.message)
-      if (message) applyAssistantBlocks(draft, message, str(m.parent_tool_use_id) ?? null, str(m.uuid))
-      return history || state.busy ? {} : { busy: true, turnStartedAt: at ?? state.turnStartedAt }
+      if (message) applyAssistantBlocks(draft, message, parent, str(m.uuid))
+      return history || state.busy ? {} : { ...woke, busy: true, turnStartedAt: at ?? state.turnStartedAt }
     }
     case 'user':
       return applyUserMessage(draft, m, history)
@@ -1556,7 +1621,8 @@ export function reduceChat(state: ChatState, event: ChatEvent): ChatState {
         ...(event.pictures?.length ? { pictures: event.pictures.slice(0, USER_IMAGE_LIMIT) } : {}),
         queued: true
       })
-      return draft.result({ busy: true, turnStartedAt: state.busy ? state.turnStartedAt : (event.at ?? Date.now()), coldCache: undefined })
+      // Your message starts the next turn, not the hook's wake.
+      return draft.result({ busy: true, turnStartedAt: state.busy ? state.turnStartedAt : (event.at ?? Date.now()), coldCache: undefined, wake: undefined })
     }
     case 'prompt': {
       if (state.pending.some((prompt) => prompt.id === event.prompt.id)) return state

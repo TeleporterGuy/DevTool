@@ -319,7 +319,9 @@ export function isDisplayRelevant(message: unknown): boolean {
       return false
     }
     case 'system':
-      return m.subtype !== 'hook_started' && m.subtype !== 'hook_progress' && m.subtype !== 'hook_response'
+      // A hook's exit 2 wakes Claude: the chat marks the turn that follows as its follow-up.
+      if (m.subtype === 'hook_response') return (m as { exit_code?: unknown }).exit_code === 2
+      return m.subtype !== 'hook_started' && m.subtype !== 'hook_progress'
         && m.subtype !== 'thinking_tokens' && m.subtype !== 'notification' && m.subtype !== 'files_persisted'
     case 'assistant':
     case 'user':

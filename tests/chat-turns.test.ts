@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { emptyChatState, reduceChat, type ChatItem, type ChatToolItem } from '../src/shared/claude-chat'
+import { answerBeforeWake, emptyChatState, reduceChat, type ChatItem, type ChatToolItem } from '../src/shared/claude-chat'
 import { buildConversation, foldedLine, followUpLine, progressSteps, summarizeWork, workedFor } from '../src/renderer/components/claude-chat/turns'
 
 function tool(id: string, name: string, input: Record<string, unknown> = {}, extra: Partial<ChatToolItem> = {}): ChatToolItem {
@@ -110,6 +110,51 @@ describe('buildConversation', () => {
     expect(wake('<task-notification>\n<summary>Commit security review found: XSS</summary>\n</task-notification>\n<system-reminder>Fix it</system-reminder>'))
       .toMatchObject([{ kind: 'notice', text: 'Commit security review found: XSS', wake: true }])
     expect(wake('<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Build done</summary>\n</task-notification>')).toEqual([])
+  })
+
+  it('splits a live turn at a hook\'s wake, which the stream only reports as a hook_response', () => {
+    // As the CLI streams it: the answer, its result, the rewake hook's exit 2, then a turn nobody sent.
+    const answer = (id: string, body: string) => ({ type: 'assistant', message: { id, role: 'assistant', content: [{ type: 'text', text: body }] }, parent_tool_use_id: null })
+    const result = { type: 'result', subtype: 'success' }
+    const events = [
+      { type: 'user', message: { role: 'user', content: 'build it' }, parent_tool_use_id: null },
+      answer('m1', 'Done: here is what changed.'),
+      result,
+      {
+        type: 'system', subtype: 'hook_response', hook_id: 'h', hook_name: 'PostToolUse:Bash', hook_event: 'PostToolUse',
+        stdout: '{"metrics":{},"rewakeSummary":"Push security review found: XSS in a.ts"}\n', stderr: '[from security-guidance]\n\nSecurity Review: …', exit_code: 2, outcome: 'error'
+      },
+      answer('m2', 'Fixed the XSS.'),
+      result
+    ]
+    const state = events.reduce((s, m, i) => reduceChat(s, { t: 'sdk', at: (i + 1) * 1000, m }), emptyChatState())
+    expect(state.items.map((item) => [item.kind, item.kind === 'notice' ? item.wake : undefined])).toEqual([
+      ['user', undefined], ['text', undefined], ['notice', true], ['text', undefined]
+    ])
+    const [block] = buildConversation(state.items, false)
+    const turn = block.type === 'turn' ? block.turn : null
+    expect(turn?.answer.map((item) => item.kind === 'text' && item.text)).toEqual(['Done: here is what changed.'])
+    expect(turn?.followUps.map((f) => f.note)).toEqual(['Push security review found: XSS in a.ts'])
+    expect(turn?.followUps[0].answer.map((item) => item.kind === 'text' && item.text)).toEqual(['Fixed the XSS.'])
+    expect(state.wake).toBeUndefined()
+  })
+
+  it('names the answer to your message once a hook has woken Claude after it', () => {
+    const wake: ChatItem = { kind: 'notice', id: 'w', text: 'Review found: XSS', tone: 'muted', wake: true }
+    const answered = [user('u0', 'old'), text('m0', 'Old answer'), user('u1', 'build it'), tool('a', 'Edit'), text('m1', 'Done.'), text('m1b', 'Details.')]
+    expect(answerBeforeWake(answered)).toBeUndefined()
+    expect(answerBeforeWake([...answered, wake, tool('b', 'Edit'), text('m2', 'Fixed the XSS.')])).toBe('Done.\n\nDetails.')
+    expect(answerBeforeWake([...answered, wake, text('m2', 'Fixed.'), user('u2', 'next'), text('m3', 'Next answer')])).toBeUndefined()
+  })
+
+  it('drops a hook\'s wake when your message or a background task starts the next turn', () => {
+    const hook = { type: 'system', subtype: 'hook_response', hook_id: 'h', hook_name: 'Stop', hook_event: 'Stop', stdout: '', stderr: 'Found: weak hash\nmore', exit_code: 2 }
+    const woken = reduceChat(emptyChatState(), { t: 'sdk', at: 1, m: hook })
+    expect(woken.wake).toBe('Found: weak hash')
+    expect(reduceChat(woken, { t: 'sent', uuid: 'u', text: 'next', images: 0, at: 2 }).wake).toBeUndefined()
+    const byTask = reduceChat(woken, { t: 'sdk', at: 2, m: { type: 'system', subtype: 'task_notification', task_id: 'b1', status: 'completed', summary: 'Build done' } })
+    expect(byTask.wake).toBeUndefined()
+    expect(reduceChat(emptyChatState(), { t: 'sdk', at: 1, m: { ...hook, exit_code: 0 } }).wake).toBeUndefined()
   })
 
   it('skips empty thinking blocks', () => {

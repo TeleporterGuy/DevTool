@@ -356,6 +356,9 @@ describe('chat session helpers', () => {
     expect(isDisplayRelevant({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta' } } })).toBe(true)
     expect(isDisplayRelevant({ type: 'rate_limit_event' })).toBe(false)
     expect(isDisplayRelevant({ type: 'assistant' })).toBe(true)
+    // A hook's exit 2 wakes Claude; the chat needs to know, other hook replies it doesn't.
+    expect(isDisplayRelevant({ type: 'system', subtype: 'hook_response', exit_code: 2 })).toBe(true)
+    expect(isDisplayRelevant({ type: 'system', subtype: 'hook_response', exit_code: 0 })).toBe(false)
   })
 })
 
