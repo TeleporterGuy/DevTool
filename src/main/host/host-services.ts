@@ -1630,6 +1630,19 @@ export class HostServices {
         return () => { for (const stop of stops) stop() }
       },
       startTask: (input) => this.startTaskForAgent(input),
+      createStream: async (input) => {
+        try {
+          const outcome = await createStream({
+            ...this.streamGit(),
+            peek: () => this.projectsStore.peek(),
+            commit: (data) => this.commitProjects(data),
+            canSee: () => true
+          }, input)
+          return outcome.ok ? { ok: true, streamId: outcome.streamId, ...(outcome.setup ? { setup: outcome.setup } : {}) } : { ok: false, error: outcome.message }
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : String(err) }
+        }
+      },
       commit: (data) => { this.commitProjects(data) },
       callerMode: (tabId) => this.callerPermissionMode(tabId),
       newId: () => randomUUID(),

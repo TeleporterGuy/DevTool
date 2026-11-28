@@ -152,6 +152,7 @@ function mcpLines(ownWorktree: boolean): string[] {
     ...(ownWorktree ? ['- The same server\'s land_task and update_task tools do what the `/hook/land` and `/hook/update` calls above do. Use them if a call is refused.'] : []),
     '- DevTool\'s MCP tools (server `devtool`: start_task, list_tasks, get_task, send_to_task, wait_for_tasks) start and follow other DevTool tasks in this project, each one its own agent that the user also sees in DevTool. ' +
       'Use them when the user asks you to hand work off or to work on several things in parallel; a new agent knows nothing of this conversation, so give it a complete brief.',
+    '- create_stream (same server) adds a stream (a branch line with its own worktree) to the project; pass its streamId to start_task to start work there. Use it when the user asks for a new stream.',
     '- schedule_task, list_schedules and cancel_schedule (same server) manage the project\'s schedules: a prompt DevTool runs again every hour/day/week as a new task. ' +
       'Use them when the user asks for something to be done or checked regularly ("check weekly whether X is fixed"); write the prompt as a complete brief that says what is worth reporting.',
     '- list_commands, set_command and remove_command (same server) manage the project\'s named commands (run, install, test...), which the user starts from the stream\'s menu in DevTool. ' +

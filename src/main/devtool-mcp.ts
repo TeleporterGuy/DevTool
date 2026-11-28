@@ -3,7 +3,7 @@ import { describeActivity, isShellTask } from '../shared/agent-activity'
 import type { ArchivedTask, ProjectArchive } from '../shared/archive'
 import { autopilotActive, autopilotBusy, autopilotLine, autopilotNeedsYou, autopilotTab } from '../shared/autopilot'
 import { landingNeedsYou, statusTabs, taskStatus } from '../shared/inbox-state'
-import { mapTaskInProject, taskDirectory, taskTabs } from '../shared/streams'
+import { mapTaskInProject, streamWorktreeSupported, taskDirectory, taskTabs } from '../shared/streams'
 import { AI_TAB_META, AI_TAB_TYPES, isShellCommandProject, type AiTabType, type RunCommand, type Project, type ProjectsData, type Schedule, type ScheduleUnit, type Stream, type Tab, type TabStatusValue, type Task, type LoopEvidence, type LoopShot } from '../shared/types'
 import {
   applyScheduleOp,
@@ -111,6 +111,19 @@ export interface StartTaskInput {
   draft?: boolean
 }
 
+export interface CreateStreamInput {
+  /** The caller's own project: streams go nowhere else. */
+  projectId: string
+  name: string
+  /** A worktree on a branch of its own; false works in the project folder. */
+  worktree: boolean
+  branch?: string
+  baseBranch?: string
+}
+
+export const STREAM_NAME_LIMIT = 100
+export const BRANCH_NAME_LIMIT = 200
+
 export type StartTaskResult =
   | { ok: true; taskId: string; queued: boolean; ownWorktree: boolean; autopilot: boolean; mode?: string; draft?: boolean }
   | { ok: false; error: string }
@@ -141,6 +154,12 @@ export interface DevtoolMcpDeps {
    * say they aren't available.
    */
   landTask?(tabId: string, endpoint: 'land' | 'update', summary?: string): Promise<string>
+  /**
+   * Adds a stream to the project (`create_stream`), as the New stream dialog
+   * does: a worktree on a new branch first when asked, then the stream at the
+   * end of the list. Absent: the tool says it isn't available.
+   */
+  createStream?(input: CreateStreamInput): Promise<{ ok: true; streamId: string; setup?: { status: 'pending' } | { status: 'failed'; error: string } } | { ok: false; error: string }>
   /** Saves the projects (schedules, a quiet run's flag). */
   commit(data: ProjectsData): void
   /** The permission mode the agent in `tabId` runs in; null when main can't see it (a terminal tab). */
@@ -522,6 +541,25 @@ export const TOOLS: ToolDef[] = [
         draft: { type: 'boolean', description: 'Default false. True proposes the task as a draft the user reviews and starts, instead of starting it now.' }
       },
       required: ['prompt'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'create_stream',
+    title: 'Create a DevTool stream',
+    description:
+      'Add a new stream to your project, as the user\'s New stream dialog does: a stream is a line of work on a branch of its own (a release, a big feature, an experiment), with its own tasks. ' +
+      'By default it gets a git worktree on a new branch forked from `baseBranch` (the project\'s main branch when omitted); with `worktree: false` it works in the project folder on whatever branch is checked out there. ' +
+      'Use it when the user asks for a new stream, or when work you hand off with start_task belongs on a branch line of its own. The stream shows up in the user\'s DevTool at once. Returns its streamId, which start_task, schedule_task and set_command take.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'The stream\'s name as DevTool shows it, e.g. `0.6.0` or `Billing rewrite`. Must differ from the project\'s other streams.' },
+        worktree: { type: 'boolean', description: 'Default true (when the project allows worktrees). False: no new branch, the stream works in the project folder.' },
+        branch: { type: 'string', description: 'Worktree only: the new branch. Default: the name made into a branch name (`Billing rewrite` → `billing-rewrite`). It must not exist yet.' },
+        baseBranch: { type: 'string', description: 'Worktree only: the existing branch it forks from. Default: `main`, else `master`, else the first branch.' }
+      },
+      required: ['name'],
       additionalProperties: false
     }
   },
@@ -967,6 +1005,49 @@ async function callTool(name: string, args: Record<string, unknown>, caller: Cal
         autopilot: result.autopilot,
         ...(result.mode ? { permissionMode: result.mode } : {}),
         ...(notes.length > 0 ? { note: notes.join(' ') } : {})
+      }
+    }
+
+    case 'create_stream': {
+      if (!deps.createStream) throw new ToolError('DevTool can\'t create streams from here.')
+      if (me.task.judgeOf) throw new ToolError('A judge can\'t create streams.')
+      if (me.task.scheduledFrom) throw new ToolError('A scheduled run can\'t create streams. Tell the user what stream to add instead.')
+      const streamName = str(args, 'name', true).trim()
+      if (!streamName) throw new ToolError('`name` is empty.')
+      if (streamName.length > STREAM_NAME_LIMIT) throw new ToolError(`\`name\` is longer than ${STREAM_NAME_LIMIT} characters.`)
+      const current = deps.peek().projects.find(p => p.id === project.id) ?? project
+      const same = current.streams.find(s => s.name.trim().toLowerCase() === streamName.toLowerCase())
+      if (same) throw new ToolError(`Your project already has a stream named "${same.name}" (streamId ${same.id}).`)
+      const supported = streamWorktreeSupported(current)
+      const worktreeArg = typeof args.worktree === 'boolean' ? args.worktree : undefined
+      if (worktreeArg && !supported) throw new ToolError('This project runs a shell command, so it has no folder to make a worktree in. Pass `worktree: false`.')
+      const worktree = worktreeArg ?? supported
+      const branch = str(args, 'branch')?.trim()
+      const baseBranch = str(args, 'baseBranch')?.trim()
+      if (!worktree && (branch || baseBranch)) throw new ToolError('`branch` and `baseBranch` need a worktree; leave them out with `worktree: false`.')
+      for (const [key, value] of [['branch', branch], ['baseBranch', baseBranch]] as const) {
+        if (value === undefined) continue
+        if (!value) throw new ToolError(`\`${key}\` is empty.`)
+        if (value.length > BRANCH_NAME_LIMIT || /[\s\0]/.test(value) || value.startsWith('-')) throw new ToolError(`\`${key}\` must be one branch name, with no spaces.`)
+      }
+      const result = await deps.createStream({
+        projectId: project.id,
+        name: streamName,
+        worktree,
+        ...(branch ? { branch } : {}),
+        ...(baseBranch ? { baseBranch } : {})
+      })
+      if (!result.ok) throw new ToolError(result.error)
+      const made = deps.peek().projects.find(p => p.id === project.id)?.streams.find(s => s.id === result.streamId)
+      return {
+        streamId: result.streamId,
+        name: streamName,
+        ...(made?.workspace ? { branch: made.workspace.branchName, baseBranch: made.workspace.baseBranch, folder: made.workspace.worktreePath } : { folder: 'the project folder' }),
+        note: [
+          'Pass this streamId to start_task to start work in it.',
+          result.setup?.status === 'pending' ? 'The repo\'s worktree setup commands (.devtool/worktree.json) did not run: they need the user\'s approval. Tell the user.' : '',
+          result.setup?.status === 'failed' ? `The repo's worktree setup (.devtool/worktree.json) failed: ${result.setup.error}` : ''
+        ].filter(Boolean).join(' ')
       }
     }
 

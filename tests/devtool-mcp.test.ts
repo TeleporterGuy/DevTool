@@ -15,7 +15,8 @@ import {
   TOOLS,
   waitUntilSettled,
   type DevtoolMcpDeps,
-  type StartTaskInput
+  type StartTaskInput,
+  type CreateStreamInput
 } from '../src/main/devtool-mcp'
 import { HookServer, MCP_PATH } from '../src/main/hook-server'
 import { HOOK_TAB_ID_HEADER, HOOK_TOKEN_HEADER } from '../src/shared/hook-protocol'
@@ -543,6 +544,84 @@ describe('command tools', () => {
     const { deps } = fakeDeps(data())
     expect((await call(deps, 'set_command', { name: 'run', command: '  ' })).isError).toBe(true)
     expect((await call(deps, 'set_command', { name: 'x'.repeat(61), command: 'y' })).isError).toBe(true)
+  })
+})
+
+describe('create_stream', () => {
+  function withStreams(fake: ReturnType<typeof fakeDeps>) {
+    const asked: CreateStreamInput[] = []
+    fake.deps.createStream = async (input) => {
+      asked.push(input)
+      const stream = {
+        id: 's-new',
+        name: input.name,
+        tasks: [],
+        ...(input.worktree ? { workspace: { worktreePath: `/tmp/app/.worktrees/${input.branch ?? 'auto'}`, branchName: input.branch ?? 'auto', baseBranch: input.baseBranch ?? 'main', relativeProjectPath: '' } } : {})
+      }
+      fake.replace({ ...fake.deps.peek(), projects: fake.deps.peek().projects.map(p => p.id === input.projectId ? { ...p, streams: [...p.streams, stream] } : p) })
+      return { ok: true, streamId: 's-new', ...(input.branch === 'needs-setup' ? { setup: { status: 'pending' as const } } : {}) }
+    }
+    return asked
+  }
+
+  it('makes a worktree stream in the caller\'s project by default and returns its streamId', async () => {
+    const fake = fakeDeps(data())
+    const asked = withStreams(fake)
+    const made = await call(fake.deps, 'create_stream', { name: ' Billing ', branch: 'billing', baseBranch: 'dev' })
+    expect(made.isError).toBe(false)
+    expect(asked).toEqual([{ projectId: 'p1', name: 'Billing', worktree: true, branch: 'billing', baseBranch: 'dev' }])
+    expect(made.json).toMatchObject({ streamId: 's-new', name: 'Billing', branch: 'billing', baseBranch: 'dev' })
+    const listed = await call(fake.deps, 'list_tasks', {})
+    expect(listed.json.streams.map((s: { name: string }) => s.name)).toContain('Billing')
+    const started = await call(fake.deps, 'start_task', { prompt: 'Do it', streamId: 's-new' })
+    expect(started.isError).toBe(false)
+    expect(fake.started[0].streamId).toBe('s-new')
+  })
+
+  it('works in the project folder with worktree false, and refuses branches then', async () => {
+    const fake = fakeDeps(data())
+    const asked = withStreams(fake)
+    expect((await call(fake.deps, 'create_stream', { name: 'Docs', worktree: false, branch: 'x' })).isError).toBe(true)
+    const made = await call(fake.deps, 'create_stream', { name: 'Docs', worktree: false })
+    expect(asked).toEqual([{ projectId: 'p1', name: 'Docs', worktree: false }])
+    expect(made.json).toMatchObject({ streamId: 's-new', folder: 'the project folder' })
+  })
+
+  it('refuses a name a stream already has, an empty name and a bad branch', async () => {
+    const fake = fakeDeps(data())
+    const asked = withStreams(fake)
+    const existing = fake.deps.peek().projects[0].streams[0].name
+    expect((await call(fake.deps, 'create_stream', { name: existing.toUpperCase() })).isError).toBe(true)
+    expect((await call(fake.deps, 'create_stream', { name: '  ' })).isError).toBe(true)
+    expect((await call(fake.deps, 'create_stream', { name: 'X', branch: 'two words' })).isError).toBe(true)
+    expect((await call(fake.deps, 'create_stream', { name: 'X', baseBranch: '--force' })).isError).toBe(true)
+    expect(asked).toEqual([])
+  })
+
+  it('tells the agent when the worktree setup waits for the user', async () => {
+    const fake = fakeDeps(data())
+    withStreams(fake)
+    const made = await call(fake.deps, 'create_stream', { name: 'S', branch: 'needs-setup' })
+    expect(made.json.note).toContain('need the user\'s approval')
+  })
+
+  it('passes a git failure back as an error, and says so when DevTool can\'t create streams', async () => {
+    const fake = fakeDeps(data())
+    const missing = await call(fake.deps, 'create_stream', { name: 'S' })
+    expect(missing).toMatchObject({ isError: true })
+    fake.deps.createStream = async () => ({ ok: false, error: 'Branch "s" already exists' })
+    const failed = await call(fake.deps, 'create_stream', { name: 'S' })
+    expect(failed).toMatchObject({ isError: true, text: expect.stringContaining('already exists') })
+  })
+
+  it('refuses a scheduled run', async () => {
+    const d = data()
+    const project = d.projects[0]
+    const scheduled = { ...d, projects: [{ ...project, streams: project.streams.map((s, i) => i === 0 ? { ...s, tasks: s.tasks.map(t => t.id === 'parent' ? { ...t, scheduledFrom: { scheduleId: 'x', name: 'x' } } as Task : t) } : s) }, d.projects[1]] }
+    const fake = fakeDeps(scheduled as ProjectsData)
+    const asked = withStreams(fake)
+    expect((await call(fake.deps, 'create_stream', { name: 'S' })).isError).toBe(true)
+    expect(asked).toEqual([])
   })
 })
 

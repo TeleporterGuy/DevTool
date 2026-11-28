@@ -17,19 +17,21 @@ export type MobileOutcome<T> = { ok: true } & T | { ok: false; code: string; mes
 /** The git side of the dialog: `listWorkspaceBranches` and `createWorkspace` (ipc/workspaces.ts). */
 export interface StreamGit {
   listBranches(target: WorkspaceTarget): Promise<string[]>
-  createWorkspace(request: WorkspaceCreateRequest): Promise<{ worktreePath: string; branchName: string; relativeProjectPath: string }>
+  createWorkspace(request: WorkspaceCreateRequest): Promise<{ worktreePath: string; branchName: string; relativeProjectPath: string; setupError?: string; setupPending?: unknown }>
 }
 
 export interface NewStreamDeps extends StreamGit {
   peek(): ProjectsData
   commit(data: ProjectsData): void
   ids?: () => string
+  /** Which projects the caller may add a stream to. Default: the ones the phone sees. */
+  canSee?: (project: Project) => boolean
 }
 
 /** A project the phone may see, or `not-found`. */
-export function mobileProject(data: ProjectsData, projectId: string): MobileOutcome<{ project: Project }> {
+export function mobileProject(data: ProjectsData, projectId: string, canSee: (project: Project) => boolean = isVisibleOnMobile): MobileOutcome<{ project: Project }> {
   const project = data.projects.find((p) => p.id === projectId)
-  if (!project || !isVisibleOnMobile(project)) return { ok: false, code: AppErrorCode.NotFound, message: 'No such project' }
+  if (!project || !canSee(project)) return { ok: false, code: AppErrorCode.NotFound, message: 'No such project' }
   return { ok: true, project }
 }
 
@@ -56,11 +58,19 @@ export async function listProjectBranches(
   return { ok: true, branches, defaultBase: defaultBaseBranch(branches) }
 }
 
-export async function createStream(deps: NewStreamDeps, params: StreamNewParams): Promise<MobileOutcome<{ streamId: string }>> {
-  const found = mobileProject(deps.peek(), params.projectId)
+/**
+ * `setup` says how the repo's worktree setup (`.devtool/worktree.json`) went when
+ * it didn't simply run: `pending` (its commands wait for the user's approval, so
+ * they didn't run) or `failed` with the error.
+ */
+export type StreamSetupNote = { status: 'pending' } | { status: 'failed'; error: string }
+
+export async function createStream(deps: NewStreamDeps, params: StreamNewParams): Promise<MobileOutcome<{ streamId: string; setup?: StreamSetupNote }>> {
+  const found = mobileProject(deps.peek(), params.projectId, deps.canSee)
   if (!found.ok) return found
   const { project } = found
   let workspace: WorkspaceConfig | undefined
+  let setup: StreamSetupNote | undefined
   if (params.worktree) {
     if (!streamWorktreeSupported(project)) return { ok: false, code: AppErrorCode.Unsupported, message: NO_WORKTREES }
     const branchName = params.branch ?? branchSlug(params.name)
@@ -71,6 +81,8 @@ export async function createStream(deps: NewStreamDeps, params: StreamNewParams)
       return { ok: false, code: AppErrorCode.Internal, message: 'No branch to fork a worktree from. Is this a git repository with a commit?' }
     }
     const result = await deps.createWorkspace({ ...target, name: branchName, baseBranch })
+    if (result.setupError) setup = { status: 'failed', error: result.setupError }
+    else if (result.setupPending) setup = { status: 'pending' }
     workspace = {
       worktreePath: result.worktreePath,
       branchName: result.branchName,
@@ -81,11 +93,11 @@ export async function createStream(deps: NewStreamDeps, params: StreamNewParams)
   const stream = makeStreamWithId((deps.ids ?? randomUUID)(), params.name, workspace)
   // Read again: git took a while, and the project may have changed (or gone) meanwhile.
   const data = deps.peek()
-  const current = mobileProject(data, params.projectId)
+  const current = mobileProject(data, params.projectId, deps.canSee)
   if (!current.ok) return current
   deps.commit({
     ...data,
     projects: data.projects.map((p) => (p === current.project ? addStreamToProject(p, stream) : p))
   })
-  return { ok: true, streamId: stream.id }
+  return { ok: true, streamId: stream.id, ...(setup ? { setup } : {}) }
 }

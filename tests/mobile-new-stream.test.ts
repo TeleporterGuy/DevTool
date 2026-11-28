@@ -100,6 +100,17 @@ describe('createStream (SPEC.md §8.12)', () => {
     expect(r.commits).toEqual([])
     expect(empty.commits).toEqual([])
   })
+
+  it('lets a caller see other projects than the phone does, and says how the worktree setup went', async () => {
+    const r = rig(data({ hideFromMobile: true }))
+    const make = r.deps.createWorkspace
+    r.deps.createWorkspace = async (request) => ({ ...(await make(request)), setupPending: { commands: [] } })
+    const outcome = await createStream({ ...r.deps, canSee: () => true }, { projectId: 'p1', name: 'S', worktree: true })
+    expect(outcome).toEqual({ ok: true, streamId: 's-new', setup: { status: 'pending' } })
+    r.deps.createWorkspace = async (request) => ({ ...(await make(request)), setupError: 'npm ci failed' })
+    const failed = await createStream({ ...r.deps, canSee: () => true }, { projectId: 'p1', name: 'T', worktree: true, branch: 't' })
+    expect(failed).toEqual({ ok: true, streamId: 's-new', setup: { status: 'failed', error: 'npm ci failed' } })
+  })
 })
 
 describe('listProjectBranches (SPEC.md §8.13)', () => {
