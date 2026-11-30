@@ -40,8 +40,9 @@ function FileList({ files }: { files: string[] }): React.ReactElement {
  * Above a task's panes while its landing into the stream runs or has stopped
  * (`Task.landing`), and for the last landing call's result. A conflict offers
  * Ask agent to fix / I'll fix it (a terminal in the worktree) / Retry / Abort;
- * a blocked stream offers Retry / Abort, and Move aside and retry when files
- * in the way are untracked there.
+ * a blocked stream offers Ask agent to fix (it commits them in the stream's
+ * worktree) / Retry / Abort, and Move aside and retry when files in the way
+ * are untracked there.
  */
 export default function TaskLandingBanner({ project, stream, task }: { project: Project; stream: Stream; task: Task }): React.ReactElement | null {
   const op = useLandingOp(task.id)
@@ -84,6 +85,15 @@ export default function TaskLandingBanner({ project, stream, task }: { project: 
         </span>
       </>
     )
+  } else if (landing?.state === 'fixing' && landing.cause === 'blocked') {
+    title = `Committing ${streamName}'s local changes…`
+    detail = `The agent is committing ${plural(files.length, 'file')} in ${streamName}'s worktree. The landing goes on when it is done.`
+    buttons = (
+      <>
+        <LinkBtn danger disabled={busy} onClick={() => void actions.abort(project, task)}>Abort</LinkBtn>
+        <LinkBtn disabled={busy} onClick={() => void actions.retry(project, task)}>Retry</LinkBtn>
+      </>
+    )
   } else if (landing?.state === 'fixing') {
     title = `Fixing conflicts with ${streamName}…`
     detail = updating
@@ -101,24 +111,30 @@ export default function TaskLandingBanner({ project, stream, task }: { project: 
       ? `${streamName} has local changes in ${plural(files.length, 'file')} this landing touches`
       : `Couldn't land into ${streamName}`
     const untracked = landing.untracked ?? 0
-    detail = untracked > 0
+    const agentNote = files.length > 0 && landing.message?.startsWith('The agent') ? <div>{landing.message.split('\n')[0]}</div> : null
+    const agentMissing = taskAgentTab(task) ? undefined : 'This task has no agent tab'
+    const why = untracked > 0
       ? untracked === files.length
         ? `They are untracked there (never committed), and the task brings in files at the same paths. Move them aside to land, or commit them in ${streamName} first.`
         : `${plural(untracked, 'file')} of them ${untracked === 1 ? 'is' : 'are'} untracked there and can be moved aside; commit or stash the others, then Retry.`
       : files.length > 0
         ? `Commit or stash them in ${streamName}'s worktree, then Retry.`
         : <pre className="m-0 mt-1 max-h-24 overflow-auto text-xs font-mono text-text-muted whitespace-pre-wrap break-words">{landing.message}</pre>
+    detail = (
+      <>
+        {agentNote}
+        {why}
+        {files.length > 0 && <> Or ask the agent to commit them there for you.</>}
+      </>
+    )
     buttons = (
       <>
         <LinkBtn danger disabled={busy} onClick={() => void actions.abort(project, task)}>Abort</LinkBtn>
-        {untracked > 0
-          ? (
-            <>
-              <LinkBtn disabled={busy} onClick={() => void actions.retry(project, task)}>Retry</LinkBtn>
-              <PrimaryButton disabled={busy} onClick={() => void actions.setAside(project, task)}>Move aside and retry</PrimaryButton>
-            </>
-          )
-          : <PrimaryButton disabled={busy} onClick={() => void actions.retry(project, task)}>Retry</PrimaryButton>}
+        <LinkBtn disabled={busy} onClick={() => void actions.retry(project, task)}>Retry</LinkBtn>
+        {untracked > 0 && <LinkBtn disabled={busy} onClick={() => void actions.setAside(project, task)}>Move aside and retry</LinkBtn>}
+        <span title={agentMissing}>
+          <PrimaryButton disabled={busy || !!agentMissing} onClick={() => void actions.fix(project, task)}>Ask agent to fix</PrimaryButton>
+        </span>
       </>
     )
   } else if (landing?.state === 'landing') {

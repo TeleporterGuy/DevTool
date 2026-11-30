@@ -68,7 +68,7 @@ function preview(kind: DeskRowKind, entry: InboxEntry, agent: TaskActivitySummar
   if (kind === 'working') {
     const elapsed = entry.since !== null ? ` · ${formatWaitTime(now - entry.since)}` : ''
     // The desk's Done hands a conflict to the agent: say it is still landing.
-    const line = entry.task.landing?.state === 'fixing' ? 'Landing · fixing conflict' : landing ?? autopilotLine(entry.task.autopilot)
+    const line = entry.task.landing?.state === 'fixing' ? (entry.task.landing.cause === 'blocked' ? 'Landing · agent committing stream changes' : 'Landing · fixing conflict') : landing ?? autopilotLine(entry.task.autopilot)
     return { text: `${line ?? agent.line ?? 'Working'}${elapsed}` }
   }
   if (kind === 'draft' && entry.task.draft) {

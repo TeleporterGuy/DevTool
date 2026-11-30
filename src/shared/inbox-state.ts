@@ -108,7 +108,7 @@ export function landingStatusLabel(landing: TaskLanding | undefined, streamName:
     case 'conflict':
       return `conflicts with ${streamName}${inFiles}`
     case 'fixing':
-      return `agent fixing conflicts with ${streamName}`
+      return landing.cause === 'blocked' ? `agent committing ${streamName}'s local changes` : `agent fixing conflicts with ${streamName}`
     case 'blocked':
       return files > 0 ? `${streamName} has local changes${inFiles}` : `can't land into ${streamName}`
   }

@@ -265,6 +265,30 @@ export function conflictPrompt(options: { streamBranch: string; taskBranch: stri
 }
 
 /**
+ * What the task's agent is asked when the stream's worktree has local changes
+ * in files the landing touches: commit them there as they are (nothing thrown
+ * away), so DevTool can rebase the task onto them and land.
+ */
+export function blockedPrompt(options: { streamBranch: string; streamPath: string; files: string[]; message?: string }): string {
+  const quoted = JSON.stringify(options.streamPath)
+  return [
+    `Landing this task into the stream branch \`${options.streamBranch}\` is blocked: the stream's checkout at ${quoted} has uncommitted changes in files this landing touches.`,
+    '',
+    'Files in the way:',
+    ...(options.files.length > 0 ? options.files.map(file => `- ${JSON.stringify(file)}`) : ['- (run `git status` there to see them)']),
+    ...(options.message ? ['', 'git said:', options.message.trim()] : []),
+    '',
+    'DevTool asks you to clear them, this once, in that checkout (not in this worktree):',
+    `1. Look at them: \`git -C ${quoted} status\` and \`git -C ${quoted} diff -- <file>\`.`,
+    `2. Commit them there as they are, on \`${options.streamBranch}\`: \`git -C ${quoted} add -- <files>\`, then \`git -C ${quoted} commit -m "<what they are>"\`. Untracked files in the way are committed the same way.`,
+    '3. Make sure those files no longer show in `git status` there.',
+    '',
+    'Commit only the files listed. Never run `git stash`, `git reset`, `git checkout`/`git restore` of files, `git clean`, or switch branches there, and never `git push`: those changes may be the user\'s work.',
+    'Once they are committed, stop. DevTool rebases this task onto them and lands it on its own; if that conflicts, it asks you again.'
+  ].join('\n')
+}
+
+/**
  * `add -A` and a commit `subject` (else one listing the changed files) in a
  * task's worktree `root`, without
  * DevTool's hooks file, what setup commands left behind or new links out of
@@ -398,6 +422,10 @@ export class TaskLandingManager {
     return this.enqueue(projectId, taskId, async at => {
       const intent = at.task.landing?.intent ?? 'close'
       const root = at.own.worktreePath
+      const landing = at.task.landing
+      if ((landing?.state === 'blocked' || landing?.cause === 'blocked') && !(await this.rebaseInProgress(root))) {
+        return this.fixBlockedWithAgent(at, intent)
+      }
       // Resolved meanwhile: nothing to ask.
       if (!(await this.rebaseInProgress(root))) {
         this.stopWatching(taskId)
@@ -418,6 +446,25 @@ export class TaskLandingManager {
       this.watch(projectId, taskId, tab.id)
       return { status: 'fixing' }
     })
+  }
+
+  /** {@link fixWithAgent} for a `blocked` landing: the agent commits the stream's changes in the way. */
+  private async fixBlockedWithAgent(at: Located, intent: TaskLandingIntent): Promise<TaskLandingResult> {
+    const taskId = at.task.id
+    const tab = agentTabOf(at.task)
+    if (!tab) return failed('This task has no agent tab to ask')
+    if (this.deps.activity.getStatus(tab.id) === 'working') return { status: 'working' }
+    if (!this.deps.sendToAgent) return failed('Sending to the agent is not available')
+    const files = at.task.landing?.files ?? []
+    await this.deps.sendToAgent(at.project, at.task, tab, blockedPrompt({
+      streamBranch: at.target.branchName,
+      streamPath: at.target.worktreePath,
+      files,
+      message: at.task.landing?.message
+    }))
+    this.setLanding(taskId, { state: 'fixing', cause: 'blocked', intent, files })
+    this.watch(at.project.id, taskId, tab.id)
+    return { status: 'fixing' }
   }
 
   /** A call for the task is queued or running. */
@@ -798,6 +845,21 @@ export class TaskLandingManager {
       return
     }
     const intent = at.task.landing.intent ?? 'close'
+    if (at.task.landing.cause === 'blocked' && !(await this.rebaseInProgress(at.own.worktreePath))) {
+      // Asking the user something (a permission prompt): still on it.
+      if (status === 'attention') return
+      this.stopWatching(taskId)
+      this.deps.log?.(`task landing task=${taskId} agent dealt with the stream's changes, resuming ${intent}`)
+      const result = await this.enqueue(projectId, taskId, current => this.resume(current, current.task.landing?.intent ?? intent))
+      if (result.status === 'blocked') {
+        const landing = findTaskInProject(this.deps.projects.peek().projects.find(p => p.id === projectId), taskId)?.landing
+        if (landing?.state === 'blocked') {
+          this.setLanding(taskId, { ...landing, message: `The agent's turn ended, but ${at.target.branchName} still has local changes in the way.\n${landing.message ?? ''}`.trim() })
+        }
+      }
+      this.deps.onResumed?.(projectId, taskId, intent, result)
+      return
+    }
     if (await this.rebaseInProgress(at.own.worktreePath)) {
       if (status === 'attention') return
       this.stopWatching(taskId)

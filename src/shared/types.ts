@@ -150,9 +150,12 @@ export interface TaskLanding {
   /**
    * `landing`: running. `conflict`: the rebase stopped in the task's worktree.
    * `blocked`: the stream's worktree refused the fast-forward (local changes).
-   * `fixing`: the task's agent was asked to resolve the conflict.
+   * `fixing`: the task's agent was asked to resolve the conflict (or, with
+   * `cause: 'blocked'`, to deal with the stream's local changes).
    */
   state: 'landing' | 'conflict' | 'blocked' | 'fixing'
+  /** `fixing`: what the agent was asked to fix. Absent = conflicts. */
+  cause?: 'blocked'
   /**
    * What was asked for, so a stopped landing resumes the same way: `close` lands
    * and removes the worktree and branch (the task is being closed), `land` lands

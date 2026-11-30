@@ -49,7 +49,7 @@ export function taskStatusChip(
   const landing = task.landing?.state
   if (landing === 'conflict') return { label: 'Conflicts', tone: 'attention' }
   if (landing === 'blocked') return { label: 'Blocked', tone: 'attention' }
-  if (landing === 'fixing') return { label: 'Fixing conflicts', tone: 'working' }
+  if (landing === 'fixing') return { label: task.landing?.cause === 'blocked' ? 'Clearing the way' : 'Fixing conflicts', tone: 'working' }
   if (status === 'working') return { label: 'Working', tone: 'working' }
   if (landing === 'landing') return { label: task.landing?.intent === 'update' ? 'Updating…' : 'Landing…', tone: 'working' }
   if (waitingOn > 0) return { label: waitingLine(waitingOn), tone: 'working' }

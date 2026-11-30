@@ -458,6 +458,53 @@ describe('TaskLandingManager', () => {
     expect(taskOf('t1')?.landing).toBeUndefined()
   })
 
+  it('asks the agent to commit stream changes in the way, then lands on top of them', async () => {
+    const ws = taskWorktree('t1')
+    write(ws.worktreePath, 'b.txt', 'task\n')
+    write(streamPath, 'a.txt', 'stream wip\n')
+    write(ws.worktreePath, 'a.txt', 'task a\n')
+    setTasks([task('t1', 'Edit a', ws)])
+    expect((await manager.landTask('p1', 't1')).status).toBe('blocked')
+
+    expect(await manager.fixWithAgent('p1', 't1')).toEqual({ status: 'fixing' })
+    expect(sent).toHaveLength(1)
+    expect(sent[0].text).toContain('- "a.txt"')
+    expect(sent[0].text).toContain(`git -C ${JSON.stringify(streamPath)} commit`)
+    expect(taskOf('t1')?.landing).toMatchObject({ state: 'fixing', cause: 'blocked', files: ['a.txt'] })
+
+    // The agent's turn: it commits the stream's change, then stops.
+    activity.set('tab-t1', 'working')
+    commitAll(streamPath, 'stream wip')
+    activity.set('tab-t1', null)
+
+    // Both sides edited a.txt, so the rebase onto the commit conflicts: back to the agent as a conflict.
+    await expect.poll(() => resumed.length).toBe(1)
+    expect(resumed[0].result).toEqual({ status: 'conflict', files: ['a.txt'] })
+    expect(read(streamPath, 'a.txt')).toBe('stream wip\n')
+  })
+
+  it('lands once the agent commits stream changes that do not clash', async () => {
+    const ws = taskWorktree('t1')
+    write(ws.worktreePath, 'a.txt', 'task\n')
+    write(streamPath, 'a.txt', 'task\n')
+    setTasks([task('t1', 'Edit a', ws)])
+    expect((await manager.landTask('p1', 't1')).status).toBe('blocked')
+    await manager.fixWithAgent('p1', 't1')
+
+    activity.set('tab-t1', 'working')
+    // Waiting on the user: still fixing.
+    activity.set('tab-t1', 'attention')
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(taskOf('t1')?.landing?.state).toBe('fixing')
+    activity.set('tab-t1', 'working')
+    commitAll(streamPath, 'same change')
+    activity.set('tab-t1', null)
+
+    await expect.poll(() => resumed.length).toBe(1)
+    expect(resumed[0].result.status).toMatch(/landed|nothing/)
+    expect(taskOf('t1')?.landing).toBeUndefined()
+  })
+
   it('moves untracked stream files in the way aside, then lands', async () => {
     const aside = fs.mkdtempSync(path.join(os.tmpdir(), 'task-land-aside-'))
     try {
