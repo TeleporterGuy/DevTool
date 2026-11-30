@@ -36,7 +36,7 @@ The desktop's `build` is the server bundle it carries (§10): its commit, build 
 
 Rules:
 - The server accepts a desktop only when its pairings (`<data>/desktops.json`) have a record for the relay-authenticated sender ID and that record's `x25519Pub` equals the static key message 1 revealed. The sender ID is the hash of the Ed25519 key the relay checked, so this binds both keys.
-- Unknown fields are ignored. A desktop sends no `features` in version 1. A server being installed says `features: ["bootstrap"]` (§11). A server that can answer direct offers says `"direct"` (§13). A server that serves project moves says `"move"` (§14).
+- Unknown fields are ignored. A desktop sends no `features` in version 1. A server being installed says `features: ["bootstrap"]` (§11). A server that can answer direct offers says `"direct"` (§13). A server that serves project moves says `"move"` (§14), and `"move.secrets"` when a move carries the project's secrets sealed (§14.1). A server that keeps project secrets says `"secrets"` (§15).
 
 ### 2.3 Versions
 
@@ -343,6 +343,7 @@ A whole project moves between this Mac and a server, or from one server to anoth
 ### 14.1 Capability
 
 - A server that serves this section says `"move"` in its hello's `features` (§2.2). The link version stays 1. A desktop must not offer a server without `move` as a source or a target: it says "Update the server first" and waits for its bundle update (§10).
+- `"move.secrets"`: its `move-pack` takes `sealTo` and its apply opens `secrets.sealed` (§14.5). The desktop counts as having it. Only when both the source and the target have it does the desktop pass `sealTo`; otherwise the project's secrets stay on the source and the move dialog says so ("…stay on X: Y needs an update").
 
 ### 14.2 Calls
 
@@ -350,17 +351,17 @@ Host channels (§5), registered by every host. A server answers them only for a 
 
 | channel | args | result |
 |---|---|---|
-| `move-scan` | `{projectId, choices?}` | `MoveScan`: the preview of moving one of this host's projects |
+| `move-scan` | `{projectId, choices?}` | `MoveScan`: the preview of moving one of this host's projects (`secretCount`: the project secrets it keeps) |
 | `move-probe` | `{targetPath, remoteUrl?}` | `MoveProbe`. `targetPath` is absolute or `~/…` (this host's home). Without `remoteUrl`, `remoteReachable` is null |
 | `move-quiesce` | `{projectId, moveId, force?}` | `{stopped: tabId[]}` once every tab of the project stopped. Freezes the project first. A second call for the same move joins the first; `force: true` stops at once |
 | `move-release` | `{projectId, moveId}` | `{released}`. Cancels the source side: the wait ends, the freeze goes, the staged pack goes. Nothing restarts; tabs start when a window shows them |
-| `move-pack` | `{moveId, projectId, choices}` | `{bytes, sha256}` of `<cfg>/moves/<id>/pack.dtmove`. Only after `move-quiesce` for this move |
+| `move-pack` | `{moveId, projectId, choices, sealTo?}` | `{bytes, sha256, secrets?}` of `<cfg>/moves/<id>/pack.dtmove`. Only after `move-quiesce` for this move. `sealTo: {x25519Pub}` (base64url, 32 bytes) is the target host's long-term key: the project's secrets go into the pack sealed to it, `secrets` says how many, and the delivered copies of its project-path file secrets (same path, same content) are left out of the files |
 | `move-staged-bytes` | `{moveId}` | `{bytes, complete}`: what this host has of the pack (the push's resume point) |
 | `move-apply` | `{moveId, targetDir}` | The `MoveJob`, or null before its first save. Starts or resumes the apply job in the background and answers at once. A job runs without the desktop and resumes when its host restarts |
 | `move-status` | `{moveId, brief?}` | The `MoveJob` (with `result`, the rewritten records, once `ready`), or null. `brief: true` leaves `result` out: with a big archive it can pass the 4 MiB message limit |
 | `move-result` | `{moveId, offset}` | `{total, text}`: `JSON.stringify(job.result)` from character `offset`, at most 512 Ki characters (never ending inside a surrogate pair). The desktop asks from 0 until it has `total` characters. Refused unless the job is `ready` |
-| `move-abort` | `{moveId}` | The `MoveJob` as `aborted`, or null. A running job stops before its next step, then its folder and session files go |
-| `move-finish-source` | `{moveId, projectId, movedTo?}` | `{leftover}`. After the switch: the project leaves this host's projects (its archive goes with it, a server's notes too) but its folder and worktrees stay, listed as a leftover. Remembered secrets stay (a server can't store them; they work again if the project comes back). A server also drops the project from its order and pins; a desktop keeps them (the project is one of its servers' now). Calling it again answers the same leftover |
+| `move-abort` | `{moveId}` | The `MoveJob` as `aborted`, or null. A running job stops before its next step, then its folder, its session files and the secrets it added (`writtenSecrets`; ones it replaced keep the moved value) go |
+| `move-finish-source` | `{moveId, projectId, movedTo?}` | `{leftover}`. After the switch: the project leaves this host's projects (its archive goes with it, a server's notes too) but its folder and worktrees stay, listed as a leftover. Its project secrets go too when this move's pack carried them sealed (the target has them by now); otherwise they stay (they work again if the project comes back). While frozen, and after `move-release`, they stay. A server also drops the project from its order and pins; a desktop keeps them (the project is one of its servers' now). Calling it again answers the same leftover |
 | `move-cleanup` | `{moveId}` | `{ok: true}`: the target's staging goes |
 | `move-leftovers` | none | `MoveLeftover[]` |
 | `move-leftover-delete` | `{id}` | `{ok: true}` once the folder and its outside worktrees are gone. Refused for a folder a project of this host uses |
@@ -388,6 +389,40 @@ Resume rules:
 - Push (`pushMovePack`): `move-staged-bytes` first. A complete pack of the same size is not sent again. Otherwise the push starts at the part's size (0 when the part is longer than the pack).
 - Staging folders are 0700 and pack files 0600: a pack carries `.env` files and transcripts.
 
+Pack layout (`pack.ts`): `manifest.json`, `project.json`, `archive.json`, `notes.json`, `git/delta.bundle`, `repos/<key>/{staged,unstaged}.diff`, `repos/<key>/files/…`, `sessions/<n>/…`, and `secrets.sealed` with `manifest.secrets: {entry: "secrets.sealed", count}`. The apply job's steps: `unpack, clone, refs, checkout, worktrees, diffs, files, secrets, stash, sessions, rewrite, verify`; `secrets` opens the box with the host's identity and stores each secret with its own key under the same project id (a secret already there under the same name, or a file secret with the same target, that this move didn't write is kept, never replaced, and the job gets a warning).
+
 ### 14.5 Security
 
 The target trusts nothing in a pack. `checkManifest` (`src/main/host-move/manifest-check.ts`) checks every value the apply job hands to git or the file system (repo keys, `.worktrees/` paths, entry paths, remote names and URLs, branch and ref names, SHAs, session names), `readMovePack` opens no symlinked path and refuses `.git`-like components, and the apply's git runs with `protocol.ext.allow=never`, an empty hooks folder and no fsmonitor. `move-probe` refuses a URL starting with `-` or `ext::`, runs `git ls-remote` with the host's own credentials, no prompts (`GIT_TERMINAL_PROMPT=0`, ssh `BatchMode=yes`, new host keys accepted) and a 20 s limit. A target folder that isn't missing or empty is refused, never merged into.
+
+Project secrets (§15) never cross the desktop in clear. The source seals them (`protocol/ts/seal.ts`: ephemeral X25519 with the target's long-term key, HKDF-SHA256 `devtool-secrets-v1`, AES-256-GCM) into `secrets.sealed`: JSON `{v: 1, projectId, secrets: [{name, kind, target?, confirm, savedAt, savedBy?, data (base64)}]}`. The desktop stages and forwards only that ciphertext; the target opens it with its identity's private key, refuses a box for another project, and checks every secret as a save would (names, targets, sizes, at most 200). The key the source seals to is the one the desktop holds for the target (its pairing record, or its own identity for a move onto this Mac): the desktop vouches for it, as it already does when pairing. A compromised desktop could hand the source a key of its own and read the secrets; that is accepted. `.env*` files the file scan carries still travel in clear (only delivered copies of file secrets are left out).
+
+## 15. Project secrets
+
+A project's secrets (named values and whole files, plan `docs/plans/2026-11-30-project-secrets.md`) live on the host that owns the project, encrypted with that host's key: a desktop's keychain (`safeStorage`), a server's random key in `<home>/keys/secrets.key` (0600, folder 0700, outside the data dir; lose it and the secrets are gone). The store is `<cfg>/project-secrets.json` (0600).
+
+### 15.1 Capability
+
+A server that keeps them says `"secrets"` in its hello's `features` (§2.2). A desktop must not offer the `project-secrets-*` calls for a server without it.
+
+### 15.2 Calls
+
+Host channels (§5), routed by project (args[0]) to the project's host, except the switches, whose first argument names the host (`local` or a server id). No call ever answers a value. SSH projects have none (`project-secrets-list` answers an empty list; the rest `{ok: false}`). While the project is frozen for a move (§14.3) the changes answer `{ok: false, error}`.
+
+| channel | args | result |
+|---|---|---|
+| `project-secrets-list` | `projectId` | `{secrets: ProjectSecretInfo[], canSave, settings}` (name, kind `value`/`file`, target, confirm, size, savedAt) |
+| `project-secrets-set-value` | `projectId, name, value, {confirm?}?` | `{ok, secret}`. Names `[A-Z_][A-Z0-9_]*`; a lower-case name only when it replaces one `request_secret` saved |
+| `project-secrets-set-file` | `projectId, name, target, contentBase64, {confirm?}?` | `{ok, secret}`. `target` is `~/…` or a path in the project; at most 1 MiB |
+| `project-secrets-delete` | `projectId, name` | `{ok}` |
+| `project-secrets-set-confirm` | `projectId, name, confirm` | `{ok}` |
+| `project-secrets-import-candidates` | `projectId` | `ImportCandidate[]`: `~/.aws/*`, `~/.kube/config`, … and the project's ignored `.env*` files on that host |
+| `project-secrets-import` | `projectId, [{target, name?}]` | `{ok, imported, errors}`. The host reads the files itself; a target that isn't a candidate is refused |
+| `project-secrets-settings-get` | `host` | `{deliver, confirmNew}` |
+| `project-secrets-settings-set` | `host, {deliver?, confirmNew?}` | the settings after the change |
+
+### 15.3 Delivery and approvals
+
+- Before a task's first local process (agent chat, terminal tab, `!` bash, a stream run or named command) the host writes the task's secrets: values become env vars, files go into the task's folder (git-excluded, 0600) or, for a home file a tool can be pointed at (`~/.aws/credentials`, `~/.kube/config`…), into `<cfg>/task-secrets/<taskId>/home/` with the tool's env var. A stream's own run (no task) uses `stream-<streamId>` for that folder. A change to the project's secrets rewrites them; env vars reach only processes started afterwards. The folder goes when the task leaves the data, and at startup for tasks that are gone.
+- A secret flagged Confirm each use reaches a task only after the user allows it there: the host opens a `request_secret`-style prompt with `kind: "approve"` (pushed to the desktop as `server-secret-requests-changed`, with the agents' prompts) and takes `secret-answer` `{kind: "allow"}` or `{kind: "decline"}`. The answer holds for the task's life.
+- `request_secret`'s Remember (on by default) saves the value as a project secret on the server too.

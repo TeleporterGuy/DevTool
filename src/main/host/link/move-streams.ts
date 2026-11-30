@@ -26,6 +26,12 @@ export const MOVE_PACK_STREAM_KIND = 'move-pack'
 export const MOVE_UNPACK_STREAM_KIND = 'move-unpack'
 /** The server's hello says it serves project moves (§14). An older server must be updated first. */
 export const MOVE_FEATURE = 'move'
+/**
+ * The server's hello says a move carries the project's secrets (§14): its
+ * `move-pack` takes `sealTo` and its apply opens `secrets.sealed`. Without it
+ * on both ends, the secrets stay on the source.
+ */
+export const MOVE_SECRETS_FEATURE = 'move.secrets'
 
 /** Biggest pack a host takes (1 TiB): a bound for the integers, not a policy. */
 export const MOVE_PACK_MAX_BYTES = 2 ** 40

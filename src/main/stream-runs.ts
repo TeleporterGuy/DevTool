@@ -23,6 +23,11 @@ export interface StreamRunsDeps {
   localShell: () => string
   /** Waits for an SSH project's connection; throws when it can't be made. */
   ensureSsh: (projectId: string, sshConfig: SshConfig) => Promise<void>
+  /**
+   * Env for a local run: the project's secrets, as the task gets them (`task`),
+   * or as the stream's own runs get them when it runs in the stream's folder.
+   */
+  runEnv?: (project: Project, stream: Stream, task: Task | undefined) => Promise<Record<string, string>>
   /** A run changed; null once it is gone. */
   onState: (projectId: string, streamId: string, commandId: string, state: StreamRunState | null) => void
   log: (message: string) => void
@@ -163,19 +168,31 @@ export class StreamRuns {
     const runCommand = findStreamRunCommand(project, stream, commandId)
     if (!runCommand) return { ok: false, error: 'That command is no longer set for this project or stream' }
     let task: Task | undefined
+    // The task the run is for, even when it works in the stream's folder: its secrets and approvals.
+    let forTask: Task | undefined
     if (taskId) {
       task = stream.tasks.find(t => t.id === taskId)
       if (!task) return { ok: false, error: 'The task is gone' }
+      forTask = task
       // A task without a worktree of its own works in the stream's folder.
       if (!task.workspace) task = undefined
     }
     const cwd = task ? taskDirectory(project, task) : streamDirectory(project, stream)
     const id = streamRunTabId(streamId, commandId)
     const { command } = runCommand
-    const request: PtySpawnRequest = project.ssh
-      ? { id, shell: '/bin/sh', args: ['-c', command], cwd, cols: RUN_COLS, rows: RUN_ROWS, projectId, sshConfig: project.ssh, quiet: true }
-      : { id, shell: this.deps.localShell(), args: ['-l', '-c', command], cwd, cols: RUN_COLS, rows: RUN_ROWS, projectId, quiet: true }
     try {
+      let extraEnv: Record<string, string> | undefined
+      if (!project.ssh && this.deps.runEnv) {
+        try {
+          const env = await this.deps.runEnv(project, stream, forTask)
+          if (Object.keys(env).length > 0) extraEnv = env
+        } catch (err) {
+          this.deps.log(`streamRun secrets stream=${streamId} error=${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+      const request: PtySpawnRequest = project.ssh
+        ? { id, shell: '/bin/sh', args: ['-c', command], cwd, cols: RUN_COLS, rows: RUN_ROWS, projectId, sshConfig: project.ssh, quiet: true }
+        : { id, shell: this.deps.localShell(), args: ['-l', '-c', command], cwd, cols: RUN_COLS, rows: RUN_ROWS, projectId, quiet: true, ...(extraEnv ? { extraEnv } : {}) }
       if (project.ssh) await this.deps.ensureSsh(projectId, project.ssh)
       this.deps.ptys.spawnDetached(request)
     } catch (err) {

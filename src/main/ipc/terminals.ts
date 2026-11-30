@@ -7,6 +7,8 @@ import { v } from './validate'
 export interface TerminalDeps {
   ptySessions: PtySessions
   log: (message: string) => void
+  /** Before a tab's process starts: its task's project secrets are made ready (PtySessions reads them). */
+  prepareEnv?: (tabId: string) => Promise<void>
 }
 
 /**
@@ -42,6 +44,8 @@ export function registerTerminalHandlers(ipc: IpcRegistrar, deps: TerminalDeps):
     async (ctx, id, shell, cwd, cols, rows, args, extraEnv, projectId, sshConfig): Promise<PtyAttachResult> => {
       const resolvedShell = shell || '(local default)'
       log(`ptySpawnRequest clientId=${ctx.clientId} id=${id} shell=${resolvedShell} cwd=${cwd} cols=${cols} rows=${rows}`)
+      // Never blocks the tab for good: a failure leaves it without secrets.
+      if (!sshConfig) await deps.prepareEnv?.(id).catch(err => log(`ptySpawnSecrets id=${id} error=${err instanceof Error ? err.message : String(err)}`))
       return ptySessions.attachOrCreate(ctx.clientId, {
         id, shell: resolvedShell, cwd, cols, rows, args, extraEnv, projectId, sshConfig
       })

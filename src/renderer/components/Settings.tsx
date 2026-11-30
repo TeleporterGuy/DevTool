@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { FileDiff, Inbox, Palette, Plug, RadioTower, RefreshCw, Server, Smartphone, Sparkles, SquareTerminal, X, type LucideIcon } from 'lucide-react'
+import { FileDiff, Inbox, KeyRound, Palette, Plug, RadioTower, RefreshCw, Server, Smartphone, Sparkles, SquareTerminal, X, type LucideIcon } from 'lucide-react'
 import type { EditorLineNumbers, EditorRenderWhitespace, EditorWordWrap, PromptBoxAgent, TerminalColorScheme } from '../../shared/types'
 import { PROMPT_BOX_AGENTS } from '../../shared/types'
 import { PROMPT_BOX_AGENT_LABEL } from './promptBox'
@@ -16,6 +16,7 @@ import { GrpHead, FormGroup, SetBlock, Group, GroupRow, SegCtl, Switch, Field, S
 import ExternalIdesSettings from './ExternalIdesSettings'
 import MobileSettings from './settings/MobileSettings'
 import McpSettings from './settings/McpSettings'
+import SecretsSettings from './settings/SecretsSettings'
 import HostsSettings from './settings/HostsSettings'
 import RelaySettings from './settings/RelaySettings'
 import UpdatesSettings from './settings/UpdatesSettings'
@@ -76,7 +77,7 @@ function parseNumberInput(value: string, fallback: number, min: number, max: num
   return Math.min(max, Math.max(min, parsed))
 }
 
-export type SettingsTab = 'appearance' | 'terminal' | 'editor' | 'ai' | 'sidebar' | 'mobile' | 'mcp' | 'hosts' | 'relay' | 'updates'
+export type SettingsTab = 'appearance' | 'terminal' | 'editor' | 'ai' | 'secrets' | 'sidebar' | 'mobile' | 'mcp' | 'hosts' | 'relay' | 'updates'
 
 interface TabInfo {
   id: SettingsTab
@@ -95,6 +96,7 @@ const tabGroups: Array<{ label: string; tabs: TabInfo[] }> = [
       { id: 'terminal', label: 'Terminal', icon: SquareTerminal, blurb: 'Type, colors and behavior of terminal tabs.' },
       { id: 'editor', label: 'Editor & Diff', icon: FileDiff, blurb: 'The file editor, notebook cells and diff tabs.' },
       { id: 'ai', label: 'AI Tools', icon: Sparkles, blurb: 'Which agents a task can start, and how they run.' },
+      { id: 'secrets', label: 'Secrets', icon: KeyRound, blurb: 'What tasks get of their project\'s saved keys and credential files.' },
       { id: 'sidebar', label: 'Inbox', icon: Inbox, blurb: 'The task list in the sidebar, and where new projects go.' }
     ]
   },
@@ -635,6 +637,9 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
 
       case 'mcp':
         return <McpSettings />
+
+      case 'secrets':
+        return <SecretsSettings />
 
       case 'updates':
         return <UpdatesSettings />

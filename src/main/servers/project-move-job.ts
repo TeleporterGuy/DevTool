@@ -6,7 +6,7 @@ import { stoppedAutopilot } from '../../shared/autopilot'
 import {
   PROJECT_MOVE_PHASES, moveProgressOf, sameEndpoint,
   type MoveChoices, type MoveEndpoint, type MoveHostProgress, type MoveJob, type MoveLeftover, type MoveLeftoverEntry,
-  type MoveProbe, type MovePublicKey, type MoveResultPart, type MoveRollback, type MoveScan, type MoveStagedBytes,
+  type MoveProbe, type MovePublicKey, type MoveResultPart, type MoveRollback, type MoveScan, type MoveSealTo, type MoveStagedBytes,
   type MoveWorkingTask, type ProjectMovePhase, type ProjectMoveStartOptions, type ProjectMoveState, type ProjectMoveTarget,
   type ProjectMoveTargets, type ProjectMoveView
 } from '../../shared/host-move'
@@ -17,7 +17,8 @@ import { atomicWriteFileSync } from '../atomic-write'
 import type { HostMoves } from '../host-move/host-moves'
 import { isMoveId, movePackFile, moveStagingDir } from '../host-move/pack'
 import { LinkError, LinkErrorCode } from '../host/link/errors'
-import { MOVE_FEATURE, pullMovePack, pushMovePack } from '../host/link/move-streams'
+import { MOVE_FEATURE, MOVE_SECRETS_FEATURE, pullMovePack, pushMovePack } from '../host/link/move-streams'
+import { SECRETS_HOST_FEATURE, type ProjectSecretsList } from '../../shared/project-secrets'
 import type { LinkStream } from '../host/link/stream'
 import { LAZY_AGENT_TABS, copyArchiveToServer } from './project-move'
 import { checkedPathMaps, localRecordFromSnapshot, movedIdsProblem, projectIdsOf, sanitizedArchive } from './move-result-check'
@@ -55,11 +56,15 @@ export interface MoveEndpointApi {
   online(): boolean
   /** It serves project moves (a server's hello lists `move`). */
   canMove(): boolean
+  /** A move carries the project's secrets sealed, to or from it (a server's hello lists `move.secrets`; this desktop always). */
+  canMoveSecrets(): boolean
+  /** Its long-term X25519 public key (base64url), which a source seals the secrets to; null when unknown. */
+  sealKey(): string | null
   scan(projectId: string, choices?: MoveChoices): Promise<MoveScan>
   probe(targetPath: string, remoteUrl?: string): Promise<MoveProbe>
   quiesce(projectId: string, moveId: string, force: boolean): Promise<{ stopped: string[] }>
   release(projectId: string, moveId: string): Promise<void>
-  pack(moveId: string, projectId: string, choices: MoveChoices): Promise<{ bytes: number; sha256: string }>
+  pack(moveId: string, projectId: string, choices: MoveChoices, sealTo?: MoveSealTo): Promise<{ bytes: number; sha256: string; secrets?: number }>
   /** Source: its pack into the desktop's staging (a local source's is there already). */
   fetchPack(moveId: string, expect: { bytes: number; sha256: string }, onProgress: (done: number) => void, signal: AbortSignal): Promise<void>
   /** Target: the pack from the desktop's staging (a local target reads it there). */
@@ -86,8 +91,8 @@ export interface MoveEndpointApi {
   unstageProject(projectId: string): Promise<void>
   /** Starts one of the project's named commands in its stream's run dock. */
   runCommand(projectId: string, streamId: string, commandId: string): Promise<void>
-  /** Secrets remembered for the project here (only this desktop can remember any). */
-  savedSecrets(projectId: string): number
+  /** How many project secrets it keeps for the project (0 for a server without `secrets`). */
+  secretCount(projectId: string): Promise<number>
 }
 
 /** The part of HostMoves a local endpoint calls in process. */
@@ -105,12 +110,16 @@ export interface MoveEndpointsDeps {
     addArchive(projectId: string, archive: ProjectArchive): void
     forgetArchive(projectId: string): void
     savedSecretCount(projectId: string): number
+    /** This desktop's own X25519 public key (base64url): a project coming here gets its secrets sealed to it. */
+    sealKey(): string
     startStreamRun(projectId: string, streamId: string, commandId: string): Promise<unknown>
   }
   hub: {
     call(serverId: string, clientId: string, ch: string, args?: unknown[]): Promise<unknown>
     openStream(serverId: string, kind: string, params: unknown): LinkStream
     hasFeature(serverId: string, feature: string): boolean
+    /** A paired server's X25519 public key (base64url). */
+    x25519Pub(serverId: string): string | null
   }
   /** ServerProjects. */
   servers: {
@@ -154,11 +163,13 @@ function localEndpoint(deps: MoveEndpointsDeps): MoveEndpointApi {
     name: () => LOCAL_HOST_NAME,
     online: () => true,
     canMove: () => true,
+    canMoveSecrets: () => true,
+    sealKey: () => local.sealKey(),
     scan: (projectId, choices) => local.moves.scan(projectId, choices),
     probe: (targetPath, remoteUrl) => local.moves.probe(targetPath, remoteUrl),
     quiesce: (projectId, moveId, force) => local.moves.quiesce(projectId, moveId, force),
     release: async (projectId, moveId) => { local.moves.release(projectId, moveId) },
-    pack: (moveId, projectId, choices) => local.moves.pack(moveId, projectId, choices),
+    pack: (moveId, projectId, choices, sealTo) => local.moves.pack(moveId, projectId, choices, sealTo),
     fetchPack: async (moveId, expect, onProgress) => {
       packThere(moveId, expect)
       onProgress(expect.bytes)
@@ -193,7 +204,7 @@ function localEndpoint(deps: MoveEndpointsDeps): MoveEndpointApi {
       local.forgetArchive(projectId)
     },
     runCommand: async (projectId, streamId, commandId) => { await local.startStreamRun(projectId, streamId, commandId) },
-    savedSecrets: (projectId) => local.savedSecretCount(projectId)
+    secretCount: async (projectId) => local.savedSecretCount(projectId)
   }
 }
 
@@ -204,11 +215,15 @@ function serverEndpoint(deps: MoveEndpointsDeps, serverId: string): MoveEndpoint
     name: () => deps.serverName(serverId),
     online: () => deps.servers.isOnline(serverId),
     canMove: () => deps.hub.hasFeature(serverId, MOVE_FEATURE),
+    canMoveSecrets: () => deps.hub.hasFeature(serverId, MOVE_SECRETS_FEATURE),
+    sealKey: () => deps.hub.x25519Pub(serverId),
     scan: async (projectId, choices) => await call('move-scan', [{ projectId, ...(choices ? { choices } : {}) }]) as MoveScan,
     probe: async (targetPath, remoteUrl) => await call('move-probe', [{ targetPath, ...(remoteUrl ? { remoteUrl } : {}) }]) as MoveProbe,
     quiesce: async (projectId, moveId, force) => await call('move-quiesce', [{ projectId, moveId, force }]) as { stopped: string[] },
     release: async (projectId, moveId) => { await call('move-release', [{ projectId, moveId }]) },
-    pack: async (moveId, projectId, choices) => await call('move-pack', [{ moveId, projectId, choices }]) as { bytes: number; sha256: string },
+    // `sealTo` only to a server that takes it (an older one refuses the unknown field).
+    pack: async (moveId, projectId, choices, sealTo) =>
+      await call('move-pack', [{ moveId, projectId, choices, ...(sealTo ? { sealTo } : {}) }]) as { bytes: number; sha256: string; secrets?: number },
     fetchPack: async (moveId, expect, onProgress, signal) => {
       await pullMovePack({
         openStream: tracked(signal, (kind, params) => deps.hub.openStream(serverId, kind, params)),
@@ -258,7 +273,15 @@ function serverEndpoint(deps: MoveEndpointsDeps, serverId: string): MoveEndpoint
       }
     },
     runCommand: async (projectId, streamId, commandId) => { await call('stream-run-control', [projectId, streamId, commandId, 'start']) },
-    savedSecrets: () => 0
+    secretCount: async (projectId) => {
+      if (!deps.hub.hasFeature(serverId, SECRETS_HOST_FEATURE)) return 0
+      try {
+        const list = await call('project-secrets-list', [projectId]) as ProjectSecretsList | null
+        return Array.isArray(list?.secrets) ? list.secrets.length : 0
+      } catch {
+        return 0
+      }
+    }
   }
 }
 
@@ -379,6 +402,18 @@ class TransferBroke extends Error {}
 
 function newMoveId(now: number): string {
   return `mv-${now.toString(36)}-${randomBytes(6).toString('hex')}`
+}
+
+/** Both ends seal and open a move's secrets (`move.secrets`); else they stay on the source. */
+export function movesSecrets(source: MoveEndpointApi, target: MoveEndpointApi): boolean {
+  return source.canMoveSecrets() && target.canMoveSecrets()
+}
+
+/** The source keeps the project's secrets because the target (or the source) is too old to take them along. */
+export function secretsStayWarning(count: number, source: MoveEndpointApi, target: MoveEndpointApi): string {
+  const what = count === 1 ? 'A project secret stays' : `${count} project secrets stay`
+  const old = source.canMoveSecrets() ? target.name() : source.name()
+  return `${what} on ${source.name()}: ${old} can't move secrets yet. Update it, or add them again on ${target.name()}.`
 }
 
 function isOfflineError(err: unknown): boolean {
@@ -514,7 +549,15 @@ export class ProjectMoves {
     const ssh = !!project.ssh && from.kind === 'local'
     const blocker = this.blocker(project)
     const targets: ProjectMoveTarget[] = []
-    if (!ssh && from.kind !== 'local') targets.push({ target: { kind: 'local' }, name: LOCAL_HOST_NAME, online: true, available: !blocker, ...(blocker ? { reason: blocker } : {}) })
+    const source = ssh ? null : this.deps.endpoint(from)
+    const secrets = (dest: MoveEndpointApi): Pick<ProjectMoveTarget, 'secrets'> =>
+      (source ? { secrets: movesSecrets(source, dest) ? 'travel' : 'stay' } : {})
+    if (!ssh && from.kind !== 'local') {
+      targets.push({
+        target: { kind: 'local' }, name: LOCAL_HOST_NAME, online: true, available: !blocker, ...(blocker ? { reason: blocker } : {}),
+        ...secrets(this.deps.endpoint({ kind: 'local' }))
+      })
+    }
     for (const server of this.deps.servers()) {
       if (from.kind === 'server' && from.serverId === server.id) continue
       const endpoint = this.deps.endpoint({ kind: 'server', serverId: server.id })
@@ -522,7 +565,10 @@ export class ProjectMoves {
       if (blocker) reason = blocker
       else if (!server.online) reason = `${server.name} is offline.`
       else if (!ssh && !endpoint.canMove()) reason = `Update the server first: ${server.name} can't take moved projects yet.`
-      targets.push({ target: { kind: 'server', serverId: server.id }, name: server.name, online: server.online, available: !reason, ...(reason ? { reason } : {}) })
+      targets.push({
+        target: { kind: 'server', serverId: server.id }, name: server.name, online: server.online, available: !reason, ...(reason ? { reason } : {}),
+        ...secrets(endpoint)
+      })
     }
     return { projectId, from, fromName: this.hostName(from), ssh, ...(blocker ? { blocker } : {}), targets }
   }
@@ -583,10 +629,8 @@ export class ProjectMoves {
     if (probe.folderProblem) throw new Error(probe.folderProblem)
 
     const warnings: string[] = []
-    const secrets = source.savedSecrets(projectId)
-    if (secrets > 0 && target.kind === 'server') {
-      warnings.push(`${secrets === 1 ? 'A remembered secret stays' : `${secrets} remembered secrets stay`} on ${source.name()}: a server can't keep them. The agent asks again there.`)
-    }
+    const secrets = await source.secretCount(projectId)
+    if (secrets > 0 && !movesSecrets(source, dest)) warnings.push(secretsStayWarning(secrets, source, dest))
     const now = this.now()
     const choices: MoveChoices = { ...(options.choices ?? {}), ...(options.fullBundle ? { fullBundle: true } : {}) }
     const job: MoveRecord = {
@@ -779,7 +823,9 @@ export class ProjectMoves {
           break
         }
         case 'packing': {
-          const pack = await source.pack(job.moveId, job.projectId, job.choices)
+          // The secrets go sealed to the target's own key; the desktop only ever carries ciphertext.
+          const key = movesSecrets(source, target) ? target.sealKey() : null
+          const pack = await source.pack(job.moveId, job.projectId, job.choices, key ? { x25519Pub: key } : undefined)
           if (signal.aborted) return
           this.set(job, { pack, fetched: false })
           this.advance(job, 'sending')

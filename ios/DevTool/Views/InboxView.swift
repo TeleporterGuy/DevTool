@@ -25,6 +25,8 @@ struct InboxView: View {
     @State private var openAfterTokens: ProjectRef?
     /// Parents whose started tasks were shown or hidden by hand (§8.26).
     @State private var expandedChoice: [String: Bool] = [:]
+    /// The secret prompt whose value is being typed (§8.32).
+    @State private var enteringSecret: SecretPrompt?
 
     var body: some View {
         // Wait times and snooze expiry are worked out against the clock; the
@@ -54,6 +56,9 @@ struct InboxView: View {
         }
         .sheet(item: $newTask) { target in
             NewTaskSheet(target: target)
+        }
+        .sheet(item: $enteringSecret) { prompt in
+            SecretValueSheet(prompt: prompt)
         }
         .sheet(isPresented: $showTokens, onDismiss: {
             if let ref = openAfterTokens {
@@ -96,12 +101,14 @@ struct InboxView: View {
         let partition = model.inboxPartition(now: now)
         let apps = model.inboxApps()
         let moves = model.projectMoves()
+        let secrets = model.secretPrompts()
         return List(selection: $selection) {
             DesktopBanners(desktops: model.desktops)
             limitsSection(now: now)
-            if partition.isEmpty && apps.isEmpty && moves.isEmpty {
+            if partition.isEmpty && apps.isEmpty && moves.isEmpty && secrets.isEmpty {
                 emptyState
             }
+            secretsSection(secrets)
             movesSection(moves)
             appsSection(apps, now: now)
             if grouped {
@@ -186,6 +193,23 @@ struct InboxView: View {
                 PlanLimitTiles(limits: limits, now: now)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
+            }
+        }
+    }
+
+    /// Secrets (§8.32): open secret prompts of the hosts that take answers
+    /// from the phone, oldest first. An approval is answered in its row; a
+    /// value opens a masked field.
+    @ViewBuilder
+    private func secretsSection(_ prompts: [SecretPrompt]) -> some View {
+        if !prompts.isEmpty {
+            Section {
+                ForEach(prompts) { prompt in
+                    SecretPromptRow(prompt: prompt) { enteringSecret = $0 }
+                        .tag(prompt.taskRef)
+                }
+            } header: {
+                GroupHeader(title: "Secrets", count: prompts.count, tint: .orange)
             }
         }
     }

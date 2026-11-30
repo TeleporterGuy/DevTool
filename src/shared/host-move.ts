@@ -179,6 +179,8 @@ export interface MoveScan {
   fullBundleBytes: number
   /** Things the user should know (stale worktrees, more than one stash, …). */
   warnings: string[]
+  /** How many project secrets the source keeps for it (they travel sealed, not as files). */
+  secretCount?: number
   /** Why it can't move at all. Empty: it can. */
   blockers: string[]
 }
@@ -271,6 +273,17 @@ export interface MoveManifest {
   project: string
   archive: string
   notes?: string
+  /**
+   * The project's secrets, sealed to the target host's X25519 key
+   * (`protocol/ts/seal.ts`): only the target can open the entry. Absent when
+   * the project has none or the target can't take them.
+   */
+  secrets?: { entry: string; count: number }
+}
+
+/** `move-pack`'s `sealTo`: the target host's long-term X25519 public key (base64url), as the desktop knows it. */
+export interface MoveSealTo {
+  x25519Pub: string
 }
 
 /** An old absolute folder and where it goes on the target. */
@@ -280,7 +293,7 @@ export interface MovePathMap {
 }
 
 /** The steps of the target's apply job, in order. */
-export const MOVE_APPLY_STEPS = ['unpack', 'clone', 'refs', 'checkout', 'worktrees', 'diffs', 'files', 'stash', 'sessions', 'rewrite', 'verify'] as const
+export const MOVE_APPLY_STEPS = ['unpack', 'clone', 'refs', 'checkout', 'worktrees', 'diffs', 'files', 'secrets', 'stash', 'sessions', 'rewrite', 'verify'] as const
 export type MoveApplyStep = typeof MOVE_APPLY_STEPS[number]
 
 export type MoveJobState = 'applying' | 'ready' | 'failed' | 'aborted'
@@ -299,6 +312,8 @@ export interface MoveJob {
   createdTarget?: boolean
   /** Session files and folders the job wrote (abort removes them; nothing else of the agents' is touched). */
   writtenSessions: string[]
+  /** Secrets the job added to this host's store (names it didn't have); abort removes them. */
+  writtenSecrets?: { projectId: string; names: string[] }
   /** Folder mapping old → new, worktrees first. */
   paths?: MovePathMap[]
   error?: { step: MoveApplyStep | null; message: string }
@@ -482,6 +497,8 @@ export interface ProjectMoveTarget {
   /** It can take the project now; else `reason` says why not ("Update the server first"). */
   available: boolean
   reason?: string
+  /** What happens to the project's secrets going there: sealed along, or left behind (an older host). */
+  secrets?: 'travel' | 'stay'
 }
 
 /** `project-move-targets`: where the project is and where it can go. */

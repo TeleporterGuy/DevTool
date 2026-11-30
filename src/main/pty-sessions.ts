@@ -66,6 +66,12 @@ export interface PtySessionsDeps {
   agentContext?: (tabId: string) => string | null
   /** Env the tab's agent lands/updates its task with (`agentHookEnv`), on every local agent spawn. */
   agentEnv?: (tabId: string) => Record<string, string>
+  /**
+   * The tab's project secrets as env vars (`HostServices.secretEnvNow`), on every
+   * local spawn, plain shells too. Read as last made: the `pty-spawn` call makes
+   * them first (`TerminalDeps.prepareEnv`).
+   */
+  secretEnv?: (tabId: string) => Record<string, string>
   /** Where the tab's agent reaches DevTool's MCP server (`devtool-mcp.ts`); null for nowhere. */
   mcpEndpoint?: (tabId: string) => DevtoolMcpEndpoint | null
   hookToken: () => string
@@ -502,6 +508,9 @@ export class PtySessions {
         spawnArgs = wrapped.args
         deps.log(`ptySpawn resolve id=${id} shell=${shell} file=${spawnFile} args=${spawnArgs.join(' ')}`)
       }
+      const secretEnv = deps.secretEnv?.(id)
+      // The caller's own env (a stream run's, which carries the secrets of its task) wins.
+      if (secretEnv && Object.keys(secretEnv).length > 0) localEnv = { ...secretEnv, ...localEnv }
       if (isAiAgentCommand(shell)) localEnv = { ...localEnv, ...deps.agentEnv?.(id), [TAB_OWNER_ENV]: id }
       deps.ptyManager.spawn(id, spawnFile, cwd, cols, rows, spawnArgs, localEnv, callbacks, condaEnv)
     }

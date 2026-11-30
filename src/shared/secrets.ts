@@ -3,14 +3,22 @@
  *
  * The value goes from the masked field in a window to main, which writes it into
  * a file in the task's folder the agent names (a gitignored `.env` by default)
- * and, when the user ticks Remember, keeps it encrypted per project
- * (`main/secrets/secret-store.ts`). It never goes into the tool's answer, the
+ * and, unless the user unticks Remember, keeps it as a project secret on the
+ * project's host (`main/secrets/project-secret-store.ts`). It never goes into the tool's answer, the
  * projects data, the logs or the phone. Chat views see `[secret NAME]` wherever
  * a known value would show (`redactSecrets`).
  */
 
+import { validFileSecretName } from './project-secrets'
+
 /** A request a window shows: everything but the value, which nobody has yet. */
 export interface SecretRequest {
+  /**
+   * `value` (absent from an older host): an agent's `request_secret`, answered with a value.
+   * `approve`: a project secret flagged Confirm each use waits for Allow or Deny
+   * before it reaches this task (`file` is a file secret's target, else empty).
+   */
+  kind?: 'value' | 'approve'
   id: string
   projectId: string
   taskId: string
@@ -24,8 +32,8 @@ export interface SecretRequest {
   /** A value for `name` is saved for this project: the prompt offers it. */
   saved: boolean
   /**
-   * Remember can keep it: false on a DevTool server, which has no keychain.
-   * Absent (an older host) means it can.
+   * Remember can keep it: false when the host can't encrypt now (a desktop whose
+   * keychain refuses, a server older than project secrets). Absent (an older host) means it can.
    */
   canRemember?: boolean
   createdAt: number
@@ -46,8 +54,10 @@ export function parseSecretRequests(value: unknown): SecretRequest[] {
     const r = item as Record<string, unknown>
     const strings = ['id', 'projectId', 'taskId', 'tabId', 'name', 'reason', 'file'] as const
     if (!strings.every(key => typeof r[key] === 'string')) continue
-    if (!validSecretName(r.name as string)) continue
+    // An approval may name a file secret (`aws-credentials`), which isn't an env var name.
+    if (!validSecretName(r.name as string) && !(r.kind === 'approve' && validFileSecretName(r.name as string))) continue
     out.push({
+      ...(r.kind === 'approve' ? { kind: 'approve' as const } : {}),
       id: r.id as string,
       projectId: r.projectId as string,
       taskId: r.taskId as string,
@@ -67,6 +77,8 @@ export function parseSecretRequests(value: unknown): SecretRequest[] {
 export type SecretAnswer =
   | { kind: 'value'; value: string; remember: boolean }
   | { kind: 'saved' }
+  /** An `approve` request: give the project secret to this task. */
+  | { kind: 'allow' }
   | { kind: 'decline' }
 
 export const SECRET_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/

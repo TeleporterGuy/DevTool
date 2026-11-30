@@ -13,6 +13,7 @@ import {
 import type { GitDiffSummary, ProjectsData, TabStatusValue } from '../../shared/types'
 import type { PlanAccount } from '../../shared/plan-limits'
 import { buildInbox, inboxContentKey } from './inbox'
+import type { MobileProjectSecrets, MobileSecretRequests } from './project-secrets'
 import { MOVE_FROZEN_REASON } from '../host-move/quiesce'
 import type { ChatBridge, ChatPhone } from './chat-bridge'
 import type { MobilePairing, MobilePushRegistration } from './pairings-store'
@@ -33,6 +34,13 @@ import {
   type StreamPushStatusResult,
   parseStreamCommandsParams,
   parseStreamCommandsSetParams,
+  parseProjectSecretsParams,
+  parseProjectSecretsSetValueParams,
+  parseProjectSecretsSetFileParams,
+  parseProjectSecretsDeleteParams,
+  parseProjectSecretsSetConfirmParams,
+  parseProjectSecretsImportParams,
+  parseSecretAnswerParams,
   type StreamCommandsParams,
   type StreamCommandsResult,
   type StreamCommandsSetParams,
@@ -308,6 +316,10 @@ export interface MobileServiceDeps {
     set(params: StreamCommandsSetParams): { ok: true } | { ok: false; code: string; message: string }
     suggest(params: StreamCommandsParams): Promise<{ ok: true; result: StreamCommandsSuggestResult } | { ok: false; code: string; message: string }>
   }
+  /** `project.secrets.*` (SPEC.md §8.32). Without it the seven answer `unsupported`. */
+  projectSecrets?: MobileProjectSecrets
+  /** Open secret prompts (§8.32 inbox `secrets`) and `secret.answer`. A change sends a fresh inbox. */
+  secretRequests?: MobileSecretRequests
   /** `branches.list` (SPEC.md §8.13). Without it the op answers `unsupported`. */
   listBranches?(projectId: string): Promise<({ ok: true } & BranchesListResult) | { ok: false; code: string; message: string }>
   /** `tokens.usage` (SPEC.md §8.22). Without it the op answers `unsupported`. */
@@ -443,7 +455,8 @@ export class MobileService {
       ...(this.deps.streamRuns ? [this.deps.streamRuns.subscribe(() => this.scheduleInbox())] : []),
       ...(this.deps.taskDiffs ? [this.deps.taskDiffs.subscribe(() => this.scheduleInbox())] : []),
       ...(this.deps.planLimits ? [this.deps.planLimits.subscribe(() => this.scheduleInbox())] : []),
-      ...(this.deps.projectMoves ? [this.deps.projectMoves.subscribe(() => this.scheduleInbox())] : [])
+      ...(this.deps.projectMoves ? [this.deps.projectMoves.subscribe(() => this.scheduleInbox())] : []),
+      ...(this.deps.secretRequests ? [this.deps.secretRequests.subscribe(() => this.scheduleInbox())] : [])
     ]
     if (this.deps.getConfig().enabled) this.connect()
     this.emitState()
@@ -1132,6 +1145,16 @@ export class MobileService {
       })
       return
     }
+    if (this.deps.projectSecrets && this.handleProjectSecretsOp(session, id, message.op, message.params, this.deps.projectSecrets)) return
+    if (message.op === AppOp.SecretAnswer && this.deps.secretRequests) {
+      const requests = this.deps.secretRequests
+      this.answerLater(session, id, message.op, () => parseSecretAnswerParams(message.params), async (params) => {
+        const outcome = await requests.answer(params)
+        // Never the value: only which prompt and how.
+        return outcome.ok ? { ok: true, result: {}, log: `request=${params.requestId} kind=${params.answer.kind}` } : outcome
+      })
+      return
+    }
     if (message.op === AppOp.BranchesList && this.deps.listBranches) {
       const listBranches = this.deps.listBranches
       this.answerLater(session, id, message.op, () => parseBranchesListParams(message.params), async ({ projectId }) => {
@@ -1240,6 +1263,47 @@ export class MobileService {
     session.channel.send({ t: 'res', id, ok: false, error: { code: AppErrorCode.Unsupported, message: `Unknown op ${message.op}` } })
   }
 
+  /** `project.secrets.*` (§8.32); false for any other op. Changes are refused while the project moves away. */
+  private handleProjectSecretsOp(session: Session, id: number, op: string, raw: unknown, secrets: MobileProjectSecrets): boolean {
+    const later = <P extends { projectId: string }>(parse: (params: unknown) => P, mutates: boolean,
+      work: (params: P) => Promise<{ ok: true; result: unknown } | { ok: false; code: string; message: string }> | { ok: true; result: unknown } | { ok: false; code: string; message: string },
+      log: (params: P) => string): void => {
+      this.answerLater(session, id, op, () => parse(raw), async (params) => {
+        if (mutates) {
+          const moving = this.movingRefusal(params.projectId)
+          if (moving) return moving
+        }
+        const outcome = await work(params)
+        return outcome.ok ? { ok: true, result: outcome.result, log: `project=${params.projectId} ${log(params)}` } : outcome
+      })
+    }
+    switch (op) {
+      case AppOp.ProjectSecretsList:
+        later(parseProjectSecretsParams, false, ({ projectId }) => secrets.list(projectId), () => 'list')
+        return true
+      case AppOp.ProjectSecretsSetValue:
+        later(parseProjectSecretsSetValueParams, true, (params) => secrets.setValue(params), ({ name }) => `name=${name}`)
+        return true
+      case AppOp.ProjectSecretsSetFile:
+        later(parseProjectSecretsSetFileParams, true, (params) => secrets.setFile(params), ({ name, target }) => `name=${name} target=${target}`)
+        return true
+      case AppOp.ProjectSecretsDelete:
+        later(parseProjectSecretsDeleteParams, true, (params) => secrets.delete(params), ({ name }) => `name=${name}`)
+        return true
+      case AppOp.ProjectSecretsSetConfirm:
+        later(parseProjectSecretsSetConfirmParams, true, (params) => secrets.setConfirm(params), ({ name, confirm }) => `name=${name} confirm=${confirm}`)
+        return true
+      case AppOp.ProjectSecretsImportCandidates:
+        later(parseProjectSecretsParams, false, ({ projectId }) => secrets.importCandidates(projectId), () => 'candidates')
+        return true
+      case AppOp.ProjectSecretsImport:
+        later(parseProjectSecretsImportParams, true, (params) => secrets.import(params), ({ picks }) => `picks=${picks.length}`)
+        return true
+      default:
+        return false
+    }
+  }
+
   /** The bridge's handle for this session: sends only while it is this session and paired. */
   private chatPhoneFor(session: Session): ChatPhone {
     const phone: ChatPhone = {
@@ -1288,7 +1352,8 @@ export class MobileService {
       (streamId) => this.deps.streamRuns?.states(streamId) ?? [],
       (taskId) => this.deps.taskDiffs?.peek().get(taskId),
       this.deps.planLimits?.peek(),
-      this.deps.projectMoves ? { moving: this.deps.projectMoves.moving(), list: this.deps.projectMoves.list() } : undefined
+      this.deps.projectMoves ? { moving: this.deps.projectMoves.moving(), list: this.deps.projectMoves.list() } : undefined,
+      this.deps.secretRequests?.list()
     )
   }
 

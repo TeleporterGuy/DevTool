@@ -204,7 +204,8 @@ export class ServerHub {
     const servers: ServerStatus[] = this.store.list()
       .sort((a, b) => a.pairedAt - b.pairedAt)
       .map((record) => {
-        const status = this.connections.get(record.id)?.status() ?? { state: 'offline' as const }
+        const connection = this.connections.get(record.id)
+        const status = connection?.status() ?? { state: 'offline' as const }
         const upload = this.uploads.get(record.id)
         const restarting = this.restarting.has(record.id)
         const update = this.infos.get(record.id)?.update
@@ -221,7 +222,8 @@ export class ServerHub {
           pairedAt: record.pairedAt,
           lastSeen: record.lastSeen,
           build: record.build ?? null,
-          host: record.host ?? null
+          host: record.host ?? null,
+          ...(connection && connection.features.length > 0 ? { features: [...connection.features] } : {})
         }
       })
     const invite = this.invite
@@ -232,6 +234,11 @@ export class ServerHub {
         ? { oneLiner: invite.oneLiner, token: invite.token, expiresAt: invite.expiresAt, status: invite.status, ...(invite.serverId ? { serverId: invite.serverId } : {}) }
         : null
     }
+  }
+
+  /** The server's long-term X25519 public key (base64url) as paired, or null for an unknown server. */
+  x25519Pub(serverId: string): string | null {
+    return this.store.get(serverId)?.x25519Pub ?? null
   }
 
   /** Whether the server's last hello listed `feature` (false for a server never reached since DevTool started). */

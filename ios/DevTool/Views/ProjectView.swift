@@ -21,6 +21,8 @@ struct ProjectView: View {
     @State private var logs: StreamLogsTarget?
     /// The Commands sheet (§8.21): the project's or a stream's commands.
     @State private var commands: CommandsTarget?
+    /// The Secrets sheet (§8.32).
+    @State private var secrets: SecretsTarget?
 
     var body: some View {
         if let inbox = model.inboxes[ref.desktopId], let project = inbox.projects.first(where: { $0.id == ref.projectId }) {
@@ -42,13 +44,21 @@ struct ProjectView: View {
                         .disabled(offline)
                     }
                 }
-                if canEditCommands {
+                if canEditCommands || canEditSecrets {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
-                            Button("Commands…", systemImage: "terminal") {
-                                commands = CommandsTarget(desktopId: ref.desktopId, projectId: project.id, streamId: nil)
+                            if canEditCommands {
+                                Button("Commands…", systemImage: "terminal") {
+                                    commands = CommandsTarget(desktopId: ref.desktopId, projectId: project.id, streamId: nil)
+                                }
+                                .disabled(offline)
                             }
-                            .disabled(offline)
+                            if canEditSecrets {
+                                Button("Secrets…", systemImage: "key") {
+                                    secrets = SecretsTarget(desktopId: ref.desktopId, projectId: project.id)
+                                }
+                                .disabled(offline || project.remote)
+                            }
                         } label: {
                             Label("More", systemImage: "ellipsis.circle")
                         }
@@ -74,6 +84,9 @@ struct ProjectView: View {
             }
             .sheet(item: $commands) { target in
                 CommandsSheet(target: target)
+            }
+            .sheet(item: $secrets) { target in
+                SecretsSheet(target: target)
             }
             .sheet(item: $newStream) { target in
                 NewStreamSheet(target: target, streams: project.streams) { createdStream = $0 }
@@ -119,6 +132,7 @@ struct ProjectView: View {
 
     private var offline: Bool { model.isOffline(ref.desktopId) }
     private var canEditCommands: Bool { model.supports(DesktopFeature.streamCommands, on: ref.desktopId) }
+    private var canEditSecrets: Bool { model.supports(DesktopFeature.projectSecrets, on: ref.desktopId) }
 
     private func list(_ project: InboxProject, inbox: Inbox, now: Date) -> some View {
         ScrollViewReader { proxy in

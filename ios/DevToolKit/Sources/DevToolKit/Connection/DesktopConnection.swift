@@ -378,6 +378,58 @@ extension DesktopConnection {
         _ = try await request(TaskOp.streamCommandsSet, params: params.json)
     }
 
+    // MARK: Project secrets (§8.32)
+
+    /// `project.secrets.list`: the project's secrets on its host, without values.
+    public func projectSecrets(projectId: String) async throws -> ProjectSecretsList {
+        let result = try await request(ProjectSecretOp.list, params: ProjectSecretParams.project(projectId))
+        return try decode(result, ProjectSecretsList.parse)
+    }
+
+    /// `project.secrets.setValue`: add or replace a value. `confirm` nil keeps
+    /// a replaced one's flag (a new one takes the host's default).
+    @discardableResult
+    public func setSecretValue(projectId: String, name: String, value: String, confirm: Bool? = nil) async throws -> ProjectSecret {
+        let result = try await request(ProjectSecretOp.setValue,
+                                       params: ProjectSecretParams.setValue(projectId: projectId, name: name, value: value, confirm: confirm))
+        return try decode(result, ProjectSecret.parseSetResult)
+    }
+
+    /// `project.secrets.setFile`: add or replace a file secret. A file of up
+    /// to 1 MiB goes base64, so this waits longer than other ops.
+    @discardableResult
+    public func setSecretFile(projectId: String, name: String, target: String, content: Data, confirm: Bool? = nil) async throws -> ProjectSecret {
+        let params = ProjectSecretParams.setFile(projectId: projectId, name: name, target: target, content: content, confirm: confirm)
+        let result = try await request(ProjectSecretOp.setFile, params: params, timeout: .seconds(60))
+        return try decode(result, ProjectSecret.parseSetResult)
+    }
+
+    public func deleteSecret(projectId: String, name: String) async throws {
+        _ = try await request(ProjectSecretOp.delete, params: ProjectSecretParams.delete(projectId: projectId, name: name))
+    }
+
+    public func setSecretConfirm(projectId: String, name: String, confirm: Bool) async throws {
+        _ = try await request(ProjectSecretOp.setConfirm, params: ProjectSecretParams.setConfirm(projectId: projectId, name: name, confirm: confirm))
+    }
+
+    /// `project.secrets.importCandidates`: files on the project's host worth importing.
+    public func secretImportCandidates(projectId: String) async throws -> [ProjectSecretImportCandidate] {
+        let result = try await request(ProjectSecretOp.importCandidates, params: ProjectSecretParams.project(projectId), timeout: .seconds(30))
+        return try decode(result, ProjectSecretImportCandidate.parseList)
+    }
+
+    /// `project.secrets.import`: the host reads the picked files itself.
+    public func importSecrets(projectId: String, picks: [(target: String, name: String?)]) async throws -> ProjectSecretsImportResult {
+        let result = try await request(ProjectSecretOp.import, params: ProjectSecretParams.import(projectId: projectId, picks: picks), timeout: .seconds(60))
+        return try decode(result, ProjectSecretsImportResult.parse)
+    }
+
+    /// `secret.answer`: Allow or Deny an approval, or give the value an agent
+    /// asked for. The prompt leaves with the next inbox.
+    public func answerSecret(requestId: String, answer: SecretAnswer) async throws {
+        _ = try await request(ProjectSecretOp.answer, params: SecretAnswer.params(requestId: requestId, answer: answer), timeout: .seconds(30))
+    }
+
     /// How long Suggest with Claude may take: the desktop gives Claude 3
     /// minutes, plus the relay round trip.
     public static var suggestCommandsTimeout: Duration { .seconds(210) }

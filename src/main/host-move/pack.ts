@@ -6,7 +6,9 @@ import type { Project } from '../../shared/types'
 import { GitError } from '../git-runner'
 import { MoveGit, type MoveHostEnv } from './git'
 import { writeMovePack, type MovePackSource } from './pack-format'
-import { changedPathCount, inspectMove } from './scan'
+import { changedPathCount, inspectMove, withoutSealedCopies } from './scan'
+import type { MovedProjectSecret } from '../secrets/project-secret-store'
+import { MOVE_SECRETS_ENTRY, sealMoveSecrets, sealedProjectFiles } from './secrets'
 
 /**
  * The source half of a move: everything the target can't get from the git
@@ -20,6 +22,7 @@ import { changedPathCount, inspectMove } from './scan'
  *     repos/<key>/unstaged.diff `git diff --binary`
  *     repos/<key>/files/...    the chosen untracked and ignored files
  *     sessions/<n>/<file>      agent sessions (+ `sidecar/` for Claude's folder)
+ *     secrets.sealed           the project's secrets, sealed to the target host (`secrets.ts`)
  *
  * Paths are not rewritten here: the target knows where things land.
  */
@@ -33,6 +36,12 @@ export interface PackMoveOptions {
   notes?: unknown
   choices: MoveChoices
   host: MoveHostEnv
+  /**
+   * The project's secrets and the target host's X25519 key to seal them to.
+   * Their project-path files are then left out of the files (a task's folder
+   * holds delivered copies), since they travel sealed.
+   */
+  secrets?: { list: readonly MovedProjectSecret[]; recipient: Uint8Array }
 }
 
 export interface PackMoveResult {
@@ -97,6 +106,8 @@ export async function packMove(options: PackMoveOptions): Promise<PackMoveResult
   const inspection = await inspectMove(project, archive, host, choices)
   const { scan } = inspection
   if (scan.blockers.length > 0) throw new Error(scan.blockers.join(' '))
+  const sealed = options.secrets && options.secrets.list.length > 0 ? options.secrets : null
+  if (sealed) withoutSealedCopies(scan.repos, sealedProjectFiles(sealed.list))
 
   ensureMoveStaging(configDir, moveId)
   const work = path.join(staging, 'work')
@@ -168,6 +179,7 @@ export async function packMove(options: PackMoveOptions): Promise<PackMoveResult
     sources.push({ p: 'project.json', data: JSON.stringify(project) })
     sources.push({ p: 'archive.json', data: JSON.stringify(archive) })
     if (options.notes !== undefined) sources.push({ p: 'notes.json', data: JSON.stringify(options.notes) })
+    if (sealed) sources.push({ p: MOVE_SECRETS_ENTRY, data: sealMoveSecrets(project.id, sealed.list, sealed.recipient), mode: 0o600 })
 
     const manifest: MoveManifest = {
       v: MOVE_MANIFEST_VERSION,
@@ -188,7 +200,8 @@ export async function packMove(options: PackMoveOptions): Promise<PackMoveResult
       sessions,
       project: 'project.json',
       archive: 'archive.json',
-      ...(options.notes !== undefined ? { notes: 'notes.json' } : {})
+      ...(options.notes !== undefined ? { notes: 'notes.json' } : {}),
+      ...(sealed ? { secrets: { entry: MOVE_SECRETS_ENTRY, count: sealed.list.length } } : {})
     }
     // The manifest first, so a reader can look at it before the rest.
     sources.unshift({ p: 'manifest.json', data: JSON.stringify(manifest, null, 2) })

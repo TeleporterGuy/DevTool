@@ -617,6 +617,26 @@ var CHAT_SETTINGS_MODES = [...TASK_NEW_MODES, "read-only", "ask", "full-access"]
 var TASK_CLOSE_OP = "task.close";
 var TASK_LAND_OP = "task.land";
 var TASK_DRAFT_START_OP = "task.draft.start";
+var PROJECT_SECRETS_LIST_OP = "project.secrets.list";
+var PROJECT_SECRETS_SET_VALUE_OP = "project.secrets.setValue";
+var PROJECT_SECRETS_SET_FILE_OP = "project.secrets.setFile";
+var PROJECT_SECRETS_DELETE_OP = "project.secrets.delete";
+var PROJECT_SECRETS_SET_CONFIRM_OP = "project.secrets.setConfirm";
+var PROJECT_SECRETS_IMPORT_CANDIDATES_OP = "project.secrets.importCandidates";
+var PROJECT_SECRETS_IMPORT_OP = "project.secrets.import";
+var SECRET_ANSWER_OP = "secret.answer";
+var ProjectSecretLimits = {
+  /** A value secret's bytes (UTF-16 code units on the wire). */
+  value: 64 * 1024,
+  /** A file secret's bytes, before base64. */
+  file: 1024 * 1024,
+  /** A name: an env var (`OPENAI_API_KEY`) or a file's slug (`aws-credentials`). */
+  name: 128,
+  /** A file's target path. */
+  target: 1024,
+  /** Picks per import. */
+  picks: 200
+};
 var TAB_CLOSE_OP = "tab.close";
 var PIN_SET_OP = "pin.set";
 var TASK_TRIAGE_OP = "task.triage";
@@ -670,6 +690,14 @@ var AppOp = {
   TaskTriage: TASK_TRIAGE_OP,
   TaskLand: TASK_LAND_OP,
   TaskDraftStart: TASK_DRAFT_START_OP,
+  ProjectSecretsList: PROJECT_SECRETS_LIST_OP,
+  ProjectSecretsSetValue: PROJECT_SECRETS_SET_VALUE_OP,
+  ProjectSecretsSetFile: PROJECT_SECRETS_SET_FILE_OP,
+  ProjectSecretsDelete: PROJECT_SECRETS_DELETE_OP,
+  ProjectSecretsSetConfirm: PROJECT_SECRETS_SET_CONFIRM_OP,
+  ProjectSecretsImportCandidates: PROJECT_SECRETS_IMPORT_CANDIDATES_OP,
+  ProjectSecretsImport: PROJECT_SECRETS_IMPORT_OP,
+  SecretAnswer: SECRET_ANSWER_OP,
   StreamNew: STREAM_NEW_OP,
   StreamRun: STREAM_RUN_OP,
   StreamLogs: STREAM_LOGS_OP,

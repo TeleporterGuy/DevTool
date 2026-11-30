@@ -11,9 +11,15 @@ import { LinkBtn } from './ui'
  * `compact`: the Inbox row's version. Clicks and keys stay inside it, so the
  * row doesn't open and the Inbox's shortcuts don't fire while typing.
  */
-export default function SecretPrompt({ request, compact = false }: { request: SecretRequest; compact?: boolean }): React.ReactElement {
+export default function SecretPrompt({ request, compact = false, projectName }: {
+  request: SecretRequest
+  compact?: boolean
+  /** The banner's: whose secret it is. The Inbox row names the project itself. */
+  projectName?: string
+}): React.ReactElement {
   const [value, setValue] = useState('')
-  const [remember, setRemember] = useState(false)
+  // On by default: a value the agent needed once, every task of the project needs.
+  const [remember, setRemember] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -37,6 +43,48 @@ export default function SecretPrompt({ request, compact = false }: { request: Se
   }
 
   const stop = (e: React.SyntheticEvent): void => e.stopPropagation()
+
+  if (request.kind === 'approve') {
+    // A project secret flagged Confirm each use, waiting to reach this task.
+    // The Inbox row already reads "Allow secret: NAME": compact keeps only where it goes and the buttons.
+    const destination = request.file && <span className="text-text-muted">to <span className="font-mono">{request.file}</span></span>
+    return (
+      <div
+        className={compact
+          ? 'mt-1.5 flex items-center gap-2.5 flex-wrap cursor-default text-xs'
+          : 'shrink-0 flex items-center gap-x-3 gap-y-1.5 flex-wrap px-3 py-2 text-sm bg-surface-2 border-b-[0.5px] border-border'}
+        role="group"
+        aria-label={`Allow secret ${request.name}`}
+        onClick={stop}
+        onDoubleClick={stop}
+        onKeyDown={stop}
+        onContextMenu={stop}
+        data-testid="secret-approval"
+        data-request-id={request.id}
+      >
+        {!compact && <KeyRound size={14} className="shrink-0 text-status-attention" aria-hidden="true" />}
+        {!compact && (
+          <span className="text-text min-w-0">
+            Give {projectName ? <>{projectName}&apos;s secret </> : null}<span className="font-mono font-medium">{request.name}</span> to this task?
+            {destination && <> {destination}</>}
+          </span>
+        )}
+        {compact && destination}
+        <span className="flex items-center gap-3 shrink-0">
+          <button
+            type="button"
+            disabled={busy}
+            className={`shrink-0 inline-flex items-center ${compact ? 'h-(--ctl-h-sm) px-2.5 text-xs' : 'h-(--ctl-h) px-3 text-sm'} rounded-md border-0 cursor-pointer font-medium text-accent-ink bg-accent hover:brightness-105 disabled:opacity-50 disabled:cursor-not-allowed`}
+            onClick={() => void send({ kind: 'allow' })}
+            data-testid="secret-approval-allow"
+          >Allow</button>
+          <LinkBtn danger disabled={busy} onClick={() => void send({ kind: 'decline' })}>Deny</LinkBtn>
+        </span>
+        {!compact && <span className="text-xs text-text-subtle">Flagged Confirm each use. Reaches what the task starts from now on.</span>}
+        {error && <div className="basis-full text-xs text-danger" role="alert">{error}</div>}
+      </div>
+    )
+  }
 
   return (
     <div

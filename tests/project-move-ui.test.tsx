@@ -170,6 +170,19 @@ describe('Move to… dialog', () => {
     expect(api.projectMoveStart).toHaveBeenCalledWith('p1', LAB, { targetPath: '~/local/alpha', choices: { include: ['main:node_modules'] } })
   })
 
+  it('says the project\'s secrets travel encrypted, or stay behind for an older target', async () => {
+    api.projectMoveScan.mockResolvedValue(scanFixture({ secretCount: 3 }))
+    api.projectMoveTargets.mockResolvedValue({ ...targetsFixture, targets: [{ ...targetsFixture.targets[0], secrets: 'travel' }] })
+    render(<MoveProjectDialog project={project()} onClose={onClose} />)
+    expect((await screen.findByTestId('move-secrets')).textContent).toBe('The project\'s 3 secrets travel encrypted: only Lab can open them.')
+    cleanup()
+
+    api.projectMoveScan.mockResolvedValue(scanFixture({ secretCount: 1 }))
+    api.projectMoveTargets.mockResolvedValue({ ...targetsFixture, targets: [{ ...targetsFixture.targets[0], secrets: 'stay' }] })
+    render(<MoveProjectDialog project={project()} onClose={onClose} />)
+    expect((await screen.findByTestId('move-secrets')).textContent).toBe('The project\'s secret stays on This Mac: Lab needs an update to take it.')
+  })
+
   it('blocks a folder that is in use until another one is picked', async () => {
     api.projectMoveProbe.mockImplementation(async (_p: string, _t: unknown, path: string) => path === '~/local/alpha'
       ? probeFixture({ folderExists: true, folderFree: false, folderProblem: '/home/me/local/alpha has files in it.' })

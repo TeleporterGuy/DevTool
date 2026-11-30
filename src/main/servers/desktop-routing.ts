@@ -15,6 +15,7 @@ import type { PlanAccount } from '../../shared/plan-limits'
 import { parseMachineUsage, type MachineUsage } from '../../shared/task-usage'
 import { OUTPUT_STYLE_SET_CHANNEL, type OutputStyle } from '../../shared/output-style'
 import { parseSecretRequests, SERVER_SECRET_REQUESTS_CHANNEL, type SecretRequest } from '../../shared/secrets'
+import { SECRETS_HOST_FEATURE, type ProjectSecretsSettings } from '../../shared/project-secrets'
 
 /** The part of ServerHub the desktop's routing uses. */
 export interface RoutingHub {
@@ -22,6 +23,8 @@ export interface RoutingHub {
   getState(): ServersState
   onStateChange(listener: (state: ServersState) => void): () => void
   onEvent(listener: (event: ServerEvent) => void): () => void
+  /** Whether the server's last hello listed `feature`; absent (tests) means none. */
+  hasFeature?(serverId: string, feature: string): boolean
 }
 
 /** The local host, as far as routing goes. */
@@ -36,6 +39,8 @@ export interface RoutedHost {
   serverSecretRequests?: { setForeign(serverId: string, list: SecretRequest[] | null): void }
   /** Settings → AI → Response style, which every server gets too. */
   outputStyle?: { get(): OutputStyle; onChange(listener: (style: OutputStyle) => void): () => void }
+  /** Settings › Secrets, which every server that keeps project secrets gets too. */
+  projectSecretsSettings?: { get(): ProjectSecretsSettings; onChange(listener: (settings: ProjectSecretsSettings) => void): () => void }
 }
 
 export interface DesktopRoutingDeps {
@@ -134,6 +139,9 @@ export class DesktopRouting {
       style = next
       for (const serverId of this.online) void this.pushOutputStyle(serverId)
     })
+    host.projectSecretsSettings?.onChange(() => {
+      for (const serverId of this.online) void this.pushSecretsSettings(serverId)
+    })
     host.onProjectsChanged(() => {
       // A server's ids that collide with this desktop's are dropped from its view.
       this.projects.localChanged()
@@ -191,6 +199,7 @@ export class DesktopRouting {
       void this.refreshTaskUsage(serverId)
       void this.refreshSecretRequests(serverId)
       void this.pushOutputStyle(serverId)
+      void this.pushSecretsSettings(serverId)
     }
     // An offline server's logins stay as last read; an unpaired one's go.
     for (const serverId of [...this.planLimitServers]) {
@@ -269,6 +278,22 @@ export class DesktopRouting {
     } catch (err) {
       // An older server has no such channel: its agents keep their own style.
       this.deps.log(`servers outputStylePush server=${serverId} error=${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  /**
+   * Settings › Secrets are the user's: this desktop's values are the truth and a
+   * server keeps a copy (its scheduled tasks start without the desktop). Sent when
+   * the server comes (back) online and on every change, to servers that keep secrets.
+   */
+  private async pushSecretsSettings(serverId: string): Promise<void> {
+    const hub = this.hub
+    const settings = this.host?.projectSecretsSettings?.get()
+    if (!hub || !settings || !hub.hasFeature?.(serverId, SECRETS_HOST_FEATURE)) return
+    try {
+      await hub.call(serverId, MAIN_CLIENT_ID, 'project-secrets-settings-set', [serverId, settings])
+    } catch (err) {
+      this.deps.log(`servers secretsSettingsPush server=${serverId} error=${err instanceof Error ? err.message : String(err)}`)
     }
   }
 

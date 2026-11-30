@@ -70,6 +70,7 @@ import type { PermissionBehavior, PermissionSettingsSource, PermissionSourceKind
 import type { PluginAction, PluginCatalog } from '../shared/claude-plugins'
 import type { ServerIdeConsent, ServerIdeState } from '../shared/server-ide'
 import type { SecretAnswer, SecretRequest } from '../shared/secrets'
+import type { ProjectSecretImportCandidate, ProjectSecretImportPick, ProjectSecretImportResult, ProjectSecretInfo, ProjectSecretsList, ProjectSecretsResult, ProjectSecretsSettings } from '../shared/project-secrets'
 
 const api = {
   // Projects
@@ -591,16 +592,38 @@ const api = {
     return () => ipcRenderer.removeListener('secret-requests-changed', handler)
   },
   /**
-   * The user's answer: the typed value, the saved one, or no. An error keeps the
+   * The user's answer: the typed value, the saved one, Allow (an approval), or no. An error keeps the
    * prompt open. `tabId` (the request's) sends it to the host the tab runs on.
    */
   secretAnswer: (requestId: string, answer: SecretAnswer, tabId?: string): Promise<{ ok: true; rememberFailed?: boolean } | { ok: false; error: string }> =>
     tabId === undefined ? ipcRenderer.invoke('secret-answer', requestId, answer) : ipcRenderer.invoke('secret-answer', requestId, answer, tabId),
-  /** A project's remembered secrets, names only, and whether this machine can remember any. */
-  secretsList: (projectId: string): Promise<{ secrets: { name: string; savedAt: number }[]; canSave: boolean }> =>
-    ipcRenderer.invoke('secrets-list', projectId),
-  secretsDelete: (projectId: string, name: string): Promise<boolean> =>
-    ipcRenderer.invoke('secrets-delete', projectId, name),
+
+  // A project's secrets, on the host that owns it. Values and files go in; names, kinds and targets come back.
+  /** The project's secrets (no values), whether its host can save any now, and that host's switches. */
+  projectSecretsList: (projectId: string): Promise<ProjectSecretsList> =>
+    ipcRenderer.invoke('project-secrets-list', projectId),
+  /** Saves or replaces a named value (an env var for every task). `confirm`: Confirm each use; absent keeps the flag or the default. */
+  projectSecretsSetValue: (projectId: string, name: string, value: string, options?: { confirm?: boolean }): Promise<ProjectSecretsResult<{ secret: ProjectSecretInfo }>> =>
+    ipcRenderer.invoke('project-secrets-set-value', projectId, name, value, options),
+  /** Saves or replaces a whole file for `target` (`~/.aws/credentials` or a path in the project); `contentBase64` is the file. */
+  projectSecretsSetFile: (projectId: string, name: string, target: string, contentBase64: string, options?: { confirm?: boolean }): Promise<ProjectSecretsResult<{ secret: ProjectSecretInfo }>> =>
+    ipcRenderer.invoke('project-secrets-set-file', projectId, name, target, contentBase64, options),
+  projectSecretsDelete: (projectId: string, name: string): Promise<ProjectSecretsResult> =>
+    ipcRenderer.invoke('project-secrets-delete', projectId, name),
+  /** Confirm each use on or off for one secret. */
+  projectSecretsSetConfirm: (projectId: string, name: string, confirm: boolean): Promise<ProjectSecretsResult> =>
+    ipcRenderer.invoke('project-secrets-set-confirm', projectId, name, confirm),
+  /** Import from this host: credentials files on the project's host that can become file secrets. */
+  projectSecretsImportCandidates: (projectId: string): Promise<ProjectSecretImportCandidate[]> =>
+    ipcRenderer.invoke('project-secrets-import-candidates', projectId),
+  /** Imports the picked candidates (by target); the host reads the files itself. */
+  projectSecretsImport: (projectId: string, picks: ProjectSecretImportPick[]): Promise<ProjectSecretsResult<ProjectSecretImportResult>> =>
+    ipcRenderer.invoke('project-secrets-import', projectId, picks),
+  /** One host's switches: `host` is `local` or a server id. */
+  projectSecretsSettingsGet: (host: string): Promise<ProjectSecretsSettings> =>
+    ipcRenderer.invoke('project-secrets-settings-get', host),
+  projectSecretsSettingsSet: (host: string, patch: Partial<ProjectSecretsSettings>): Promise<ProjectSecretsSettings> =>
+    ipcRenderer.invoke('project-secrets-settings-set', host, patch),
 
   /** A project's tokens by day, agent and model, from its host's agent session files; null when they aren't readable there. */
   tokenUsageProject: (projectId: string): Promise<TokenUsageReport | null> =>

@@ -18,9 +18,27 @@
     "projects": { "type": "array", "items": { "$ref": "#/$defs/project" } },
     "pinned": { "type": "array", "items": { "$ref": "#/$defs/pin" }, "description": "The desktop sidebar's Pinned list, in its order (SPEC.md §4.4). Absent when nothing is pinned." },
     "limits": { "type": "array", "items": { "$ref": "#/$defs/planLimit" }, "description": "Claude plan windows per claude.ai login, sorted by account (SPEC.md §4.4). Absent when none is known." },
-    "moves": { "type": "array", "items": { "$ref": "#/$defs/move" }, "description": "Project moves the desktop drives, oldest first (SPEC.md §8.30). Absent when there are none." }
+    "moves": { "type": "array", "items": { "$ref": "#/$defs/move" }, "description": "Project moves the desktop drives, oldest first (SPEC.md §8.30). Absent when there are none." },
+    "secrets": { "type": "array", "items": { "$ref": "#/$defs/secretRequest" }, "description": "Open secret prompts of this host's tasks, oldest first (SPEC.md §8.32). Absent when there are none." }
   },
   "$defs": {
+    "secretRequest": {
+      "type": "object",
+      "required": ["id", "kind", "projectId", "taskId", "name", "reason", "createdAt"],
+      "properties": {
+        "id": { "type": "string" },
+        "kind": { "enum": ["value", "approve"] },
+        "projectId": { "type": "string" },
+        "taskId": { "type": "string" },
+        "name": { "type": "string" },
+        "reason": { "type": "string" },
+        "file": { "type": "string", "description": "value: where the value is written, relative to the task's folder." },
+        "target": { "type": "string", "description": "approve: a file secret's target." },
+        "saved": { "const": true },
+        "canRemember": { "const": false },
+        "createdAt": { "type": "integer", "minimum": 0 }
+      }
+    },
     "move": {
       "type": "object",
       "required": ["id", "projectId", "projectName", "from", "to", "state", "updatedAt"],

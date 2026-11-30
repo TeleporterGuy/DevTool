@@ -33,8 +33,10 @@ import type {
   InboxStreamRun as MobileInboxStreamRun,
   InboxTab as MobileInboxTab,
   InboxTask as MobileInboxTask,
-  InboxMove as MobileMove
+  InboxMove as MobileMove,
+  InboxSecretRequest as MobileSecretRequest
 } from '../../../protocol/ts/index.ts'
+import type { SecretRequest } from '../../shared/secrets'
 
 type MobileTabType = typeof INBOX_TAB_TYPES[number]
 const MOBILE_TAB_TYPES: ReadonlySet<string> = new Set<string>(INBOX_TAB_TYPES)
@@ -366,7 +368,9 @@ export function buildInbox(
   /** Plan windows per claude.ai login (§4.4 `limits`). */
   planAccounts: readonly PlanAccount[] = [],
   /** Project moves (§8.30): this host's projects moving away, and the moves a desktop drives. */
-  moves: { moving: ReadonlySet<string>; list: readonly MobileMove[] } = { moving: new Set(), list: [] }
+  moves: { moving: ReadonlySet<string>; list: readonly MobileMove[] } = { moving: new Set(), list: [] },
+  /** Open secret prompts of this host's tasks (§8.32 `secrets`). */
+  secretRequests: readonly SecretRequest[] = []
 ): MobileInbox {
   const visible = orderedProjects(data).filter(isVisibleOnMobile)
   const inbox: MobileInbox = {
@@ -379,7 +383,31 @@ export function buildInbox(
   const limits = planAccounts.map(wirePlanLimit)
   if (limits.length > 0) inbox.limits = limits
   if (moves.list.length > 0) inbox.moves = [...moves.list]
+  const visibleIds = new Set(visible.map((project) => project.id))
+  const secrets = secretRequests.filter((request) => visibleIds.has(request.projectId)).map(wireSecretRequest)
+  if (secrets.length > 0) inbox.secrets = secrets
   return inbox
+}
+
+/** An open secret prompt as the phone gets it (§8.32 `secrets`): never a value, only what is asked. */
+export function wireSecretRequest(request: SecretRequest): MobileSecretRequest {
+  const out: MobileSecretRequest = {
+    id: request.id,
+    kind: request.kind === 'approve' ? 'approve' : 'value',
+    projectId: request.projectId,
+    taskId: request.taskId,
+    name: request.name,
+    reason: request.reason,
+    createdAt: request.createdAt
+  }
+  if (out.kind === 'approve') {
+    if (request.file) out.target = request.file
+  } else {
+    out.file = request.file
+    if (request.saved) out.saved = true
+    if (request.canRemember === false) out.canRemember = false
+  }
+  return out
 }
 
 /** A login's windows as the inbox carries them (§4.4 `limits`): whole percents, Unix ms. */
@@ -397,5 +425,5 @@ export function wirePlanLimit(account: PlanAccount): MobileInboxPlanLimit {
 
 /** Everything but `generatedAt`: equal keys mean the phone would see nothing new. */
 export function inboxContentKey(inbox: MobileInbox): string {
-  return JSON.stringify({ desktop: inbox.desktop, projects: inbox.projects, pinned: inbox.pinned, limits: inbox.limits })
+  return JSON.stringify({ desktop: inbox.desktop, projects: inbox.projects, pinned: inbox.pinned, limits: inbox.limits, secrets: inbox.secrets })
 }

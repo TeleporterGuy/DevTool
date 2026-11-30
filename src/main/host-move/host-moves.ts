@@ -7,7 +7,7 @@ import type { ProjectArchive } from '../../shared/archive'
 import {
   moveProgressOf, resolveMoveTarget,
   type MoveChoices, type MoveHostProgress, type MoveJob, type MoveLeftover, type MoveProbe, type MovePublicKey, type MoveResultPart,
-  type MoveScan, type MoveStagedBytes
+  type MoveScan, type MoveSealTo, type MoveStagedBytes
 } from '../../shared/host-move'
 import type { Project, ProjectsData, TabStatusValue } from '../../shared/types'
 import { abortMove, applyMove, readMoveJob } from './apply'
@@ -17,6 +17,7 @@ import { isInsideDir } from './manifest-check'
 import { isMoveId, movePackFile, moveStagingDir, packMove } from './pack'
 import { MOVE_FROZEN_REASON, MoveFreezes, QuiesceRun, type QuiesceResult } from './quiesce'
 import { inspectMove } from './scan'
+import { sealRecipient, type MoveSecretsHost } from './secrets'
 import { moveStagedBytes } from '../host/link/move-streams'
 
 /**
@@ -54,6 +55,8 @@ export interface HostMovesDeps {
   /** `move-progress` to every client. */
   progress(event: MoveHostProgress): void
   log(message: string): void
+  /** The project secrets and identity of this host: moves seal them to the target and take them in (`move.secrets`). */
+  secrets?: MoveSecretsHost
   /** `git ls-remote` gets this long (default 20 s). */
   probeTimeoutMs?: number
 }
@@ -65,6 +68,9 @@ interface ApplyRun {
 }
 
 const PROBE_TIMEOUT_MS = 20_000
+
+/** `<staging>/secrets-sealed.json`: the pack carries the project's secrets, so the source drops its own once the move is through. */
+const SECRETS_SEALED_FILE = 'secrets-sealed.json'
 
 /** `move-result` slices: at most this many characters (a link message holds 4 MiB, JSON escapes can grow a character to 6 bytes). */
 export const MOVE_RESULT_PART_CHARS = 512 * 1024
@@ -160,7 +166,8 @@ export class HostMoves {
   async scan(projectId: string, choices?: MoveChoices): Promise<MoveScan> {
     const project = this.project(projectId)
     const { scan } = await inspectMove(project, this.deps.archive(projectId), this.deps.moveHost(), choices ?? null)
-    return { ...scan, repos: scan.repos.map(({ items: _items, ...repo }) => repo) }
+    const secretCount = this.deps.secrets?.names(projectId).length ?? 0
+    return { ...scan, repos: scan.repos.map(({ items: _items, ...repo }) => repo), ...(secretCount > 0 ? { secretCount } : {}) }
   }
 
   /**
@@ -224,8 +231,12 @@ export class HostMoves {
     return { released }
   }
 
-  /** Writes the pack; the project must be quiesced for this move. */
-  async pack(moveId: string, projectId: string, choices: MoveChoices): Promise<{ bytes: number; sha256: string }> {
+  /**
+   * Writes the pack; the project must be quiesced for this move. With `sealTo`
+   * (the target's X25519 key, from the desktop), the project's secrets go in
+   * sealed to it, and this host drops them once the move is through.
+   */
+  async pack(moveId: string, projectId: string, choices: MoveChoices, sealTo?: MoveSealTo): Promise<{ bytes: number; sha256: string; secrets?: number }> {
     checkMoveId(moveId)
     const project = this.project(projectId)
     if (this.freezes.moveOf(projectId) !== moveId) throw new Error('Stop the project for this move (move-quiesce) before packing it.')
@@ -235,12 +246,18 @@ export class HostMoves {
     try {
       this.emit({ moveId, projectId, phase: 'packing' })
       const notes = this.deps.notes(projectId)
+      const recipient = sealTo ? sealRecipient(sealTo.x25519Pub) : null
+      const list = recipient && this.deps.secrets ? this.deps.secrets.exportProject(projectId) : []
+      const marker = path.join(moveStagingDir(this.deps.configDir, moveId), SECRETS_SEALED_FILE)
+      fs.rmSync(marker, { force: true })
       const result = await packMove({
         moveId, configDir: this.deps.configDir, project, archive: this.deps.archive(projectId),
-        ...(notes !== undefined ? { notes } : {}), choices, host: this.deps.moveHost()
+        ...(notes !== undefined ? { notes } : {}), choices, host: this.deps.moveHost(),
+        ...(recipient && list.length > 0 ? { secrets: { list, recipient } } : {})
       })
-      this.deps.log(`move packed project=${projectId} move=${moveId} bytes=${result.bytes}`)
-      return { bytes: result.bytes, sha256: result.sha256 }
+      if (result.manifest.secrets) fs.writeFileSync(marker, JSON.stringify({ count: result.manifest.secrets.count }), { mode: 0o600 })
+      this.deps.log(`move packed project=${projectId} move=${moveId} bytes=${result.bytes} secrets=${result.manifest.secrets?.count ?? 0}`)
+      return { bytes: result.bytes, sha256: result.sha256, ...(result.manifest.secrets ? { secrets: result.manifest.secrets.count } : {}) }
     } finally {
       this.packing.delete(moveId)
     }
@@ -256,6 +273,7 @@ export class HostMoves {
     checkMoveId(moveId)
     const project = this.deps.peek().projects.find(p => p.id === projectId)
     if (!project) {
+      this.dropSealedSecrets(moveId, projectId)
       this.freezes.release(projectId)
       fs.rmSync(moveStagingDir(this.deps.configDir, moveId), { recursive: true, force: true })
       return { leftover: listLeftovers(this.deps.configDir).find(l => l.projectId === projectId) ?? null }
@@ -282,10 +300,23 @@ export class HostMoves {
     this.deps.commit(this.deps.isServer ? withoutProject(data, projectId) : { ...data, projects: data.projects.filter(p => p.id !== projectId) })
     // A desktop's notes follow the project's id wherever it lives; a server's are its own.
     if (this.deps.isServer) this.deps.forgetNotes(projectId)
+    // The target has the secrets now (they were sealed to it): this host's copy goes.
+    this.dropSealedSecrets(moveId, projectId)
     this.freezes.release(projectId)
     fs.rmSync(moveStagingDir(this.deps.configDir, moveId), { recursive: true, force: true })
     this.deps.log(`move finishSource project=${projectId} move=${moveId} leftover=${leftover.id} dir=${dir}`)
     return { leftover }
+  }
+
+  /** After the switch: the project's secrets go from here when this move's pack carried them sealed. */
+  private dropSealedSecrets(moveId: string, projectId: string): void {
+    if (!this.deps.secrets || !fs.existsSync(path.join(moveStagingDir(this.deps.configDir, moveId), SECRETS_SEALED_FILE))) return
+    try {
+      this.deps.secrets.deleteProject(projectId)
+      this.deps.log(`move finishSource secrets dropped project=${projectId} move=${moveId}`)
+    } catch (err) {
+      this.deps.log(`move finishSource secrets project=${projectId} error=${errorText(err)}`)
+    }
   }
 
   /** The project's git worktrees that live outside its folder (they stay with it as a leftover). */
@@ -408,6 +439,7 @@ export class HostMoves {
     this.deps.log(`move apply start move=${moveId} dir=${targetDir}`)
     run.promise = applyMove({
       moveId, configDir: this.deps.configDir, targetDir, host: this.deps.moveHost(),
+      ...(this.deps.secrets ? { secrets: this.deps.secrets } : {}),
       onProgress: (job) => this.emitJob(job),
       beforeStep: () => {
         if (run.aborting) throw new Error('The move was cancelled.')
@@ -504,7 +536,7 @@ export class HostMoves {
       run.aborting = true
       await run.promise
     }
-    const job = abortMove(this.deps.configDir, moveId)
+    const job = abortMove(this.deps.configDir, moveId, this.deps.secrets)
     this.emit({ moveId, phase: 'aborted' })
     this.deps.log(`move abort move=${moveId} job=${job?.state ?? 'none'}`)
     return job

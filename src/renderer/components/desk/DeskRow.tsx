@@ -153,7 +153,9 @@ export default function DeskRow({
   // An agent's request_secret: answered right here, whatever list the row is in.
   const secret = taskSecretRequest(useSecretRequests(), task.id)
   const { lead, text } = secret
-    ? { lead: 'Needs secret:', text: secret.reason ? `${secret.name} · ${secret.reason}` : secret.name }
+    ? secret.kind === 'approve'
+      ? { lead: 'Allow secret:', text: secret.name }
+      : { lead: 'Needs secret:', text: secret.reason ? `${secret.name} · ${secret.reason}` : secret.name }
     : preview(kind, entry, agent, activity, now, bubbled)
   const unread = entry.unread && kind !== 'working'
   // Nothing to say above the title (project shown elsewhere, main stream): no meta line; the marks end the title line.

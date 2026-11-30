@@ -69,6 +69,8 @@ export interface ServerStatus {
   build: ServerBuildInfo | null
   /** From its pairing or last handshake; null when the server never said. */
   host: ServerHostInfo | null
+  /** What its last hello said it serves (§2.2 `features`), kept while it is away; absent before the first one. */
+  features?: string[]
 }
 
 /** The shared relay socket, as far as servers are concerned. `too-old`: the relay predates servers (no binary frames). */

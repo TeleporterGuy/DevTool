@@ -8,6 +8,7 @@ import {
 } from '../../shared/host-move'
 import type { Project, Stream, Task } from '../../shared/types'
 import { MoveGit, type MoveHostEnv } from './git'
+import { isSealedCopy } from './secrets'
 import { findMoveSessions, moveSessionRoots, projectSessionRefs, treeBytes, type FoundSession } from './sessions'
 
 /**
@@ -451,6 +452,25 @@ export async function inspectMove(
     sessions: found,
     branchRefs,
     stash
+  }
+}
+
+/**
+ * Drops from each repo's items the delivered copies of the project's file
+ * secrets (`sealed`: relative target → sha256, from `sealedProjectFiles`): a
+ * regular file at the secret's target whose content is the secret's. They
+ * travel sealed instead of in clear; a file there with other content still goes.
+ */
+export function withoutSealedCopies(repos: InspectedRepo[], sealed: ReadonlyMap<string, string>): void {
+  if (sealed.size === 0) return
+  for (const repo of repos) {
+    repo.items = repo.items.filter(item => item.link !== undefined || !isSealedCopy(sealed, item.rel, () => {
+      try {
+        return fs.readFileSync(item.abs)
+      } catch {
+        return null
+      }
+    }))
   }
 }
 

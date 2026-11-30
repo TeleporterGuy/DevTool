@@ -83,6 +83,35 @@ export async function excludeFromGit(dir: string, rel: string, git: GitRunner): 
 
 /** Writes `value` into `rel` under `dir` (see the module note). */
 export async function writeSecretFile(dir: string, rel: string, name: string, value: string, git: GitRunner): Promise<{ excluded: boolean }> {
+  return writeOwnFile(dir, rel, git, current => isDotenvFile(rel) ? upsertDotenv(current?.toString('utf-8') ?? '', name, value) : value)
+}
+
+/**
+ * Writes a whole file secret into `rel` under `dir`, under the same rules as
+ * {@link writeSecretFile}. `changed` is false when the file already held it.
+ */
+export async function writeSecretFileContent(dir: string, rel: string, content: Buffer, git: GitRunner): Promise<{ excluded: boolean; changed: boolean }> {
+  let changed = true
+  const { excluded } = await writeOwnFile(dir, rel, git, current => {
+    if (current && current.equals(content)) {
+      changed = false
+      return null
+    }
+    return content
+  })
+  return { excluded, changed }
+}
+
+/**
+ * Opens `rel` as the folder's own plain file and writes what `produce` makes of
+ * its current content (null: leave it as it is).
+ */
+async function writeOwnFile(
+  dir: string,
+  rel: string,
+  git: GitRunner,
+  produce: (current: Buffer | null) => string | Buffer | null
+): Promise<{ excluded: boolean }> {
   // Ignored first: a landing that commits everything must never see it unignored.
   const excluded = await excludeFromGit(dir, rel, git).catch(() => false)
   const full = path.join(dir, rel)
@@ -100,13 +129,12 @@ export async function writeSecretFile(dir: string, rel: string, name: string, va
     const stat = fs.fstatSync(fd)
     // A hard link would put the value into another file as well.
     if (!stat.isFile() || stat.nlink > 1) throw new Error(`${rel} is not a plain file of its own.`)
-    let content = value
-    if (isDotenvFile(rel)) {
-      const current = stat.size > 0 ? readAll(fd, stat.size) : ''
-      content = upsertDotenv(current, name, value)
+    const content = produce(stat.size > 0 ? readAll(fd, stat.size) : null)
+    if (content !== null) {
+      fs.ftruncateSync(fd, 0)
+      if (typeof content === 'string') fs.writeSync(fd, content, 0)
+      else fs.writeSync(fd, content, 0, content.length, 0)
     }
-    fs.ftruncateSync(fd, 0)
-    fs.writeSync(fd, content, 0)
     try { fs.fchmodSync(fd, 0o600) } catch { /* not on every filesystem */ }
   } finally {
     fs.closeSync(fd)
@@ -114,7 +142,7 @@ export async function writeSecretFile(dir: string, rel: string, name: string, va
   return { excluded }
 }
 
-function readAll(fd: number, size: number): string {
+function readAll(fd: number, size: number): Buffer {
   const buf = Buffer.alloc(size)
   let read = 0
   while (read < size) {
@@ -122,5 +150,5 @@ function readAll(fd: number, size: number): string {
     if (n === 0) break
     read += n
   }
-  return buf.subarray(0, read).toString('utf-8')
+  return buf.subarray(0, read)
 }

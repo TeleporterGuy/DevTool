@@ -66,9 +66,9 @@ export interface ChatManagerDeps {
   /** argv for a non-tty `claude` on the project's host, through the master socket. */
   remoteCommand: (projectId: string, sshConfig: SshConfig, cwd: string, claudeArgs: string[], env: Record<string, string>) => RemoteCommand
   /** How to run a `!command` for this tab: its shell, locally or on the project's host. */
-  bashSpawn: (config: ChatTabConfig, command: string) => BashSpawn
+  bashSpawn: (config: ChatTabConfig, command: string, tabId: string) => BashSpawn | Promise<BashSpawn>
   /** How to run `claude <args>` outside the session (`claude auth …`), locally or on the project's host. */
-  claudeSpawn: (config: ChatTabConfig, args: string[]) => BashSpawn
+  claudeSpawn: (config: ChatTabConfig, args: string[], tabId: string) => BashSpawn | Promise<BashSpawn>
   /** Run a script on the project's host and return stdout. */
   remoteExec: (projectId: string, sshConfig: SshConfig, script: string) => Promise<string>
   /** A hook payload from the session, for the status/activity pipeline. */
@@ -79,8 +79,11 @@ export interface ChatManagerDeps {
   log: (message: string) => void
   /** What the tab's agent is told about where it runs (`agent-context.ts`); null for none. */
   agentContext?: (tabId: string) => string | null
-  /** Env the tab's agent lands/updates its task with (`agentHookEnv`); set on every spawn, local only. */
-  agentEnv?: (tabId: string) => Record<string, string>
+  /**
+   * Env for the tab's local agent (`HostServices.taskEnv`): what it lands/updates
+   * its task with (`agentHookEnv`) and its project's secrets. Set on every spawn.
+   */
+  taskEnv?: (tabId: string) => Record<string, string> | Promise<Record<string, string>>
   /** Where the tab's agent reaches DevTool's MCP server (`devtool-mcp.ts`); null for nowhere. */
   mcpEndpoint?: (tabId: string) => DevtoolMcpEndpoint | null
   /**
@@ -327,7 +330,7 @@ export class ClaudeChatManager {
         return
       }
     }
-    const result = await runBash(this.deps.bashSpawn(config, command))
+    const result = await runBash(await this.deps.bashSpawn(config, command, tabId))
     this.deps.log(`chatBash tab=${tabId} exit=${result.exitCode}`)
     if (this.runtimes.get(tabId) !== runtime) return
     runtime.bashContext.push({ id, blocks: bashContextBlocks(command, result.stdout, result.stderr, result.exitCode) })
@@ -363,7 +366,7 @@ export class ClaudeChatManager {
       const current = runtime.state.login
       if (current) this.emit(runtime, { t: 'login', login: { ...current, ...patch } })
     }
-    const run: LoginRun = startLogin(this.deps.claudeSpawn(config, loginArgs(method)), (text) => {
+    const run: LoginRun = startLogin(await this.deps.claudeSpawn(config, loginArgs(method), tabId), (text) => {
       output = text
       if (runtime.loginRun !== run) return
       const current = runtime.state.login
@@ -387,7 +390,7 @@ export class ClaudeChatManager {
       update({ status: 'failed', error: outputTail(result.output) || 'Sign-in failed.' })
       return
     }
-    const status = await runBash(this.deps.claudeSpawn(config, ['auth', 'status', '--json']))
+    const status = await runBash(await this.deps.claudeSpawn(config, ['auth', 'status', '--json'], tabId))
     if (this.runtimes.get(tabId) !== runtime) return
     const account = accountFromStatus(status.stdout)
     const { error: _error, ...done } = runtime.state.login ?? login
@@ -424,7 +427,7 @@ export class ClaudeChatManager {
     if (runtime.state.login) this.emit(runtime, { t: 'login', login: null })
     const { config } = runtime
     if (config.sshConfig && config.projectId) await this.deps.ensureSsh(config.projectId, config.sshConfig)
-    const result = await runBash(this.deps.claudeSpawn(config, ['auth', 'logout']))
+    const result = await runBash(await this.deps.claudeSpawn(config, ['auth', 'logout'], tabId))
     this.deps.log(`chatLogout tab=${tabId} exit=${result.exitCode}`)
     if (this.runtimes.get(tabId) !== runtime) return
     if (result.exitCode !== 0) {
@@ -584,6 +587,14 @@ export class ClaudeChatManager {
     this.runtimes.get(tabId)?.session?.close()
   }
 
+  /** A line of DevTool's own in the tab's chat (a project secret it couldn't deliver); false when the tab has no chat here. */
+  notice(tabId: string, text: string, tone: 'muted' | 'warning' | 'error' = 'warning'): boolean {
+    const runtime = this.runtimes.get(tabId)
+    if (!runtime) return false
+    this.emit(runtime, { t: 'notice', text, tone })
+    return true
+  }
+
   /** The tab is gone: end the process and forget everything. */
   close(tabId: string): void {
     const runtime = this.runtimes.get(tabId)
@@ -668,7 +679,7 @@ export class ClaudeChatManager {
         }
       )
     } else {
-      env = { ...this.deps.localEnv(), ...this.deps.agentEnv?.(tabId), [TAB_OWNER_ENV]: tabId }
+      env = { ...this.deps.localEnv(), ...(await this.deps.taskEnv?.(tabId)), [TAB_OWNER_ENV]: tabId }
       executable = this.deps.resolveLocalClaude()
     }
 
@@ -727,11 +738,12 @@ export class ClaudeChatManager {
       return
     }
     let session: AgentChatSession | null = null
+    const taskEnv = await this.deps.taskEnv?.(tabId)
     const options = {
       cwd: config.cwd,
       sessionId: config.sessionId,
       executable: this.deps.resolveLocalAgent(agent),
-      env: { ...this.deps.localEnv(), ...this.deps.agentEnv?.(tabId), [TAB_OWNER_ENV]: tabId },
+      env: { ...this.deps.localEnv(), ...taskEnv, [TAB_OWNER_ENV]: tabId },
       extraArgs: agentExtraArgs(agent, this.deps.mcpEndpoint?.(tabId) ?? null, this.deps.agentContext?.(tabId) ?? null, config.extraArgs),
       model: runtime.model,
       permissionMode: runtime.permissionMode,

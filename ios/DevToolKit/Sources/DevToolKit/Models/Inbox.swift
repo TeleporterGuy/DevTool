@@ -17,15 +17,18 @@ public struct Inbox: Codable, Sendable, Equatable {
     public var limits: [InboxPlanLimit]?
     /// Project moves the desktop drives, oldest first (§8.30 `moves`).
     public var moves: [InboxMove]
+    /// The host's open secret prompts, oldest first (§8.32 `secrets`).
+    public var secrets: [InboxSecretRequest]
 
     public init(desktop: InboxDesktop, generatedAt: Int64, projects: [InboxProject], pinned: [InboxPin] = [],
-                limits: [InboxPlanLimit]? = nil, moves: [InboxMove] = []) {
+                limits: [InboxPlanLimit]? = nil, moves: [InboxMove] = [], secrets: [InboxSecretRequest] = []) {
         self.desktop = desktop
         self.generatedAt = generatedAt
         self.projects = projects
         self.pinned = pinned
         self.limits = limits
         self.moves = moves
+        self.secrets = secrets
     }
 
     public init(from decoder: any Decoder) throws {
@@ -37,6 +40,7 @@ public struct Inbox: Codable, Sendable, Equatable {
         // A malformed account drops only itself.
         limits = (try? c.decodeIfPresent([LossyPlanLimit].self, forKey: .limits))?.compactMap(\.value)
         moves = (try? c.decodeIfPresent([InboxMove].self, forKey: .moves)) ?? []
+        secrets = (try? c.decodeIfPresent([InboxSecretRequest].self, forKey: .secrets)) ?? []
     }
 
     public var generatedDate: Date { Date(unixMilliseconds: generatedAt) }

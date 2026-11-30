@@ -32,6 +32,15 @@ import {
   parseChatViewItem,
   parseChatViewPrompt
 } from './chat-messages.ts'
+import {
+  ProjectSecretLimits,
+  parseProjectSecretsImportParams,
+  parseProjectSecretsSetConfirmParams,
+  parseProjectSecretsSetFileParams,
+  parseProjectSecretsSetValueParams,
+  parseSecretAnswerParams
+} from './chat-messages.ts'
+import { parseInbox } from './app-messages.ts'
 
 function jsonOf(size: number): Uint8Array {
   const head = '{"pad":"'
@@ -220,6 +229,33 @@ describe('chat parsers', () => {
       .toEqual({ today: '2026-10-30', scannedAt: 5, projects: [{ projectId: 'p1', rows: [row] }] })
     expect(() => parseTokensUsageResult({ today: '2026-10-30', scannedAt: 5, projects: [{ projectId: 'p1', rows: [{ ...row, day: 'today' }] }] })).toThrow(ProtocolError)
     expect(parseChatParams('tokens.usage', {})).toBeNull()
+  })
+
+  it('parses project.secrets and secret.answer (§8.32)', () => {
+    expect(parseProjectSecretsSetValueParams({ projectId: 'p1', name: 'API_KEY', value: 'v', confirm: true, extra: 1 }))
+      .toEqual({ projectId: 'p1', name: 'API_KEY', value: 'v', confirm: true })
+    expect(() => parseProjectSecretsSetValueParams({ projectId: 'p1', name: '', value: 'v' })).toThrow(ProtocolError)
+    expect(() => parseProjectSecretsSetValueParams({ projectId: 'p1', name: 'A', value: 'x'.repeat(ProjectSecretLimits.value + 1) })).toThrow(ProtocolError)
+    expect(parseProjectSecretsSetFileParams({ projectId: 'p1', name: 'aws', target: ' ~/.aws/config ', content: 'YWJjZA==' }))
+      .toEqual({ projectId: 'p1', name: 'aws', target: '~/.aws/config', content: 'YWJjZA==' })
+    expect(() => parseProjectSecretsSetFileParams({ projectId: 'p1', name: 'aws', target: 'a', content: 'YWJjZA=' })).toThrow(ProtocolError)
+    expect(() => parseProjectSecretsSetConfirmParams({ projectId: 'p1', name: 'A' })).toThrow(ProtocolError)
+    expect(parseProjectSecretsImportParams({ projectId: 'p1', picks: [{ target: '~/.npmrc' }, { target: '.env', name: 'env', x: 1 }] }))
+      .toEqual({ projectId: 'p1', picks: [{ target: '~/.npmrc' }, { target: '.env', name: 'env' }] })
+    expect(() => parseProjectSecretsImportParams({ projectId: 'p1', picks: [] })).toThrow(ProtocolError)
+    expect(parseSecretAnswerParams({ requestId: 'r', answer: { kind: 'value', value: 'v' } })).toEqual({ requestId: 'r', answer: { kind: 'value', value: 'v', remember: true } })
+    expect(parseSecretAnswerParams({ requestId: 'r', answer: { kind: 'value', value: 'v', remember: false } }).answer).toEqual({ kind: 'value', value: 'v', remember: false })
+    expect(parseSecretAnswerParams({ requestId: 'r', answer: { kind: 'allow', value: 'ignored' } })).toEqual({ requestId: 'r', answer: { kind: 'allow' } })
+    expect(() => parseSecretAnswerParams({ requestId: 'r', answer: { kind: 'value', value: '' } })).toThrow(ProtocolError)
+    expect(() => parseSecretAnswerParams({ requestId: 'r', answer: { kind: 'yes' } })).toThrow(ProtocolError)
+    const inbox = parseInbox({ desktop: { id: 'd', name: 'Mac' }, generatedAt: 1, projects: [], secrets: [
+      { id: 'r1', kind: 'approve', projectId: 'p', taskId: 't', name: 'aws', reason: 'x', target: '~/.aws/config', createdAt: 2 },
+      { id: 'r2', kind: 'value', projectId: 'p', taskId: 't', name: 'K', reason: 'y', file: '.env', saved: true, canRemember: false, createdAt: 3 }
+    ] })
+    expect(inbox.secrets).toEqual([
+      { id: 'r1', kind: 'approve', projectId: 'p', taskId: 't', name: 'aws', reason: 'x', target: '~/.aws/config', createdAt: 2 },
+      { id: 'r2', kind: 'value', projectId: 'p', taskId: 't', name: 'K', reason: 'y', file: '.env', saved: true, canRemember: false, createdAt: 3 }
+    ])
   })
 
   it('parses stream.commands (§8.21): trimmed rows, limits, names unique ignoring case', () => {

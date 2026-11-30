@@ -134,10 +134,16 @@ import { PushEmitter } from '../mobile/push-emitter'
 import { createStream, listProjectBranches, type StreamGit } from '../mobile/new-stream'
 import { addChatTaskToProject, addTaskWithChat, type NewTaskExtra } from '../mobile/new-task'
 import { queuedTaskTab } from '../../shared/queued-tasks'
-import { SecretStore } from '../secrets/secret-store'
+import { ProjectSecretStore, secretRedactions } from '../secrets/project-secret-store'
+import { openBox } from '../../../protocol/ts/seal.ts'
+import { SafeStorageKeyProvider } from '../secrets/key-provider'
+import { TaskSecretDelivery, streamDeliveryId, vanishedDeliveryIds, type DeliveryTarget } from '../secrets/task-delivery'
+import { importCandidates, listImportCandidates } from '../secrets/import-candidates'
 import { SecretRequests, type SecretOutcome } from '../secrets/secret-requests'
 import { checkSecretFile, writeSecretFile } from '../secrets/secret-file'
 import { registerSecretHandlers } from '../ipc/secrets'
+import { registerProjectSecretHandlers, type ProjectSecretsIpcDeps } from '../ipc/project-secrets'
+import type { ProjectSecretInfo, ProjectSecretsSettings } from '../../shared/project-secrets'
 import { redactDeep, redactSecrets, SERVER_SECRET_REQUESTS_CHANNEL, type SecretRequest } from '../../shared/secrets'
 import { agentModeFor, callerClaudeMode, delegatedMode, handleMcpMessage, liveTaskState, unrestrictedCaller, lastReplyFromTranscript, type RequestSecretInput, type DevtoolMcpDeps, type DevtoolMcpEndpoint, type StartTaskInput, type StartTaskResult } from '../devtool-mcp'
 import { autopilotActive, autopilotSupported, stoppedAutopilot } from '../../shared/autopilot'
@@ -158,6 +164,7 @@ import { queuedPromptForRun, updateQueueInData } from '../mobile/queue'
 import { scheduleForRun, updateScheduleInData } from '../mobile/schedules'
 import { tokensUsage } from '../mobile/token-usage'
 import { savedRunCommands, setStreamCommandsInData, streamCommandsInData, streamCommandsPlace } from '../mobile/stream-commands'
+import { mobileProjectSecrets, mobileSecretRequests } from '../mobile/project-secrets'
 import {
   AppErrorCode,
   BRANCHES_LIST_FEATURE,
@@ -192,6 +199,8 @@ import {
   QUEUE_FEATURE,
   SCHEDULES_FEATURE,
   PROJECT_MOVE_FEATURE,
+  PROJECT_SECRETS_FEATURE,
+  SECRET_ANSWER_FEATURE,
   TOKENS_USAGE_FEATURE,
   TASK_CHILDREN_FEATURE,
   TASK_DRAFT_FEATURE,
@@ -343,6 +352,9 @@ export class HostServices {
   readonly relay: RelayMux
   private readonly relayClient: RelayClient
   private readonly configListeners = new Set<(config: AppConfig) => void>()
+  private readonly secretsSettingsListeners = new Set<(settings: ProjectSecretsSettings) => void>()
+  /** The phone's inbox: this host's own open secret prompts changed. */
+  private readonly secretRequestListeners = new Set<() => void>()
   private started = false
   private readonly projectsStore: RevisionStore<ProjectsData>
   /** Tasks' own worktrees, made just before their first spawn. */
@@ -350,8 +362,10 @@ export class HostServices {
   /** Tasks' worktrees landing back into their streams. */
   private readonly taskLanding: TaskLandingManager
   private readonly gitRunner = new LocalGitRunner()
-  /** Secrets the user chose to remember, encrypted per project (`<configDir>/secrets.json`). */
-  private readonly secretStore: SecretStore
+  /** Projects' secrets on this host, encrypted with its key (`<configDir>/project-secrets.json`). */
+  private readonly projectSecrets: ProjectSecretStore
+  /** Hands each task its project's secrets before its processes start (`secrets/task-delivery.ts`). */
+  private readonly taskSecrets: TaskSecretDelivery
   /** Autopilot loops' screenshots (`<configDir>/loop-evidence`). */
   private readonly loopEvidence: LoopEvidenceStore
   /** Open `request_secret` prompts, and the values given this run (for redaction). */
@@ -419,7 +433,11 @@ export class HostServices {
     this.claudeModels = new ClaudeModels(path.join(configDir, 'claude-models.json'))
     const identity = new IdentityStore(path.join(configDir, 'mobile'), env.secrets, (message) => this.logDebug(message))
     this.identity = identity
-    this.secretStore = new SecretStore(configDir, env.secrets, (message) => this.logDebug(message))
+    this.projectSecrets = new ProjectSecretStore(
+      configDir,
+      env.projectSecretKeys ?? new SafeStorageKeyProvider(env.secrets),
+      (message) => this.logDebug(message)
+    )
     this.loopEvidence = new LoopEvidenceStore(path.join(configDir, 'loop-evidence'))
     this.externalMcp = this.isServer
       ? null
@@ -431,16 +449,47 @@ export class HostServices {
           log: (message) => this.logDebug(message)
         })
     this.secretRequests = new SecretRequests({
-      store: this.secretStore,
+      store: this.projectSecrets,
       write: (dir, file, name, value) => writeSecretFile(dir, file, name, value, this.gitRunner),
       // A server's windows are its desktops: they fold its prompts into their own.
       onChange: (list) => {
         if (this.isServer) this.clients.broadcast(SERVER_SECRET_REQUESTS_CHANNEL, list)
         else this.broadcastSecretRequests()
+        for (const listener of [...this.secretRequestListeners]) listener()
       },
       // The tab waits on you: its status and the Inbox say so, as for a permission prompt.
-      onOpen: (request) => this.handleHook('activity', request.tabId, { hook_event_name: 'DevtoolSecretRequested', tool_use_id: `secret:${request.id}`, name: request.name }),
-      onClose: (request) => this.handleHook('activity', request.tabId, { hook_event_name: 'DevtoolPromptResolved', tool_use_id: `secret:${request.id}` }),
+      // An approval doesn't stop the agent: it shows in the banner and the Inbox row only.
+      onOpen: (request) => {
+        if (request.kind !== 'approve') this.handleHook('activity', request.tabId, { hook_event_name: 'DevtoolSecretRequested', tool_use_id: `secret:${request.id}`, name: request.name })
+      },
+      onClose: (request) => {
+        if (request.kind !== 'approve') this.handleHook('activity', request.tabId, { hook_event_name: 'DevtoolPromptResolved', tool_use_id: `secret:${request.id}` })
+      },
+      // Remembered from request_secret: every task of the project gets it from now on.
+      onSaved: (projectId) => this.taskSecrets.changed(projectId),
+      log: (message) => this.logDebug(message)
+    })
+    this.taskSecrets = new TaskSecretDelivery({
+      configDir,
+      homeDir: () => os.homedir(),
+      store: this.projectSecrets,
+      git: this.gitRunner,
+      remember: (name, value) => this.secretRequests.remember(name, value),
+      askApproval: (target, name) => {
+        const secret = this.projectSecrets.list(target.projectId).find(s => s.name === name)
+        return this.secretRequests.approve({
+          projectId: target.projectId,
+          taskId: target.taskId,
+          tabId: target.promptTabId,
+          name,
+          ...(secret?.target ? { target: secret.target } : {})
+        })
+      },
+      onConflicts: (target, conflicts) => {
+        // Said where the task's agent reads it: in its chat, when it has one here.
+        const text = `DevTool couldn't give this task ${conflicts.map(c => `${c.name}${c.path ? ` (${c.path})` : ''}: ${c.reason}`).join('; ')}.`
+        for (const tabId of this.tabsOfDeliveryTarget(target)) this.chatManager?.notice(tabId, text)
+      },
       log: (message) => this.logDebug(message)
     })
     this.relayClient = new RelayClient({
@@ -653,9 +702,30 @@ export class HostServices {
         this.clients.broadcast(MOVE_PROGRESS_EVENT, event)
         for (const listener of [...this.moveProgressListeners]) listener(event)
       },
+      secrets: {
+        exportProject: (projectId) => this.projectSecrets.exportProject(projectId),
+        names: (projectId) => this.projectSecrets.list(projectId).map(s => s.name),
+        targets: (projectId) => Object.fromEntries(this.projectSecrets.list(projectId).flatMap(s => s.target ? [[s.name, s.target]] : [])),
+        importMoved: (projectId, list) => {
+          const result = this.projectSecrets.importMoved(projectId, list)
+          for (const secret of list) for (const { name, value } of secretRedactions(secret)) this.secretRequests.remember(name, value)
+          this.taskSecrets.changed(projectId)
+          return result
+        },
+        remove: (projectId, names) => {
+          for (const name of names) this.projectSecrets.delete(projectId, name)
+          this.taskSecrets.changed(projectId)
+        },
+        deleteProject: (projectId) => {
+          this.projectSecrets.deleteProject(projectId)
+          this.taskSecrets.changed(projectId)
+        },
+        open: (sealed) => openBox(sealed, identity.get().x25519.priv)
+      },
       log: (message) => this.logDebug(message)
     })
     this.forgetArchivesOfVanishedProjects()
+    this.forgetSecretsOfVanishedTasks()
     this.config = this.storage.loadConfig()
     this.scheduleDonePrune(DONE_PRUNE_FIRST_MS)
     setPortableNodeDir(this.config.portableNodeDir)
@@ -682,6 +752,7 @@ export class HostServices {
       piExtensionPath: () => env.resourcePath(PI_EXTENSION_RESOURCE),
       agentContext: (tabId) => this.agentContext(tabId),
       agentEnv: (tabId) => this.agentEnv(tabId),
+      secretEnv: (tabId) => this.secretEnvNow(tabId),
       mcpEndpoint: (tabId) => this.mcpEndpoint(tabId),
       condaEnvForProject: (projectId) => this.condaEnvForLocalProject(projectId),
       onKill: (tabId) => this.shutdownNotebookKernel(tabId),
@@ -699,6 +770,7 @@ export class HostServices {
       projects: () => this.projectsStore.peek(),
       localShell: () => resolveLocalTerminalSpawn(this.config).file,
       ensureSsh: (projectId, sshConfig) => this.ensureSshConnected(projectId, sshConfig),
+      runEnv: (project, stream, task) => this.streamRunEnv(project, stream, task),
       onState: (projectId, streamId, commandId, state) => this.clients.broadcast('stream-run-state', projectId, streamId, commandId, state),
       log: (message) => this.logDebug(message)
     })
@@ -772,14 +844,7 @@ export class HostServices {
     this.streamRunsUnsub = this.projectsStore.subscribe(() => this.streamRuns.reconcile())
     this.mobileService.start()
     void this.externalMcp?.start()
-    // Only when something was remembered: reading it can raise a Keychain prompt.
-    if (this.secretStore.hasAny()) {
-      try {
-        this.secretRequests.learnSaved()
-      } catch (err) {
-        this.logDebug(`secretsLearn error=${err instanceof Error ? err.message : String(err)}`)
-      }
-    }
+    this.startTaskSecrets()
   }
 
   private createMobileService(): MobileService {
@@ -848,7 +913,7 @@ export class HostServices {
         // A phone shows a server as one (SPEC.md §4.3).
         app: `${this.isServer ? SERVER_APP_NAME : 'devtool'}/${this.env.appVersion}`,
         desktopName,
-        features: () => [TASK_NEW_FEATURE, CHAT_SETTINGS_FEATURE, TASK_CLOSE_FEATURE, TASK_CLOSE_CHOICE_FEATURE, TAB_CLOSE_FEATURE, CHAT_IMAGE_FEATURE, CHAT_IMAGE_USER_FEATURE, PIN_FEATURE, TASK_TRIAGE_FEATURE, STREAM_NEW_FEATURE, PROJECT_NEW_FEATURE, BRANCHES_LIST_FEATURE, CHAT_COMMANDS_FEATURE, TASK_LAND_FEATURE, SEND_IMAGES_FEATURE, TASK_BUSY_FEATURE, TASK_FOLDER_FEATURE, QUEUE_FEATURE, CHAT_BASH_FEATURE, CHAT_QUEUE_FEATURE, CHAT_SEARCH_FEATURE, STREAM_RUN_FEATURE, STREAM_RUN_TASK_FEATURE, STREAM_RUN_COMMANDS_FEATURE, STREAM_PUSH_FEATURE, STREAM_COMMANDS_FEATURE, CHAT_TASKS_FEATURE, TOKENS_USAGE_FEATURE, SCHEDULES_FEATURE, TASK_CHILDREN_FEATURE, TASK_DRAFT_FEATURE, CHAT_FORK_FEATURE, CHAT_PLUGINS_FEATURE, PROJECT_MOVE_FEATURE],
+        features: () => [TASK_NEW_FEATURE, CHAT_SETTINGS_FEATURE, TASK_CLOSE_FEATURE, TASK_CLOSE_CHOICE_FEATURE, TAB_CLOSE_FEATURE, CHAT_IMAGE_FEATURE, CHAT_IMAGE_USER_FEATURE, PIN_FEATURE, TASK_TRIAGE_FEATURE, STREAM_NEW_FEATURE, PROJECT_NEW_FEATURE, BRANCHES_LIST_FEATURE, CHAT_COMMANDS_FEATURE, TASK_LAND_FEATURE, SEND_IMAGES_FEATURE, TASK_BUSY_FEATURE, TASK_FOLDER_FEATURE, QUEUE_FEATURE, CHAT_BASH_FEATURE, CHAT_QUEUE_FEATURE, CHAT_SEARCH_FEATURE, STREAM_RUN_FEATURE, STREAM_RUN_TASK_FEATURE, STREAM_RUN_COMMANDS_FEATURE, STREAM_PUSH_FEATURE, STREAM_COMMANDS_FEATURE, CHAT_TASKS_FEATURE, TOKENS_USAGE_FEATURE, SCHEDULES_FEATURE, TASK_CHILDREN_FEATURE, TASK_DRAFT_FEATURE, CHAT_FORK_FEATURE, CHAT_PLUGINS_FEATURE, PROJECT_MOVE_FEATURE, PROJECT_SECRETS_FEATURE, SECRET_ANSWER_FEATURE],
         log
       }),
       createInvite: (options) => createInvite(identity.get(), options),
@@ -1002,6 +1067,16 @@ export class HostServices {
         ...this.streamGit(),
         peek: () => this.projectsStore.peek()
       }, projectId),
+      // The same deps as the windows' project-secrets-* channels: values go in, never out.
+      projectSecrets: mobileProjectSecrets(() => this.projectsStore.peek(), this.projectSecretsIpcDeps()),
+      secretRequests: mobileSecretRequests(() => this.projectsStore.peek(), {
+        list: () => this.secretRequests.list(),
+        subscribe: (listener) => {
+          this.secretRequestListeners.add(listener)
+          return () => { this.secretRequestListeners.delete(listener) }
+        },
+        answer: (id, answer) => this.secretRequests.answer(id, answer)
+      }),
       streamCommands: {
         get: (params) => streamCommandsInData(this.projectsStore.peek(), params),
         set: (params) => {
@@ -1226,9 +1301,9 @@ export class HostServices {
           this.logDebug(`archiveForget projectId=${projectId} error=${err instanceof Error ? err.message : String(err)}`)
         }
         try {
-          // Its remembered secrets go with it, unless it moved to another host: a
-          // server can't store them, and they work again if it comes back.
-          if (!this.moves.freezes.isFrozen(projectId)) this.secretStore.deleteProject(projectId)
+          // Its secrets go with it, unless it moved to another host: they work
+          // again if it comes back (moves carry them sealed from step 4 on).
+          if (!this.moves.freezes.isFrozen(projectId)) this.projectSecrets.deleteProject(projectId)
         } catch (err) {
           this.logDebug(`secretsForget projectId=${projectId} error=${err instanceof Error ? err.message : String(err)}`)
         }
@@ -1334,9 +1409,9 @@ export class HostServices {
     return true
   }
 
-  /** How many secrets the user remembered for the project here. */
+  /** How many secrets the project has here. */
   savedSecretCount(projectId: string): number {
-    return this.secretStore.list(projectId).length
+    return this.projectSecrets.list(projectId).length
   }
 
   /** Starts one of a stream's named commands in its run dock (as the stream's Run menu does). */
@@ -1506,6 +1581,15 @@ export class HostServices {
   readonly outputStyle = {
     get: (): OutputStyle => this.config.outputStyle,
     onChange: (listener: (style: OutputStyle) => void): (() => void) => this.onConfigChanged((config) => listener(config.outputStyle))
+  }
+
+  /** Settings › Secrets on this host, for a desktop's routing to send to its servers (this desktop's values win). */
+  readonly projectSecretsSettings = {
+    get: (): ProjectSecretsSettings => this.projectSecrets.settings(),
+    onChange: (listener: (settings: ProjectSecretsSettings) => void): (() => void) => {
+      this.secretsSettingsListeners.add(listener)
+      return () => { this.secretsSettingsListeners.delete(listener) }
+    }
   }
 
   onConfigChanged(listener: (config: AppConfig) => void): () => void {
@@ -1703,6 +1787,58 @@ export class HostServices {
     return { ...started, autopilot, ...(mode ? { mode } : {}) }
   }
 
+  /** Project settings › Secrets on this host (`ipc/project-secrets.ts`). Every change reaches the tasks' next processes. */
+  private projectSecretsIpcDeps(): ProjectSecretsIpcDeps {
+    const store = this.projectSecrets
+    const local = (projectId: string): Project | undefined => {
+      const project = this.projectsStore.peek().projects.find(p => p.id === projectId)
+      return project && !project.ssh && !project.host ? project : undefined
+    }
+    const saved = (projectId: string, info: ProjectSecretInfo): ProjectSecretInfo => {
+      // Known for redaction from the moment it is saved, not only once a task gets it.
+      const secret = store.get(projectId, info.name)
+      if (secret) for (const { name, value } of secretRedactions(secret)) this.secretRequests.remember(name, value)
+      this.taskSecrets.changed(projectId)
+      return info
+    }
+    const importContext = (projectId: string) => {
+      const project = local(projectId)
+      if (!project) throw new Error('Import works for projects on this host only.')
+      return { homeDir: os.homedir(), projectDir: project.directory, git: this.gitRunner }
+    }
+    return {
+      // SSH projects keep request_secret only: their tasks run on another machine.
+      projectExists: (projectId) => !!local(projectId),
+      list: (projectId) => store.list(projectId),
+      canSave: () => store.canSave(),
+      settings: () => store.settings(),
+      setSettings: (patch) => {
+        const next = store.setSettings(patch)
+        this.taskSecrets.changed()
+        for (const listener of [...this.secretsSettingsListeners]) listener(next)
+        return next
+      },
+      setValue: (projectId, name, value, confirm) => saved(projectId, store.setValue(projectId, name, value, { confirm, anyCase: store.has(projectId, name) })),
+      setFile: (projectId, name, target, content, confirm) => saved(projectId, store.setFile(projectId, name, target, content, { confirm })),
+      delete: (projectId, name) => {
+        const gone = store.delete(projectId, name)
+        if (gone) this.taskSecrets.changed(projectId)
+        return gone
+      },
+      setConfirm: (projectId, name, confirm) => {
+        const done = store.setConfirm(projectId, name, confirm)
+        if (done) this.taskSecrets.changed(projectId)
+        return done
+      },
+      importCandidates: (projectId) => listImportCandidates(importContext(projectId)),
+      importPicks: async (projectId, picks) => {
+        const result = await importCandidates(store, projectId, picks, importContext(projectId))
+        for (const info of result.imported) saved(projectId, info)
+        return result
+      }
+    }
+  }
+
   /** The open prompts every window lists: this desktop's own and its servers'. */
   private allSecretRequests(): SecretRequest[] {
     const own = this.secretRequests.list()
@@ -1718,8 +1854,11 @@ export class HostServices {
    * `request_secret` (`devtool-mcp.ts`): a masked prompt in the windows (the
    * task's view and the Inbox), answered into a file in the task's folder.
    * On a DevTool server the windows are its desktops' (they show the prompt and
-   * send the answer back over the link); Remember is off there, as a server has
-   * no keychain. SSH projects are refused: the file would be on another machine.
+   * send the answer back over the link). Remember (on by default) saves the value
+   * as a project secret on this host, desktop or server, so every task of the
+   * project gets it from then on. SSH projects are refused: the file would be on
+   * another machine (as is a server's project seen from its desktop, whose agent
+   * asks its server).
    */
   private async requestSecretForAgent(input: RequestSecretInput, signal?: AbortSignal): Promise<SecretOutcome | { status: 'error'; error: string }> {
     const { project, task } = input
@@ -2265,6 +2404,119 @@ export class HostServices {
     return {}
   }
 
+  /**
+   * Every env var a local process of the tab's task gets from DevTool: its
+   * project's secrets (`secrets/task-delivery.ts`, made ready first) and the hook
+   * env ({@link agentEnv}), which wins a clash. Empty outside a task of a local project.
+   */
+  async taskEnv(tabId: string): Promise<Record<string, string>> {
+    return { ...(await this.secretEnvOfTab(tabId)), ...this.agentEnv(tabId) }
+  }
+
+  /** The tab's task's project secrets as env vars, made ready first; {} for an SSH project or no task. */
+  private async secretEnvOfTab(tabId: string): Promise<Record<string, string>> {
+    const target = this.deliveryTargetOfTab(tabId)
+    if (!target) return {}
+    try {
+      return await this.taskSecrets.env(target)
+    } catch (err) {
+      this.logDebug(`taskSecrets env tab=${tabId} error=${err instanceof Error ? err.message : String(err)}`)
+      return {}
+    }
+  }
+
+  /** What a task's processes get for its project's secrets, for a spawn that can't wait (a PTY's, prepared by `pty-spawn`). */
+  private secretEnvNow(tabId: string): Record<string, string> {
+    const target = this.deliveryTargetOfTab(tabId)
+    return target ? this.taskSecrets.envNow(target.taskId) : {}
+  }
+
+  /** The task a tab is in, as delivery sees it; null for an SSH project's, or a tab in no task. */
+  private deliveryTargetOfTab(tabId: string): DeliveryTarget | null {
+    for (const project of this.projectsStore.peek().projects) {
+      for (const stream of project.streams ?? []) {
+        const task = stream.tasks.find(candidate => taskTabs(candidate).some(tab => tab.id === tabId))
+        if (!task) continue
+        return this.deliveryTargetOf(project, task, tabId)
+      }
+    }
+    return null
+  }
+
+  private deliveryTargetOf(project: Project, task: Task, promptTabId?: string): DeliveryTarget | null {
+    // SSH projects keep request_secret only: their processes run on another machine. A server's
+    // project seen from its desktop runs there too, with the server's own delivery.
+    if (project.ssh || project.host || isShellCommandProject(project)) return null
+    const tabs = taskTabs(task)
+    const promptTab = promptTabId && tabs.some(tab => tab.id === promptTabId) ? promptTabId : tabs[0]?.id
+    return { projectId: project.id, taskId: task.id, worktree: taskDirectory(project, task), ...(promptTab ? { promptTabId: promptTab } : {}) }
+  }
+
+  /** A stream command's run: its task's secrets, or the stream's own (`stream-<id>`, in the stream's folder) without one. */
+  private async streamRunEnv(project: Project, stream: Stream, task: Task | undefined): Promise<Record<string, string>> {
+    const target: DeliveryTarget | null = task
+      ? this.deliveryTargetOf(project, task)
+      : project.ssh || project.host
+        ? null
+        : { projectId: project.id, taskId: streamDeliveryId(stream.id), worktree: streamDirectory(project, stream) }
+    return target ? this.taskSecrets.env(target) : {}
+  }
+
+  /** The chat tabs a delivery's notice goes to. */
+  private tabsOfDeliveryTarget(target: DeliveryTarget): string[] {
+    const project = this.projectsStore.peek().projects.find(p => p.id === target.projectId)
+    const task = findTaskInProject(project, target.taskId)
+    return task ? taskTabs(task).filter(tab => isChatTabType(tab.type)).map(tab => tab.id) : []
+  }
+
+  /** Every id delivery may have a dir for now: each task's, and each stream's own. */
+  private liveDeliveryIds(data: ProjectsData = this.projectsStore.peek()): Set<string> {
+    const ids = new Set<string>()
+    for (const project of data.projects) {
+      for (const stream of project.streams ?? []) {
+        ids.add(streamDeliveryId(stream.id))
+        for (const task of stream.tasks) ids.add(task.id)
+      }
+    }
+    return ids
+  }
+
+  /**
+   * At start: v1 remembered secrets move into the project store (desktop), values
+   * are learned for redaction, and what gone tasks left is swept.
+   */
+  private startTaskSecrets(): void {
+    try {
+      const { migrated } = this.projectSecrets.migrateLegacy()
+      if (migrated > 0) this.logDebug(`projectSecrets migrated=${migrated}`)
+    } catch (err) {
+      this.logDebug(`projectSecrets migrate error=${err instanceof Error ? err.message : String(err)}`)
+    }
+    // Only when there is something: reading it can raise a Keychain prompt.
+    if (this.projectSecrets.projectIds().length > 0) {
+      try {
+        this.secretRequests.learnSaved()
+      } catch (err) {
+        this.logDebug(`secretsLearn error=${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+    this.taskSecrets.sweep(this.liveDeliveryIds())
+  }
+
+  /** A task (or stream) that leaves the data, however it went, has its secrets taken away. */
+  private forgetSecretsOfVanishedTasks(): void {
+    let before = this.liveDeliveryIds()
+    this.projectsStore.subscribe((data) => {
+      const now = this.liveDeliveryIds(data)
+      for (const id of vanishedDeliveryIds(before, now)) {
+        this.taskSecrets.forget(id)
+        // A Confirm each use prompt waits on the task, not on a tab that closes with it (a terminal's doesn't cancel it).
+        this.secretRequests.cancelTask(id)
+      }
+      before = now
+    })
+  }
+
   private async answerHook(endpoint: string, tabId: string, body: Record<string, unknown>): Promise<string | undefined> {
     switch (endpoint) {
       case 'session-start': {
@@ -2458,7 +2710,7 @@ export class HostServices {
     return new ClaudeChatManager({
       sendToClient: (clientId, channel, ...args) => this.clients.send(clientId, channel, ...args),
       agentContext: (tabId) => this.agentContext(tabId),
-      agentEnv: (tabId) => this.agentEnv(tabId),
+      taskEnv: (tabId) => this.taskEnv(tabId),
       mcpEndpoint: (tabId) => this.mcpEndpoint(tabId),
       redact: (event) => redactDeep(event, this.secretRequests.redactionList()),
       resolveLocalClaude: () => resolveAgentCommand(agentCommandOverride('claude', this.config).trim() || 'claude'),
@@ -2472,20 +2724,20 @@ export class HostServices {
         file: this.sshManager.getSshCommand(),
         args: this.sshManager.buildStdioSpawnArgs(projectId, sshConfig, 'claude', claudeArgs, env, cwd)
       }),
-      bashSpawn: (config, command) => {
+      bashSpawn: async (config, command, tabId) => {
         if (config.sshConfig && config.projectId) {
           return {
             file: this.sshManager.getSshCommand(),
             args: this.sshManager.buildStdioSpawnArgs(config.projectId, config.sshConfig, 'bash', ['-c', command], {}, config.cwd)
           }
         }
-        const env = getShellEnv()
+        const env = { ...getShellEnv(), ...(await this.secretEnvOfTab(tabId)) }
         const shell = process.platform === 'win32'
           ? findGitBashExe() ?? 'bash.exe'
           : env.SHELL || '/bin/sh'
         return { file: shell, args: ['-c', command], cwd: config.cwd, env }
       },
-      claudeSpawn: (config, args) => {
+      claudeSpawn: async (config, args, tabId) => {
         if (config.sshConfig && config.projectId) {
           return {
             file: this.sshManager.getSshCommand(),
@@ -2493,7 +2745,7 @@ export class HostServices {
           }
         }
         const file = resolveAgentCommand(agentCommandOverride('claude', this.config).trim() || 'claude')
-        return { file, args, cwd: config.cwd, env: getShellEnv() }
+        return { file, args, cwd: config.cwd, env: { ...getShellEnv(), ...(await this.secretEnvOfTab(tabId)) } }
       },
       remoteExec: (projectId, sshConfig, script) => this.remoteExec(projectId, sshConfig, script),
       onHook: (tabId, body) => {
@@ -2576,7 +2828,7 @@ export class HostServices {
       assertAllowedDirectory: resolveRoot
     })
 
-    registerTerminalHandlers(tabIpc, { ptySessions: this.ptySessions, log })
+    registerTerminalHandlers(tabIpc, { ptySessions: this.ptySessions, log, prepareEnv: async (tabId) => { await this.secretEnvOfTab(tabId) } })
     // A project moving away takes no run, schedule, stream or archive change from a window either.
     const projectIpc = guardMovingProjects(ipc, (projectId) => this.moves.frozenReason(projectId))
     registerStreamRunHandlers(projectIpc, {
@@ -2653,11 +2905,9 @@ export class HostServices {
     })
     registerTaskNameHandlers(ipc, { suggest: (prompt) => this.suggestTaskName(prompt) })
     registerSecretHandlers(ipc, {
-      requests: { list: () => this.allSecretRequests(), answer: (id, answer) => this.secretRequests.answer(id, answer) },
-      store: this.secretStore,
-      // A saved value is offered again by name; keep it out of the chat too once it is read.
-      projectExists: (projectId) => this.projectsStore.peek().projects.some(p => p.id === projectId)
+      requests: { list: () => this.allSecretRequests(), answer: (id, answer) => this.secretRequests.answer(id, answer) }
     })
+    registerProjectSecretHandlers(projectIpc, this.projectSecretsIpcDeps())
     registerTokenUsageHandlers(ipc, { projectUsage: (projectId) => this.projectTokenUsage(projectId) })
     // A server answers its own logins (its desktop merges them); a desktop every one it knows.
     registerPlanLimitsHandlers(ipc, { accounts: () => this.isServer ? this.planLimits.own() : this.planLimits.accounts() })

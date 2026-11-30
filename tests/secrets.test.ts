@@ -15,6 +15,9 @@ import {
 } from '../src/shared/secrets'
 import { SecretStore } from '../src/main/secrets/secret-store'
 import { SecretRequests, type SecretRequestInput } from '../src/main/secrets/secret-requests'
+import { ProjectSecretStore } from '../src/main/secrets/project-secret-store'
+import { KeyFileProvider, SafeStorageKeyProvider } from '../src/main/secrets/key-provider'
+import { parseSecretRequests } from '../src/shared/secrets'
 import { checkSecretFile, writeSecretFile } from '../src/main/secrets/secret-file'
 import { LocalGitRunner } from '../src/main/git-runner'
 import { reduceAgentActivity, describeActivity } from '../src/shared/agent-activity'
@@ -161,8 +164,9 @@ describe('SecretStore', () => {
 })
 
 describe('SecretRequests', () => {
+  const projectStore = () => new ProjectSecretStore(path.join(dir, 'data'), new KeyFileProvider(path.join(dir, 'keys', 'secrets.key')))
   function setup(write = async () => ({ excluded: true })) {
-    const store = new SecretStore(dir, fakeEncryptor())
+    const store = projectStore()
     const writes: { dir: string; file: string; name: string; value: string }[] = []
     const changes: number[] = []
     const opened: string[] = []
@@ -199,7 +203,8 @@ describe('SecretRequests', () => {
     const first = requests.request(input)
     await requests.answer(requests.list()[0].id, { kind: 'value', value: 'sk-live-123456789', remember: true })
     expect(await first).toMatchObject({ status: 'provided', remembered: true })
-    expect(store.get('p1', 'KEY')).toBe('sk-live-123456789')
+    expect(store.get('p1', 'KEY')?.data.toString()).toBe('sk-live-123456789')
+    expect(store.list('p1')).toMatchObject([{ name: 'KEY', kind: 'value', confirm: false }])
 
     const second = requests.request({ ...input, taskId: 't2', tabId: 'tab2' })
     expect(requests.list()[0].saved).toBe(true)
@@ -207,8 +212,16 @@ describe('SecretRequests', () => {
     expect(await second).toMatchObject({ status: 'provided', fromSaved: true })
   })
 
-  it('offers no Remember where nothing can be kept (a DevTool server)', async () => {
-    const requests = new SecretRequests({ store: new SecretStore(dir, fakeEncryptor(false)), write: async () => ({ excluded: true }), onChange: () => {} })
+  it('keeps a lower-case name as it is when remembered', async () => {
+    const { requests, store } = setup()
+    const pending = requests.request({ ...input, name: 'openai_key' })
+    await requests.answer(requests.list()[0].id, { kind: 'value', value: 'sk-live-123456789', remember: true })
+    expect(await pending).toMatchObject({ status: 'provided', remembered: true })
+    expect(store.list('p1').map(s => s.name)).toEqual(['openai_key'])
+  })
+
+  it('offers no Remember where nothing can be kept (no keychain)', async () => {
+    const requests = new SecretRequests({ store: new ProjectSecretStore(dir, new SafeStorageKeyProvider(fakeEncryptor(false))), write: async () => ({ excluded: true }), onChange: () => {} })
     const pending = requests.request(input)
     expect(requests.list()[0]).toMatchObject({ canRemember: false, saved: false })
     await requests.answer(requests.list()[0].id, { kind: 'decline' })
@@ -216,10 +229,10 @@ describe('SecretRequests', () => {
   })
 
   it('knows remembered values again after a restart', () => {
-    const store = new SecretStore(dir, fakeEncryptor())
-    expect(store.hasAny()).toBe(false)
-    store.set('p1', 'KEY', 'sk-live-123456789')
-    const restarted = new SecretRequests({ store: new SecretStore(dir, fakeEncryptor()), write: async () => ({ excluded: false }), onChange: () => {} })
+    const store = projectStore()
+    expect(store.projectIds()).toEqual([])
+    store.setValue('p1', 'KEY', 'sk-live-123456789')
+    const restarted = new SecretRequests({ store: projectStore(), write: async () => ({ excluded: false }), onChange: () => {} })
     expect(restarted.redactionList()).toEqual([])
     restarted.learnSaved()
     expect(redactSecrets('x sk-live-123456789', restarted.redactionList())).toBe('x [secret KEY]')
@@ -254,6 +267,47 @@ describe('SecretRequests', () => {
 
     expect(await requests.request(input, undefined, 5)).toEqual({ status: 'timeout' })
     expect(requests.list()).toEqual([])
+  })
+
+  it('asks to approve a Confirm each use secret once per task and name', async () => {
+    const { requests, opened } = setup()
+    const approval = { projectId: 'p1', taskId: 't1', tabId: 'tab1', name: 'aws-credentials', target: '~/.aws/credentials' }
+    const a = requests.approve(approval)
+    const b = requests.approve({ ...approval, tabId: 'tab2' })
+    expect(requests.list()).toHaveLength(1)
+    const [open] = requests.list()
+    expect(open).toMatchObject({ kind: 'approve', name: 'aws-credentials', file: '~/.aws/credentials', taskId: 't1' })
+    // Passes a desktop's parse of a server's list, file slug and all.
+    expect(parseSecretRequests([open])).toMatchObject([{ kind: 'approve', name: 'aws-credentials' }])
+    // The activity hooks are the host's choice; the request still opens.
+    expect(opened).toEqual(['aws-credentials'])
+    expect(await requests.answer(open.id, { kind: 'value', value: 'x', remember: false })).toEqual({ ok: false, error: 'Allow or deny it.' })
+    expect(await requests.answer(open.id, { kind: 'allow' })).toEqual({ ok: true })
+    expect(await a).toBe('allowed')
+    expect(await b).toBe('allowed')
+
+    const denied = requests.approve({ ...approval, taskId: 't2' })
+    await requests.answer(requests.list()[0].id, { kind: 'decline' })
+    expect(await denied).toBe('declined')
+    expect(await requests.approve({ ...approval, taskId: 't3' }, undefined, 5)).toBe('timeout')
+  })
+
+  it('refuses Allow for an agent\'s request', async () => {
+    const { requests } = setup()
+    void requests.request(input)
+    expect(await requests.answer(requests.list()[0].id, { kind: 'allow' })).toEqual({ ok: false, error: 'Enter a value.' })
+    requests.cancelTab('tab1')
+  })
+
+  it('drops a removed task\'s prompts', async () => {
+    const { requests } = setup()
+    const approval = requests.approve({ projectId: 'p1', taskId: 't1', tabId: 'tab1', name: 'DEMO_TOKEN' })
+    const other = requests.approve({ projectId: 'p1', taskId: 't2', tabId: 'tab2', name: 'DEMO_TOKEN' })
+    requests.cancelTask('t1')
+    expect(await approval).toBe('cancelled')
+    expect(requests.list().map(r => r.taskId)).toEqual(['t2'])
+    requests.cancelTask('t2')
+    expect(await other).toBe('cancelled')
   })
 
   it('shares one prompt when a tab asks for the same name twice', async () => {

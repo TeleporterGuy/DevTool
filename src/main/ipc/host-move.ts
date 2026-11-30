@@ -33,6 +33,8 @@ const choices = v.object({
   exclude: groupIds
 }) as (value: unknown, path: string) => MoveChoices
 const path = v.string({ nonEmpty: true, max: 4096 })
+/** The target host's X25519 key, base64url (43 characters). */
+const sealTo = v.object({ x25519Pub: v.string({ nonEmpty: true, max: 64, pattern: /^[A-Za-z0-9_-]+$/, patternName: 'a base64url key' }) })
 
 /** A desktop's main over the link; never a window. */
 export function isMoveCaller(ctx: IpcContext): boolean {
@@ -66,9 +68,9 @@ export function registerHostMoveHandlers(ipc: IpcRegistrar, deps: HostMoveIpcDep
     return moves().release(req.projectId, req.moveId)
   })
 
-  ipc.handle('move-pack', [v.object({ moveId, projectId: safeId, choices })], (ctx, req) => {
+  ipc.handle('move-pack', [v.object({ moveId, projectId: safeId, choices, sealTo: v.optional(sealTo) })], (ctx, req) => {
     allow(ctx, 'move-pack')
-    return moves().pack(req.moveId, req.projectId, req.choices)
+    return moves().pack(req.moveId, req.projectId, req.choices, req.sealTo)
   })
 
   ipc.handle('move-staged-bytes', [v.object({ moveId })], (ctx, req) => {
@@ -183,7 +185,13 @@ export const MOVING_PROJECT_CHANNELS: Readonly<Record<string, MovingProjectGuard
   },
   // Closing a task or a stream archives it first.
   'archive-add-tasks': { projectOf: firstArg, answer: 'throw' },
-  'archive-add-stream': { projectOf: firstArg, answer: 'throw' }
+  'archive-add-stream': { projectOf: firstArg, answer: 'throw' },
+  // A project's secrets travel with a move as they were when it froze.
+  'project-secrets-set-value': { projectOf: firstArg, answer: 'result' },
+  'project-secrets-set-file': { projectOf: firstArg, answer: 'result' },
+  'project-secrets-delete': { projectOf: firstArg, answer: 'result' },
+  'project-secrets-set-confirm': { projectOf: firstArg, answer: 'result' },
+  'project-secrets-import': { projectOf: firstArg, answer: 'result' }
 }
 
 /**

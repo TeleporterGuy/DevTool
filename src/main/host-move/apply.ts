@@ -12,6 +12,7 @@ import { ensureMoveStaging, movePackFile, moveStagingDir } from './pack'
 import { checkManifest, isGitDirName, isInsideDir } from './manifest-check'
 import { ensureRealParents, isSafeMovePath, readMovePack } from './pack-format'
 import { changedPathCount, parseStatus } from './scan'
+import { openMoveSecrets, type MoveSecretsHost } from './secrets'
 import {
   moveSessionRoots, pathMapper, sessionTarget, writeRewrittenSession, writeRewrittenSidecar, type MovePathMapper
 } from './sessions'
@@ -23,8 +24,8 @@ import {
  * and runs without the desktop; every step is recorded when it ends and is safe
  * to run again, so a job a restart interrupted resumes where it stopped
  * ({@link applyMove} again). {@link abortMove} removes what the job made: its
- * folder (only ever one that was missing or empty) and the session files it
- * wrote, nothing else.
+ * folder (only ever one that was missing or empty), the session files it
+ * wrote and the secrets it added, nothing else.
  */
 
 export interface ApplyMoveOptions {
@@ -37,6 +38,8 @@ export interface ApplyMoveOptions {
   packFile?: string
   /** Called after every change of the job. */
   onProgress?: (job: MoveJob) => void
+  /** This host's project secrets and identity, for a pack that carries sealed secrets. */
+  secrets?: MoveSecretsHost
   /** Runs before each step (tests use it to simulate a crash). */
   beforeStep?: (step: MoveApplyStep) => void | Promise<void>
 }
@@ -231,6 +234,7 @@ class ApplyRun {
       case 'worktrees': return this.worktrees()
       case 'diffs': return this.diffs()
       case 'files': return this.files()
+      case 'secrets': return this.secrets()
       case 'stash': return this.stash()
       case 'sessions': return this.sessions()
       case 'rewrite': return this.rewrite()
@@ -366,6 +370,38 @@ class ApplyRun {
     }
   }
 
+  /**
+   * The project's secrets, sealed to this host: opened with its identity and
+   * stored under the project's id with its own key (one already here under the
+   * same name is kept). The names it adds are recorded first, so an abort after
+   * a crash still removes them.
+   */
+  private async secrets(): Promise<void> {
+    const m = this.manifest
+    if (!m.secrets) return
+    const host = this.options.secrets
+    if (!host) throw new Error('The project\'s secrets came along, but this host can\'t keep secrets.')
+    const list = openMoveSecrets(new Uint8Array(fs.readFileSync(this.packPath(m.secrets.entry, 'file'))), (sealed) => host.open(sealed), m.projectId)
+    if (list.length !== m.secrets.count) throw new Error('The pack\'s secrets don\'t match its manifest.')
+    const have = new Set(host.names(m.projectId))
+    const earlier = this.job.writtenSecrets?.projectId === m.projectId ? this.job.writtenSecrets.names : []
+    const ours = new Set(earlier)
+    // A secret already here that this move didn't write is kept, never replaced:
+    // a pack must not overwrite another project's secrets (or ones an abort
+    // couldn't restore). A leftover from an earlier stay of the project wins too.
+    const theirTargets = new Set(Object.entries(host.targets(m.projectId)).filter(([name]) => !ours.has(name)).map(([, target]) => target))
+    const kept = list.filter(s => (have.has(s.name) && !ours.has(s.name)) || (s.target !== undefined && theirTargets.has(s.target)))
+    const incoming = list.filter(s => !kept.includes(s))
+    const names = [...new Set([...earlier, ...incoming.map(s => s.name)])]
+    this.job.writtenSecrets = { projectId: m.projectId, names }
+    for (const secret of kept) {
+      const warning = `The secret ${secret.name} was already here and was kept.`
+      if (!this.job.warnings.includes(warning)) this.job.warnings.push(warning)
+    }
+    saveJob(this.options.configDir, this.job)
+    if (incoming.length > 0) host.importMoved(m.projectId, incoming)
+  }
+
   private async stash(): Promise<void> {
     const m = this.manifest
     if (!m.git || !m.stash) return
@@ -485,7 +521,7 @@ export async function applyMove(options: ApplyMoveOptions): Promise<MoveJob> {
  * the folder was there, empty, before) and the session files the job wrote,
  * then the staging files. The job stays, `aborted`. Null when there is no job.
  */
-export function abortMove(configDir: string, moveId: string): MoveJob | null {
+export function abortMove(configDir: string, moveId: string, secrets?: MoveSecretsHost): MoveJob | null {
   const job = readMoveJob(configDir, moveId)
   const staging = moveStagingDir(configDir, moveId)
   if (!job) {
@@ -496,6 +532,7 @@ export function abortMove(configDir: string, moveId: string): MoveJob | null {
     if (job.createdTarget) fs.rmSync(job.targetDir, { recursive: true, force: true })
     else if (fs.existsSync(job.targetDir)) clearDir(job.targetDir)
     for (const file of job.writtenSessions) fs.rmSync(file, { recursive: true, force: true })
+    if (job.writtenSecrets && secrets) secrets.remove(job.writtenSecrets.projectId, job.writtenSecrets.names)
     job.state = 'aborted'
     delete job.current
     delete job.result

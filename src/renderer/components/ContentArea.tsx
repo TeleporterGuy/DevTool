@@ -503,7 +503,7 @@ export default function ContentArea(): React.ReactElement {
               {canLandTask(project, task) && (
                 <TaskLandingBanner project={project} stream={findStreamOfTask(project, task.id)!} task={task} />
               )}
-              <TaskSecretBanner taskId={task.id} />
+              <TaskSecretBanner taskId={task.id} projectName={project.name} />
               <DeskLoopProgress project={project} task={task} />
               {task.draft
                 ? <DeskDraftBody project={project} task={task} />

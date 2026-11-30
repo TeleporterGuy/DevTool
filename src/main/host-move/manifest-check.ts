@@ -2,6 +2,8 @@ import path from 'path'
 import { MOVE_MANIFEST_VERSION, type MoveManifest } from '../../shared/host-move'
 import type { MoveGit } from './git'
 import { isSafeMovePath } from './pack-format'
+import { MOVE_SECRETS_ENTRY } from './secrets'
+import { PROJECT_SECRETS_PER_PROJECT_MAX } from '../../shared/project-secrets'
 
 /**
  * A pack comes from another host, so the target trusts nothing in its manifest:
@@ -81,6 +83,10 @@ export async function checkManifest(m: MoveManifest, moveId: string, git: MoveGi
   checkEntry(m.archive, 'archive.json')
   if (m.notes !== undefined) checkEntry(m.notes, 'notes.json')
   if (m.bundle !== undefined) checkEntry(m.bundle, 'the bundle', 'git/')
+  if (m.secrets !== undefined) {
+    if (!m.secrets || typeof m.secrets !== 'object' || m.secrets.entry !== MOVE_SECRETS_ENTRY) fail('bad secrets entry')
+    if (!Number.isInteger(m.secrets.count) || m.secrets.count < 1 || m.secrets.count > PROJECT_SECRETS_PER_PROJECT_MAX) fail('bad secrets count')
+  }
   if (m.stash !== undefined && !SHA.test(m.stash)) fail('the stash is not a commit id')
   if (m.stashMessage !== undefined && (typeof m.stashMessage !== 'string' || m.stashMessage.length > 1000)) fail('bad stash message')
 

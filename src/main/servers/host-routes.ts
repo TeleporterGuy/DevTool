@@ -248,9 +248,17 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   // (DesktopRouting folds them in); an answer goes to the host of the request's tab (the third argument).
   'secret-requests-get': 'local',
   'secret-answer': { by: [{ tab: 2 }], remote: 'custom' },
-  // remembered secrets: only this desktop has a keychain
-  'secrets-list': 'local',
-  'secrets-delete': 'local',
+  // a project's secrets (ipc/project-secrets.ts): on the host that owns the project, which alone
+  // can decrypt them; the switches are each host's own, named by the first argument (`local` or a server id)
+  'project-secrets-list': project0,
+  'project-secrets-set-value': project0,
+  'project-secrets-set-file': project0,
+  'project-secrets-delete': project0,
+  'project-secrets-set-confirm': project0,
+  'project-secrets-import-candidates': project0,
+  'project-secrets-import': project0,
+  'project-secrets-settings-get': { by: [{ host: 0 }] },
+  'project-secrets-settings-set': { by: [{ host: 0 }] },
 
   // adding a server project (ipc/host-fs.ts): the first argument names the host
   'server-list-dirs': { by: [{ host: 0 }] },

@@ -10,6 +10,7 @@ import type { ServersState } from '../src/shared/servers'
 import { fixtureProject } from './helpers/streams-fixtures'
 import type { DecodedImage, ImageCodec } from '../src/main/mobile/chat-image'
 import type { OutputStyle } from '../src/shared/output-style'
+import type { ProjectSecretsSettings } from '../src/shared/project-secrets'
 
 /**
  * A desktop's routing put together around a fake ServerHub: the server's
@@ -24,7 +25,7 @@ afterEach(() => {
 
 type Handler = (ctx: IpcContext, ...args: unknown[]) => unknown
 
-function setup(options: { images?: ImageCodec; serverProjects?: Project[]; worktreeStates?: Record<string, unknown>; outputStyle?: OutputStyle; secretRequests?: unknown } = {}) {
+function setup(options: { images?: ImageCodec; serverProjects?: Project[]; worktreeStates?: Record<string, unknown>; outputStyle?: OutputStyle; secretRequests?: unknown; features?: string[] } = {}) {
   const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devtool-routing-'))
   dirs.push(configDir)
   const serverData: ProjectsData = {
@@ -44,6 +45,7 @@ function setup(options: { images?: ImageCodec; serverProjects?: Project[]; workt
     getState: () => state,
     onStateChange: () => () => {},
     onEvent: (listener) => { eventListeners.add(listener); return () => eventListeners.delete(listener) },
+    hasFeature: (_serverId, feature) => (options.features ?? []).includes(feature),
     call: async (serverId, clientId, ch, args = []) => {
       calls.push({ serverId, clientId, ch, args })
       if (ch === 'load-projects') return { local: { revision: 77, data: serverData } }
@@ -76,7 +78,11 @@ function setup(options: { images?: ImageCodec; serverProjects?: Project[]; workt
   const styleListeners = new Set<(style: OutputStyle) => void>()
   const setStyle = (next: OutputStyle) => { style = next; for (const listener of styleListeners) listener(next) }
   const foreignSecrets: Array<[string, unknown]> = []
+  let secretsSettings: ProjectSecretsSettings = { deliver: true, confirmNew: false }
+  const secretsListeners = new Set<(settings: ProjectSecretsSettings) => void>()
+  const setSecretsSettings = (next: ProjectSecretsSettings) => { secretsSettings = next; for (const listener of secretsListeners) listener(next) }
   routing.attachHost({
+    projectSecretsSettings: { get: () => secretsSettings, onChange: (listener) => { secretsListeners.add(listener); return () => secretsListeners.delete(listener) } },
     serverSecretRequests: { setForeign: (serverId, list) => { foreignSecrets.push([serverId, list]) } },
     getProjectsData: () => localData,
     onProjectsChanged: () => () => {},
@@ -96,7 +102,7 @@ function setup(options: { images?: ImageCodec; serverProjects?: Project[]; workt
   wrapped.handle('chat-send', [], (() => 'sent here') as never)
   wrapped.handle('secret-answer', [], (() => 'answered here') as never)
   const emit = (event: ServerEvent) => { for (const listener of eventListeners) listener(event) }
-  return { routing, hub, calls, sent, broadcast, handlers, emit, setStyle, foreignSecrets }
+  return { routing, hub, calls, sent, broadcast, handlers, emit, setStyle, foreignSecrets, setSecretsSettings }
 }
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
@@ -167,6 +173,27 @@ describe('DesktopRouting', () => {
     await flush()
     // An unchanged style is not sent again.
     expect(styleCalls()).toEqual([['srvA', 'ste100'], ['srvA', 'standard']])
+  })
+
+  it('sends Settings › Secrets to a server that keeps secrets when it comes online and on every change', async () => {
+    const t = setup({ features: ['secrets'] })
+    t.routing.attachHub(t.hub)
+    await flush()
+    const pushes = () => t.calls.filter(c => c.ch === 'project-secrets-settings-set').map(c => [c.serverId, ...c.args])
+    expect(pushes()).toEqual([['srvA', 'srvA', { deliver: true, confirmNew: false }]])
+
+    t.setSecretsSettings({ deliver: false, confirmNew: true })
+    await flush()
+    expect(pushes()).toEqual([['srvA', 'srvA', { deliver: true, confirmNew: false }], ['srvA', 'srvA', { deliver: false, confirmNew: true }]])
+  })
+
+  it('sends Settings › Secrets to no server older than project secrets', async () => {
+    const t = setup()
+    t.routing.attachHub(t.hub)
+    await flush()
+    t.setSecretsSettings({ deliver: false, confirmNew: false })
+    await flush()
+    expect(t.calls.filter(c => c.ch === 'project-secrets-settings-set')).toEqual([])
   })
 
   it('scales a server chat\'s images down to fit one link message, and leaves small ones as they are', async () => {

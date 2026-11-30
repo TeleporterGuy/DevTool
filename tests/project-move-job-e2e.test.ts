@@ -11,6 +11,10 @@ import { diagnosticStreamKinds } from '../src/main/host/link/diagnostic-streams'
 import { HostMoves } from '../src/main/host-move/host-moves'
 import { ServerProjects } from '../src/main/servers/server-projects'
 import { ProjectMoves, moveEndpoint, type MoveEndpointsDeps } from '../src/main/servers/project-move-job'
+import { b64uEncode } from '../protocol/ts/encoding.ts'
+import { openBox } from '../protocol/ts/seal.ts'
+import { KeyFileProvider } from '../src/main/secrets/key-provider'
+import { ProjectSecretStore } from '../src/main/secrets/project-secret-store'
 import { pairByCode, startTestDesktop, startTestRelay, startTestServer, waitFor, type TestDesktop, type TestServer } from './helpers/host-link'
 
 /**
@@ -93,9 +97,14 @@ describe.skipIf(process.platform === 'win32')('Move to… (real relay, real git)
     const tip = git(dir, 'rev-parse', 'HEAD')
     fs.writeFileSync(path.join(dir, 'README'), 'hello\nchanged\n')
     fs.writeFileSync(path.join(dir, '.env'), 'X=1\n')
+    // A delivered copy of a project file secret: it travels sealed, not in the clear.
+    fs.writeFileSync(path.join(dir, '.env.local'), 'TOKEN=sealed-file-1\n')
 
     // This desktop: its projects and its own HostMoves, in the config dir the orchestrator stages in.
     const cfg = path.join(root, 'desk-cfg')
+    const deskSecrets = new ProjectSecretStore(cfg, new KeyFileProvider(path.join(root, 'desk-keys', 'secrets.key')))
+    deskSecrets.setValue('p', 'API_TOKEN', 'sealed-value-123', { confirm: false })
+    deskSecrets.setFile('p', 'env-local', '.env.local', 'TOKEN=sealed-file-1\n', { confirm: false })
     let local: ProjectsData = { projects: [appProject(dir)], tags: [], projectOrder: ['p'], pinnedItems: [] }
     const progress = new Set<(event: MoveHostProgress) => void>()
     const hostMoves = new HostMoves({
@@ -113,7 +122,16 @@ describe.skipIf(process.platform === 'win32')('Move to… (real relay, real git)
       endTabs: async () => {},
       agentClis: async () => ({ clis: { claude: { found: false }, codex: { found: false }, pi: { found: false } }, platform: process.platform, checkedAt: 0 }) as never,
       progress: (event) => { for (const l of progress) l(event) },
-      log: () => {}
+      log: () => {},
+      secrets: {
+        exportProject: (projectId) => deskSecrets.exportProject(projectId),
+        names: (projectId) => deskSecrets.list(projectId).map(s => s.name),
+        targets: (projectId) => Object.fromEntries(deskSecrets.list(projectId).flatMap(s => s.target ? [[s.name, s.target]] : [])),
+        importMoved: (projectId, list) => deskSecrets.importMoved(projectId, list),
+        remove: (projectId, names) => { for (const n of names) deskSecrets.delete(projectId, n) },
+        deleteProject: (projectId) => deskSecrets.deleteProject(projectId),
+        open: (sealed) => openBox(sealed, d.identity.get().x25519.priv)
+      }
     })
     const projects = new ServerProjects({ configDir: cfg, localProjects: () => local.projects, broadcast: () => {}, log: () => {} })
     projects.attach(d.hub)
@@ -140,7 +158,8 @@ describe.skipIf(process.platform === 'win32')('Move to… (real relay, real git)
         commit: (next) => { local = next; projects.localChanged(); visible() },
         addArchive: () => {},
         forgetArchive: () => {},
-        savedSecretCount: () => 0,
+        savedSecretCount: (projectId) => deskSecrets.list(projectId).length,
+        sealKey: () => b64uEncode(d.identity.get().x25519.pub),
         startStreamRun: async () => {}
       },
       hub: d.hub,
@@ -179,7 +198,7 @@ describe.skipIf(process.platform === 'win32')('Move to… (real relay, real git)
     moves.start()
 
     const targets = moves.targets('p')
-    expect(targets.targets.map(t => [t.name, t.available])).toEqual([['Lab', true], ['Cloud', true]])
+    expect(targets.targets.map(t => [t.name, t.available, t.secrets])).toEqual([['Lab', true, 'travel'], ['Cloud', true, 'travel']])
     const scan = await moves.scan('p')
     expect(scan.cloneRemote?.url).toBe(origin)
     const labDir = path.join(root, 'lab', 'app')
@@ -202,6 +221,12 @@ describe.skipIf(process.platform === 'win32')('Move to… (real relay, real git)
     expect(git(labDir, 'rev-parse', 'HEAD')).toBe(tip)
     expect(fs.readFileSync(path.join(labDir, 'README'), 'utf8')).toBe('hello\nchanged\n')
     expect(fs.readFileSync(path.join(labDir, '.env'), 'utf8')).toBe('X=1\n')
+    // The secrets went sealed to Lab's key: Lab keeps them under its own, this Mac has none left.
+    // (Lab writes `.env.local` itself when the install run starts: that is delivery, not the pack.)
+    const secretNames = async (serverId: string) =>
+      ((await d.hub.call(serverId, 'main', 'project-secrets-list', ['p']) as { secrets: { name: string }[] }).secrets).map(s => s.name).sort()
+    expect(await secretNames(lab.id)).toEqual(['API_TOKEN', 'env-local'])
+    expect(deskSecrets.list('p')).toEqual([])
     // The old folder stays on this Mac, listed as a leftover; the staging is gone.
     expect(fs.existsSync(path.join(dir, '.env'))).toBe(true)
     expect(fs.existsSync(path.join(cfg, 'moves', first))).toBe(false)
@@ -226,6 +251,9 @@ describe.skipIf(process.platform === 'win32')('Move to… (real relay, real git)
     expect(git(cloudDir, 'rev-parse', 'HEAD')).toBe(tip)
     expect(fs.readFileSync(path.join(cloudDir, 'README'), 'utf8')).toBe('hello\nchanged\n')
     expect(fs.readFileSync(path.join(cloudDir, '.env'), 'utf8')).toBe('X=1\n')
+    // Lab → Cloud: sealed by Lab to Cloud's key, through this desktop.
+    expect(await secretNames(cloud.id)).toEqual(['API_TOKEN', 'env-local'])
+    expect(await secretNames(lab.id)).toEqual([])
     // Lab keeps the folder as its leftover.
     const leftovers = await moves.leftovers()
     expect(leftovers.map(l => [l.hostName, l.dir])).toEqual(expect.arrayContaining([['This Mac', dir], ['Lab', labDir]]))

@@ -10,6 +10,15 @@ import ServerFolderList from '../servers/ServerFolderList'
 import { endpointKey } from './moveRules'
 import { carryingSummary, formatBytes, groupLabel, missingAgentsNote, scanGroups, skippedText, workingNote } from './moveText'
 
+/** Where the project's secrets go: sealed to the target, or left on the source (an older host). */
+function secretsText(count: number, travel: boolean, from: string, to: string): string {
+  const one = count === 1
+  const what = one ? 'The project\'s secret' : `The project's ${count} secrets`
+  return travel
+    ? `${what} ${one ? 'travels' : 'travel'} encrypted: only ${to} can open ${one ? 'it' : 'them'}.`
+    : `${what} ${one ? 'stays' : 'stay'} on ${from}: ${to} needs an update to take ${one ? 'it' : 'them'}.`
+}
+
 /** How long the folder field rests before the target checks it. */
 export const MOVE_PROBE_DEBOUNCE_MS = 400
 
@@ -86,7 +95,8 @@ export default function MoveProjectDialog({ project, workingTasks = 0, initialTa
   }, [project.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const targetKey = target ? endpointKey(target) : null
-  const targetName = targets?.targets.find(t => target && sameEndpoint(t.target, target))?.name ?? ''
+  const targetOption = targets?.targets.find(t => target && sameEndpoint(t.target, target))
+  const targetName = targetOption?.name ?? ''
   const fromName = targets?.fromName ?? 'here'
   const probeKey = targetKey && path.trim() ? `${targetKey}\n${path.trim()}\n${probeNonce}` : null
 
@@ -313,6 +323,13 @@ export default function MoveProjectDialog({ project, workingTasks = 0, initialTa
               </div>
             )}
             {scan.warnings.map(warning => <HelperText key={warning}><span className="text-warn" data-testid="move-warning">{warning}</span></HelperText>)}
+            {!!scan.secretCount && targetOption?.secrets && (
+              <HelperText>
+                <span className={targetOption.secrets === 'stay' ? 'text-warn' : undefined} data-testid="move-secrets">
+                  {secretsText(scan.secretCount, targetOption.secrets === 'travel', fromName, targetName)}
+                </span>
+              </HelperText>
+            )}
             {scan.missingSessions.length > 0 && (
               <HelperText>{scan.missingSessions.length === 1 ? 'One chat has' : `${scan.missingSessions.length} chats have`} no history on {fromName}: {scan.missingSessions.length === 1 ? 'it starts' : 'they start'} fresh there.</HelperText>
             )}

@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, nativeTheme, powerMonitor, shell } from 'e
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { b64uEncode } from '../../protocol/ts/encoding.ts'
 import { HostServices } from './host/host-services'
 import { ServerHub } from './servers/server-hub'
 import { desktopBundle, desktopBundleDir } from './servers/desktop-bundle'
@@ -191,6 +192,7 @@ export class AppRuntime {
         addArchive: (projectId, archive) => this.host.addArchive(projectId, archive),
         forgetArchive: (projectId) => this.host.forgetArchive(projectId),
         savedSecretCount: (projectId) => this.host.savedSecretCount(projectId),
+        sealKey: () => b64uEncode(this.host.identity.get().x25519.pub),
         startStreamRun: (projectId, streamId, commandId) => this.host.startStreamRun(projectId, streamId, commandId)
       },
       hub: this.servers,

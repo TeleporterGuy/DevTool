@@ -202,6 +202,83 @@ export const TASK_DRAFT_PROMPT_LIMIT = 20000
 
 export interface TaskDraftStartParams { taskId: string; prompt: string }
 
+/**
+ * Project secrets (SPEC.md §8.32): the named values and files a project's host
+ * gives every task of the project. The phone edits them write-only: names,
+ * kinds, targets and flags come back, never a value.
+ */
+export const PROJECT_SECRETS_LIST_OP = 'project.secrets.list'
+export const PROJECT_SECRETS_SET_VALUE_OP = 'project.secrets.setValue'
+export const PROJECT_SECRETS_SET_FILE_OP = 'project.secrets.setFile'
+export const PROJECT_SECRETS_DELETE_OP = 'project.secrets.delete'
+export const PROJECT_SECRETS_SET_CONFIRM_OP = 'project.secrets.setConfirm'
+export const PROJECT_SECRETS_IMPORT_CANDIDATES_OP = 'project.secrets.importCandidates'
+export const PROJECT_SECRETS_IMPORT_OP = 'project.secrets.import'
+/** The handshake feature (§8.1) a host lists when it answers the seven. */
+export const PROJECT_SECRETS_FEATURE = 'project.secrets'
+
+/**
+ * `secret.answer` (SPEC.md §8.32): the phone answers an open secret prompt the
+ * inbox lists (`secrets`): Allow or Deny a Confirm each use secret, or type
+ * the value an agent's `request_secret` asks for.
+ */
+export const SECRET_ANSWER_OP = 'secret.answer'
+/** The handshake feature (§8.1) a host lists when its inbox carries `secrets` and it answers `secret.answer`. */
+export const SECRET_ANSWER_FEATURE = 'secret.answer'
+
+export const ProjectSecretLimits = {
+  /** A value secret's bytes (UTF-16 code units on the wire). */
+  value: 64 * 1024,
+  /** A file secret's bytes, before base64. */
+  file: 1024 * 1024,
+  /** A name: an env var (`OPENAI_API_KEY`) or a file's slug (`aws-credentials`). */
+  name: 128,
+  /** A file's target path. */
+  target: 1024,
+  /** Picks per import. */
+  picks: 200
+} as const
+
+export interface ProjectSecretsParams { projectId: string }
+/** One secret as the phone sees it: everything but the value. */
+export interface ProjectSecretEntry {
+  name: string
+  kind: 'value' | 'file'
+  /** A file's target: `~/.aws/credentials` or `config/master.key`. */
+  target?: string
+  /** Confirm each use. */
+  confirm: boolean
+  size: number
+  savedAt: number
+  savedBy?: string
+}
+export interface ProjectSecretsListResult {
+  secrets: ProjectSecretEntry[]
+  /** The host can encrypt secrets now. */
+  canSave: boolean
+  /** The host's switches; read-only on the phone. */
+  settings: { deliver: boolean; confirmNew: boolean }
+}
+export interface ProjectSecretsSetValueParams { projectId: string; name: string; value: string; confirm?: boolean }
+/** `content` is the file, base64 (standard alphabet). */
+export interface ProjectSecretsSetFileParams { projectId: string; name: string; target: string; content: string; confirm?: boolean }
+export interface ProjectSecretsSetResult { secret: ProjectSecretEntry }
+export interface ProjectSecretsDeleteParams { projectId: string; name: string }
+export interface ProjectSecretsSetConfirmParams { projectId: string; name: string; confirm: boolean }
+export interface ProjectSecretImportCandidateEntry { path: string; target: string; name: string; size: number; tooBig: boolean }
+export interface ProjectSecretsImportCandidatesResult { candidates: ProjectSecretImportCandidateEntry[] }
+export interface ProjectSecretsImportParams { projectId: string; picks: Array<{ target: string; name?: string }> }
+export interface ProjectSecretsImportResult { imported: ProjectSecretEntry[]; errors: Array<{ target: string; error: string }> }
+
+export type SecretAnswerReply =
+  | { kind: 'allow' }
+  | { kind: 'decline' }
+  /** The value the project already has saved under that name (the request's `saved`). */
+  | { kind: 'saved' }
+  /** `remember` (default true) keeps it as a project secret on the host. */
+  | { kind: 'value'; value: string; remember: boolean }
+export interface SecretAnswerParams { requestId: string; answer: SecretAnswerReply }
+
 /** `tab.close` (SPEC.md §8.8): close one agent or terminal tab of a task. */
 export const TAB_CLOSE_OP = 'tab.close'
 /** The handshake feature (§8.1) a desktop lists when it answers `tab.close`. */
@@ -1568,6 +1645,95 @@ export function parseTaskDraftStartParams(params: unknown): TaskDraftStartParams
   if (!prompt.trim()) fail('prompt must not be empty')
   if (prompt.length > TASK_DRAFT_PROMPT_LIMIT) fail(`prompt must be at most ${TASK_DRAFT_PROMPT_LIMIT} characters`)
   return { taskId: str(o, 'taskId'), prompt }
+}
+
+function secretName(o: Obj): string {
+  const name = str(o, 'name')
+  if (!name) fail('name is empty')
+  if (name.length > ProjectSecretLimits.name) fail(`name over ${ProjectSecretLimits.name} characters`)
+  return name
+}
+
+function secretConfirm(o: Obj, out: { confirm?: boolean }): void {
+  if (!absent(o, 'confirm')) out.confirm = bool(o, 'confirm')
+}
+
+/** `project.secrets.list` and `.importCandidates` params (the host's side). */
+export function parseProjectSecretsParams(params: unknown): ProjectSecretsParams {
+  return { projectId: str(obj(params, 'params'), 'projectId') }
+}
+
+/**
+ * `project.secrets.setValue` params (the host's side). Throws ProtocolError on an
+ * empty or too-long name, or an empty value over {@link ProjectSecretLimits.value}.
+ * Whether the name is one the host takes is the host's answer (`bad-request`).
+ */
+export function parseProjectSecretsSetValueParams(params: unknown): ProjectSecretsSetValueParams {
+  const o = obj(params, 'params')
+  const value = str(o, 'value')
+  if (!value) fail('value is empty')
+  if (value.length > ProjectSecretLimits.value) fail(`value over ${ProjectSecretLimits.value} characters`)
+  const out: ProjectSecretsSetValueParams = { projectId: str(o, 'projectId'), name: secretName(o), value }
+  secretConfirm(o, out)
+  return out
+}
+
+const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/
+
+/** `project.secrets.setFile` params (the host's side): `content` base64 of at most {@link ProjectSecretLimits.file} bytes. */
+export function parseProjectSecretsSetFileParams(params: unknown): ProjectSecretsSetFileParams {
+  const o = obj(params, 'params')
+  const target = str(o, 'target').trim()
+  if (!target) fail('target is empty')
+  if (target.length > ProjectSecretLimits.target) fail(`target over ${ProjectSecretLimits.target} characters`)
+  const content = str(o, 'content')
+  if (content.length % 4 !== 0 || !BASE64_RE.test(content)) fail('content must be base64')
+  if (content.length > Math.ceil(ProjectSecretLimits.file / 3) * 4) fail(`content over ${ProjectSecretLimits.file} bytes`)
+  const out: ProjectSecretsSetFileParams = { projectId: str(o, 'projectId'), name: secretName(o), target, content }
+  secretConfirm(o, out)
+  return out
+}
+
+/** `project.secrets.delete` params (the host's side). */
+export function parseProjectSecretsDeleteParams(params: unknown): ProjectSecretsDeleteParams {
+  const o = obj(params, 'params')
+  return { projectId: str(o, 'projectId'), name: secretName(o) }
+}
+
+/** `project.secrets.setConfirm` params (the host's side). */
+export function parseProjectSecretsSetConfirmParams(params: unknown): ProjectSecretsSetConfirmParams {
+  const o = obj(params, 'params')
+  return { projectId: str(o, 'projectId'), name: secretName(o), confirm: bool(o, 'confirm') }
+}
+
+/** `project.secrets.import` params (the host's side): 1 to {@link ProjectSecretLimits.picks} picks. */
+export function parseProjectSecretsImportParams(params: unknown): ProjectSecretsImportParams {
+  const o = obj(params, 'params')
+  const list = arr(o, 'picks')
+  if (list.length === 0) fail('picks is empty')
+  if (list.length > ProjectSecretLimits.picks) fail(`more than ${ProjectSecretLimits.picks} picks`)
+  const picks = list.map((value) => {
+    const p = obj(value, 'pick')
+    const target = str(p, 'target')
+    if (!target || target.length > ProjectSecretLimits.target) fail('target is empty or too long')
+    if (absent(p, 'name')) return { target }
+    return { target, name: secretName(p) }
+  })
+  return { projectId: str(o, 'projectId'), picks }
+}
+
+/** `secret.answer` params (the host's side). A value answer's `remember` defaults to true. */
+export function parseSecretAnswerParams(params: unknown): SecretAnswerParams {
+  const o = obj(params, 'params')
+  const requestId = str(o, 'requestId')
+  if (!requestId) fail('requestId is empty')
+  const a = obj(o.answer, 'answer')
+  const kind = oneOf(a, 'kind', ['allow', 'decline', 'saved', 'value'] as const)
+  if (kind !== 'value') return { requestId, answer: { kind } }
+  const value = str(a, 'value')
+  if (!value) fail('value is empty')
+  if (value.length > ProjectSecretLimits.value) fail(`value over ${ProjectSecretLimits.value} characters`)
+  return { requestId, answer: { kind, value, remember: absent(a, 'remember') ? true : bool(a, 'remember') } }
 }
 
 /** `task.land` result (the phone's side). A status outside {@link TASK_LAND_STATUSES} throws. */

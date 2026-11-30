@@ -275,6 +275,11 @@ public enum DesktopFeature {
     public static let taskChildren = "task.children"
     /// Tasks carry `draft`, and the desktop answers `task.draft.start` (§8.31).
     public static let taskDraft = "task.draft"
+    /// The host answers `project.secrets.*`: a project's secrets, write-only (§8.32).
+    public static let projectSecrets = "project.secrets"
+    /// The inbox carries `secrets` (open secret prompts) and the host answers
+    /// `secret.answer` (§8.32).
+    public static let secretAnswer = "secret.answer"
 }
 
 /// `res.error.code` values. Receivers treat the code as an open string.
@@ -383,7 +388,23 @@ extension Inbox {
             pinned: o.isUnset("pinned") ? [] : try o.array("pinned").map { (v) throws(ProtocolError) in try parsePin(v) },
             // A malformed account is dropped, not the inbox.
             limits: o.isUnset("limits") ? nil : (try? o.array("limits"))?.compactMap { try? parsePlanLimit($0) },
-            moves: o.isUnset("moves") ? [] : try o.array("moves").map { (v) throws(ProtocolError) in try parseMove(v) }
+            moves: o.isUnset("moves") ? [] : try o.array("moves").map { (v) throws(ProtocolError) in try parseMove(v) },
+            secrets: o.isUnset("secrets") ? [] : try o.array("secrets").map { (v) throws(ProtocolError) in try parseSecretRequest(v) }
+        )
+    }
+
+    /// An open secret prompt (§8.32); an unknown `kind` reads as a value prompt.
+    private static func parseSecretRequest(_ value: JSONValue) throws(ProtocolError) -> InboxSecretRequest {
+        let o = try Fields(value, "secret")
+        let file = try optStr(o, "file")
+        let target = try optStr(o, "target")
+        return InboxSecretRequest(
+            id: try o.str("id"), kind: try o.str("kind") == "approve" ? .approve : .value,
+            projectId: try o.str("projectId"), taskId: try o.str("taskId"), name: try o.str("name"),
+            reason: try optStr(o, "reason") ?? "",
+            file: file?.isEmpty == false ? file : nil, target: target?.isEmpty == false ? target : nil,
+            saved: o.flag("saved"), canRemember: o["canRemember"] != .bool(false),
+            createdAt: try o.int("createdAt")
         )
     }
 
@@ -558,6 +579,7 @@ extension Inbox {
         if !pinned.isEmpty { o["pinned"] = .array(pinned.map(\.json)) }
         if let limits, !limits.isEmpty { o["limits"] = .array(limits.map(\.json)) }
         if !moves.isEmpty { o["moves"] = .array(moves.map(\.json)) }
+        if !secrets.isEmpty { o["secrets"] = .array(secrets.map(\.json)) }
         return .object(o)
     }
 }

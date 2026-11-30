@@ -1,6 +1,6 @@
 import { b64uDecode, utf8Decode, utf8Encode } from './encoding.ts'
 import { ProtocolError } from './errors.ts'
-import { BRANCHES_LIST_OP, CHAT_BASH_OP, CHAT_FORK_OP, CHAT_SEARCH_OP, CHAT_QUEUE_OP, CHAT_BTW_OP, CHAT_COMMANDS_OP, CHAT_IMAGE_OP, CHAT_PERMISSIONS_OP, CHAT_PERMISSIONS_UPDATE_OP, CHAT_PLUGINS_OP, CHAT_PLUGINS_CHANGE_OP, CHAT_SETTINGS_OP, CHAT_TASK_STOP_OP, ChatOp, PIN_SET_OP, QUEUE_RUN_OP, QUEUE_UPDATE_OP, PROJECT_NEW_OP, STREAM_COMMANDS_GET_OP, STREAM_COMMANDS_SET_OP, STREAM_COMMANDS_SUGGEST_OP, STREAM_LOGS_OP, STREAM_NEW_OP, STREAM_PUSH_OP, STREAM_PUSH_STATUS_OP, STREAM_RUN_OP, TAB_CLOSE_OP, TASK_CLOSE_OP, TASK_LAND_OP, TASK_DRAFT_START_OP, TASK_NEW_OP, TASK_TRIAGE_OP, TOKENS_USAGE_OP, parseChatViewEvent, parseLimitWindow, parseModelLimitWindows, parseTaskLanding, SCHEDULE_RUN_OP, SCHEDULE_UPDATE_OP } from './chat-messages.ts'
+import { BRANCHES_LIST_OP, PROJECT_SECRETS_DELETE_OP, PROJECT_SECRETS_IMPORT_CANDIDATES_OP, PROJECT_SECRETS_IMPORT_OP, PROJECT_SECRETS_LIST_OP, PROJECT_SECRETS_SET_CONFIRM_OP, PROJECT_SECRETS_SET_FILE_OP, PROJECT_SECRETS_SET_VALUE_OP, SECRET_ANSWER_OP, CHAT_BASH_OP, CHAT_FORK_OP, CHAT_SEARCH_OP, CHAT_QUEUE_OP, CHAT_BTW_OP, CHAT_COMMANDS_OP, CHAT_IMAGE_OP, CHAT_PERMISSIONS_OP, CHAT_PERMISSIONS_UPDATE_OP, CHAT_PLUGINS_OP, CHAT_PLUGINS_CHANGE_OP, CHAT_SETTINGS_OP, CHAT_TASK_STOP_OP, ChatOp, PIN_SET_OP, QUEUE_RUN_OP, QUEUE_UPDATE_OP, PROJECT_NEW_OP, STREAM_COMMANDS_GET_OP, STREAM_COMMANDS_SET_OP, STREAM_COMMANDS_SUGGEST_OP, STREAM_LOGS_OP, STREAM_NEW_OP, STREAM_PUSH_OP, STREAM_PUSH_STATUS_OP, STREAM_RUN_OP, TAB_CLOSE_OP, TASK_CLOSE_OP, TASK_LAND_OP, TASK_DRAFT_START_OP, TASK_NEW_OP, TASK_TRIAGE_OP, TOKENS_USAGE_OP, parseChatViewEvent, parseLimitWindow, parseModelLimitWindows, parseTaskLanding, SCHEDULE_RUN_OP, SCHEDULE_UPDATE_OP } from './chat-messages.ts'
 import type { ChatViewEvent, ChatViewLimitWindow, ChatViewModelLimitWindow, TaskLanding } from './chat-messages.ts'
 import { PushOp } from './push.ts'
 
@@ -298,6 +298,34 @@ export interface Inbox {
   limits?: InboxPlanLimit[]
   /** Project moves the desktop drives, oldest first; absent when there are none (§8.30). */
   moves?: InboxMove[]
+  /** Open secret prompts of this host's tasks, oldest first; absent when there are none (§8.32). */
+  secrets?: InboxSecretRequest[]
+}
+
+/**
+ * An open secret prompt (§8.32 `secrets`): `approve` waits for Allow or Deny
+ * before a project secret flagged Confirm each use reaches the task; `value`
+ * is an agent's `request_secret`, answered with the value.
+ */
+export interface InboxSecretRequest {
+  /** What `secret.answer` names. */
+  id: string
+  kind: 'value' | 'approve'
+  projectId: string
+  taskId: string
+  /** The env var (`OPENAI_API_KEY`) or, for an approval, a file secret's name. */
+  name: string
+  /** Why the agent needs it, in its words; an approval's says what it is. */
+  reason: string
+  /** `value`: where the value is written, relative to the task's folder. */
+  file?: string
+  /** `approve`: a file secret's target. */
+  target?: string
+  /** `value`: the project has a value saved under `name` (answer `saved`). */
+  saved?: true
+  /** `value`: false when the host can't keep the value now (Remember is off). */
+  canRemember?: false
+  createdAt: number
 }
 
 /** One claude.ai login's plan windows, as the desktop's hosts last read them (§4.4 `limits`). */
@@ -375,6 +403,14 @@ export const AppOp = {
   TaskTriage: TASK_TRIAGE_OP,
   TaskLand: TASK_LAND_OP,
   TaskDraftStart: TASK_DRAFT_START_OP,
+  ProjectSecretsList: PROJECT_SECRETS_LIST_OP,
+  ProjectSecretsSetValue: PROJECT_SECRETS_SET_VALUE_OP,
+  ProjectSecretsSetFile: PROJECT_SECRETS_SET_FILE_OP,
+  ProjectSecretsDelete: PROJECT_SECRETS_DELETE_OP,
+  ProjectSecretsSetConfirm: PROJECT_SECRETS_SET_CONFIRM_OP,
+  ProjectSecretsImportCandidates: PROJECT_SECRETS_IMPORT_CANDIDATES_OP,
+  ProjectSecretsImport: PROJECT_SECRETS_IMPORT_OP,
+  SecretAnswer: SECRET_ANSWER_OP,
   StreamNew: STREAM_NEW_OP,
   StreamRun: STREAM_RUN_OP,
   StreamLogs: STREAM_LOGS_OP,
@@ -743,6 +779,27 @@ function parseMove(value: unknown): InboxMove {
   return move
 }
 
+function parseSecretRequest(value: unknown): InboxSecretRequest {
+  const o = obj(value, 'secret')
+  const kind = str(o, 'kind') === 'approve' ? 'approve' as const : 'value' as const
+  const request: InboxSecretRequest = {
+    id: str(o, 'id'),
+    kind,
+    projectId: str(o, 'projectId'),
+    taskId: str(o, 'taskId'),
+    name: str(o, 'name'),
+    reason: optStr(o, 'reason') ?? '',
+    createdAt: int(o, 'createdAt')
+  }
+  const file = optStr(o, 'file')
+  if (file) request.file = file
+  const target = optStr(o, 'target')
+  if (target) request.target = target
+  if (o.saved === true) request.saved = true
+  if (o.canRemember === false) request.canRemember = false
+  return request
+}
+
 function parsePin(value: unknown): InboxPin {
   const o = obj(value, 'pin')
   const pin: InboxPin = { projectId: str(o, 'projectId') }
@@ -786,6 +843,10 @@ export function parseInbox(value: unknown): Inbox {
   if (o.moves !== undefined && o.moves !== null) {
     const moves = arr(o, 'moves').map(parseMove)
     if (moves.length > 0) inbox.moves = moves
+  }
+  if (o.secrets !== undefined && o.secrets !== null) {
+    const secrets = arr(o, 'secrets').map(parseSecretRequest)
+    if (secrets.length > 0) inbox.secrets = secrets
   }
   return inbox
 }

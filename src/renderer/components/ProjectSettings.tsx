@@ -433,7 +433,7 @@ export default function ProjectSettings({ project, onSave, onClose, onMove }: Pr
         </SetBlock>
       )}
 
-      {!isRemoteProject(project) && !project.host && <ProjectSecrets projectId={project.id} />}
+      <ProjectSecrets project={project} />
 
       <SetBlock label="Hide from mobile" divider>
         <div className="flex items-center justify-between gap-3">

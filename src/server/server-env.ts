@@ -6,6 +6,7 @@ import type { ImageCodec } from '../main/mobile/chat-image'
 import type { SecretEncryptor } from '../main/mobile/identity'
 import type { PowerSaveApi } from '../main/sleep-blocker'
 import type { ServerHostInfo } from '../shared/servers'
+import { KeyFileProvider, serverSecretsKeyPath } from '../main/secrets/key-provider'
 
 /**
  * Where a server keeps everything: `$DEVTOOL_SERVER_HOME`, by default `~/.devtool-server`.
@@ -205,6 +206,8 @@ export function createServerHostEnv({ paths, manifest, bundleDir, powerSave, log
     appVersion: manifest.version,
     resourcePath: (name) => path.join(bundleDir, name),
     secrets: plaintextSecrets,
+    // Project secrets: a key of its own beside the data dir, never in it (`<home>/keys/secrets.key`).
+    projectSecretKeys: new KeyFileProvider(serverSecretsKeyPath(paths.home)),
     powerSave,
     images: passThroughImageCodec,
     log,

@@ -520,6 +520,65 @@ final class AppModel {
         return try await connection.suggestStreamCommands(projectId: projectId, streamId: streamId)
     }
 
+    // MARK: - Project secrets (§8.32)
+
+    private func secretsConnection(_ desktopId: String) throws -> any DesktopConnection {
+        guard let connection = connections[desktopId] else { throw DesktopConnectionError.notConnected }
+        return connection
+    }
+
+    /// `project.secrets.list`: names, kinds and flags; never a value.
+    func projectSecrets(projectId: String, desktopId: String) async throws -> ProjectSecretsList {
+        try await secretsConnection(desktopId).projectSecrets(projectId: projectId)
+    }
+
+    func setSecretValue(projectId: String, name: String, value: String, confirm: Bool?, desktopId: String) async throws {
+        try await secretsConnection(desktopId).setSecretValue(projectId: projectId, name: name, value: value, confirm: confirm)
+    }
+
+    func setSecretFile(projectId: String, name: String, target: String, content: Data, confirm: Bool?, desktopId: String) async throws {
+        try await secretsConnection(desktopId).setSecretFile(projectId: projectId, name: name, target: target, content: content, confirm: confirm)
+    }
+
+    func deleteSecret(projectId: String, name: String, desktopId: String) async throws {
+        try await secretsConnection(desktopId).deleteSecret(projectId: projectId, name: name)
+    }
+
+    func setSecretConfirm(projectId: String, name: String, confirm: Bool, desktopId: String) async throws {
+        try await secretsConnection(desktopId).setSecretConfirm(projectId: projectId, name: name, confirm: confirm)
+    }
+
+    func secretImportCandidates(projectId: String, desktopId: String) async throws -> [ProjectSecretImportCandidate] {
+        try await secretsConnection(desktopId).secretImportCandidates(projectId: projectId)
+    }
+
+    func importSecrets(projectId: String, picks: [(target: String, name: String?)], desktopId: String) async throws -> ProjectSecretsImportResult {
+        try await secretsConnection(desktopId).importSecrets(projectId: projectId, picks: picks)
+    }
+
+    /// Open secret prompts (§8.32 `secrets`) of every host that answers them
+    /// from the phone, oldest first, each with its project and task when the
+    /// inbox has them.
+    func secretPrompts() -> [SecretPrompt] {
+        desktops
+            .filter { supports(DesktopFeature.secretAnswer, on: $0.id) }
+            .flatMap { desktop -> [SecretPrompt] in
+                guard let inbox = inboxes[desktop.id] else { return [] }
+                return inbox.secrets.map { request in
+                    let project = inbox.projects.first { $0.id == request.projectId }
+                    return SecretPrompt(desktopId: desktop.id, request: request, project: project,
+                                        task: project?.tasks.first { $0.id == request.taskId })
+                }
+            }
+            .sorted { $0.request.createdAt < $1.request.createdAt }
+    }
+
+    /// `secret.answer`. Throws the host's refusal (the prompt stays open);
+    /// the prompt leaves with the next inbox.
+    func answerSecret(_ prompt: SecretPrompt, _ answer: SecretAnswer) async throws {
+        try await secretsConnection(prompt.desktopId).answerSecret(requestId: prompt.request.id, answer: answer)
+    }
+
     private func project(_ projectId: String, desktopId: String) -> InboxProject? {
         inboxes[desktopId]?.projects.first { $0.id == projectId }
     }
@@ -602,7 +661,9 @@ final class AppModel {
                 // Each `.online` is a fresh handshake that ended `ok` (§7.4).
                 push?.sessionEstablished(desktopId)
             }
-        case .inbox(let inbox):
+        case .inbox(let received):
+            // The Inbox's Secrets group answers a host that lists secret.answer (§8.32).
+            let inbox = supports(DesktopFeature.secretAnswer, on: desktopId) ? received.answeringSecretsOnPhone() : received
             inboxes[desktopId] = inbox
             store.saveInbox(inbox, for: desktopId)
             // Cached chats go with their tabs.
@@ -793,6 +854,17 @@ final class AppModel {
 struct TaskRef: Hashable, Sendable {
     var desktopId: String
     var taskId: String
+}
+
+/// An open secret prompt (§8.32) with where it comes from, for the Inbox's Secrets group.
+struct SecretPrompt: Identifiable, Equatable {
+    let desktopId: String
+    let request: InboxSecretRequest
+    let project: InboxProject?
+    let task: InboxTask?
+
+    var id: String { "\(desktopId)/\(request.id)" }
+    var taskRef: TaskRef { TaskRef(desktopId: desktopId, taskId: request.taskId) }
 }
 
 /// A claude-chat tab: the conversation a task opens on.

@@ -57,6 +57,10 @@ class FakeHost implements MoveEndpointApi {
   aborted = false
   ran: string[] = []
   secrets = 0
+  /** Its hello lists `move.secrets` (this desktop always). */
+  sealsSecrets = true
+  /** `sealTo` of each pack call. */
+  sealedTo: (string | null)[] = []
   leftovers_: MoveLeftover[] = []
 
   constructor(readonly endpoint: MoveEndpoint, private readonly label: string, private readonly world: World) {}
@@ -77,6 +81,8 @@ class FakeHost implements MoveEndpointApi {
   name = () => this.label
   online = () => this.isOnline
   canMove = () => this.serves
+  canMoveSecrets = () => this.sealsSecrets
+  sealKey = () => `key-${this.label}`
   scan = async () => { this.hit('scan'); return {} as never }
   probe = async (targetPath: string) => {
     this.hit('probe')
@@ -88,7 +94,11 @@ class FakeHost implements MoveEndpointApi {
     return { stopped: ['claude-tab', 'term-tab'] }
   }
   release = async () => { this.hit('release'); this.released = true }
-  pack = async () => { this.hit('pack'); return { bytes: 100, sha256: 'a'.repeat(64) } }
+  pack: MoveEndpointApi['pack'] = async (_moveId, _projectId, _choices, sealTo) => {
+    this.hit('pack')
+    this.sealedTo.push(sealTo?.x25519Pub ?? null)
+    return { bytes: 100, sha256: 'a'.repeat(64) }
+  }
   fetchPack = async (_moveId: string, expect: { bytes: number }, onProgress: (done: number) => void) => {
     this.hit('fetchPack')
     onProgress(expect.bytes)
@@ -158,7 +168,7 @@ class FakeHost implements MoveEndpointApi {
     this.archives.delete(projectId)
   }
   runCommand = async (_projectId: string, streamId: string, commandId: string) => { this.hit('runCommand'); this.ran.push(`${streamId}/${commandId}`) }
-  savedSecrets = () => this.secrets
+  secretCount = async () => this.secrets
 }
 
 class World {
@@ -265,8 +275,24 @@ describe('ProjectMoves: directions', () => {
     expect(w.visible).toEqual([1])
     expect(w.notes).toEqual([[{ id: 'n1' }]])
     expect(view.leftover?.dir).toBe('/src/app')
-    expect(view.warnings.join('\n')).toMatch(/2 remembered secrets stay on This Mac/)
+    // Both ends move secrets: they go sealed to the target's key, no warning.
+    expect(w.local.sealedTo).toEqual(['key-Cloud'])
+    expect(view.warnings.join('\n')).not.toMatch(/secret/)
     expect(view.phase).toBe('switching')
+  })
+
+  it('leaves the secrets on the source with a warning when the target is too old to take them', async () => {
+    const w = new World()
+    w.local.projects = [project()]
+    w.local.secrets = 2
+    w.b.sealsSecrets = false
+    const moves = w.moves()
+    expect(moves.targets('p1').targets.find(t => t.name === 'Cloud')?.secrets).toBe('stay')
+    expect(moves.targets('p1').targets.find(t => t.name === 'Lab')?.secrets).toBe('travel')
+    const moveId = await moves.move('p1', w.b.endpoint, { targetPath: '~/app' })
+    const view = await until(moves, moveId, ['done'])
+    expect(w.local.sealedTo).toEqual([null])
+    expect(view.warnings.join('\n')).toMatch(/2 project secrets stay on This Mac: Cloud can't move secrets yet/)
   })
 
   it('moves a project from one server to another: pulls then pushes, with byte progress over both legs', async () => {
