@@ -7,8 +7,12 @@ import Foundation
 /// and a newer desktop's extra tab types or statuses don't break the phone.
 public enum AppProtocol {
     /// The version this build speaks (N) and the oldest it still accepts.
-    public static let version = 1
-    public static let minVersion = 1
+    /// Version 2 (streams, SPEC.md §9) is a hard cutover: a version 1 desktop
+    /// answers `incompatible` and the phone asks to update DevTool there.
+    /// Version 3 (task worktrees, §11) only adds, so a version 2 desktop still
+    /// talks; it just sends no `branch`, `landing` or `task.land`.
+    public static let version = 3
+    public static let minVersion = 2
     public static var local: VersionInfo { VersionInfo(v: version, min: minVersion) }
 }
 
@@ -145,6 +149,9 @@ public struct DesktopHello: Sendable, Equatable {
 
     public var version: VersionInfo { VersionInfo(v: v, min: min) }
 
+    /// A desktop or a DevTool server, from `app` (§4.3).
+    public var hostKind: HostKind { HostKind(app: app) }
+
     /// An unknown `result` throws: the phone can only treat it as a failed handshake.
     public static func parse(_ payload: Data) throws(ProtocolError) -> DesktopHello {
         let f = try Fields(JSONValue.parse(payload), "payload")
@@ -165,6 +172,27 @@ public struct DesktopHello: Sendable, Equatable {
     }
 }
 
+/// What answered the handshake (§4.3): the DevTool desktop app or a headless
+/// DevTool server. Phones pair with both the same way; a server says so in
+/// message 2's `app` (`devtool-server/0.3.2`), a desktop sends `devtool/0.3.2`.
+public enum HostKind: String, Codable, Sendable, Equatable {
+    case desktop
+    case server
+
+    /// The `app` a DevTool server sends, alone or before `/<version>`.
+    public static let serverApp = "devtool-server"
+
+    /// `devtool-server` or `devtool-server/…` is a server; anything else is a desktop.
+    public init(app: String) {
+        self = app == Self.serverApp || app.hasPrefix(Self.serverApp + "/") ? .server : .desktop
+    }
+
+    /// A value this build doesn't know (a newer app wrote it) reads as a desktop.
+    public init(from decoder: any Decoder) throws {
+        self = HostKind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .desktop
+    }
+}
+
 public enum AppOp {
     public static let inboxGet = "inbox.get"
 }
@@ -172,8 +200,81 @@ public enum AppOp {
 /// Optional ops a side names in its hello's `features` (§8.1). Unknown
 /// strings are ignored.
 public enum DesktopFeature {
-    /// The desktop answers `chat.new` (§8.2).
-    public static let chatNew = "chat.new"
+    /// The desktop answers `task.new` (§8.4).
+    public static let taskNew = "task.new"
+    /// The desktop answers `chat.settings` (§8.5).
+    public static let chatSettings = "chat.settings"
+    /// The desktop answers `task.close` (§8.7).
+    public static let taskClose = "task.close"
+    /// `task.close` takes `ask` and `mode`: the desktop's close question, with
+    /// its Keep branch and Discard (§8.7).
+    public static let taskCloseChoice = "task.close.choice"
+    /// The desktop answers `tab.close` (§8.8).
+    public static let tabClose = "tab.close"
+    /// The desktop answers `chat.image` and counts tool items' `images` (§8.9).
+    public static let chatImage = "chat.image"
+    /// `chat.image` also serves a user item's own attached images.
+    public static let chatImageUser = "chat.image.user"
+    /// The desktop answers `pin.set` (§8.10).
+    public static let pin = "pin"
+    /// The desktop answers `task.triage` and sends the triage fields (§8.11, §4.4).
+    public static let taskTriage = "task.triage"
+    /// The desktop answers `stream.new` (§8.12).
+    public static let streamNew = "stream.new"
+    /// The desktop answers `branches.list` (§8.13).
+    public static let branchesList = "branches.list"
+    /// The desktop answers `chat.commands`, `chat.btw`, `chat.permissions` and
+    /// `chat.permissions.update` (§8.14).
+    public static let chatCommands = "chat.commands"
+    /// The desktop answers `task.land` and sends tasks' `branch` and `landing`
+    /// (§8.15, §4.4).
+    public static let taskLand = "task.land"
+    /// The desktop's `chat.send` and `task.new` take `images` (§6.3, §8.4).
+    public static let sendImages = "send.images"
+    /// The desktop's `task.new` takes `start`: queue it, or a worktree of its own (§8.4).
+    public static let taskBusy = "task.busy"
+    /// The desktop's `task.new` takes `streamFolder`: no worktree of its own (§8.4).
+    public static let taskFolder = "task.folder"
+    /// The desktop answers `queue.update` and `queue.run`, and sends `queue` (§8.16, §4.4).
+    public static let queue = "queue"
+    /// The desktop answers `schedule.update` and `schedule.run`, and sends `schedules` (§8.25, §4.4).
+    public static let schedules = "schedules"
+    /// The desktop answers `chat.bash` (§8.17).
+    public static let chatBash = "chat.bash"
+    /// The desktop answers `chat.fork` and marks `forkable` text items (§8.27).
+    public static let chatFork = "chat.fork"
+    /// The desktop answers `chat.plugins` and `chat.plugins.change` (§8.28).
+    public static let chatPlugins = "chat.plugins"
+    /// The desktop answers `chat.search` (§8.23).
+    public static let chatSearch = "chat.search"
+    /// The desktop's `chat.send` takes `mode`, its chats carry `queue`, and it
+    /// answers `chat.queue` (§8.24).
+    public static let chatQueue = "chat.queue"
+    /// The desktop sends the chat's `tasks` and answers `chat.task.stop` (§8.20).
+    public static let chatTasks = "chat.tasks"
+    /// The desktop answers `project.new` (§8.18).
+    public static let projectNew = "project.new"
+    /// The desktop answers `stream.run` and `stream.logs`, and sends streams'
+    /// `runCommand` and `run` (§8.19, §4.4).
+    public static let streamRun = "stream.run"
+    /// `stream.run` takes `taskId`, and a `run` names the task it runs in (§8.19).
+    public static let streamRunTask = "stream.run.task"
+    /// Streams carry `commands` and `runs`, and `stream.run` and `stream.logs` take `commandId` (§8.19).
+    public static let streamRunCommands = "stream.run.commands"
+    /// The desktop answers `stream.commands.get`, `.set` and `.suggest` (§8.21).
+    public static let streamCommands = "stream.commands"
+    /// The desktop answers `stream.push.status` and `stream.push` (§8.29).
+    public static let streamPush = "stream.push"
+    /// The desktop answers `tokens.usage` (§8.22).
+    public static let tokensUsage = "tokens.usage"
+    /// The host's inbox carries `moving` on a project moving away and, on a
+    /// desktop, the `moves` it drives (§8.30). Status only.
+    public static let projectMove = "project.move"
+    /// Tasks carry `parentTaskId`, `children` and `waiting`, and `task.close`
+    /// takes `children` (§8.26).
+    public static let taskChildren = "task.children"
+    /// Tasks carry `draft`, and the desktop answers `task.draft.start` (§8.31).
+    public static let taskDraft = "task.draft"
 }
 
 /// `res.error.code` values. Receivers treat the code as an open string.
@@ -278,7 +379,94 @@ extension Inbox {
         return Inbox(
             desktop: InboxDesktop(id: try desktop.str("id"), name: try desktop.str("name")),
             generatedAt: try o.int("generatedAt"),
-            projects: try o.array("projects").map { (v) throws(ProtocolError) in try parseProject(v) }
+            projects: try o.array("projects").map { (v) throws(ProtocolError) in try parseProject(v) },
+            pinned: o.isUnset("pinned") ? [] : try o.array("pinned").map { (v) throws(ProtocolError) in try parsePin(v) },
+            // A malformed account is dropped, not the inbox.
+            limits: o.isUnset("limits") ? nil : (try? o.array("limits"))?.compactMap { try? parsePlanLimit($0) },
+            moves: o.isUnset("moves") ? [] : try o.array("moves").map { (v) throws(ProtocolError) in try parseMove(v) }
+        )
+    }
+
+    /// A move's state is kept as it is (§8.30): a newer desktop's reads as moving.
+    private static func parseMove(_ value: JSONValue) throws(ProtocolError) -> InboxMove {
+        let o = try Fields(value, "move")
+        let working = try optInt(o, "working")
+        let message = try optStr(o, "message")
+        return InboxMove(
+            id: try o.str("id"), projectId: try o.str("projectId"), projectName: try o.str("projectName"),
+            from: try o.str("from"), to: try o.str("to"), state: try o.str("state"),
+            percent: try optInt(o, "percent").map { Int(min($0, 100)) },
+            working: working.flatMap { $0 > 0 ? Int($0) : nil },
+            message: message?.isEmpty == false ? message : nil,
+            updatedAt: try o.int("updatedAt")
+        )
+    }
+
+    private static func parsePlanLimit(_ value: JSONValue) throws(ProtocolError) -> InboxPlanLimit {
+        let o = try Fields(value, "limit")
+        guard let account = try o.optNonEmpty("account") else { throw ProtocolError("account must be a string") }
+        return InboxPlanLimit(account: account, plan: try optStr(o, "plan"),
+                              fiveHour: o.isUnset("fiveHour") ? nil : try ChatLimitWindow.parse(o["fiveHour"]),
+                              sevenDay: o.isUnset("sevenDay") ? nil : try ChatLimitWindow.parse(o["sevenDay"]),
+                              models: ChatModelLimitWindow.parseList(o, "models"))
+    }
+
+    private static func parsePin(_ value: JSONValue) throws(ProtocolError) -> InboxPin {
+        let o = try Fields(value, "pin")
+        return InboxPin(projectId: try o.str("projectId"), streamId: try optStr(o, "streamId"), taskId: try optStr(o, "taskId"))
+    }
+
+    /// A status this build doesn't know is shown as idle rather than dropping the row.
+    private static func parseStatus(_ o: Fields) throws(ProtocolError) -> TabStatus {
+        let status = try o.str("status")
+        let known: [String] = ["working", "attention", "exited", "idle"]
+        return known.contains(status) ? TabStatus(rawValue: status) : .idle
+    }
+
+    private static func parseStream(_ value: JSONValue) throws(ProtocolError) -> InboxStream {
+        let o = try Fields(value, "stream")
+        return InboxStream(id: try o.str("id"), name: try o.str("name"), isMain: o["main"] == .bool(true), branch: try optStr(o, "branch"),
+                           taskWorktrees: o["taskWorktrees"] == .bool(true),
+                           queueAutoRun: o["queueAutoRun"] == .bool(true), queueTaskId: try optStr(o, "queueTaskId"),
+                           runCommand: try optStr(o, "runCommand"),
+                           // A run this build can't read (an unknown status) is dropped, not the inbox.
+                           run: o.isUnset("run") ? nil : (try? InboxStreamRun.parse(o["run"])),
+                           commands: o.isUnset("commands") ? [] : try o.array("commands").map { (v) throws(ProtocolError) in try InboxRunCommand.parse(v) },
+                           // A run this build can't read is dropped, as `run` is.
+                           runs: o.isUnset("runs") ? [] : try o.array("runs").compactMap { try? InboxCommandRun.parse($0) })
+    }
+
+    private static func parseQueuedPrompt(_ value: JSONValue) throws(ProtocolError) -> InboxQueuedPrompt {
+        let o = try Fields(value, "queued prompt")
+        return InboxQueuedPrompt(id: try o.str("id"), text: try o.str("text"), streamId: try o.str("streamId"))
+    }
+
+    private static func parseSchedules(_ values: [JSONValue]) throws(ProtocolError) -> [InboxSchedule] {
+        var out: [InboxSchedule] = []
+        for value in values {
+            if let schedule = try parseSchedule(value) { out.append(schedule) }
+        }
+        return out
+    }
+
+    /// A unit this build doesn't know drops the schedule; an outcome it doesn't know drops the run (§4.4).
+    private static func parseSchedule(_ value: JSONValue) throws(ProtocolError) -> InboxSchedule? {
+        let o = try Fields(value, "schedule")
+        let unitName = try o.str("unit")
+        guard let unit = InboxSchedule.Unit(rawValue: unitName) else { return nil }
+        let every = try o.int("every")
+        if every < 1 { throw ProtocolError("every must be at least 1") }
+        var lastRun: InboxSchedule.Run?
+        if !o.isUnset("lastRun") {
+            let r = try Fields(o["lastRun"], "lastRun")
+            if let outcome = InboxSchedule.Run.Outcome(rawValue: try r.str("outcome")) {
+                lastRun = InboxSchedule.Run(at: try r.int("at"), outcome: outcome, taskId: try optStr(r, "taskId"), note: try optStr(r, "note"))
+            }
+        }
+        return InboxSchedule(
+            id: try o.str("id"), name: try o.str("name"), prompt: try o.str("prompt"),
+            streamId: try optStr(o, "streamId"), every: Int(every), unit: unit,
+            nextRunAt: try o.int("nextRunAt"), paused: o["paused"] == .bool(true), lastRun: lastRun
         )
     }
 
@@ -297,44 +485,112 @@ extension Inbox {
             name: try o.str("name"),
             emoji: try optStr(o, "emoji"),
             remote: o["remote"] == .bool(true),
-            tasks: try o.array("tasks").map { (v) throws(ProtocolError) in try parseTask(v) }
+            streams: try o.array("streams").map { (v) throws(ProtocolError) in try parseStream(v) },
+            lastStreamId: try optStr(o, "lastStreamId"),
+            tasks: try o.array("tasks").map { (v) throws(ProtocolError) in try parseTask(v) },
+            queue: o.isUnset("queue") ? [] : try o.array("queue").map { (v) throws(ProtocolError) in try parseQueuedPrompt(v) },
+            schedules: o.isUnset("schedules") ? [] : try parseSchedules(o.array("schedules")),
+            missingFolder: o["missingFolder"] == .bool(true),
+            moving: o["moving"] == .bool(true)
         )
     }
 
     private static func parseTask(_ value: JSONValue) throws(ProtocolError) -> InboxTask {
         let o = try Fields(value, "task")
         let id = try o.str("id"), name = try o.str("name")
+        let streamId = try o.str("streamId"), streamName = try o.str("streamName")
+        let status = try parseStatus(o)
         let tabs = try o.array("tabs").map { (v) throws(ProtocolError) in try parseTab(v) }
         return InboxTask(
-            id: id, name: name,
+            id: id, name: name, streamId: streamId, streamName: streamName,
+            status: status, since: try optInt(o, "since"), activity: try optStr(o, "activity"),
             lastInteractedAt: try optInt(o, "lastInteractedAt"),
             attentionAt: try optInt(o, "attentionAt"),
+            eventAt: try optInt(o, "eventAt"),
+            unread: o["unread"] == .bool(true),
+            snoozedUntil: try optInt(o, "snoozedUntil"),
+            snoozeUntilAttention: o["snoozeUntilAttention"] == .bool(true),
+            branch: try optStr(o, "branch"),
+            landing: o.isUnset("landing") ? nil : try TaskLanding.parse(o["landing"]),
+            // Malformed counts drop the counts, not the task.
+            diff: o.isUnset("diff") ? nil : try? parseDiff(o["diff"]),
+            scheduled: try optStr(o, "scheduled"),
+            draft: o.isUnset("draft") ? nil : try parseDraft(o["draft"]),
             tabs: tabs
         )
     }
 
+    /// §8.31: an unknown agent is kept as it is.
+    private static func parseDraft(_ value: JSONValue?) throws(ProtocolError) -> InboxTaskDraft {
+        let o = try Fields(value, "draft")
+        return InboxTaskDraft(
+            prompt: try o.str("prompt"), agent: try o.str("agent"), model: try optStr(o, "model"),
+            autopilot: o["autopilot"] == .bool(true), proposedBy: try optStr(o, "proposedBy"), at: try o.int("at")
+        )
+    }
+
+    private static func parseDiff(_ value: JSONValue?) throws(ProtocolError) -> InboxTaskDiff {
+        let o = try Fields(value, "diff")
+        return InboxTaskDiff(added: Int(try o.int("added")), deleted: Int(try o.int("deleted")))
+    }
+
     private static func parseTab(_ value: JSONValue) throws(ProtocolError) -> InboxTab {
         let o = try Fields(value, "tab")
-        let status = try o.str("status")
-        let known: [String] = ["working", "attention", "exited", "idle"]
         return InboxTab(
             id: try o.str("id"),
             type: TabType(rawValue: try o.str("type")),
             title: try o.str("title"),
-            // A status this build doesn't know is shown as idle rather than dropping the tab.
-            status: known.contains(status) ? TabStatus(rawValue: status) : .idle,
+            status: try parseStatus(o),
             since: try optInt(o, "since"),
-            activity: try optStr(o, "activity")
+            activity: try optStr(o, "activity"),
+            topic: try optStr(o, "topic"),
+            chat: o["chat"] == .bool(true)
         )
     }
 
     /// Wire JSON, in the TS key order.
     public var json: JSONValue {
-        .object([
+        var o: JSONObject = [
             "desktop": .object(["id": .string(desktop.id), "name": .string(desktop.name)]),
             "generatedAt": .int(generatedAt),
             "projects": .array(projects.map(\.json)),
-        ])
+        ]
+        if !pinned.isEmpty { o["pinned"] = .array(pinned.map(\.json)) }
+        if let limits, !limits.isEmpty { o["limits"] = .array(limits.map(\.json)) }
+        if !moves.isEmpty { o["moves"] = .array(moves.map(\.json)) }
+        return .object(o)
+    }
+}
+
+extension InboxPlanLimit {
+    var json: JSONValue {
+        var o: JSONObject = ["account": .string(account)]
+        if let plan { o["plan"] = .string(plan) }
+        if let fiveHour { o["fiveHour"] = fiveHour.json }
+        if let sevenDay { o["sevenDay"] = sevenDay.json }
+        if !models.isEmpty { o["models"] = .array(models.map(\.json)) }
+        return .object(o)
+    }
+}
+
+extension InboxMove {
+    var json: JSONValue {
+        var o: JSONObject = ["id": .string(id), "projectId": .string(projectId), "projectName": .string(projectName),
+                             "from": .string(from), "to": .string(to), "state": .string(state)]
+        if let percent { o["percent"] = .int(Int64(percent)) }
+        if let working { o["working"] = .int(Int64(working)) }
+        if let message { o["message"] = .string(message) }
+        o["updatedAt"] = .int(updatedAt)
+        return .object(o)
+    }
+}
+
+extension InboxPin {
+    var json: JSONValue {
+        var o: JSONObject = ["projectId": .string(projectId)]
+        if let streamId { o["streamId"] = .string(streamId) }
+        if let taskId { o["taskId"] = .string(taskId) }
+        return .object(o)
     }
 }
 
@@ -343,16 +599,79 @@ extension InboxProject {
         var o: JSONObject = ["id": .string(id), "name": .string(name)]
         if let emoji { o["emoji"] = .string(emoji) }
         o["remote"] = .bool(remote)
+        o["streams"] = .array(streams.map(\.json))
+        if let lastStreamId { o["lastStreamId"] = .string(lastStreamId) }
         o["tasks"] = .array(tasks.map(\.json))
+        if !queue.isEmpty { o["queue"] = .array(queue.map(\.json)) }
+        if !schedules.isEmpty { o["schedules"] = .array(schedules.map(\.json)) }
+        if missingFolder { o["missingFolder"] = .bool(true) }
+        if moving { o["moving"] = .bool(true) }
         return .object(o)
+    }
+}
+
+extension InboxStream {
+    var json: JSONValue {
+        var o: JSONObject = ["id": .string(id), "name": .string(name)]
+        if isMain { o["main"] = .bool(true) }
+        if let branch { o["branch"] = .string(branch) }
+        if taskWorktrees { o["taskWorktrees"] = .bool(true) }
+        if queueAutoRun { o["queueAutoRun"] = .bool(true) }
+        if let queueTaskId { o["queueTaskId"] = .string(queueTaskId) }
+        if let runCommand { o["runCommand"] = .string(runCommand) }
+        if let run { o["run"] = run.json }
+        if !commands.isEmpty { o["commands"] = .array(commands.map(\.json)) }
+        if !runs.isEmpty { o["runs"] = .array(runs.map(\.json)) }
+        return .object(o)
+    }
+}
+
+extension InboxSchedule {
+    var json: JSONValue {
+        var o: JSONObject = ["id": .string(id), "name": .string(name), "prompt": .string(prompt),
+                             "every": .int(Int64(every)), "unit": .string(unit.rawValue), "nextRunAt": .int(nextRunAt)]
+        if let streamId { o["streamId"] = .string(streamId) }
+        if paused { o["paused"] = .bool(true) }
+        if let lastRun {
+            var r: JSONObject = ["at": .int(lastRun.at), "outcome": .string(lastRun.outcome.rawValue)]
+            if let taskId = lastRun.taskId { r["taskId"] = .string(taskId) }
+            if let note = lastRun.note { r["note"] = .string(note) }
+            o["lastRun"] = .object(r)
+        }
+        return .object(o)
+    }
+}
+
+extension InboxQueuedPrompt {
+    var json: JSONValue {
+        .object(["id": .string(id), "text": .string(text), "streamId": .string(streamId)])
     }
 }
 
 extension InboxTask {
     var json: JSONValue {
-        var o: JSONObject = ["id": .string(id), "name": .string(name)]
+        var o: JSONObject = ["id": .string(id), "name": .string(name), "streamId": .string(streamId),
+                             "streamName": .string(streamName), "status": .string(status.rawValue)]
+        if let since { o["since"] = .int(since) }
+        if let activity { o["activity"] = .string(activity) }
         if let lastInteractedAt { o["lastInteractedAt"] = .int(lastInteractedAt) }
         if let attentionAt { o["attentionAt"] = .int(attentionAt) }
+        if let eventAt { o["eventAt"] = .int(eventAt) }
+        if unread { o["unread"] = .bool(true) }
+        if let snoozedUntil { o["snoozedUntil"] = .int(snoozedUntil) }
+        if snoozeUntilAttention { o["snoozeUntilAttention"] = .bool(true) }
+        if let branch { o["branch"] = .string(branch) }
+        if let landing { o["landing"] = landing.json }
+        if let diff { o["diff"] = .object(["added": .int(Int64(diff.added)), "deleted": .int(Int64(diff.deleted))]) }
+        if let scheduled { o["scheduled"] = .string(scheduled) }
+        if let draft {
+            var d: JSONObject = ["prompt": .string(draft.prompt), "agent": .string(draft.agent)]
+            if let model = draft.model { d["model"] = .string(model) }
+            if draft.autopilot { d["autopilot"] = .bool(true) }
+            if let proposedBy = draft.proposedBy { d["proposedBy"] = .string(proposedBy) }
+            d["at"] = .int(draft.at)
+            o["draft"] = .object(d)
+        }
         o["tabs"] = .array(tabs.map(\.json))
         return .object(o)
     }
@@ -364,6 +683,8 @@ extension InboxTab {
                              "status": .string(status.rawValue)]
         if let since { o["since"] = .int(since) }
         if let activity { o["activity"] = .string(activity) }
+        if let topic { o["topic"] = .string(topic) }
+        if chat { o["chat"] = .bool(true) }
         return .object(o)
     }
 }

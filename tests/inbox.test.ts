@@ -1,16 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import {
   formatWaitTime,
-  isSettled,
+  groupInboxByProject,
+  inboxSources,
   isSnoozed,
   isUnread,
+  isYourTurn,
   lastActivityAt,
   partitionInbox,
   snoozePresets,
+  statusTabs,
   taskStatus,
   taskStatusSince
 } from '../src/renderer/components/inbox'
-import type { Project, Task, TaskInboxState } from '../src/shared/types'
+import { createMainStream } from '../src/shared/types'
+import type { Project, ProjectsData, Stream, Task, TaskInboxState } from '../src/shared/types'
+import { singlePane } from '../src/shared/streams'
+import { archiveStreamInData, archiveTasksInData } from '../src/shared/archive'
 import type { TabStatusValue } from '../src/renderer/context/TabStatusContext'
 
 const NOW = new Date('2026-07-28T12:00:00').getTime()
@@ -22,20 +28,14 @@ function makeTask(id: string, inbox?: TaskInboxState, opts?: {
   return {
     id,
     name: id,
-    tabs: {
-      left: (opts?.aiTabIds ?? []).map(tabId => ({ id: tabId, type: 'claude' as const, title: 'Claude' })),
-      right: []
-    },
-    activeTab: { left: null, right: null },
-    splitOpen: false,
-    splitRatio: 0.5,
+    panes: singlePane((opts?.aiTabIds ?? []).map(tabId => ({ id: tabId, type: 'claude' as const, title: 'Claude' }))),
     ...(opts?.lastInteractedAt !== undefined ? { lastInteractedAt: opts.lastInteractedAt } : {}),
     ...(inbox ? { inbox } : {})
   }
 }
 
 function makeProject(id: string, tasks: Task[]): Project {
-  return { id, name: id, directory: `/tmp/${id}`, tasks }
+  return { id, name: id, directory: `/tmp/${id}`, streams: [createMainStream(id, tasks)] }
 }
 
 describe('isUnread', () => {
@@ -53,20 +53,6 @@ describe('isUnread', () => {
 
   it('honours a manual mark-unread even with no newer event', () => {
     expect(isUnread(makeTask('t', { visitedAt: NOW, eventAt: NOW - 5000, forcedUnread: true }))).toBe(true)
-  })
-})
-
-describe('isSettled', () => {
-  it('is true right after settling', () => {
-    expect(isSettled(makeTask('t', { settledAt: NOW }))).toBe(true)
-  })
-
-  it('auto-unsettles when a later event arrives — settle is not a mute', () => {
-    expect(isSettled(makeTask('t', { settledAt: NOW - 60_000, eventAt: NOW }))).toBe(false)
-  })
-
-  it('stays settled when the only event predates the settle', () => {
-    expect(isSettled(makeTask('t', { settledAt: NOW, eventAt: NOW - 60_000 }))).toBe(true)
   })
 })
 
@@ -97,6 +83,11 @@ describe('isSnoozed', () => {
     expect(isSnoozed(task, NOW + 2000)).toBe(false)
   })
 
+  it('a timed snooze wakes on an attention event too', () => {
+    const task = makeTask('t', { snoozedAt: NOW, snoozedUntil: NOW + 60_000, attentionAt: NOW + 1000 })
+    expect(isSnoozed(task, NOW + 2000)).toBe(false)
+  })
+
   it('ignores an attention event from before the snooze', () => {
     const task = makeTask('t', { snoozedAt: NOW, snoozeUntilAttention: true, attentionAt: NOW - 1000 })
     expect(isSnoozed(task, NOW)).toBe(true)
@@ -114,10 +105,40 @@ describe('taskStatus', () => {
     expect(taskStatus(makeTask('t'), { a: 'attention' })).toBeNull()
   })
 
-  it('counts terminal tabs too — a failed command is worth surfacing', () => {
+  it('counts a terminal task\'s bell — its main tab is the terminal', () => {
     const task = makeTask('t')
-    task.tabs.left = [{ id: 'term', type: 'terminal', title: 'Terminal' }]
+    task.panes = singlePane([{ id: 'term', type: 'terminal', title: 'Terminal' }])
+    task.mainTabId = 'term'
     expect(taskStatus(task, { term: 'attention' })).toBe('attention')
+  })
+
+  it('ignores an extra terminal beside the agent: it is a tool of the task, not the task', () => {
+    const task = makeTask('t')
+    task.panes = singlePane([
+      { id: 'agent', type: 'claude', title: 'Claude' },
+      { id: 'term', type: 'terminal', title: 'npm test' },
+      { id: 'web', type: 'browser', title: 'localhost' }
+    ])
+    task.mainTabId = 'agent'
+    expect(statusTabs(task).map(tab => tab.id)).toEqual(['agent'])
+    expect(taskStatus(task, { term: 'attention', agent: 'working' })).toBe('working')
+    expect(taskStatusSince(task, { term: 'attention', agent: 'working' }, { term: NOW - 9000, agent: NOW - 1000 }))
+      .toBe(NOW - 1000)
+  })
+
+  it('still counts a second agent tab opened inside the task', () => {
+    const task = makeTask('t', undefined, { aiTabIds: ['a', 'b'] })
+    task.mainTabId = 'a'
+    expect(taskStatus(task, { b: 'attention' })).toBe('attention')
+  })
+
+  it('falls back to the agent, else the terminal, when the task names no main tab', () => {
+    const task = makeTask('t')
+    task.panes = singlePane([
+      { id: 'web', type: 'browser', title: 'localhost' },
+      { id: 'term', type: 'terminal', title: 'Terminal' }
+    ])
+    expect(statusTabs(task).map(tab => tab.id)).toEqual(['term'])
   })
 
   it('reports the oldest since stamp among tabs in that status', () => {
@@ -129,6 +150,33 @@ describe('taskStatus', () => {
   it('has no since stamp after a restart wiped the in-memory store', () => {
     const task = makeTask('t', undefined, { aiTabIds: ['a'] })
     expect(taskStatusSince(task, { a: 'attention' }, {})).toBeNull()
+  })
+})
+
+describe('isYourTurn', () => {
+  it('is true once the agent stopped after your last input, read or not', () => {
+    const task = makeTask('t', { eventAt: NOW, visitedAt: NOW + 5000 }, { lastInteractedAt: NOW - 60_000 })
+    expect(isUnread(task)).toBe(false)
+    expect(isYourTurn(task, null)).toBe(true)
+  })
+
+  it('hands the turn back once you type into the task', () => {
+    const task = makeTask('t', { eventAt: NOW - 60_000 }, { lastInteractedAt: NOW })
+    expect(isYourTurn(task, null)).toBe(false)
+  })
+
+  it('is never your turn while the agent is working', () => {
+    const task = makeTask('t', { eventAt: NOW }, { lastInteractedAt: NOW - 60_000 })
+    expect(isYourTurn(task, 'working')).toBe(false)
+  })
+
+  it('is always your turn when the agent is blocked on you', () => {
+    const task = makeTask('t', { eventAt: NOW - 60_000 }, { lastInteractedAt: NOW })
+    expect(isYourTurn(task, 'attention')).toBe(true)
+  })
+
+  it('is false for a task nothing has happened in', () => {
+    expect(isYourTurn(makeTask('t'), null)).toBe(false)
   })
 })
 
@@ -144,20 +192,29 @@ describe('partitionInbox', () => {
   const blockedShort = makeTask('blocked-short', undefined, { aiTabIds: ['bs'] })
   const recent = makeTask('recent', { eventAt: NOW - 1000 })
   const older = makeTask('older', { eventAt: NOW - 60_000 })
-  const settledTask = makeTask('settled', { settledAt: NOW - 1000 })
   const snoozedTask = makeTask('snoozed', { snoozedAt: NOW, snoozedUntil: NOW + 60_000 })
 
-  const project = makeProject('p', [blockedLong, blockedShort, recent, older, settledTask, snoozedTask])
-  const entries = project.tasks.map(task => ({ task, project }))
+  const project = makeProject('p', [blockedLong, blockedShort, recent, older, snoozedTask])
+  const stream = project.streams[0]
+  const entries = inboxSources([project])
   const statuses: Record<string, TabStatusValue> = { bl: 'attention', bs: 'attention' }
   const since = { bl: NOW - 600_000, bs: NOW - 30_000 }
 
-  it('splits tasks into the four groups', () => {
+  it('splits tasks into the groups', () => {
     const result = partitionInbox(entries, statuses, since, NOW)
     expect(result.needsYou.map(e => e.task.id)).toEqual(['blocked-long', 'blocked-short'])
-    expect(result.active.map(e => e.task.id)).toEqual(['recent', 'older'])
-    expect(result.settled.map(e => e.task.id)).toEqual(['settled'])
+    expect(result.ready.map(e => e.task.id)).toEqual(['recent', 'older'])
+    expect(result.working).toEqual([])
     expect(result.snoozed.map(e => e.task.id)).toEqual(['snoozed'])
+  })
+
+  it('lists drafts in their own group, newest first, whatever their tabs say', () => {
+    const older = { ...makeTask('draft-old', undefined, { aiTabIds: ['d1'] }), draft: { prompt: 'a', at: NOW - 5000 } }
+    const newer = { ...makeTask('draft-new'), draft: { prompt: 'b', at: NOW } }
+    const result = partitionInbox([older, newer].map(task => ({ task, project, stream })), { d1: 'attention' }, {}, NOW)
+    expect(result.drafts.map(e => e.task.id)).toEqual(['draft-new', 'draft-old'])
+    expect(result.needsYou).toEqual([])
+    expect(result.ready).toEqual([])
   })
 
   it('sorts needsYou by longest wait first', () => {
@@ -165,20 +222,166 @@ describe('partitionInbox', () => {
     expect(result.needsYou[0].task.id).toBe('blocked-long')
   })
 
-  it('keeps a snoozed task out of needsYou even while it is blocked', () => {
+  it('puts a snoozed task that is blocked under needsYou', () => {
     const snoozedAndBlocked = makeTask(
       'snoozed-blocked',
       { snoozedAt: NOW, snoozedUntil: NOW + 60_000 },
       { aiTabIds: ['sb'] }
     )
     const result = partitionInbox(
-      [{ task: snoozedAndBlocked, project }],
+      [{ task: snoozedAndBlocked, project, stream }],
       { sb: 'attention' },
       { sb: NOW - 1000 },
       NOW
     )
-    expect(result.needsYou).toHaveLength(0)
-    expect(result.snoozed).toHaveLength(1)
+    expect(result.needsYou).toHaveLength(1)
+    expect(result.snoozed).toHaveLength(0)
+  })
+
+  it('keeps a snoozed task under Snoozed once its agent is quiet again', () => {
+    const snoozed = makeTask('snoozed-quiet', { snoozedAt: NOW, snoozedUntil: NOW + 60_000 }, { aiTabIds: ['sq'] })
+    const result = partitionInbox([{ task: snoozed, project, stream }], { sq: null }, {}, NOW)
+    expect(result.snoozed.map(e => e.task.id)).toEqual(['snoozed-quiet'])
+  })
+
+  it('flags your-turn rows, but never snoozed ones', () => {
+    const snoozedAfterStop = makeTask('snoozed-stop', { eventAt: NOW - 5000, snoozedAt: NOW, snoozedUntil: NOW + 60_000 })
+    const result = partitionInbox(
+      [...entries, { task: snoozedAfterStop, project, stream }],
+      statuses,
+      since,
+      NOW
+    )
+    expect(result.needsYou.every(e => e.yourTurn)).toBe(true)
+    expect(result.ready.find(e => e.task.id === 'recent')?.yourTurn).toBe(true)
+    expect(result.snoozed.every(e => !e.yourTurn)).toBe(true)
+  })
+
+  it('splits Needs you, Ready and Working, with your-turn rows first in Ready', () => {
+    const asking = makeTask('asking', { eventAt: NOW - 5000 }, { aiTabIds: ['ask'] })
+    const finished = makeTask('finished', { eventAt: NOW - 3000 }, { lastInteractedAt: NOW - 10_000, aiTabIds: ['fin'] })
+    const running = makeTask('running', { eventAt: NOW - 1000 }, { aiTabIds: ['run'] })
+    const answered = makeTask('answered', { eventAt: NOW - 20_000 }, { lastInteractedAt: NOW - 2000, aiTabIds: ['ans'] })
+    const untouched = makeTask('untouched', undefined, { aiTabIds: ['new'] })
+    const exited = makeTask('exited', { eventAt: NOW - 4000 }, { lastInteractedAt: NOW - 9000, aiTabIds: ['ex'] })
+    const result = partitionInbox(
+      [asking, finished, running, answered, untouched, exited].map(task => ({ task, project, stream })),
+      { ask: 'attention', run: 'working', ex: 'exited' },
+      { ask: NOW - 5000, run: NOW - 1000 },
+      NOW
+    )
+    expect(result.needsYou.map(e => e.task.id)).toEqual(['asking'])
+    // Your turn is the agent having the last word without blocking: finished or exited.
+    // Nothing owed either way follows, each part by recency.
+    expect(result.ready.map(e => e.task.id)).toEqual(['finished', 'exited', 'answered', 'untouched'])
+    expect(result.ready.map(e => e.yourTurn)).toEqual([true, true, false, false])
+    expect(result.working.map(e => e.task.id)).toEqual(['running'])
+    expect(result.working[0].yourTurn).toBe(false)
+  })
+
+  it('puts the task that started working last at the top of Working', () => {
+    const early = makeTask('early', { eventAt: NOW - 1000 }, { aiTabIds: ['e1'] })
+    const late = makeTask('late', { eventAt: NOW - 90_000 }, { aiTabIds: ['l1'] })
+    const result = partitionInbox(
+      [{ task: early, project, stream }, { task: late, project, stream }],
+      { e1: 'working', l1: 'working' },
+      { e1: NOW - 60_000, l1: NOW - 2000 },
+      NOW
+    )
+    expect(result.working.map(e => e.task.id)).toEqual(['late', 'early'])
+  })
+
+  it('puts a working task you snoozed under Working', () => {
+    const snoozed = makeTask('snoozed-busy', { snoozedAt: NOW, snoozedUntil: NOW + 60_000 }, { aiTabIds: ['w2'] })
+    const result = partitionInbox(
+      [{ task: snoozed, project, stream }],
+      { w2: 'working' },
+      {},
+      NOW
+    )
+    expect(result.working.map(e => e.task.id)).toEqual(['snoozed-busy'])
+    expect(result.snoozed).toEqual([])
+  })
+})
+
+describe('inbox sources and the grouped layout', () => {
+  function streamOf(id: string, name: string, tasks: Task[]): Stream {
+    return { id, name, tasks }
+  }
+
+  // DevTool: main (quiet, recent), 0.5.0 (one blocked, one older), bugfixes (newest event).
+  const quiet = makeTask('quiet', { eventAt: NOW - 50_000 })
+  const blocked = makeTask('blocked', undefined, { aiTabIds: ['b'] })
+  const older = makeTask('older', { eventAt: NOW - 90_000 })
+  const fresh = makeTask('fresh', { eventAt: NOW - 1000 })
+  const termTask = makeTask('term-task', { eventAt: NOW - 70_000 })
+  termTask.panes = singlePane([{ id: 'bell', type: 'terminal', title: 'Terminal' }])
+  termTask.mainTabId = 'bell'
+  const devtool: Project = {
+    id: 'devtool',
+    name: 'DevTool',
+    directory: '/tmp/devtool',
+    streams: [
+      createMainStream('devtool', [quiet]),
+      streamOf('s050', '0.5.0', [older, blocked]),
+      streamOf('sfix', 'bugfixes', [fresh])
+    ]
+  }
+  const stem: Project = {
+    id: 'stem',
+    name: 'Stem',
+    directory: '/tmp/stem',
+    streams: [createMainStream('stem', [termTask])]
+  }
+  const statuses: Record<string, TabStatusValue> = { b: 'attention', bell: 'attention' }
+  const since = { b: NOW - 5_000, bell: NOW - 60_000 }
+
+  it('lists every task with its project and stream', () => {
+    const sources = inboxSources([devtool, stem])
+    expect(sources.map(s => `${s.project.id}/${s.stream.name}/${s.task.id}`)).toEqual([
+      'devtool/main/quiet', 'devtool/0.5.0/older', 'devtool/0.5.0/blocked', 'devtool/bugfixes/fresh', 'stem/main/term-task'
+    ])
+  })
+
+  it('puts a terminal task whose bell rang under Needs you', () => {
+    const { needsYou } = partitionInbox(inboxSources([devtool, stem]), statuses, since, NOW)
+    expect(needsYou.map(e => e.task.id)).toEqual(['term-task', 'blocked'])
+    expect(needsYou[0].yourTurn).toBe(true)
+  })
+
+  it('flat order: needs you by longest wait, then ready by recency', () => {
+    const { needsYou, ready } = partitionInbox(inboxSources([devtool, stem]), statuses, since, NOW)
+    expect([...needsYou, ...ready].map(e => e.task.id))
+      .toEqual(['term-task', 'blocked', 'fresh', 'quiet', 'older'])
+  })
+
+  it('grouped: a project sits where its most urgent row is, its rows in flat order across streams', () => {
+    const { needsYou, ready } = partitionInbox(inboxSources([devtool, stem]), statuses, since, NOW)
+    const groups = groupInboxByProject([...needsYou, ...ready])
+    expect(groups.map(g => `${g.project.name}: ${g.entries.map(e => `${e.stream.name}/${e.task.id}`).join(',')}`)).toEqual([
+      'Stem: main/term-task',
+      'DevTool: 0.5.0/blocked,bugfixes/fresh,main/quiet,0.5.0/older'
+    ])
+  })
+
+  it('grouped: pinned projects come first, in pin order', () => {
+    const { needsYou, ready } = partitionInbox(inboxSources([devtool, stem]), statuses, since, NOW)
+    const entries = [...needsYou, ...ready]
+    expect(groupInboxByProject(entries, ['devtool']).map(g => g.project.id)).toEqual(['devtool', 'stem'])
+    expect(groupInboxByProject(entries, ['gone', 'stem', 'devtool']).map(g => g.project.id)).toEqual(['stem', 'devtool'])
+  })
+
+  it('keeps two projects apart even when both only have main', () => {
+    const { ready } = partitionInbox(inboxSources([devtool, stem]), {}, {}, NOW)
+    expect(groupInboxByProject(ready).map(g => g.project.id).sort()).toEqual(['devtool', 'stem'])
+  })
+
+  it('never lists archived tasks or the tasks of an archived stream', () => {
+    const data: ProjectsData = { projects: [devtool, stem], projectOrder: ['devtool', 'stem'] } as ProjectsData
+    const afterTask = archiveTasksInData(data, 'devtool', ['fresh'])
+    const afterStream = archiveStreamInData(afterTask, 'devtool', 's050')
+    const ids = inboxSources(afterStream.projects).map(s => s.task.id)
+    expect(ids).toEqual(['quiet', 'term-task'])
   })
 })
 

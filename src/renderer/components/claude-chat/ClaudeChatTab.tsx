@@ -1,56 +1,90 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown } from 'lucide-react'
+import { confirmAction } from '../../confirmAction'
+import { ArrowDown, FolderOpen, GitFork } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { useTabStatusStore } from '../../context/TabStatusContext'
-import type { SshConfig } from '../../../shared/types'
+import type { AiTabType, SshConfig } from '../../../shared/types'
 import { classifyNotification, nextAiStatus, type AiNotificationKind, type AiStatusDecision, type AiStatusEvent } from '../../../shared/ai-status'
-import { PERMISSIONS_COMMAND, SIDE_QUESTION_COMMAND, type ChatColdCache, type ChatImage, type ChatPromptResponse } from '../../../shared/claude-chat'
+import { chatAgentFeatures, chatArtifacts, composerCommands, type ChatColdCache, type ChatImage, type ChatLoginMethod, type ChatPromptResponse } from '../../../shared/claude-chat'
 import { parseExtraArgs } from '../aiToolTabUtils'
 import { ensureHookListeners, hookStatusCallbacks } from '../hookStatusListeners'
 import { normalizeBrowserUrl } from '../../browserUrl'
+import { findTaskInProject, taskTabs } from '../../../shared/streams'
+import { focusBrowser } from '../desk/browserSide'
+import FocusReplyCard from './FocusReplyCard'
 import { attachChat, forgetChat, getChatState, setChatEventHandler, useChatState } from './chatStore'
 import Timeline, { type TimelineFocus } from './Timeline'
 import TaskIndicator from './TaskIndicator'
+import ArtifactIndicator from './ArtifactIndicator'
 import PromptCard from './PromptCards'
 import SideQuestion, { type SideQuestionState } from './SideQuestion'
 import ColdCacheNotice from './ColdCacheNotice'
+import LoginCard from './LoginCard'
 import PermissionsDialog from './PermissionsDialog'
+import PluginsDialog from './PluginsDialog'
 import Composer from './Composer'
+import ChatFindBar from './ChatFindBar'
+import { useChatFind } from './useChatFind'
+import QueuedMessages from './QueuedMessages'
+import type { ChatSendMode } from '../../../shared/chat-send-queue'
 import { noteAgentTabTyped } from '../../agentLink/agentTabRecency'
+import { takePendingPrompt } from '../promptBox'
 import LinkContextMenu, { type LinkMenuState } from '../LinkContextMenu'
 import { chatContextMenuAt } from './chatContextMenu'
-import { handleCodeCopyClick } from './markdown'
+import { handleCodeCopyClick, handleCodeRunClick } from './markdown'
+import ServerOfflineOverlay, { useServerOnline } from '../ServerOfflineOverlay'
+import AgentCliMissing from '../AgentCliMissing'
+import { useAgentCliGate } from '../../agentClis'
+import { showToast } from '../../toasts'
+import { useMoveFreeze } from '../../projectMoves'
 
 interface Props {
+  /** The agent the chat runs; Claude when absent. */
+  agent?: AiTabType
   tabId: string
   visible: boolean
   sessionId?: string
-  pane: 'left' | 'right'
   projectId: string
   taskId: string
   projectDir: string
   sshConfig?: SshConfig
-  /** The project's extra Claude CLI args (shared with the terminal tab). */
+  /** The DevTool server the project is on (`Project.host`): its CLI runs the chat. */
+  serverId?: string
+  /** The project's extra CLI args for the agent (shared with the terminal tab). */
   extraArgs?: string
+  /**
+   * A browser page has the task (Focus): the chat folds to its prompt, with
+   * the agent's state or last reply above it, floating at the bottom.
+   */
+  compact?: boolean
 }
 
 /**
- * Claude Code as a chat: the same `claude` binary, login, settings and session
- * files as the terminal tab, driven from main through the Agent SDK. This
- * component only draws main's state and sends intents back; the process keeps
- * running while the tab is hidden, like a PTY.
+ * A coding agent as a chat: the same CLI, login, settings and session files as
+ * the agent's terminal tab, driven from main (Claude Code through the Agent SDK,
+ * Codex through `codex app-server`, Pi through `pi --mode rpc`). This component
+ * only draws main's state and sends intents back; the process keeps running
+ * while the tab is hidden, like a PTY. Claude-only parts (/btw, /login, the
+ * permissions editor, tasks) show only where {@link chatAgentFeatures} has them.
  *
  * Status (the tab dot, the inbox) comes from the same hook events and the same
  * state machine as the terminal tab — main sends the SDK's in-process hooks on
  * the channels the curl hooks use.
  */
-export default function ClaudeChatTab({ tabId, visible, sessionId, pane, projectId, taskId, projectDir, sshConfig, extraArgs }: Props): React.ReactElement {
-  const { addTab, updateTabSessionId, markTaskInteracted, markTaskEvent, convertClaudeTab } = useApp()
+export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessionId, projectId, taskId, projectDir, sshConfig, serverId, extraArgs, compact = false }: Props): React.ReactElement {
+  const features = chatAgentFeatures(agent)
+  const { addTab, updateTabSessionId, markTaskInteracted, markTaskEvent, convertClaudeTab, leaveAfterSend, projects, setActiveTab, switchToTask } = useApp()
   const statusStore = useTabStatusStore()
   const state = useChatState(tabId)
+  // A moving project's chats take no prompts until it is there (the host refuses them too).
+  const frozen = useMoveFreeze(projectId)
   const attachedRef = useRef(false)
   const visibleRef = useRef(visible)
   visibleRef.current = visible
+  // Fired from the sidebar's compose box: the caret stays there for the next
+  // task instead of jumping into this one's composer. Until the tab is next hidden.
+  const [fromCompose, setFromCompose] = useState(() => !!document.activeElement?.closest('[data-testid="desk-compose"]'))
+  useEffect(() => { if (!visible) setFromCompose(false) }, [visible])
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickRef = useRef(true)
   const [atBottom, setAtBottom] = useState(true)
@@ -61,14 +95,24 @@ export default function ClaudeChatTab({ tabId, visible, sessionId, pane, project
   const sideSeq = useRef(0)
   const [linkMenu, setLinkMenu] = useState<LinkMenuState | null>(null)
   const [permissionsOpen, setPermissionsOpen] = useState(false)
+  const [pluginsOpen, setPluginsOpen] = useState(false)
+  // A server chat waits for its server, and attaches again (a fresh snapshot) each
+  // time the server comes back: the server let go of this window when the link dropped.
+  const serverOnline = useServerOnline(serverId)
+  const prevServerOnlineRef = useRef(serverOnline)
+  const [attachEpoch, setAttachEpoch] = useState(0)
+  // The server's own CLI runs the chat: without one, "isn't installed · Install".
+  const { gate: cliGate, entry: cliEntry } = useAgentCliGate(serverId, agent)
+  const cliReady = cliGate.state === 'ready'
 
-  const applyStatus = useCallback((event: AiStatusEvent, notificationKind?: AiNotificationKind): AiStatusDecision => {
+  const applyStatus = useCallback((event: AiStatusEvent, notificationKind?: AiNotificationKind, backgroundTasks?: number): AiStatusDecision => {
     const current = statusStore.getStatus(tabId)
     const decision = nextAiStatus(current, event, {
       isHookTab: true,
       visible: visibleRef.current,
       windowFocused: document.hasFocus(),
-      notificationKind
+      notificationKind,
+      backgroundTasks
     })
     if (decision !== 'keep') statusStore.setStatus(tabId, decision, event)
     return decision
@@ -78,8 +122,8 @@ export default function ClaudeChatTab({ tabId, visible, sessionId, pane, project
   useEffect(() => {
     hookStatusCallbacks.set(tabId, {
       onWorking: () => { applyStatus('hook-working') },
-      onStopped: () => {
-        applyStatus('hook-stopped')
+      onStopped: (backgroundTasks) => {
+        applyStatus('hook-stopped', undefined, backgroundTasks)
         markTaskEvent(projectId, taskId)
       },
       onNotification: (body) => {
@@ -94,7 +138,7 @@ export default function ClaudeChatTab({ tabId, visible, sessionId, pane, project
       },
       onSessionStart: (body) => {
         const next = body.session_id
-        if (typeof next === 'string' && next && next !== sessionId) updateTabSessionId(projectId, taskId, pane, tabId, next)
+        if (typeof next === 'string' && next && next !== sessionId) updateTabSessionId(projectId, taskId, tabId, next)
       }
     })
     ensureHookListeners()
@@ -108,17 +152,28 @@ export default function ClaudeChatTab({ tabId, visible, sessionId, pane, project
         statusStore.setStatus(tabId, null, 'chat-restart')
       }
     })
-  }, [tabId, projectId, taskId, pane, sessionId, applyStatus, markTaskEvent, updateTabSessionId, statusStore])
+  }, [tabId, projectId, taskId, sessionId, applyStatus, markTaskEvent, updateTabSessionId, statusStore])
+
+  useEffect(() => {
+    const wasOnline = prevServerOnlineRef.current
+    prevServerOnlineRef.current = serverOnline
+    if (!serverId || !serverOnline || wasOnline || !attachedRef.current) return
+    attachedRef.current = false
+    setAttachEpoch(n => n + 1)
+  }, [serverOnline, serverId])
 
   // Attach once the tab is first shown; stay attached while hidden (the process runs on).
   useEffect(() => {
     if (!visible || attachedRef.current || !sessionId) return
+    if (!serverOnline) return // wait for the DevTool server
+    if (!cliReady) return // wait for the server's `claude` (checked, or installed)
     attachedRef.current = true
     setAttachError(null)
     attachChat(tabId, {
+      ...(agent !== 'claude' ? { agent } : {}),
       cwd: projectDir,
       sessionId,
-      projectId: sshConfig ? projectId : undefined,
+      projectId,
       sshConfig,
       extraArgs: parseExtraArgs(extraArgs)
     }).then(() => {
@@ -126,12 +181,27 @@ export default function ClaudeChatTab({ tabId, visible, sessionId, pane, project
       // the snapshot: the hook events that set it went by before it was listening.
       const snapshot = getChatState(tabId)
       if (snapshot.pending.length > 0) applyStatus('hook-needs-input')
-      else if (snapshot.busy) applyStatus('hook-working')
+      else if (snapshot.busy || Object.values(snapshot.tasks).some((task) => task.background && task.status === 'running')) {
+        applyStatus('hook-working')
+      }
+      // Opened from an empty task's prompt box: apply its choices, then send.
+      const first = takePendingPrompt(tabId)
+      if (!first) return
+      markTaskInteracted(projectId, taskId)
+      void (async () => {
+        if (first.mode) await window.api.chatSetMode(tabId, first.mode)
+        if (first.model) await window.api.chatSetModel(tabId, first.model)
+        if (first.effort) await window.api.chatSetEffort(tabId, first.effort)
+        await window.api.chatSend(tabId, first.text, first.images)
+        leaveAfterSend(projectId, taskId)
+      })().catch((err: unknown) => {
+        setAttachError(err instanceof Error ? err.message : String(err))
+      })
     }).catch((err: unknown) => {
       attachedRef.current = false
       setAttachError(err instanceof Error ? err.message : String(err))
     })
-  }, [visible, tabId, sessionId, projectDir, projectId, sshConfig, extraArgs, applyStatus])
+  }, [visible, tabId, sessionId, projectDir, projectId, sshConfig, extraArgs, applyStatus, markTaskInteracted, leaveAfterSend, taskId, serverOnline, attachEpoch, cliReady, agent])
 
   useEffect(() => {
     if (visible) applyStatus('visit')
@@ -140,8 +210,10 @@ export default function ClaudeChatTab({ tabId, visible, sessionId, pane, project
   // Closing (or converting) the tab ends its process and forgets this window's copy.
   useEffect(() => {
     const handler = (e: Event): void => {
-      if ((e as CustomEvent).detail?.tabId !== tabId) return
-      window.api.chatClose(tabId)
+      const detail = (e as CustomEvent<{ tabId: string; keepRuntime?: boolean }>).detail
+      if (detail?.tabId !== tabId) return
+      // `keepRuntime`: main already closed the chat (the project moved to a server).
+      if (!detail.keepRuntime) window.api.chatClose(tabId)
       forgetChat(tabId)
       hookStatusCallbacks.delete(tabId)
       statusStore.removeTab(tabId)
@@ -192,13 +264,13 @@ export default function ClaudeChatTab({ tabId, visible, sessionId, pane, project
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
   }
 
-  const send = useCallback((text: string, images: ChatImage[]) => {
+  const send = useCallback((text: string, images: ChatImage[], mode: ChatSendMode) => {
     markTaskInteracted(projectId, taskId)
     stickRef.current = true
-    void window.api.chatSend(tabId, text, images).catch((err: unknown) => {
+    void window.api.chatSend(tabId, text, images, mode).then(() => leaveAfterSend(projectId, taskId), (err: unknown) => {
       setAttachError(err instanceof Error ? err.message : String(err))
     })
-  }, [tabId, projectId, taskId, markTaskInteracted])
+  }, [tabId, projectId, taskId, markTaskInteracted, leaveAfterSend])
 
   // One side question at a time, like the CLI: a new one replaces the last, and a
   // dismissed one's late answer is dropped.
@@ -227,11 +299,19 @@ export default function ClaudeChatTab({ tabId, visible, sessionId, pane, project
     })
   }, [tabId, projectId, taskId, markTaskInteracted])
 
-  // The CLI doesn't list /btw or /permissions to SDK clients; the chat tab runs them itself.
-  const commands = useMemo(() => {
-    const own = [SIDE_QUESTION_COMMAND, PERMISSIONS_COMMAND].filter((command) => !state.commands.some((c) => c.name === command.name))
-    return own.length > 0 ? [...own, ...state.commands] : state.commands
-  }, [state.commands])
+  const commands = useMemo(() => composerCommands(state.commands, agent), [state.commands, agent])
+
+  const reportError = useCallback((err: unknown) => {
+    setAttachError(err instanceof Error ? err.message : String(err))
+  }, [])
+  const login = useCallback((method: ChatLoginMethod) => {
+    void window.api.chatLogin(tabId, method).catch(reportError)
+  }, [tabId, reportError])
+  const logout = useCallback(() => {
+    void confirmAction('Sign out of Claude?\n\nEvery Claude tab and terminal on this machine uses the same login.', { confirmLabel: 'Sign out' }).then(ok => {
+      if (ok) void window.api.chatLogout(tabId).catch(reportError)
+    })
+  }, [tabId, reportError])
 
   const respond = useCallback((promptId: string, response: ChatPromptResponse) => {
     markTaskInteracted(projectId, taskId)
@@ -239,8 +319,9 @@ export default function ClaudeChatTab({ tabId, visible, sessionId, pane, project
   }, [tabId, projectId, taskId, markTaskInteracted])
 
   const openLink = useCallback((url: string) => {
-    addTab(projectId, taskId, pane, 'browser', { url: normalizeBrowserUrl(url) })
-  }, [addTab, projectId, taskId, pane])
+    // The desk shows a browser tab that just opened (`DeskTaskBody`).
+    addTab(projectId, taskId, { withTab: tabId }, 'browser', { url: normalizeBrowserUrl(url) })
+  }, [addTab, projectId, taskId, tabId])
 
   const openContextMenu = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     const menu = chatContextMenuAt(e.target as Element, e.currentTarget, window.getSelection(), e.clientX, e.clientY)
@@ -250,11 +331,11 @@ export default function ClaudeChatTab({ tabId, visible, sessionId, pane, project
   }, [])
 
   const openInTerminal = useCallback(() => {
-    convertClaudeTab(projectId, taskId, pane, tabId, 'claude')
-  }, [convertClaudeTab, projectId, taskId, pane, tabId])
+    convertClaudeTab(projectId, taskId, tabId, agent)
+  }, [convertClaudeTab, projectId, taskId, tabId, agent])
 
   const loadFiles = useCallback(
-    () => window.api.chatListFiles(projectDir, sshConfig ? projectId : undefined, sshConfig),
+    () => window.api.chatListFiles(projectDir, projectId, sshConfig),
     [projectDir, projectId, sshConfig]
   )
 
@@ -265,6 +346,11 @@ export default function ClaudeChatTab({ tabId, visible, sessionId, pane, project
     if (!Object.values(all).some((task) => task.nested)) return all
     return Object.fromEntries(Object.entries(all).filter(([, task]) => !task.nested))
   }, [state.tasks])
+  // Desk layout: work the agent left running past its turn keeps that turn's card open.
+  const backgroundTasks = useMemo(
+    () => Object.values(tasks).filter((task) => task.background && task.status === 'running'),
+    [tasks]
+  )
   const taskTools = useMemo(() => {
     const ids = new Set<string>()
     for (const task of Object.values(tasks)) {
@@ -294,48 +380,154 @@ export default function ClaudeChatTab({ tabId, visible, sessionId, pane, project
   const [dismissedCache, setDismissedCache] = useState<ChatColdCache | null>(null)
   const coldCache = state.coldCache && state.coldCache !== dismissedCache ? state.coldCache : null
 
-  const hasTasks = Object.keys(tasks).length > 0
+  const artifacts = useMemo(() => chatArtifacts(state.items), [state.items])
+  // An artifact opens over the whole task (Focus) on its local copy; a tab already showing it
+  // takes Focus. A new tab gets Focus from the desk as it opens (`DeskTaskBody`).
+  const openArtifact = useCallback((url: string) => {
+    const task = findTaskInProject(projects.find((p) => p.id === projectId), taskId)
+    const existing = task && taskTabs(task).find((tab) => tab.artifact?.url === url && tab.artifact.chatTabId === tabId)
+    if (existing) {
+      setActiveTab(projectId, taskId, existing.id)
+      focusBrowser(taskId, existing.id)
+    } else {
+      const title = artifacts.find((a) => a.url === url)?.title
+      addTab(projectId, taskId, { withTab: tabId }, 'browser', { artifact: { chatTabId: tabId, url }, ...(title ? { title } : {}) })
+    }
+  }, [projects, projectId, taskId, tabId, artifacts, addTab, setActiveTab])
+  // A republished artifact: its open tabs read the new local copy.
+  const publishCounts = useRef<Map<string, number> | null>(null)
+  useEffect(() => {
+    const counts = new Map(artifacts.map((a) => [a.url, a.publishes]))
+    const before = publishCounts.current
+    publishCounts.current = counts
+    if (!before) return
+    for (const [url, publishes] of counts) {
+      if (publishes > (before.get(url) ?? publishes)) {
+        window.dispatchEvent(new CustomEvent('artifact-republished', { detail: { chatTabId: tabId, url } }))
+      }
+    }
+  }, [artifacts, tabId])
+  // A link to one of this chat's artifacts opens the same way.
+  const openChatLink = useCallback((url: string) => {
+    if (artifacts.some((a) => a.url === url)) openArtifact(url)
+    else openLink(url)
+  }, [artifacts, openArtifact, openLink])
+  // Fork: a sibling task with the conversation up to that message; you stay here.
+  const [forking, setForking] = useState<string | null>(null)
+  const canFork = agent === 'claude' && !sshConfig
+  const forkAt = useCallback((uuid: string) => {
+    setForking(uuid)
+    window.api.taskFork(projectId, taskId, tabId, uuid)
+      .catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }))
+      .then((result) => {
+        if (!result.ok) {
+          showToast(`Couldn't fork: ${result.error}`)
+          return
+        }
+        const open = { label: 'Open', run: () => switchToTask(projectId, result.taskId) }
+        showToast(result.sharesFolder
+          ? `Forked to “${result.name}”. It shares this folder, so both agents edit the same files`
+          : `Forked to “${result.name}”`, { action: open })
+      })
+      .finally(() => setForking(null))
+  }, [projectId, taskId, tabId, switchToTask])
+  const forkedFrom = useMemo(() => findTaskInProject(projects.find((p) => p.id === projectId), taskId)?.forkedFrom, [projects, projectId, taskId])
+  const forkParentOpen = useMemo(() => !!forkedFrom && !!findTaskInProject(projects.find((p) => p.id === projectId), forkedFrom.taskId), [projects, projectId, forkedFrom])
+  const openExternal = useCallback((url: string) => {
+    void window.api.openExternal(url).catch(reportError)
+  }, [reportError])
+
+  const rootRef = useRef<HTMLDivElement>(null)
+  const find = useChatFind({
+    tabId,
+    items: state.items,
+    busy: state.busy,
+    background: backgroundTasks.length > 0,
+    visible,
+    rootRef,
+    scrollRef,
+    onScrollAway: () => { stickRef.current = false }
+  })
+
+  const hasPills = Object.keys(tasks).length > 0 || artifacts.length > 0 || find.open
   const empty = state.items.length === 0 && !state.busy
   const starting = state.process === 'starting' && state.items.length === 0
 
   return (
     <div
-      className="absolute inset-0 flex-col bg-bg"
+      ref={rootRef}
+      data-chat-tab={tabId}
+      className={compact ? 'absolute inset-x-0 bottom-0 max-h-[75%] flex-col pointer-events-auto drop-shadow-[0_8px_24px_rgba(0,0,0,0.22)]' : 'absolute inset-0 flex-col bg-bg'}
       style={{ display: visible ? 'flex' : 'none' }}
+      data-compact={compact || undefined}
       onKeyDownCapture={() => noteAgentTabTyped(taskId, tabId)}
-      onClick={(e) => { if (handleCodeCopyClick(e.target)) e.preventDefault() }}
+      onClick={(e) => { if (handleCodeCopyClick(e.target) || handleCodeRunClick(e.target, runBash)) e.preventDefault() }}
       onContextMenu={openContextMenu}
     >
-      <div className="flex-1 min-h-0 relative">
-        <div className="absolute top-2 right-3 z-(--z-sticky)">
+      <div className="flex-1 min-h-0 relative" hidden={compact}>
+        <div className="absolute top-2 right-3 z-(--z-sticky) flex items-start gap-1.5">
+          <ArtifactIndicator artifacts={artifacts} onOpen={openArtifact} onOpenExternal={openExternal} />
           <TaskIndicator tasks={tasks} onStop={stopTask} onBackground={backgroundTask} onJump={jumpToTool} canJump={canJump} />
+          {find.open && <ChatFindBar find={find} />}
         </div>
         <div ref={scrollRef} onScroll={onScroll} className="h-full overflow-y-auto relative">
-          {/* Room for the task pill so it never covers the first message. */}
-          <div className={`max-w-[860px] mx-auto px-5 pb-3 ${hasTasks ? 'pt-11' : 'pt-4'}`}>
+          {/* Room for the pills so they never cover the first message. */}
+          <div className={`max-w-[860px] mx-auto px-5 pb-3 ${hasPills ? 'pt-11' : 'pt-4'}`}>
             {empty ? (
-              <div className="pt-[18vh] text-center select-none">
-                <div className="text-2xl text-accent mb-2">&#10022;</div>
-                <div className="text-md text-text">{starting ? 'Starting Claude…' : 'What should Claude work on?'}</div>
-                <div className="text-sm text-text-subtle mt-1 font-mono truncate">{projectDir || sshConfig?.remoteDir || '~'}</div>
+              <div className="pt-[18vh] flex flex-col items-center text-center select-none">
+                <div className="ui-rise-in size-11 mb-4 rounded-2xl flex items-center justify-center bg-surface-2 border border-border text-xl text-text shadow-(--shadow-raise)" aria-hidden="true">&#10022;</div>
+                <div className="text-lg font-semibold tracking-[-0.01em] text-text">{starting ? `Starting ${features.label}…` : `What should ${features.label} work on?`}</div>
+                {(() => {
+                  const dir = projectDir || sshConfig?.remoteDir || '~'
+                  const name = dir.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || dir
+                  return (
+                    <div className="mt-2.5 max-w-full inline-flex items-center gap-1.5 h-6 px-2 rounded-md bg-sel text-xs text-text-muted font-mono" title={dir}>
+                      <FolderOpen size={12} className="shrink-0" aria-hidden="true" />
+                      <span className="truncate">{name}</span>
+                    </div>
+                  )
+                })()}
               </div>
             ) : (
+              <>
+              {forkedFrom && (
+                <div className="mb-3 flex items-center gap-1.5 min-w-0 text-xs text-text-subtle" data-find-skip data-testid="chat-forked-from">
+                  <GitFork size={12} className="shrink-0" aria-hidden="true" />
+                  <span className="truncate">
+                    Forked from{' '}
+                    {forkParentOpen
+                      ? <button type="button" className="p-0 border-0 bg-transparent text-xs text-text-muted underline decoration-dotted underline-offset-2 cursor-pointer hover:text-text" onClick={() => switchToTask(projectId, forkedFrom.taskId)}>“{forkedFrom.name}”</button>
+                      : <>“{forkedFrom.name}”</>}
+                    {forkedFrom.excerpt && <> at: “{forkedFrom.excerpt}”</>}
+                  </span>
+                </div>
+              )}
               <Timeline
                 items={state.items}
                 busy={state.busy}
                 compacting={state.compacting}
                 waiting={state.pending.length > 0}
                 turnStartedAt={state.turnStartedAt}
-                onOpenLink={openLink}
+                onOpenLink={openChatLink}
                 taskTools={taskTools}
                 focus={focus}
+                folded
+                backgroundTasks={backgroundTasks}
+                onStopTask={stopTask}
+                reveal={find.reveal}
+                onFork={canFork ? forkAt : undefined}
+                forking={forking}
               />
+              </>
             )}
           </div>
         </div>
       </div>
-      <div className="max-w-[860px] w-full mx-auto px-5 pb-3 flex flex-col gap-2 relative">
-        {!atBottom && (
+      {/* Capped at half the tab so a tall prompt card can't push the conversation out of
+          view: the prompt stack is what gives (its cards scroll inside); the composer keeps its size. */}
+      <div className={`max-w-[860px] w-full min-h-0 mx-auto px-5 pb-3 flex flex-col gap-2 relative ${compact ? '' : 'max-h-[50%]'}`}>
+        {compact && <FocusReplyCard items={state.items} busy={state.busy} label={features.label} onOpenLink={openChatLink} />}
+        {!atBottom && !compact && (
           <button
             type="button"
             onClick={jumpToBottom}
@@ -347,13 +539,37 @@ export default function ClaudeChatTab({ tabId, visible, sessionId, pane, project
         {attachError && (
           <div className="text-sm text-danger rounded-md border border-[color-mix(in_srgb,var(--color-danger)_35%,transparent)] px-2 py-1">{attachError}</div>
         )}
-        {state.pending.map((prompt) => (
-          <PromptCard key={prompt.id} prompt={prompt} permissionMode={state.info.permissionMode} onRespond={(response) => respond(prompt.id, response)} />
-        ))}
+        {state.pending.length > 0 && (
+          <div className="min-h-0 flex flex-col gap-2">
+            {state.pending.map((prompt) => (
+              <PromptCard key={prompt.id} prompt={prompt} agent={agent} permissionMode={state.info.permissionMode} onRespond={(response) => respond(prompt.id, response)} />
+            ))}
+          </div>
+        )}
         {coldCache && <ColdCacheNotice cache={coldCache} onDismiss={() => setDismissedCache(coldCache)} />}
+        {state.login && (
+          <LoginCard
+            login={state.login}
+            onSubmitCode={(code) => { void window.api.chatLoginCode(tabId, code).catch(reportError) }}
+            onRetry={login}
+            onOpenUrl={(url) => { void window.api.openExternal(url).catch(reportError) }}
+            onDismiss={() => { void window.api.chatLoginDismiss(tabId) }}
+          />
+        )}
         {side && <SideQuestion side={side} onDismiss={() => setSide(null)} onOpenLink={openLink} />}
+        {state.queue && (
+          <QueuedMessages
+            queue={state.queue}
+            busy={state.busy}
+            label={features.label}
+            onOp={(op) => { void window.api.chatQueue(tabId, op).catch(reportError) }}
+          />
+        )}
         <Composer
+          agent={agent}
           busy={state.busy}
+          disabled={!!frozen}
+          {...(frozen ? { disabledReason: `${frozen}. Prompts wait until it is there.` } : {})}
           info={state.info}
           usage={state.usage}
           models={state.models}
@@ -363,21 +579,38 @@ export default function ClaudeChatTab({ tabId, visible, sessionId, pane, project
           onSideQuestion={askSideQuestion}
           onBash={runBash}
           onPermissions={() => setPermissionsOpen(true)}
+          onPlugins={() => setPluginsOpen(true)}
+          onLogin={login}
+          onLogout={logout}
           onStop={() => { void window.api.chatInterrupt(tabId) }}
           onSetModel={(model) => { void window.api.chatSetModel(tabId, model) }}
           onSetMode={(mode) => { void window.api.chatSetMode(tabId, mode) }}
           onSetEffort={(effort) => { void window.api.chatSetEffort(tabId, effort) }}
           onOpenInTerminal={openInTerminal}
-          focusSignal={visible}
+          focusSignal={visible && !fromCompose}
           tabId={tabId}
         />
       </div>
-      <LinkContextMenu menu={linkMenu} onClose={() => setLinkMenu(null)} onOpenInApp={openLink} />
-      {permissionsOpen && (
+      <LinkContextMenu menu={linkMenu} onClose={() => setLinkMenu(null)} onOpenInApp={openChatLink} />
+      {serverId && <ServerOfflineOverlay serverId={serverId} />}
+      {serverId && cliEntry && cliGate.state === 'missing' && (
+        <AgentCliMissing serverId={serverId} agent={agent} entry={cliEntry} projectId={projectId} taskId={taskId} tabId={tabId} />
+      )}
+      {permissionsOpen && features.permissionsEditor && (
         <PermissionsDialog
           cwd={sshConfig ? null : projectDir}
+          projectId={projectId}
           permissionMode={state.info.permissionMode}
           onClose={() => setPermissionsOpen(false)}
+          onOpenInTerminal={openInTerminal}
+        />
+      )}
+      {pluginsOpen && features.plugins && (
+        <PluginsDialog
+          tabId={tabId}
+          cwd={sshConfig ? null : projectDir}
+          projectId={projectId}
+          onClose={() => setPluginsOpen(false)}
           onOpenInTerminal={openInTerminal}
         />
       )}

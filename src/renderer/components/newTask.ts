@@ -1,38 +1,16 @@
 /**
- * Helpers for the "New task" composer. Task names are free-form prose ("fix the
- * inbox badge count"), but a workspace turns that name into a git branch, and git
- * rejects most of what reads naturally. These keep the two apart: you name the
- * task like a subject line, the branch is derived and stays editable.
+ * Helpers for the "New task" composer: pick where the task goes (project and
+ * stream), say whether it is an agent or a terminal, type its first prompt (or
+ * start-up command), send. The prompt or command names the task.
  */
 
 import { fuzzyMatch } from '../palette/fuzzy'
+import type { PromptBoxAgent } from '../../shared/types'
+import type { LoopSettings } from '../../shared/loop'
+import type { PendingPrompt } from './promptBox'
+import { branchSlug, defaultBaseBranch } from '../../shared/branch-name'
 
-/**
- * Git-safe branch name derived from a free-form task name. Mirrors the rules
- * `git check-ref-format --branch` enforces, so the composer can offer a name that
- * won't be rejected by the time it reaches the worktree call.
- */
-export function branchSlug(taskName: string): string {
-  let slug = taskName
-    .trim()
-    .toLowerCase()
-    // Everything git tolerates in a branch name; the rest becomes a separator.
-    .replace(/[^a-z0-9._/-]+/g, '-')
-    // ".." and "@{" are rejected outright, and a leading dot on any path segment
-    // makes it a hidden ref.
-    .replace(/\.{2,}/g, '.')
-    .replace(/-{2,}/g, '-')
-    .replace(/\/{2,}/g, '/')
-    .replace(/^[-._/]+/, '')
-    .replace(/[-._/]+$/, '')
-
-  // A branch may not end in ".lock" — strip it rather than fail at create time.
-  while (slug.endsWith('.lock')) {
-    slug = slug.slice(0, -'.lock'.length).replace(/[-._/]+$/, '')
-  }
-
-  return slug
-}
+export { branchSlug, defaultBaseBranch }
 
 /**
  * Where a composed task will land. A `dir` target is a directory the user picked
@@ -43,26 +21,59 @@ export type NewTaskTarget =
   | { kind: 'project'; projectId: string }
   | { kind: 'dir'; directory: string }
 
-export interface NewTaskDraft {
-  target: NewTaskTarget | null
-  name: string
-  /** Whether the task should get its own worktree + branch. */
-  workspace: boolean
-  branch: string
-  baseBranch: string
+/** An agent task, or a terminal task. */
+export type NewTaskKind = 'agent' | 'terminal'
+
+/** What the composer asks for: a task in a stream, maybe an agent or a terminal started on it. */
+export interface NewTaskSubmission {
+  target: NewTaskTarget
+  /** The stream of a project target; absent means `main`. */
+  streamId?: string
+  /** The agent tab to open with the first prompt; absent, the task opens on its prompt box. */
+  start?: { agent: PromptBoxAgent; prompt: PendingPrompt }
+  /** A terminal task, with the command to type into it once it starts (if any). */
+  terminal?: { command?: string }
+  /** Autopilot (desk only, a Claude chat start): main takes the task to Done by itself; `loop`: as a scored loop. */
+  autopilot?: { review: boolean; loop?: LoopSettings }
+  /**
+   * Queue it (same-folder warning): a chat `start` waits, snoozed, until no other
+   * agent works in its folder, and main sends the prompt then (`Task.queued`).
+   */
+  queue?: boolean
+  /**
+   * Own worktree (same-folder warning): a `main` task with main's task worktrees
+   * off still gets a worktree of its own (`Task.ownWorktree`).
+   */
+  ownWorktree?: boolean
+  /**
+   * In the stream's folder: a task of a stream that gives task worktrees works
+   * in the stream's worktree (or the project folder for `main`) instead, with
+   * nothing to land (`Task.sharesStreamWorktree`). For deploys and other work
+   * that must see the stream's files as they are.
+   */
+  inStreamFolder?: boolean
 }
 
-/**
- * A draft is submittable when it names a task, and — for a workspace task — has
- * both a branch to create and a branch to create it from.
- */
+export interface NewTaskDraft {
+  target: NewTaskTarget | null
+  /** The first prompt or start-up command. It names the task. */
+  prompt: string
+}
+
+/** A draft is submittable once it has somewhere to go; the prompt is optional. */
 export function isNewTaskDraftValid(draft: NewTaskDraft): boolean {
   if (!draft.target) return false
-  if (draft.target.kind === 'project' ? !draft.target.projectId : !draft.target.directory) return false
-  if (!draft.name.trim()) return false
-  if (!draft.workspace) return true
-  return draft.branch.trim().length > 0 && draft.baseBranch.length > 0
+  return draft.target.kind === 'project' ? !!draft.target.projectId : !!draft.target.directory
 }
+
+/** A terminal task's name: its start-up command when it has one, else "Terminal". */
+export function terminalTaskName(command: string | undefined): string {
+  const firstLine = (command ?? '').trim().split('\n')[0].trim()
+  if (!firstLine) return TERMINAL_TASK_NAME
+  return firstLine.length > 60 ? `${firstLine.slice(0, 59)}…` : firstLine
+}
+
+export const TERMINAL_TASK_NAME = 'Terminal'
 
 /**
  * Orders projects for the composer's picker, using the same scorer as the command
@@ -80,9 +91,4 @@ export function matchProjects<T extends { name: string }>(projects: readonly T[]
     .filter(s => s.score >= 0)
     .sort((a, b) => b.score - a.score)
     .map(s => s.p)
-}
-
-/** Picks the branch a workspace should fork from: main, then master, then whatever exists. */
-export function defaultBaseBranch(branches: readonly string[]): string {
-  return branches.find(b => b === 'main') ?? branches.find(b => b === 'master') ?? branches[0] ?? ''
 }

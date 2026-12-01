@@ -2,9 +2,11 @@
 import { commandRegistry } from '../CommandRegistry'
 import type { AppCtx } from '../types'
 import { getPaletteReturnFocus, paletteEvents } from '../paletteEvents'
-import { AI_TAB_TYPES, AI_TAB_META, isHomeTask, isShellCommandProject, pinnedItemKey, type AiTabType, type PinnedItem } from '../../../shared/types'
+import { AI_TAB_TYPES, AI_TAB_META, NEW_TASK_NAME, isShellCommandProject, pinnedItemKey, type AiTabType, type PinnedItem } from '../../../shared/types'
 import { shortcutPlatform } from '../../../shared/shortcut-label'
-import { claudeTabType } from '../../components/newTaskTabs'
+import { agentTabType, createTab, defaultAgentView } from '../../components/newTaskTabs'
+import { featureAvailable } from '../../../shared/project-features'
+import { currentStreamId, findStreamOfTask, findTaskInProject, taskTabs } from '../../../shared/streams'
 
 function currentPinTargets(actions: any): { project: PinnedItem | null; task: PinnedItem | null; isPinned: (item: PinnedItem) => boolean } {
   const { selectedProjectId, selectedTaskId, projects, pinnedItems } = actions
@@ -12,9 +14,10 @@ function currentPinTargets(actions: any): { project: PinnedItem | null; task: Pi
   const isPinned = (item: PinnedItem) => keys.has(pinnedItemKey(item))
   const project = projects.find((p: any) => p.id === selectedProjectId)
   const projectTarget: PinnedItem | null = project ? { type: 'project', projectId: project.id } : null
-  const task = project?.tasks.find((t: any) => t.id === selectedTaskId)
-  const taskTarget: PinnedItem | null = task && !isHomeTask(task)
-    ? { type: 'task', projectId: project.id, taskId: task.id }
+  const task = findTaskInProject(project, selectedTaskId)
+  const stream = findStreamOfTask(project, selectedTaskId)
+  const taskTarget: PinnedItem | null = task && stream
+    ? { type: 'task', projectId: project.id, streamId: stream.id, taskId: task.id }
     : null
   return { project: projectTarget, task: taskTarget, isPinned }
 }
@@ -35,6 +38,13 @@ commandRegistry.register({
 })
 
 commandRegistry.register({
+  id: 'cmd.openTokenUsage',
+  title: 'Token Usage',
+  aliases: ['tokens', 'usage', 'cost'],
+  run: () => paletteEvents.emit('open-token-usage')
+})
+
+commandRegistry.register({
   id: 'cmd.openProjectSettings',
   title: 'Open Project Settings',
   aliases: ['project settings'],
@@ -44,11 +54,12 @@ commandRegistry.register({
 
 commandRegistry.register({
   id: 'cmd.openProjectHome',
-  title: 'Open Project Home',
-  aliases: ['home', 'project home'],
+  title: 'Open Project Map',
+  aliases: ['home', 'project home', 'map'],
   when: ctx => !!ctx.actions.selectedProjectId,
   run: ctx => {
-    if (ctx.actions.selectedProjectId) ctx.actions.setSelectedTaskId(null)
+    // Home, not just "no task": a closed task shown read-only gives way too.
+    if (ctx.actions.selectedProjectId) ctx.actions.selectProjectHome(ctx.actions.selectedProjectId)
   }
 })
 
@@ -61,7 +72,7 @@ commandRegistry.register({
   run: ctx => {
     const { selectedProjectId, selectedTaskId } = ctx.actions
     if (!selectedProjectId || !selectedTaskId) return
-    ctx.actions.addTab(selectedProjectId, selectedTaskId, 'left', 'terminal')
+    ctx.actions.addTab(selectedProjectId, selectedTaskId, 'focused', 'terminal')
   }
 })
 
@@ -73,7 +84,7 @@ commandRegistry.register({
   run: ctx => {
     const { selectedProjectId, selectedTaskId } = ctx.actions
     if (!selectedProjectId || !selectedTaskId) return
-    ctx.actions.addTab(selectedProjectId, selectedTaskId, 'left', 'editor')
+    ctx.actions.addTab(selectedProjectId, selectedTaskId, 'focused', 'editor')
   }
 })
 
@@ -85,34 +96,69 @@ commandRegistry.register({
   run: ctx => {
     const { selectedProjectId, selectedTaskId } = ctx.actions
     if (!selectedProjectId || !selectedTaskId) return
-    ctx.actions.addTab(selectedProjectId, selectedTaskId, 'left', 'browser')
+    ctx.actions.addTab(selectedProjectId, selectedTaskId, 'focused', 'browser')
   }
 })
 
+// One agent per task: a new agent is a new task, in the stream of the one in view.
 for (const aiType of AI_TAB_TYPES) {
   const meta = AI_TAB_META[aiType as AiTabType]
-  // Claude opens in the mode Settings picks (terminal or chat), like the tab-bar
-  // button, so its entry is named for neither.
+  // Claude opens in the mode Settings picks (terminal or chat), like the composer,
+  // so its entry is named for neither.
   const isClaude = aiType === 'claude'
   commandRegistry.register({
-    id: `cmd.new${aiType.charAt(0).toUpperCase()}${aiType.slice(1)}Tab`,
-    title: isClaude ? 'New Claude Tab' : `New ${meta.label} Tab`,
+    id: `cmd.new${aiType.charAt(0).toUpperCase()}${aiType.slice(1)}Task`,
+    title: isClaude ? 'New Claude Task' : `New ${meta.label} Task`,
     aliases: [meta.label.toLowerCase(), aiType, meta.command, ...(isClaude ? ['claude chat', 'claude code'] : [])],
     when: ctx => {
-      const { selectedProjectId, selectedTaskId, projects, config } = ctx.actions
-      if (!selectedProjectId || !selectedTaskId) return false
+      const { selectedProjectId, projects, config } = ctx.actions
+      if (!selectedProjectId) return false
       if (!config?.[ENABLE_FLAG[aiType as AiTabType]]) return false
       const project = projects.find(p => p.id === selectedProjectId)
       if (!project || isShellCommandProject(project)) return false
       return true
     },
     run: ctx => {
-      const { selectedProjectId, selectedTaskId, config } = ctx.actions
-      if (!selectedProjectId || !selectedTaskId) return
-      ctx.actions.addTab(selectedProjectId, selectedTaskId, 'left', claudeTabType(aiType, config?.claudeDefaultView ?? 'terminal'))
+      const { selectedProjectId, selectedTaskId, projects, config } = ctx.actions
+      const project = projects.find(p => p.id === selectedProjectId)
+      if (!project) return
+      // Codex and Pi chats don't run over SSH yet: those start in their terminals.
+      const chatOk = featureAvailable(project, 'chat') && (aiType === 'claude' || !project.ssh)
+      const view = chatOk ? defaultAgentView(config, aiType as AiTabType) : 'terminal'
+      const tab = createTab(agentTabType(aiType, view))
+      ctx.actions.addTask(project.id, NEW_TASK_NAME, [tab], currentStreamId(project, selectedTaskId))
     }
   })
 }
+
+commandRegistry.register({
+  id: 'cmd.newTaskForm',
+  title: 'New Task with Options…',
+  aliases: ['new task', 'task form', 'model', 'terminal task', 'folder'],
+  run: ctx => {
+    const project = ctx.actions.projects.find(p => p.id === ctx.actions.selectedProjectId)
+    const streamId = project ? currentStreamId(project, ctx.actions.selectedTaskId) : undefined
+    paletteEvents.emit('open-new-task-form', project ? { projectId: project.id, ...(streamId ? { streamId } : {}) } : {})
+  }
+})
+
+commandRegistry.register({
+  id: 'cmd.newStream',
+  title: 'New Stream…',
+  aliases: ['stream', 'branch'],
+  shortcut: 'CmdOrCtrl+Alt+N',
+  when: ctx => !!ctx.actions.selectedProjectId,
+  run: ctx => {
+    if (ctx.actions.selectedProjectId) paletteEvents.emit('open-new-stream', ctx.actions.selectedProjectId)
+  }
+})
+
+commandRegistry.register({
+  id: 'cmd.newProject',
+  title: 'New Project…',
+  aliases: ['project', 'add project'],
+  run: () => paletteEvents.emit('open-new-project')
+})
 
 commandRegistry.register({
   id: 'cmd.newNote',
@@ -129,9 +175,9 @@ commandRegistry.register({
 // the shortcut. The tab that had focus when the palette opened answers.
 function selectedTaskHasFileTab(actions: Pick<AppCtx['actions'], 'projects' | 'selectedProjectId' | 'selectedTaskId'>): boolean {
   const project = actions.projects?.find(p => p.id === actions.selectedProjectId)
-  const task = project?.tasks.find(t => t.id === actions.selectedTaskId)
+  const task = findTaskInProject(project, actions.selectedTaskId)
   if (!task) return false
-  return [...task.tabs.left, ...task.tabs.right].some(t => t.type === 'editor' || t.type === 'notebook')
+  return taskTabs(task).some(t => t.type === 'editor' || t.type === 'notebook')
 }
 
 function emitLinkToAgent(kind: 'selection' | 'file'): void {
@@ -162,8 +208,8 @@ commandRegistry.register({
 
 commandRegistry.register({
   id: 'cmd.toggleSidebar',
-  title: 'Toggle Sidebar',
-  aliases: ['sidebar'],
+  title: 'Toggle Inbox Column',
+  aliases: ['sidebar', 'inbox'],
   shortcut: 'CmdOrCtrl+B',
   run: () => paletteEvents.emit('toggle-sidebar')
 })

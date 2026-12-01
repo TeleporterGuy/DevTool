@@ -60,7 +60,7 @@ actor FakeRelay: WebSocketConnector {
         let name: String
         var online = true
         var autoAccept = true
-        var reply: (v: Int, min: Int) = (1, 1)
+        var reply: (v: Int, min: Int) = (AppProtocol.version, AppProtocol.minVersion)
         var lastSeen: Int64 = 1_790_000_000_000
         var pairProof: Data?
         let secret = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
@@ -81,9 +81,21 @@ actor FakeRelay: WebSocketConnector {
         /// The last `push.register` (nil after `push.unregister`).
         var pushRegistration: PushRegisterParams?
         /// The hello's `features` (§8.1).
-        var features: [String] = [DesktopFeature.chatNew]
-        /// Tabs added with `chat.new`, at the end of task `t`.
+        var features: [String] = [DesktopFeature.taskNew]
+        /// The hello's `app` (§4.3); `devtool-server/…` makes it a server.
+        var helloApp = "fake/1"
+        /// Tabs added with `task.new`, at the end of task `t`.
         var newTabs: [String] = []
+        var streamNewParams: [StreamNewParams] = []
+        var projectNewParams: [ProjectNewParams] = []
+        var taskNewParams: [TaskNewParams] = []
+        var taskCloseParams: [TaskCloseParams] = []
+        var taskLandParams: [TaskLandParams] = []
+        var closedTabs: [String] = []
+        var pinSetParams: [PinSetParams] = []
+        var taskTriageParams: [TaskTriageParams] = []
+        var queueUpdateParams: [QueueUpdateParams] = []
+        var queueRunParams: [QueueRunParams] = []
 
         var id: String { identity.deviceId }
 
@@ -149,20 +161,161 @@ actor FakeRelay: WebSocketConnector {
                     }
                     return app(.resOk(id: id, result: .object([:])), to: from)
                 }
-                if op == ChatOp.new {
-                    guard features.contains(DesktopFeature.chatNew) else {
+                if op == TaskOp.newProject {
+                    guard features.contains(DesktopFeature.projectNew) else {
                         return app(.resError(id: id, code: AppErrorCode.unsupported, message: "Unknown op \(op)"), to: from)
                     }
-                    let taskId: String
+                    let parsed: ProjectNewParams
                     do {
-                        taskId = try ChatNewParams.parse(params).taskId
+                        parsed = try ProjectNewParams.parse(params)
                     } catch {
                         return app(.resError(id: id, code: AppErrorCode.badRequest, message: error.message), to: from)
                     }
-                    guard taskId == "t" else { return app(.resError(id: id, code: AppErrorCode.notFound, message: "No such task"), to: from) }
+                    // "taken" is a folder the projects folder already has.
+                    guard parsed.name != "taken" else {
+                        return app(.resError(id: id, code: AppErrorCode.badRequest, message: "/code/taken already exists."), to: from)
+                    }
+                    projectNewParams.append(parsed)
+                    return app(.resOk(id: id, result: ProjectNewResult(projectId: "p-new-\(projectNewParams.count)").json), to: from)
+                }
+                if op == TaskOp.newStream || op == TaskOp.listBranches {
+                    let feature = op == TaskOp.newStream ? DesktopFeature.streamNew : DesktopFeature.branchesList
+                    guard features.contains(feature) else {
+                        return app(.resError(id: id, code: AppErrorCode.unsupported, message: "Unknown op \(op)"), to: from)
+                    }
+                    if op == TaskOp.listBranches {
+                        guard case .object(let o)? = params, case .string(let projectId)? = o["projectId"] else {
+                            return app(.resError(id: id, code: AppErrorCode.badRequest, message: "projectId must be a string"), to: from)
+                        }
+                        // "p" has worktrees; "shell" runs a shell command, so it has none.
+                        if projectId == "shell" {
+                            return app(.resError(id: id, code: AppErrorCode.unsupported, message: "No worktrees"), to: from)
+                        }
+                        guard projectId == "p" else { return app(.resError(id: id, code: AppErrorCode.notFound, message: "No such project"), to: from) }
+                        return app(.resOk(id: id, result: BranchesListResult(branches: ["dev", "main"], defaultBase: "main").json), to: from)
+                    }
+                    let parsed: StreamNewParams
+                    do {
+                        parsed = try StreamNewParams.parse(params)
+                    } catch {
+                        return app(.resError(id: id, code: AppErrorCode.badRequest, message: error.message), to: from)
+                    }
+                    guard parsed.projectId == "p" else { return app(.resError(id: id, code: AppErrorCode.notFound, message: "No such project"), to: from) }
+                    streamNewParams.append(parsed)
+                    return app(.resOk(id: id, result: StreamNewResult(streamId: "s-new-\(streamNewParams.count)").json), to: from)
+                }
+                if op == TaskOp.new {
+                    guard features.contains(DesktopFeature.taskNew) else {
+                        return app(.resError(id: id, code: AppErrorCode.unsupported, message: "Unknown op \(op)"), to: from)
+                    }
+                    let parsed: TaskNewParams
+                    do {
+                        parsed = try TaskNewParams.parse(params)
+                    } catch {
+                        return app(.resError(id: id, code: AppErrorCode.badRequest, message: error.message), to: from)
+                    }
+                    guard parsed.projectId == "p" else { return app(.resError(id: id, code: AppErrorCode.notFound, message: "No such project"), to: from) }
+                    taskNewParams.append(parsed)
                     let tabId = "tab-new-\(newTabs.count + 1)"
                     newTabs.append(tabId)
-                    return app(.resOk(id: id, result: ChatNewResult(tabId: tabId).json), to: from)
+                    return app(.resOk(id: id, result: TaskNewResult(taskId: "task-new", tabId: tabId).json), to: from)
+                }
+                if op == TaskOp.close || op == TaskOp.closeTab {
+                    let feature = op == TaskOp.close ? DesktopFeature.taskClose : DesktopFeature.tabClose
+                    guard features.contains(feature) else {
+                        return app(.resError(id: id, code: AppErrorCode.unsupported, message: "Unknown op \(op)"), to: from)
+                    }
+                    if op == TaskOp.closeTab {
+                        guard case .object(let o)? = params, case .string(let tabId)? = o["tabId"] else {
+                            return app(.resError(id: id, code: AppErrorCode.badRequest, message: "tabId must be a string"), to: from)
+                        }
+                        closedTabs.append(tabId)
+                        return app(.resOk(id: id, result: .object([:])), to: from)
+                    }
+                    let parsed: TaskCloseParams
+                    do {
+                        parsed = try TaskCloseParams.parse(params)
+                    } catch {
+                        return app(.resError(id: id, code: AppErrorCode.badRequest, message: error.message), to: from)
+                    }
+                    taskCloseParams.append(parsed)
+                    // "w" has a worktree of its own whose landing conflicts (version 3).
+                    if parsed.taskId == "w" {
+                        let landing = TaskLanding(state: .conflict, intent: .close, files: ["a.ts"], fileCount: 1)
+                        return app(.resOk(id: id, result: TaskCloseResult.landing(landing).json), to: from)
+                    }
+                    // "q" has a worktree of its own: `ask` gets the close question, a `mode` closes it.
+                    if parsed.taskId == "q" && features.contains(DesktopFeature.taskCloseChoice) {
+                        let result: TaskCloseResult = parsed.mode == nil && parsed.ask
+                            ? .question(TaskCloseQuestion(message: "Squash 2 commits into 0.5.0.", landBlocked: "Its agent is working"))
+                            : .closed
+                        return app(.resOk(id: id, result: result.json), to: from)
+                    }
+                    // "t" has a working agent until the phone says to stop it.
+                    let result: TaskCloseResult = parsed.stopWorking ? .closed : .blocked(.working)
+                    return app(.resOk(id: id, result: result.json), to: from)
+                }
+                if op == TaskOp.land {
+                    guard features.contains(DesktopFeature.taskLand) else {
+                        return app(.resError(id: id, code: AppErrorCode.unsupported, message: "Unknown op \(op)"), to: from)
+                    }
+                    let parsed: TaskLandParams
+                    do {
+                        parsed = try TaskLandParams.parse(params)
+                    } catch {
+                        return app(.resError(id: id, code: AppErrorCode.badRequest, message: error.message), to: from)
+                    }
+                    taskLandParams.append(parsed)
+                    let result: TaskLandResult
+                    switch parsed.action {
+                    case .fixWithAgent: result = TaskLandResult(status: .fixing, landing: TaskLanding(state: .fixing, files: ["a.ts"], fileCount: 1))
+                    case .abort: result = TaskLandResult(status: .aborted)
+                    case .retry, .setAside: result = TaskLandResult(status: .landed, closed: true)
+                    }
+                    return app(.resOk(id: id, result: result.json), to: from)
+                }
+                if op == TaskOp.setPin {
+                    guard features.contains(DesktopFeature.pin) else {
+                        return app(.resError(id: id, code: AppErrorCode.unsupported, message: "Unknown op \(op)"), to: from)
+                    }
+                    let parsed: PinSetParams
+                    do {
+                        parsed = try PinSetParams.parse(params)
+                    } catch {
+                        return app(.resError(id: id, code: AppErrorCode.badRequest, message: error.message), to: from)
+                    }
+                    pinSetParams.append(parsed)
+                    return app(.resOk(id: id, result: .object([:])), to: from)
+                }
+                if op == TaskOp.triage {
+                    guard features.contains(DesktopFeature.taskTriage) else {
+                        return app(.resError(id: id, code: AppErrorCode.unsupported, message: "Unknown op \(op)"), to: from)
+                    }
+                    let parsed: TaskTriageParams
+                    do {
+                        parsed = try TaskTriageParams.parse(params)
+                    } catch {
+                        return app(.resError(id: id, code: AppErrorCode.badRequest, message: error.message), to: from)
+                    }
+                    taskTriageParams.append(parsed)
+                    return app(.resOk(id: id, result: .object([:])), to: from)
+                }
+                if op == TaskOp.updateQueue || op == TaskOp.runQueued {
+                    guard features.contains(DesktopFeature.queue) else {
+                        return app(.resError(id: id, code: AppErrorCode.unsupported, message: "Unknown op \(op)"), to: from)
+                    }
+                    do {
+                        if op == TaskOp.runQueued {
+                            queueRunParams.append(try QueueRunParams.parse(params))
+                            return app(.resOk(id: id, result: QueueRunResult(taskId: "t-run-\(queueRunParams.count)").json), to: from)
+                        }
+                        let parsed = try QueueUpdateParams.parse(params)
+                        queueUpdateParams.append(parsed)
+                        let itemId: String? = if case .add = parsed.action { "q-new-\(queueUpdateParams.count)" } else { nil }
+                        return app(.resOk(id: id, result: QueueUpdateResult(itemId: itemId).json), to: from)
+                    } catch {
+                        return app(.resError(id: id, code: AppErrorCode.badRequest, message: error.message), to: from)
+                    }
                 }
                 if let replies = chat.handle(id: id, op: op, params: params) {
                     return replies.flatMap { app($0, to: from) }
@@ -204,7 +357,7 @@ actor FakeRelay: WebSocketConnector {
             } else {
                 result = .rejected
             }
-            let reply = DesktopHello(v: reply.v, min: reply.min, app: "fake/1", features: features, desktopName: name, result: result)
+            let reply = DesktopHello(v: reply.v, min: reply.min, app: helloApp, features: features, desktopName: name, result: result)
             guard let msg2 = try? responder.writeMessage(reply.json.jsonData) else { return [] }
             var out = [frame(.handshake2, msg2)]
             guard result == .ok || result == .pending, let transport = try? responder.split() else { return out }
@@ -507,7 +660,7 @@ struct FakeChat {
             guard let index = items.firstIndex(where: { $0.id == before }) else { return self.error(id, AppErrorCode.notFound) }
             let start = max(0, index - (limit ?? 100))
             return [.resOk(id: id, result: ChatEarlierResult(items: Array(items[start..<index]), hasEarlier: start > 0).json)]
-        case .send(_, let text):
+        case .send(_, let text, _, _):
             sent.append(text)
             status.busy = true
             status.turnStartedAt = 1_790_000_000_000

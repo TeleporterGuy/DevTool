@@ -1,4 +1,5 @@
-import { summarizeTool } from './agent-activity'
+import { firstLine, summarizeTool } from './agent-activity'
+import type { ChatQueuedMessage } from './chat-send-queue'
 
 /**
  * The Claude chat tab's model: what main streams to the windows and how both
@@ -31,14 +32,26 @@ export interface ChatToolItem {
   /** Subagent (Agent/Task tool) progress: how many tool calls it made, and the latest. */
   childCount?: number
   lastChild?: string
+  /** An Artifact publish: the page it went to. */
+  artifact?: { url: string; title?: string }
+  /** When the row first appeared (live only; history rows have none). */
+  at?: number
 }
 
+/** Every row may carry `at`: when it first appeared (live only; history rows have none). */
 export type ChatItem =
-  | { kind: 'user'; id: string; text: string; images: number; queued?: boolean; failed?: boolean }
-  | { kind: 'text'; id: string; text: string; streaming?: boolean }
-  | { kind: 'thinking'; id: string; text: string; streaming?: boolean }
+  /** `images` counts what was attached; `pictures` holds the ones we can draw (up to USER_IMAGE_LIMIT). */
+  | { kind: 'user'; id: string; text: string; images: number; pictures?: ChatImage[]; queued?: boolean; failed?: boolean; at?: number }
+  /** `uuid`: the transcript entry it came from (Claude), where a fork can cut the conversation. */
+  | { kind: 'text'; id: string; text: string; streaming?: boolean; at?: number; uuid?: string }
+  | { kind: 'thinking'; id: string; text: string; streaming?: boolean; at?: number }
   | ChatToolItem
-  | { kind: 'notice'; id: string; text: string; tone: 'muted' | 'warning' | 'error' }
+  /**
+   * `wake`: Claude was woken without a message from you, by a hook that reports
+   * back (the security-guidance plugin's Stop-hook review). What follows is a
+   * follow-up to the answer before it, not a new answer. `text` is its summary.
+   */
+  | { kind: 'notice'; id: string; text: string; tone: 'muted' | 'warning' | 'error'; wake?: boolean; at?: number }
   | ChatBashItem
 
 /**
@@ -56,6 +69,7 @@ export interface ChatBashItem {
   exitCode?: number | null
   /** Waiting to go out with your next message; false once Claude has it. */
   pendingContext?: boolean
+  at?: number
 }
 
 export type ChatPromptKind = 'permission' | 'question' | 'plan'
@@ -80,7 +94,13 @@ export interface ChatPrompt {
 
 export type ChatProcessState = 'idle' | 'starting' | 'running' | 'exited'
 
-export type ChatTaskKind = 'subagent' | 'shell' | 'workflow' | 'monitor' | 'mcp' | 'other'
+/**
+ * `hook`: a command hook still running, most often a Stop hook such as the
+ * security-guidance plugin's review, which can wake Claude with what it found.
+ * The turn looks finished, but the agent isn't done until it reports. It can't
+ * be stopped from here, and it leaves the list when it ends.
+ */
+export type ChatTaskKind = 'subagent' | 'shell' | 'workflow' | 'monitor' | 'mcp' | 'hook' | 'other'
 export type ChatTaskStatus = 'running' | 'completed' | 'failed' | 'stopped'
 
 /**
@@ -111,10 +131,54 @@ export interface ChatTask {
   tokens?: number
   lastTool?: string
   summary?: string
+  /** Workflows: their phases and agents, from `task_progress.workflow_progress`. */
+  workflow?: ChatWorkflow
+}
+
+export type ChatWorkflowAgentState = 'queued' | 'running' | 'done' | 'failed' | 'skipped'
+
+export interface ChatWorkflowAgent {
+  /** The run's own 1-based agent number. */
+  index: number
+  label: string
+  phaseIndex?: number
+  state: ChatWorkflowAgentState
+  startedAt?: number
+  durationMs?: number
+  tokens?: number
+  toolCalls?: number
+  /** What it is doing: the last tool's one-line summary, or its name. */
+  lastTool?: string
+  /** Above 1 when the script retried it. */
+  attempt?: number
+}
+
+export interface ChatWorkflowPhase {
+  /** 1-based, as the script's `phase()` calls number them. */
+  index: number
+  title: string
+  detail?: string
+  /** Reached by the run: a declared phase stays false until it starts. */
+  started: boolean
+}
+
+export interface ChatWorkflow {
+  phases: ChatWorkflowPhase[]
+  agents: ChatWorkflowAgent[]
 }
 
 /** How long a finished task stays listed with its outcome. */
 export const TASK_LINGER_MS = 60_000
+
+/** Tasks worth listing at `now`: running ones, and finished ones inside their linger. */
+export function visibleTasks(tasks: Record<string, ChatTask>, now: number): ChatTask[] {
+  return Object.values(tasks)
+    .filter((task) => task.status === 'running' || (task.endedAt !== undefined && now - task.endedAt < TASK_LINGER_MS))
+    .sort((a, b) => {
+      if ((a.status === 'running') !== (b.status === 'running')) return a.status === 'running' ? -1 : 1
+      return (a.startedAt ?? 0) - (b.startedAt ?? 0)
+    })
+}
 
 export interface ChatModelOption {
   value: string
@@ -131,7 +195,12 @@ export interface ChatCommand {
   argumentHint?: string
 }
 
+/** Which coding agent drives a chat tab. */
+export type ChatAgent = 'claude' | 'codex' | 'pi'
+
 export interface ChatSessionInfo {
+  /** Absent means Claude: older snapshots and the Claude session never set it. */
+  agent?: ChatAgent
   sessionId?: string
   model?: string
   permissionMode?: string
@@ -142,12 +211,26 @@ export interface ChatSessionInfo {
   applied?: { model?: string; effort?: string | null }
   cwd?: string
   claudeVersion?: string
+  /** The claude.ai login the plan windows belong to; absent for API-key and cloud-provider sessions. */
+  account?: ChatAccount
+}
+
+/** A claude.ai login, as the CLI's `accountInfo` names it. */
+export interface ChatAccount {
+  email: string
+  /** `max`, `pro`, `team`… as the CLI reports it. */
+  plan?: string
 }
 
 /** One plan rate-limit window: percent used (0–100) and when it resets. */
 export interface ChatLimitWindow {
   utilization: number
   resetsAt?: string
+}
+
+/** A plan's weekly window for one model (Fable…), named as claude.ai labels it. */
+export interface ChatModelLimitWindow extends ChatLimitWindow {
+  name: string
 }
 
 /** What the composer's meter shows; each part appears once main has read it. */
@@ -160,6 +243,8 @@ export interface ChatUsage {
   /** claude.ai plan windows; absent for API-key and cloud-provider sessions. */
   fiveHour?: ChatLimitWindow
   sevenDay?: ChatLimitWindow
+  /** Per-model weekly windows (Fable…), in the server's order; absent when the plan has none. */
+  models?: ChatModelLimitWindow[]
 }
 
 /**
@@ -201,12 +286,33 @@ export interface ChatState {
   tasks: Record<string, ChatTask>
   /** Set on a resume with a cold cache until the first send. */
   coldCache?: ChatColdCache
+  /** `/login` in progress or just finished; cleared when dismissed. */
+  login?: ChatLogin
+  /** Messages waiting for the turn to end (`chat-send-queue.ts`); absent when none. */
+  queue?: ChatQueuedMessage[]
+}
+
+/** How `/login` signs in: the `claude auth login` flags. */
+export type ChatLoginMethod = 'claudeai' | 'console' | 'sso'
+
+export interface ChatLogin {
+  /** running: waiting on the browser or a pasted code; verifying: code sent. */
+  status: 'running' | 'verifying' | 'done' | 'failed'
+  method: ChatLoginMethod
+  /** The project is on another host: its browser can't open, so the code has to be pasted. */
+  remote?: boolean
+  /** The sign-in page that ends with a code to paste, once the CLI printed it. */
+  url?: string
+  /** On done: who is signed in now. */
+  account?: string
+  /** On failed: what the CLI said. */
+  error?: string
 }
 
 export type ChatEvent =
   | { t: 'sdk'; m: unknown; at?: number }
   | { t: 'history'; messages: unknown[] }
-  | { t: 'sent'; uuid: string; text: string; images: number; at?: number }
+  | { t: 'sent'; uuid: string; text: string; images: number; pictures?: ChatImage[]; at?: number }
   | { t: 'prompt'; prompt: ChatPrompt }
   | { t: 'prompt-done'; id: string; allowed: boolean }
   | { t: 'process'; state: ChatProcessState; error?: string; at?: number }
@@ -219,6 +325,30 @@ export type ChatEvent =
   /** The `!command` context went out with a message. */
   | { t: 'bash-sent'; ids: string[] }
   | { t: 'cold-cache'; cache: ChatColdCache }
+  /** The command hooks that hold the agent right now (replace semantics), as `hook` tasks. */
+  | { t: 'hooks'; hooks: ChatHook[]; at?: number }
+  | { t: 'login'; login: ChatLogin | null }
+  /** The queued messages, whole (main owns the queue). */
+  | { t: 'queue'; items: ChatQueuedMessage[] }
+  // Agent-neutral events: what the Codex and Pi sessions speak (Claude's stay `sdk`).
+  /** Add a row, or replace the row with the same id. */
+  | { t: 'item'; item: ChatItem; at?: number }
+  /** Streamed text for a text/thinking row; creates it (streaming) when new. */
+  | { t: 'delta'; id: string; kind: 'text' | 'thinking'; text: string; at?: number }
+  /** A turn started, or ended (`error` when it failed, `interrupted` when Stop ended it). */
+  | { t: 'turn'; state: 'start' | 'end'; error?: string; interrupted?: boolean; at?: number }
+  /** The agent took a queued message: the given one, or the oldest still queued. */
+  | { t: 'delivered'; uuid?: string }
+  /** The conversation so far, read back from the agent's own session; ignored once the timeline has rows. */
+  | { t: 'restore'; items: ChatItem[] }
+
+/** A command hook still running: see the `hook` {@link ChatTaskKind}. */
+export interface ChatHook {
+  /** `hook:<hook_id>`, the task id it is listed under. */
+  id: string
+  description: string
+  startedAt: number
+}
 
 /** What `chat-attach` returns: the state so far and the seq it corresponds to. */
 export interface ChatSnapshot {
@@ -242,8 +372,25 @@ export const RESULT_TEXT_LIMIT = 20_000
 /** Images kept per tool result, and the largest one kept (base64 chars, ~7.5 MB decoded). */
 export const RESULT_IMAGE_LIMIT = 4
 export const RESULT_IMAGE_CHARS = 10_000_000
+/** How many of a user message's own attachments it keeps to draw as thumbnails. */
+export const USER_IMAGE_LIMIT = 8
 const SHOWN_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 const INPUT_STRING_LIMIT = 50_000
+
+/**
+ * The agent's last reply in full: every text after the last user message,
+ * oldest first. What a Codex or Pi chat gives back when DevTool reads a reply
+ * (the activity registry only keeps a one-line preview).
+ */
+export function lastReplyFromItems(items: readonly ChatItem[]): string | null {
+  const texts: string[] = []
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]
+    if (item.kind === 'user') break
+    if (item.kind === 'text' && item.text.trim()) texts.unshift(item.text.trim())
+  }
+  return texts.length > 0 ? texts.join('\n\n') : null
+}
 
 export function emptyChatState(): ChatState {
   return {
@@ -286,7 +433,7 @@ function clampInput(input: unknown): Record<string, unknown> {
 }
 
 /** A base64 image block we can draw, or undefined (URL sources, unknown or oversized data). */
-function imageBlock(block: Json): ChatImage | undefined {
+export function imageBlock(block: Json): ChatImage | undefined {
   const source = obj(block.source)
   const data = str(source?.data)
   if (!source || source.type !== 'base64' || !data || data.length > RESULT_IMAGE_CHARS) return undefined
@@ -330,7 +477,7 @@ const SHELL_EXIT_RE = /<user-shell-exit>(-?\d+|killed)<\/user-shell-exit>/
 const SHELL_PREAMBLE = 'I ran a shell command myself (not a tool call you made):'
 
 type UserTextEntry =
-  | { kind: 'user' | 'notice'; text: string }
+  | { kind: 'user' | 'notice' | 'wake'; text: string }
   | { kind: 'bash'; command: string; stdout?: string; stderr?: string; exitCode?: number | null }
   | { kind: 'bash-output'; stdout: string; stderr: string }
 
@@ -348,6 +495,20 @@ export function bashContextBlocks(command: string, stdout: string, stderr: strin
     `<user-shell-stderr>${stderr}</user-shell-stderr>`,
     `<user-shell-exit>${exitCode === null ? 'killed' : exitCode}</user-shell-exit>`
   ].join('\n')]
+}
+/** `PostCompact [<hook command>] completed successfully: {}`, one per hook that ran. */
+const HOOK_OK_RE = /(?:^|\s)[A-Z][A-Za-z]+ \[.*\] completed successfully(?::.*)?$/u
+
+/**
+ * A slash command's output without its hooks' success lines: `/compact` appends
+ * one per Pre/PostCompact hook, its whole command line included. Failures stay.
+ */
+function withoutHookLines(text: string): string {
+  return text.split('\n')
+    .map((line) => line.replace(HOOK_OK_RE, ''))
+    .filter((line) => line.trim())
+    .join('\n')
+    .trim()
 }
 const META_TAG_RE = /^<(local-command-caveat|system-reminder|command-message|task-notification|bash-input|bash-stdout|bash-stderr)>/
 
@@ -385,8 +546,13 @@ function classifyUserText(text: string): UserTextEntry | null {
   }
   const stdout = /^<local-command-stdout>([\s\S]*?)<\/local-command-stdout>$/.exec(trimmed)
   if (stdout) {
-    const body = stdout[1].trim()
+    const body = withoutHookLines(stdout[1])
     return body ? { kind: 'notice', text: body } : null
+  }
+  // A hook waking Claude: a background task's notification names its task, a hook's doesn't.
+  if (trimmed.startsWith('<task-notification>') && !trimmed.includes('<task-id>')) {
+    const summary = /<summary>([\s\S]*?)<\/summary>/.exec(trimmed)?.[1]?.trim()
+    return { kind: 'wake', text: summary || 'Follow-up' }
   }
   if (META_TAG_RE.test(trimmed)) return null
   return { kind: 'user', text }
@@ -400,7 +566,8 @@ class Draft {
   private copiedIndex = false
   private copiedBlocks = false
 
-  constructor(private readonly state: ChatState, private readonly idPrefix: string) {
+  /** `at`: when the event arrived; stamped on the rows it adds. */
+  constructor(private readonly state: ChatState, private readonly idPrefix: string, private readonly at?: number) {
     this.items = state.items
     this.toolIndex = state.toolIndex
     this.openBlocks = state.openBlocks
@@ -436,7 +603,7 @@ class Draft {
 
   push(item: ChatItem): number {
     const items = this.itemsMut()
-    items.push(item)
+    items.push(this.at !== undefined && item.at === undefined ? { ...item, at: this.at } : item)
     const index = items.length - 1
     if (item.kind === 'tool') this.indexMut()[item.id] = index
     return index
@@ -478,7 +645,7 @@ function toolItem(block: Json, status: ChatToolStatus): ChatToolItem {
   }
 }
 
-function applyAssistantBlocks(draft: Draft, message: Json, parentToolUseId: string | null): void {
+function applyAssistantBlocks(draft: Draft, message: Json, parentToolUseId: string | null, uuid?: string): void {
   const content = Array.isArray(message.content) ? message.content : []
   const messageId = str(message.id) ?? ''
 
@@ -525,14 +692,14 @@ function applyAssistantBlocks(draft: Draft, message: Json, parentToolUseId: stri
       if (openKey !== undefined) {
         const index = draft.openBlocks[openKey]
         delete draft.blocksMut()[openKey]
-        draft.update(index, (item) => (item.kind === 'text' || item.kind === 'thinking')
-          ? { ...item, text: text || item.text, streaming: false }
-          : item)
+        draft.update(index, (item) => item.kind === 'text'
+          ? { ...item, text: text || item.text, streaming: false, ...(uuid ? { uuid } : {}) }
+          : item.kind === 'thinking' ? { ...item, text: text || item.text, streaming: false } : item)
         continue
       }
       if (!text.trim()) continue
       draft.push(type === 'text'
-        ? { kind: 'text', id: draft.nextId(), text }
+        ? { kind: 'text', id: draft.nextId(), text, ...(uuid ? { uuid } : {}) }
         : { kind: 'thinking', id: draft.nextId(), text })
     }
   }
@@ -576,23 +743,222 @@ function applyStreamEvent(draft: Draft, event: Json, current: string): Partial<C
   return {}
 }
 
-function applyToolResults(draft: Draft, content: unknown[]): void {
-  for (const raw of content) {
-    const block = obj(raw)
-    if (!block || block.type !== 'tool_result') continue
+/** "Published <path> at https://claude.ai/artifact/… (Version 1, …)". */
+const ARTIFACT_PUBLISHED = /^Published .+? at (https:\/\/claude\.ai\/\S+)/
+
+/**
+ * Where an Artifact call published, read from its result text. `meta` is the
+ * message's structured result (live: `tool_use_result`, transcript:
+ * `toolUseResult`), the only place the page's title shows up.
+ */
+function artifactOf(item: ChatToolItem, text: string, meta: Json | undefined): ChatToolItem['artifact'] {
+  if (mcpArtifactCall(item.name)) return mcpArtifactOf(item, text)
+  if (item.name !== 'Artifact') return undefined
+  const url = ARTIFACT_PUBLISHED.exec(text)?.[1]
+  if (!url) return undefined
+  const title = (meta && str(meta.url) === url ? str(meta.title) : undefined) ?? str(item.input.title)
+  return title ? { url, title } : { url }
+}
+
+/**
+ * The claude-artifacts MCP server's publishing calls (`mcp__claude-artifacts__publish_files`
+ * and friends): which one, or undefined for any other tool.
+ */
+export function mcpArtifactCall(name: string): 'publish_files' | 'publish_version' | 'edit_version' | undefined {
+  const m = /^mcp__[^_]*artifacts[^_]*__(publish_files|publish_version|edit_version)$/i.exec(name)
+  return m ? m[1] as 'publish_files' | 'publish_version' | 'edit_version' : undefined
+}
+
+/** The MCP server answers with the artifact as JSON: `{"url": "https://claude.ai/artifact/…", "title": …}`. */
+function mcpArtifactOf(item: ChatToolItem, text: string): ChatToolItem['artifact'] {
+  for (const line of text.split('\n')) {
+    if (!line.trimStart().startsWith('{')) continue
+    let parsed: Json | undefined
+    try { parsed = obj(JSON.parse(line)) } catch { continue }
+    const url = str(parsed?.url)
+    if (!url || !url.startsWith('https://claude.ai/')) continue
+    const title = str(parsed?.title) ?? str(item.input.title)
+    return title ? { url, title } : { url }
+  }
+  return undefined
+}
+
+function applyToolResults(draft: Draft, content: unknown[], meta?: Json): void {
+  const results = content.filter((raw) => obj(raw)?.type === 'tool_result')
+  for (const raw of results) {
+    const block = obj(raw) as Json
     const index = draft.tool(str(block.tool_use_id))
     if (index === undefined) continue
     const isError = block.is_error === true
     const { text, images } = toolResultContent(block.content)
-    draft.update(index, (item) => item.kind === 'tool'
-      ? {
-          ...item,
-          status: item.status === 'denied' ? 'denied' : (isError ? 'error' : 'done'),
-          result: truncate(text, RESULT_TEXT_LIMIT),
-          ...(images.length > 0 ? { images } : {})
-        }
-      : item)
+    draft.update(index, (item) => {
+      if (item.kind !== 'tool') return item
+      // The structured result is per message, so it only names a lone result.
+      const artifact = isError ? undefined : artifactOf(item, text, results.length === 1 ? meta : undefined)
+      return {
+        ...item,
+        status: item.status === 'denied' ? 'denied' : (isError ? 'error' : 'done'),
+        result: truncate(text, RESULT_TEXT_LIMIT),
+        ...(images.length > 0 ? { images } : {}),
+        ...(artifact ? { artifact } : {})
+      }
+    })
   }
+}
+
+export interface ChatArtifact {
+  url: string
+  title: string
+  description?: string
+  /** The latest Artifact call that published it. */
+  toolUseId: string
+  /** How many times this session published it. */
+  publishes: number
+}
+
+/** The pages this session published, latest first, one per URL. */
+export function chatArtifacts(items: ChatItem[]): ChatArtifact[] {
+  const byUrl = new Map<string, ChatArtifact>()
+  for (const item of items) {
+    if (item.kind !== 'tool' || !item.artifact) continue
+    const { url } = item.artifact
+    const prev = byUrl.get(url)
+    const filePath = str(item.input.file_path)
+    const title = item.artifact.title
+      ?? prev?.title
+      ?? (filePath ? filePath.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, '') : undefined)
+      ?? url
+    byUrl.delete(url)
+    byUrl.set(url, {
+      url,
+      title,
+      description: str(item.input.description) ?? prev?.description,
+      toolUseId: item.id,
+      publishes: (prev?.publishes ?? 0) + 1
+    })
+  }
+  return [...byUrl.values()].reverse()
+}
+
+/** A local file an Artifact publish sent: a path relative to `root`, then to the chat's directory. */
+export interface ArtifactSource {
+  from: string
+  root?: string
+  contentType?: string
+  /** Text replacements claude.ai applied after the file was sent (MCP `edit_version`), in order. */
+  edits?: { old: string; new: string }[]
+}
+
+/** A page published as text in the call itself (MCP `publish_version`): nothing on disk to show. */
+const INLINE_PAGE: ArtifactSource = { from: '' }
+
+/** Fold one claude-artifacts MCP call into the page and files; returns the new page. */
+function foldMcpArtifactCall(
+  call: 'publish_files' | 'publish_version' | 'edit_version',
+  input: Record<string, unknown>,
+  page: ArtifactSource | undefined,
+  files: Record<string, ArtifactSource>
+): ArtifactSource | undefined {
+  if (call === 'publish_version') {
+    for (const key of Object.keys(files)) delete files[key]
+    return INLINE_PAGE
+  }
+  if (call === 'edit_version') {
+    const edits = (Array.isArray(input.edits) ? input.edits : []).flatMap((raw) => {
+      const e = obj(raw)
+      const old = str(e?.old_text)
+      return old ? [{ old, new: str(e?.new_text) ?? '' }] : []
+    })
+    const target = str(input.path)
+    const key = target ? artifactPublishedPath(target) : undefined
+    const source = !target || key === 'index.html' ? page : key ? files[key] : undefined
+    if (!source || source === INLINE_PAGE || edits.length === 0) return page
+    const edited = { ...source, edits: [...(source.edits ?? []), ...edits] }
+    if (source === page) return edited
+    if (key) files[key] = edited
+    return page
+  }
+  if (input.mode === 'replace') {
+    page = undefined
+    for (const key of Object.keys(files)) delete files[key]
+  }
+  for (const removed of Array.isArray(input.remove) ? input.remove : []) {
+    const key = typeof removed === 'string' ? artifactPublishedPath(removed) : undefined
+    if (key) delete files[key]
+  }
+  for (const raw of Array.isArray(input.files) ? input.files : []) {
+    const entry = obj(raw)
+    const key = artifactPublishedPath(str(entry?.as) ?? '')
+    const from = str(entry?.path)
+    if (!key || !from) continue
+    if (key === 'index.html') page = { from }
+    else files[key] = { from }
+  }
+  return page
+}
+
+/** What a published page was made of on this machine, so it can be shown without claude.ai. */
+export interface ArtifactSources {
+  page: ArtifactSource
+  /** Supporting files by published path (relative, no leading slash). */
+  files: Record<string, ArtifactSource>
+}
+
+/** A published path as a page references it, or undefined when it could leave the page's folder. */
+export function artifactPublishedPath(path: string): string | undefined {
+  const clean = path.replace(/\\/g, '/').replace(/^(\.\/)+/, '')
+  if (!clean || clean.startsWith('/') || clean.split('/').some((part) => part === '..' || part === '')) return undefined
+  return clean
+}
+
+/**
+ * The local files behind a published page, folded over every Artifact call that
+ * published to `url` (a later call replaces the page, adds or replaces files and
+ * removes the ones it maps to null). An Error says why there is no local copy.
+ */
+export function artifactSources(items: ChatItem[], url: string): ArtifactSources | Error {
+  let page: ArtifactSource | undefined
+  let typed = false
+  const files: Record<string, ArtifactSource> = {}
+  for (const item of items) {
+    if (item.kind !== 'tool' || item.artifact?.url !== url || item.input.asset === true) continue
+    const { input } = item
+    const mcp = mcpArtifactCall(item.name)
+    if (mcp) {
+      page = foldMcpArtifactCall(mcp, input, page, files)
+      continue
+    }
+    const root = str(input.root)
+    if (str(input.type_url)) typed = true
+    const filePath = str(input.file_path)
+    if (filePath) page = { from: filePath, ...(root ? { root } : {}) }
+    const entries: [string, unknown][] = Array.isArray(input.files)
+      ? input.files.map((entry): [string, unknown] => [str(obj(entry)?.path) ?? '', entry])
+      : Object.entries(obj(input.files) ?? {})
+    for (const [published, source] of entries) {
+      const key = artifactPublishedPath(published)
+      if (!key) continue
+      const spec = obj(source)
+      // Copied from another artifact on claude.ai's side: never on this machine.
+      if (spec?.artifact !== undefined) {
+        delete files[key]
+        continue
+      }
+      const from = typeof source === 'string' ? source : str(spec?.from) ?? (Array.isArray(input.files) ? str(spec?.path) : undefined)
+      if (!from) {
+        // null removes it; a file copied from another artifact never was on this machine.
+        delete files[key]
+        continue
+      }
+      const contentType = str(spec?.contentType)
+      files[key] = { from, ...(root ? { root } : {}), ...(contentType ? { contentType } : {}) }
+    }
+  }
+  if (typed) return new Error('This artifact is built on a claude.ai type, so it only shows on claude.ai.')
+  if (page === INLINE_PAGE) return new Error('Claude sent this page as text rather than from a file, so it only shows on claude.ai.')
+  if (!page) return new Error('No local page for this artifact in this chat.')
+  if (/\.(md|markdown)$/i.test(page.from)) return new Error('Markdown pages are rendered by claude.ai, so this one only shows there.')
+  return { page, files }
 }
 
 function applyUserMessage(draft: Draft, m: Json, history: boolean): Partial<ChatState> {
@@ -613,15 +979,20 @@ function applyUserMessage(draft: Draft, m: Json, history: boolean): Partial<Chat
   }
 
   const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : []
-  applyToolResults(draft, blocks)
+  applyToolResults(draft, blocks, obj(m.tool_use_result) ?? obj(m.toolUseResult))
 
   const texts: string[] = []
   let images = 0
+  const pictures: ChatImage[] = []
   for (const raw of blocks) {
     const block = obj(raw)
     if (!block) continue
     if (block.type === 'text' && typeof block.text === 'string') texts.push(block.text)
-    else if (block.type === 'image') images++
+    else if (block.type === 'image') {
+      images++
+      const picture = pictures.length < USER_IMAGE_LIMIT ? imageBlock(block) : undefined
+      if (picture) pictures.push(picture)
+    }
   }
   if (texts.length === 0 && images === 0) return {}
 
@@ -655,16 +1026,110 @@ function applyUserMessage(draft: Draft, m: Json, history: boolean): Partial<Chat
   const userText = shown.flatMap((entry) => entry.kind === 'user' ? [entry.text] : []).join('\n')
   if (userText || images > 0) {
     if (uuid && draft.items.some((item) => item.kind === 'user' && item.id === uuid)) return {}
-    draft.push({ kind: 'user', id: uuid ?? draft.nextId(), text: userText, images })
+    draft.push({ kind: 'user', id: uuid ?? draft.nextId(), text: userText, images, ...(pictures.length > 0 ? { pictures } : {}) })
   }
   for (const entry of shown) {
     if (entry.kind === 'notice') draft.push({ kind: 'notice', id: draft.nextId(), text: entry.text, tone: 'muted' })
+    else if (entry.kind === 'wake') draft.push({ kind: 'notice', id: draft.nextId(), text: entry.text, tone: 'muted', wake: true })
   }
   return {}
 }
 
 function num(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+const STRING_FIELD = (key: string): RegExp => new RegExp(`\\b${key}\\s*:\\s*(['"\`])((?:\\\\.|(?!\\1)[^\\\\])*)\\1`)
+
+/**
+ * The phases a workflow script declares in its `meta` literal, so the row can
+ * say "phase 1 of 3" before the later ones start. `task_started.prompt` carries
+ * the script. Best effort: anything it can't read just leaves the list empty.
+ */
+export function declaredWorkflowPhases(script: string | undefined): ChatWorkflowPhase[] {
+  if (!script) return []
+  const metaAt = script.search(/export\s+const\s+meta\s*=/)
+  if (metaAt < 0) return []
+  const phasesAt = script.slice(metaAt).search(/\bphases\s*:\s*\[/)
+  if (phasesAt < 0) return []
+  const start = script.indexOf('[', metaAt + phasesAt)
+  const end = script.indexOf(']', start)
+  if (end < 0) return []
+  const phases: ChatWorkflowPhase[] = []
+  for (const match of script.slice(start + 1, end).matchAll(/\{([^{}]*)\}/g)) {
+    const title = STRING_FIELD('title').exec(match[1])?.[2].replace(/\\(.)/g, '$1').trim()
+    if (!title) continue
+    const detail = STRING_FIELD('detail').exec(match[1])?.[2].replace(/\\(.)/g, '$1').trim()
+    phases.push({ index: phases.length + 1, title, ...(detail ? { detail } : {}), started: false })
+  }
+  return phases
+}
+
+function workflowAgentState(state: unknown, startedAt: number | undefined): ChatWorkflowAgentState {
+  switch (state) {
+    case 'done': return 'done'
+    case 'error':
+    case 'failed': return 'failed'
+    case 'skipped':
+    case 'cancelled': return 'skipped'
+    case 'start':
+    case 'started':
+    case 'starting':
+    case 'queued': return startedAt === undefined ? 'queued' : 'running'
+  }
+  return 'running'
+}
+
+/**
+ * Folds a `workflow_progress` snapshot (the run's `workflow_phase` and
+ * `workflow_agent` entries, sent whole every few seconds) over what the row
+ * already knows, keeping declared phases the run hasn't reached yet.
+ */
+export function foldWorkflowProgress(previous: ChatWorkflow | undefined, entries: unknown[]): ChatWorkflow {
+  const phases = (previous?.phases ?? []).map((phase) => ({ ...phase }))
+  const notePhase = (index: number | undefined, title: string | undefined): void => {
+    if (index === undefined || !title) return
+    const declared = phases.find((phase) => phase.title === title) ?? phases.find((phase) => phase.index === index && !phase.started)
+    if (declared) {
+      declared.index = index
+      declared.title = title
+      declared.started = true
+    } else {
+      phases.push({ index, title, started: true })
+    }
+  }
+  const agents = new Map<number, ChatWorkflowAgent>()
+  for (const raw of entries) {
+    const entry = obj(raw)
+    if (!entry) continue
+    if (entry.type === 'workflow_phase') {
+      notePhase(num(entry.index), str(entry.title)?.trim())
+      continue
+    }
+    if (entry.type !== 'workflow_agent') continue
+    const index = num(entry.index)
+    if (index === undefined) continue
+    const phaseIndex = num(entry.phaseIndex)
+    notePhase(phaseIndex, str(entry.phaseTitle)?.trim())
+    const startedAt = num(entry.startedAt)
+    const attempt = num(entry.attempt)
+    const lastTool = str(entry.lastToolSummary)?.trim() || str(entry.lastToolName)
+    agents.set(index, {
+      index,
+      label: str(entry.label)?.trim() || `Agent ${index}`,
+      ...(phaseIndex !== undefined ? { phaseIndex } : {}),
+      state: workflowAgentState(entry.state, startedAt),
+      ...(startedAt !== undefined ? { startedAt } : {}),
+      ...(num(entry.durationMs) !== undefined ? { durationMs: num(entry.durationMs) } : {}),
+      ...(num(entry.tokens) !== undefined ? { tokens: num(entry.tokens) } : {}),
+      ...(num(entry.toolCalls) !== undefined ? { toolCalls: num(entry.toolCalls) } : {}),
+      ...(lastTool ? { lastTool } : {}),
+      ...(attempt !== undefined && attempt > 1 ? { attempt } : {})
+    })
+  }
+  // Phases are numbered by call order, so a declared one ahead of the run sorts by its slot.
+  phases.sort((a, b) => a.index - b.index)
+  return { phases, agents: [...agents.values()].sort((a, b) => a.index - b.index) }
 }
 
 function taskKind(taskType: string | undefined, toolName: string | undefined, agentType: string | undefined): ChatTaskKind {
@@ -737,6 +1202,7 @@ function applyTaskMessage(draft: Draft, state: ChatState, m: Json, subtype: stri
       const command = kind === 'shell' ? str(toolItem?.input.command) : undefined
       const workflow = str(m.workflow_name)
       const description = str(m.description)?.trim() || (workflow ? `Workflow ${workflow}` : '') || command || existing?.description || 'Task'
+      const declared = kind === 'workflow' && !existing?.workflow ? declaredWorkflowPhases(str(m.prompt)) : []
       return put({
         ...existing,
         id,
@@ -748,6 +1214,7 @@ function applyTaskMessage(draft: Draft, state: ChatState, m: Json, subtype: stri
         ...(agentType ? { agentType } : {}),
         background: m.is_backgrounded === true || existing?.background === true,
         ...(m.owned_by_subagent === true || existing?.nested ? { nested: true } : {}),
+        ...(declared.length > 0 ? { workflow: { phases: declared, agents: [] } } : {}),
         // A resumed subagent registers again under its id: it runs anew.
         status: 'running',
         endedAt: undefined,
@@ -764,7 +1231,9 @@ function applyTaskMessage(draft: Draft, state: ChatState, m: Json, subtype: stri
         toolUses: num(usage?.tool_uses) ?? existing.toolUses,
         tokens: num(usage?.total_tokens) ?? existing.tokens,
         ...(lastTool ? { lastTool } : {}),
-        ...(summary ? { summary } : {})
+        ...(summary ? { summary } : {}),
+        // Only some progress frames carry the snapshot; the rest keep the last one.
+        ...(Array.isArray(m.workflow_progress) ? { workflow: foldWorkflowProgress(existing.workflow, m.workflow_progress) } : {})
       })
     }
     case 'task_updated': {
@@ -817,7 +1286,10 @@ function applyTaskMessage(draft: Draft, state: ChatState, m: Json, subtype: stri
       for (const [taskId, task] of Object.entries(tasks)) {
         const entry = live.get(taskId)
         if (entry?.ambient === true) continue
-        if (entry) {
+        // Hooks come and go by their own event, not the CLI's task level.
+        if (task.kind === 'hook') {
+          next[taskId] = task
+        } else if (entry) {
           next[taskId] = task.status === 'running' && !task.background ? { ...task, background: true } : task
         } else if (task.background && task.status === 'running') {
           // Gone from the level without its bookend (yet): it ended somehow.
@@ -844,6 +1316,17 @@ function applyTaskMessage(draft: Draft, state: ChatState, m: Json, subtype: stri
     default:
       return unchanged()
   }
+}
+
+/**
+ * A finished background task's timeline line. A subagent's summary is its whole
+ * report (Claude reads it and answers), so a multi-line one becomes the task's
+ * name and outcome instead.
+ */
+function noticeLine(summary: string, task: ChatTask | undefined, status: unknown): string {
+  if (!summary.includes('\n')) return summary
+  const outcome = status === 'failed' ? 'failed' : status === 'stopped' ? 'stopped' : 'finished'
+  return task ? `${task.description} ${outcome}` : firstLine(summary) ?? summary
 }
 
 const TASK_SUBTYPES = new Set(['task_started', 'task_progress', 'task_updated', 'task_notification', 'background_tasks_changed'])
@@ -888,7 +1371,7 @@ function applySystemMessage(draft: Draft, state: ChatState, m: Json, history: bo
       return {}
     }
     case 'local_command_output': {
-      const text = str(m.content)?.trim()
+      const text = withoutHookLines(str(m.content) ?? '')
       if (text) draft.push({ kind: 'notice', id: draft.nextId(str(m.uuid)), text, tone: 'muted' })
       return {}
     }
@@ -918,7 +1401,7 @@ function applySystemMessage(draft: Draft, state: ChatState, m: Json, history: bo
       const quiet = task !== undefined && (task.nested === true || !task.background)
       if (summary && m.skip_transcript !== true && !quiet) {
         const tone = m.status === 'failed' ? 'warning' : 'muted'
-        draft.push({ kind: 'notice', id: draft.nextId(str(m.uuid)), text: summary, tone })
+        draft.push({ kind: 'notice', id: draft.nextId(str(m.uuid)), text: noticeLine(summary, task, m.status), tone })
       }
       return taskPatch
     }
@@ -985,7 +1468,7 @@ function applySdkMessage(state: ChatState, raw: unknown, at: number | undefined,
     }
     case 'assistant': {
       const message = obj(m.message)
-      if (message) applyAssistantBlocks(draft, message, str(m.parent_tool_use_id) ?? null)
+      if (message) applyAssistantBlocks(draft, message, str(m.parent_tool_use_id) ?? null, str(m.uuid))
       return history || state.busy ? {} : { busy: true, turnStartedAt: at ?? state.turnStartedAt }
     }
     case 'user':
@@ -999,15 +1482,55 @@ function applySdkMessage(state: ChatState, raw: unknown, at: number | undefined,
   }
 }
 
+/** Row index by id: tools through the index, other rows by a scan from the end (recent rows change). */
+function findItem(draft: Draft, id: string): number | undefined {
+  const tool = draft.tool(id)
+  if (tool !== undefined) return tool
+  for (let index = draft.items.length - 1; index >= 0; index--) {
+    if (draft.items[index].id === id) return index
+  }
+  return undefined
+}
+
+/** A row's status may not walk back from waiting-on-you to running while its prompt is open. */
+function upsertItem(draft: Draft, state: ChatState, item: ChatItem): void {
+  const index = findItem(draft, item.id)
+  if (index === undefined) {
+    draft.push(item)
+    return
+  }
+  draft.update(index, (current) => {
+    let next: ChatItem = current.at !== undefined && item.at === undefined ? { ...item, at: current.at } : item
+    if (current.kind === 'tool' && next.kind === 'tool' && current.status === 'waiting'
+      && (next.status === 'running' || next.status === 'pending')
+      && state.pending.some((prompt) => prompt.toolUseId === item.id)) {
+      next = { ...next, status: 'waiting' }
+    }
+    return next
+  })
+}
+
+/** A turn ended: nothing streams on, and tools still spinning belong to a turn that is over. */
+function settleTurn(draft: Draft): void {
+  draft.items.forEach((item, index) => {
+    if ((item.kind === 'text' || item.kind === 'thinking') && item.streaming) {
+      draft.update(index, (current) => (current.kind === 'text' || current.kind === 'thinking') ? { ...current, streaming: false } : current)
+    } else if (item.kind === 'tool' && (item.status === 'pending' || item.status === 'running' || item.status === 'waiting')) {
+      draft.update(index, (current) => current.kind === 'tool' ? { ...current, status: 'done' } : current)
+    }
+  })
+  draft.openBlocks = {}
+}
+
 /** Fold one event into the state. Pure: returns a new state, sharing what didn't change. */
 export function reduceChat(state: ChatState, event: ChatEvent): ChatState {
   switch (event.t) {
     case 'sdk': {
       if (obj(event.m)?.type === 'conversation_reset') {
         // /clear starts a new conversation in the same process; its tasks run on.
-        return { ...emptyChatState(), process: state.process, info: state.info, models: state.models, commands: state.commands, usage: state.usage, tasks: state.tasks }
+        return { ...emptyChatState(), process: state.process, info: state.info, models: state.models, commands: state.commands, usage: state.usage, tasks: state.tasks, login: state.login }
       }
-      const draft = new Draft(state, `i${state.items.length}-`)
+      const draft = new Draft(state, `i${state.items.length}-`, event.at)
       return draft.result(applySdkMessage(state, event.m, event.at, false, draft))
     }
     case 'history': {
@@ -1024,8 +1547,15 @@ export function reduceChat(state: ChatState, event: ChatEvent): ChatState {
       return { ...next, items, busy: false, openBlocks: {} }
     }
     case 'sent': {
-      const draft = new Draft(state, 's')
-      draft.push({ kind: 'user', id: event.uuid, text: event.text, images: event.images, queued: true })
+      const draft = new Draft(state, 's', event.at)
+      draft.push({
+        kind: 'user',
+        id: event.uuid,
+        text: event.text,
+        images: event.images,
+        ...(event.pictures?.length ? { pictures: event.pictures.slice(0, USER_IMAGE_LIMIT) } : {}),
+        queued: true
+      })
       return draft.result({ busy: true, turnStartedAt: state.busy ? state.turnStartedAt : (event.at ?? Date.now()), coldCache: undefined })
     }
     case 'prompt': {
@@ -1075,6 +1605,7 @@ export function reduceChat(state: ChatState, event: ChatEvent): ChatState {
       // Its tasks died with it.
       const tasks: Record<string, ChatTask> = {}
       for (const [id, task] of Object.entries(state.tasks)) {
+        if (task.kind === 'hook') continue
         tasks[id] = task.status === 'running' ? finishTask(task, 'stopped', event.at) : task
       }
       return draft.result({
@@ -1100,13 +1631,82 @@ export function reduceChat(state: ChatState, event: ChatEvent): ChatState {
         ...(event.info ? { info: { ...state.info, ...event.info } } : {}),
         ...(event.usage ? { usage: { ...state.usage, ...event.usage } } : {})
       }
+    case 'hooks': {
+      // Replace semantics: a hook that ended leaves the list rather than lingering as done.
+      const live = new Map(event.hooks.map((hook) => [hook.id, hook]))
+      let changed = false
+      const tasks: Record<string, ChatTask> = {}
+      for (const [id, task] of Object.entries(state.tasks)) {
+        if (task.kind === 'hook' && !live.has(id)) changed = true
+        else tasks[id] = task
+      }
+      for (const hook of live.values()) {
+        const existing = tasks[hook.id]
+        if (existing && existing.description === hook.description) continue
+        tasks[hook.id] = { id: hook.id, kind: 'hook', description: hook.description, background: true, status: 'running', startedAt: existing?.startedAt ?? hook.startedAt }
+        changed = true
+      }
+      return changed ? { ...state, tasks } : state
+    }
     case 'cold-cache':
       // A process restarted by a send resumes with the message already on its way.
       return state.busy ? state : { ...state, coldCache: event.cache }
     case 'interrupting':
       return state.busy ? { ...state, interrupting: true } : state
     case 'reset':
-      return { ...emptyChatState(), models: state.models, commands: state.commands, usage: state.usage }
+      return { ...emptyChatState(), models: state.models, commands: state.commands, usage: state.usage, login: state.login, ...(state.queue ? { queue: state.queue } : {}) }
+    case 'queue': {
+      if (event.items.length > 0) return { ...state, queue: event.items }
+      if (!state.queue) return state
+      const { queue: _queue, ...rest } = state
+      return rest
+    }
+    case 'login': {
+      if (event.login) return { ...state, login: event.login }
+      if (!state.login) return state
+      const { login: _login, ...rest } = state
+      return rest
+    }
+    case 'item': {
+      const draft = new Draft(state, 'a', event.at)
+      upsertItem(draft, state, event.item)
+      return draft.result({})
+    }
+    case 'delta': {
+      const draft = new Draft(state, 'a', event.at)
+      const index = findItem(draft, event.id)
+      if (index === undefined) {
+        draft.push({ kind: event.kind, id: event.id, text: event.text, streaming: true })
+      } else {
+        draft.update(index, (item) => (item.kind === 'text' || item.kind === 'thinking') ? { ...item, text: item.text + event.text, streaming: true } : item)
+      }
+      return draft.result(state.busy ? {} : { busy: true, turnStartedAt: event.at ?? state.turnStartedAt })
+    }
+    case 'turn': {
+      if (event.state === 'start') {
+        return state.busy ? state : { ...state, busy: true, turnStartedAt: event.at ?? Date.now() }
+      }
+      const draft = new Draft(state, 'a', event.at)
+      settleTurn(draft)
+      const interrupted = event.interrupted === true || state.interrupting === true
+      if (interrupted) draft.push({ kind: 'notice', id: draft.nextId(), text: 'Interrupted', tone: 'muted' })
+      else if (event.error) draft.push({ kind: 'notice', id: draft.nextId(), text: event.error, tone: 'error' })
+      return draft.result({ busy: false, turnStartedAt: undefined, compacting: false, interrupting: false })
+    }
+    case 'delivered': {
+      const index = state.items.findIndex((item) => item.kind === 'user' && item.queued === true && (event.uuid === undefined || item.id === event.uuid))
+      if (index < 0) return state
+      const draft = new Draft(state, 'a')
+      draft.update(index, (item) => item.kind === 'user' ? { ...item, queued: false } : item)
+      return draft.result({})
+    }
+    case 'restore': {
+      if (state.items.length > 0 || event.items.length === 0) return state
+      const draft = new Draft(state, 'h')
+      for (const item of event.items) draft.push(item)
+      settleTurn(draft)
+      return draft.result({})
+    }
     case 'bash': {
       const draft = new Draft(state, 'b')
       draft.push({ kind: 'bash', id: event.id, command: event.command, running: true })
@@ -1152,6 +1752,19 @@ export function promptKindFor(toolName: string): ChatPromptKind {
   return 'permission'
 }
 
+/**
+ * Whether a permission request is answered "allow" without showing a card. In Bypass
+ * the CLI still asks for its own built-in checks (`cd` plus a redirect or `git` in one
+ * command, and the like), in every mode. The picker promises Bypass never asks, so the
+ * tab allows those itself. Questions and plans still need the user.
+ */
+export function bypassAllows(mode: string | undefined, toolName: string): boolean {
+  return mode === 'bypassPermissions' && promptKindFor(toolName) === 'permission'
+}
+
+/** The composer's effort levels when the model doesn't list its own. */
+export const CHAT_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max']
+
 export const CHAT_PERMISSION_MODES = [
   { value: 'default', label: 'Ask' },
   { value: 'acceptEdits', label: 'Accept edits' },
@@ -1161,6 +1774,67 @@ export const CHAT_PERMISSION_MODES = [
 ] as const
 
 export type ChatPermissionMode = typeof CHAT_PERMISSION_MODES[number]['value']
+
+/**
+ * Codex's sandbox and approval policy as one picker, after its own `/approvals`
+ * presets. Approvals reach the tab as permission cards.
+ */
+export const CODEX_CHAT_MODES = [
+  { value: 'read-only', label: 'Read only', description: 'Read files and answer; ask before any edit or command that changes something' },
+  { value: 'ask', label: 'Ask', description: 'Work in the project folder; ask before going outside it or using the network' },
+  { value: 'auto', label: 'Auto', description: 'Work in the project folder without asking' },
+  { value: 'full-access', label: 'Full access', description: 'No sandbox and no questions — everything is allowed' }
+] as const
+
+export type CodexChatMode = typeof CODEX_CHAT_MODES[number]['value']
+export const DEFAULT_CODEX_MODE: CodexChatMode = 'ask'
+
+export function isCodexChatMode(value: unknown): value is CodexChatMode {
+  return CODEX_CHAT_MODES.some((mode) => mode.value === value)
+}
+
+/** The Codex thread settings a mode stands for. */
+export function codexModePolicy(mode: string | undefined): { sandbox: 'read-only' | 'workspace-write' | 'danger-full-access'; approvalPolicy: 'on-request' | 'never' } {
+  switch (mode) {
+    case 'read-only': return { sandbox: 'read-only', approvalPolicy: 'on-request' }
+    case 'auto': return { sandbox: 'workspace-write', approvalPolicy: 'never' }
+    case 'full-access': return { sandbox: 'danger-full-access', approvalPolicy: 'never' }
+    default: return { sandbox: 'workspace-write', approvalPolicy: 'on-request' }
+  }
+}
+
+/** Pi's thinking levels (`set_thinking_level`), for models that list none of their own. */
+export const PI_THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh']
+
+/** What each agent's chat can do; the Claude-only parts of the tab hide for the others. */
+export interface ChatAgentFeatures {
+  /** The agent's name in the tab ("Message Codex…"). */
+  label: string
+  /** The composer's mode picker, or none. */
+  modes: readonly { value: string; label: string; description?: string }[]
+  /** `/btw` side questions. */
+  sideQuestion: boolean
+  /** `/login` and `/logout` through the CLI. */
+  login: boolean
+  /** The `/permissions` rules editor. */
+  permissionsEditor: boolean
+  /** The `/plugins` manager. */
+  plugins: boolean
+  /** Background tasks (subagents, shells) with Stop and Background. */
+  tasks: boolean
+  /** "Allow, switch to Auto" on a permission card. */
+  autoOffer: boolean
+}
+
+export const CHAT_AGENT_FEATURES: Record<ChatAgent, ChatAgentFeatures> = {
+  claude: { label: 'Claude', modes: CHAT_PERMISSION_MODES, sideQuestion: true, login: true, permissionsEditor: true, plugins: true, tasks: true, autoOffer: true },
+  codex: { label: 'Codex', modes: CODEX_CHAT_MODES, sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false },
+  pi: { label: 'Pi', modes: [], sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false }
+}
+
+export function chatAgentFeatures(agent: ChatAgent | undefined): ChatAgentFeatures {
+  return CHAT_AGENT_FEATURES[agent ?? 'claude']
+}
 
 export function isChatPermissionMode(value: unknown): value is ChatPermissionMode {
   return CHAT_PERMISSION_MODES.some((mode) => mode.value === value)
@@ -1177,6 +1851,26 @@ export const SIDE_QUESTION_COMMAND: ChatCommand = {
   argumentHint: '<question>'
 }
 
+/**
+ * Words in a prompt that the Claude Code CLI reacts to. The composer shows a
+ * label for each one in the draft. The iOS app keeps the same list (ChatKeywords.swift).
+ */
+export interface ChatPromptKeyword {
+  word: string
+  label: string
+  description: string
+}
+
+export const CHAT_PROMPT_KEYWORDS: readonly ChatPromptKeyword[] = [
+  { word: 'ultrathink', label: 'Ultrathink', description: 'Claude thinks more deeply on this turn' },
+  { word: 'ultracode', label: 'Workflow', description: 'Claude can run a multi-agent workflow for this message' }
+]
+
+/** The keywords in `text`, in list order: whole words, any case. */
+export function chatPromptKeywords(text: string): ChatPromptKeyword[] {
+  return CHAT_PROMPT_KEYWORDS.filter((k) => new RegExp(`(^|[^\\p{L}\\p{N}_])${k.word}(?![\\p{L}\\p{N}_])`, 'iu').test(text))
+}
+
 /** The question in `/btw <question>`; '' for a bare `/btw`, null for anything else. */
 export function parseSideQuestion(text: string): string | null {
   const match = /^\/btw(?:\s+([\s\S]*))?$/.exec(text.trim())
@@ -1190,15 +1884,58 @@ export interface ChatSideAnswer {
   synthetic?: boolean
 }
 
-/** Built-in commands that only make sense in the terminal UI. */
 /** `/permissions`: the CLI's dialog is terminal UI; the chat tab has its own rules editor. */
 export const PERMISSIONS_COMMAND: ChatCommand = {
   name: 'permissions',
   description: 'View and edit allow, ask and deny rules'
 }
 
+/** `/plugins` (and the CLI's `/plugin`): the CLI's menu is terminal UI; the chat tab has its own plugin manager. */
+export const PLUGINS_COMMAND: ChatCommand = {
+  name: 'plugins',
+  description: 'Install, enable and remove Claude Code plugins'
+}
+
+/** The command names that open the plugin manager. */
+export function isPluginsCommand(name: string | undefined): boolean {
+  return name === PLUGINS_COMMAND.name || name === 'plugin'
+}
+
+/** `/login` and `/logout`: the chat tab runs `claude auth` itself. */
+export const LOGIN_COMMAND: ChatCommand = {
+  name: 'login',
+  description: 'Sign in to your Anthropic account',
+  argumentHint: '[console|sso]'
+}
+
+export const LOGOUT_COMMAND: ChatCommand = {
+  name: 'logout',
+  description: 'Sign out from your Anthropic account'
+}
+
+/** The method in `/login [console|sso]`, or null for anything else. */
+export function parseLoginCommand(text: string): ChatLoginMethod | null {
+  const match = /^\/login(?:\s+(\S+))?\s*$/i.exec(text.trim())
+  if (!match) return null
+  const arg = match[1]?.toLowerCase()
+  if (arg === 'console' || arg === 'sso') return arg
+  return 'claudeai'
+}
+
+/** Built-in commands that only make sense in the terminal UI. */
 export const TERMINAL_ONLY_COMMANDS = new Set([
-  'login', 'logout', 'config', 'settings', 'theme', 'terminal-setup', 'vim', 'doctor', 'ide',
+  'config', 'settings', 'theme', 'terminal-setup', 'vim', 'doctor', 'ide',
   'install-github-app', 'permissions', 'hooks', 'agents', 'mcp', 'plugin', 'resume', 'status',
   'statusline', 'upgrade', 'exit', 'quit', 'rewind', 'export', 'memory', 'privacy-settings'
 ])
+
+/**
+ * The composer's `/` menu: the CLI doesn't list /btw, /permissions, /plugins, /login or
+ * /logout to SDK clients, so the chat tab adds them (it runs them itself), then
+ * what the CLI reported. Codex and Pi chats list only their own commands.
+ */
+export function composerCommands(commands: ChatCommand[], agent: ChatAgent = 'claude'): ChatCommand[] {
+  if (agent !== 'claude') return commands
+  const own = [SIDE_QUESTION_COMMAND, PERMISSIONS_COMMAND, PLUGINS_COMMAND, LOGIN_COMMAND, LOGOUT_COMMAND].filter((command) => !commands.some((c) => c.name === command.name))
+  return own.length > 0 ? [...own, ...commands] : commands
+}

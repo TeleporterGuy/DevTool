@@ -26,7 +26,7 @@ Company-deploy security snapshot (what this app actually is on a workstation): [
 
 Stay on **0.x** until the app is something you would tell a friend to unzip. **1.0.0** is that call, not “Phase 5 finished.”
 
-`package.json` is **0.6.0** (Phase 5 packaging + app identity). Phase 2 landed without tagging `0.4.0` and stayed **0.3.2**, so Phase 3 used that skipped minor instead of jumping to `0.5.0`. Shape:
+`package.json` is **0.6.1** (Phase 5 packaging + app identity, plus the streams, task worktrees and DevTool servers work since). Phase 2 landed without tagging `0.4.0` and stayed **0.3.2**, so Phase 3 used that skipped minor instead of jumping to `0.5.0`. Shape:
 
 | Part | Meaning |
 | --- | --- |
@@ -47,6 +47,7 @@ Work inside a phase is `0.x.y`; shipping the phase is the next `0.(x+1).0`.
 | Phase 4 done | `0.5.0` (native `.ipynb` tabs) |
 | Phase 4.5 (agent context links) | `0.5.1` (tagged; not a numbered bump) |
 | Phase 5 done (packaging + app identity) | `0.6.0` (signing dormant until a certificate; a signed build is a `0.6.x` patch) |
+| Streams, task worktrees, DevTool servers | `0.6.1` (tagged; not a numbered bump) |
 | Phase 6 (Pi chat tab) | `0.7.0` |
 
 LSP is parked (see Ideas); it does not get a numbered phase or a minor. Phase 6 is the Pi chat tab; there is no Phase 7 until something else earns one. Phase 0.5 does not get a version. Ideas in the parking lot do not get a version until they are pulled into a phase.
@@ -364,7 +365,7 @@ Software Center / MSI may be a **separate IT artifact**, not this phase’s defa
 **Status (landed in `0.6.0`):**
 
 - **2. Icon** — landed. `build/icon.png` is generated from join3r's iOS app icon (`npm run make-icon` → `scripts/make-icon.mjs`: macOS grid, rounded corners, transparent padding); electron-builder derives `.ico` / `.icns`. Window icon on Windows/Linux, Dock icon in macOS dev runs.
-- **3. Name** — landed. `app.setName('DevTool')` with userData pinned to its old path (dev stays on `<appData>/devtool`, not merged into the packaged `DevTool` profile). Dev `Electron.app` plist gets `CFBundleName` / `CFBundleDisplayName` (postinstall + `predev`). Windows: an `afterPack` hook (`scripts/win-rcedit.cjs`, `rcedit` npm package) stamps icon + version resources with no certificate (exe stays unsigned), and `setAppUserModelId('com.devtool.app')` (`.dev` for dev runs). `signAndEditExecutable` stays `false`: on Windows, electron-builder's own rcedit step unpacks `winCodeSign`, and 7-Zip fails on its macOS symlinks without Developer Mode / admin (seen on the build machine). electron-builder then only signs the NSIS installer/uninstaller, so the `afterPack` hook calls `scripts/sign-win.cjs` on `DevTool.exe` itself (no-op without `DEVTOOL_SIGN_CMD`).
+- **3. Name** — landed. `app.setName('DevTool')`, called once the app is ready: before ready it also renames the safeStorage key (macOS Keychain `devtool Safe Storage`, Linux keyring), which orphans the mobile identity and Chromium's encrypted cookies. userData stays `<appData>/devtool`. Dev `Electron.app` plist gets `CFBundleName` / `CFBundleDisplayName` (postinstall + `predev`). Windows: an `afterPack` hook (`scripts/win-rcedit.cjs`, `rcedit` npm package) stamps icon + version resources with no certificate (exe stays unsigned), and `setAppUserModelId('com.devtool.app')` (`.dev` for dev runs). `signAndEditExecutable` stays `false`: on Windows, electron-builder's own rcedit step unpacks `winCodeSign`, and 7-Zip fails on its macOS symlinks without Developer Mode / admin (seen on the build machine). electron-builder then only signs the NSIS installer/uninstaller, so the `afterPack` hook calls `scripts/sign-win.cjs` on `DevTool.exe` itself (no-op without `DEVTOOL_SIGN_CMD`).
 - **4. NSIS** — landed. `npm run build:win:setup` → per-user `DevTool-Setup-<v>.exe` (no admin, Start Menu shortcut, never touches `~/.devtool`) + portable zip. `npm run release:win` uploads a draft GitHub Release from the Windows box.
 - **5. Signing** — wired, dormant. No certificate. `scripts/sign-win.cjs` runs `DEVTOOL_SIGN_CMD` when set (token/cloud-HSM certs sign through a command, not a `.pfx`). Options to look at when it matters: Certum Open Source Code Signing, SignPath Foundation (needs CI builds), Azure Artifact Signing (check eligibility). Stem (`join3r/stem`) does not sign on Windows either.
 - **6. Updates** — landed, stem's model. Every packaged build checks GitHub Releases (Settings → Updates, Check for Updates…, opt-out toggle). Unsigned builds only announce a new version and open its page; only a `--signed` Setup.exe install self-updates via electron-updater. Unsigned releases carry no `latest.yml`.

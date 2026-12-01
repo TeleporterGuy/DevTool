@@ -18,6 +18,28 @@ final class AppModel {
     var visibleChat: ChatRoute?
     /// A chat to navigate to (a tapped notification). `RootView` opens it and clears it.
     var requestedChat: ChatRoute?
+    /// A failed Pin / Unpin (§8.10); `RootView` shows it and clears it.
+    var pinError: String?
+    /// A failed Snooze or Mark read/unread (§8.11); `RootView` shows it and clears it.
+    var triageError: String?
+    /// A failed queue change or Run now (§8.16); `RootView` shows it and clears it.
+    var queueError: String?
+    /// Queued prompts whose Run now is in flight (`desktopId/itemId`).
+    private(set) var startingQueued: Set<String> = []
+    /// A failed schedule change or Run now (§8.25); `RootView` shows it and clears it.
+    var scheduleError: String?
+    /// Schedules whose Run now is in flight (`desktopId/scheduleId`).
+    private(set) var startingSchedules: Set<String> = []
+    /// A failed `stream.run` (§8.19), for the alert.
+    var runError: String?
+    /// Streams whose Run, Stop or Restart is in flight (`desktopId/streamId`), and which.
+    private(set) var pendingRuns: [String: StreamRunParams.Action] = [:]
+    /// `stream.push.status` answers (§8.29), by `desktopId/streamId`; Push shows only with a `remote`.
+    private(set) var pushStatuses: [String: StreamPushStatus] = [:]
+    /// Streams whose push is in flight (`desktopId/streamId`).
+    private(set) var pushingStreams: Set<String> = []
+    /// What the last push came to, for the alert: its `message`, as it is.
+    var pushOutcome: PushOutcome?
 
     /// Push registration (SPEC.md §7.4); told about every established session.
     @ObservationIgnored weak var push: PushManager?
@@ -50,6 +72,16 @@ final class AppModel {
 
     func desktop(_ id: String) -> DesktopRecord? {
         desktops.first { $0.id == id }
+    }
+
+    /// Whether the peer is a DevTool server rather than the desktop app (§4.3).
+    func isServer(_ id: String) -> Bool {
+        desktop(id)?.isServer ?? false
+    }
+
+    /// "Server" or "Desktop", as in "Server offline".
+    func kindTitle(_ id: String) -> String {
+        isServer(id) ? "Server" : "Desktop"
     }
 
     func state(of id: String) -> ConnectionState {
@@ -90,9 +122,75 @@ final class AppModel {
         return nil
     }
 
-    func attentionCount(for desktopId: String) -> Int {
+    /// Every paired desktop's tasks in the desktop inbox's groups (§8.3), in sidebar order.
+    func inboxPartition(now: Date) -> InboxPartition {
+        InboxPartition(desktops.compactMap { desktop in inboxes[desktop.id].map { (desktop.id, $0) } }, now: now)
+    }
+
+    /// The Inbox's Apps group (§8.19): running or crashed app runs of the
+    /// desktops that list `stream.run`, in sidebar order.
+    func inboxApps() -> [InboxAppRun] {
+        InboxAppRun.list(desktops.compactMap { desktop in
+            guard supports(DesktopFeature.streamRun, on: desktop.id) else { return nil }
+            return inboxes[desktop.id].map { (desktop.id, $0) }
+        })
+    }
+
+    /// Project moves (§8.30): every move the desktops that list `project.move`
+    /// drive, oldest first. A move both a desktop and another of its hosts
+    /// report shows once.
+    func projectMoves() -> [InboxMove] {
+        var seen = Set<String>()
+        return desktops
+            .filter { supports(DesktopFeature.projectMove, on: $0.id) }
+            .flatMap { inboxes[$0.id]?.moves ?? [] }
+            .filter { seen.insert($0.id).inserted }
+            .sorted { $0.updatedAt < $1.updatedAt }
+    }
+
+    /// The move to show on a project (§8.30), found by its id on any host: a
+    /// project keeps its id when it moves, so a server's project shows the move
+    /// its desktop drives.
+    func move(forProject projectId: String) -> InboxMove? {
+        InboxMove.current(for: projectId, in: projectMoves())
+    }
+
+    /// One line on a project while it moves (tiles, rows, pickers): the move's
+    /// detail when a desktop sends it, else "Moving…" for a project its host
+    /// froze (§8.30 `moving`, which only a `project.move` host sends); nil when
+    /// it isn't moving.
+    func moveLine(_ project: InboxProject) -> (text: String, move: InboxMove?)? {
+        let move = self.move(forProject: project.id)
+        if let move, !move.isFinished { return (move.statusText, move) }
+        return project.moving ? ("Moving…", nil) : nil
+    }
+
+    /// Where a moved project is now: the first host whose inbox has it, one
+    /// that isn't moving it away first.
+    func projectRef(forProject projectId: String) -> ProjectRef? {
+        var fallback: ProjectRef?
+        for desktop in desktops {
+            guard let project = inboxes[desktop.id]?.projects.first(where: { $0.id == projectId }) else { continue }
+            let ref = ProjectRef(desktopId: desktop.id, projectId: projectId)
+            if !project.moving { return ref }
+            fallback = fallback ?? ref
+        }
+        return fallback
+    }
+
+    /// The project as some host's inbox has it (for its tile), or nil.
+    func anyProject(_ projectId: String) -> InboxProject? {
+        projectRef(forProject: projectId).flatMap { inboxes[$0.desktopId]?.projects.first(where: { $0.id == projectId }) }
+    }
+
+    /// Claude plan limits per account, across the desktops (§4.4 `limits`).
+    func planLimits() -> [InboxPlanLimit] {
+        InboxPlanLimit.merged(desktops.compactMap { inboxes[$0.id] })
+    }
+
+        func attentionCount(for desktopId: String) -> Int {
         inboxes[desktopId]?.projects.reduce(0) { sum, project in
-            sum + project.tasks.filter { $0.summaryStatus == .attention }.count
+            sum + project.tasks.filter { $0.status == .attention }.count
         } ?? 0
     }
 
@@ -125,12 +223,334 @@ final class AppModel {
         desktop(desktopId)?.supports(feature) ?? false
     }
 
-    /// `chat.new` (§8.2): adds a Claude chat to the task and returns the
-    /// route to it. The tab shows up with the next inbox.
-    func newChat(in ref: TaskRef) async throws -> ChatRoute {
+    /// `task.new` (§8.4): a new task in the project's stream `streamId` (nil:
+    /// the one last used) whose Claude chat starts on `prompt`, and the route
+    /// to that chat. The task shows up with the next inbox.
+    /// `start` (`task.busy`): queue it behind the agents in its folder, or give it a worktree of its own.
+    /// `streamFolder` (`task.folder`): no worktree of its own; it works in the stream's folder.
+    func newTask(desktopId: String, projectId: String, streamId: String?, prompt: String, mode: String?, images: [SentImage] = [], start: TaskNewParams.Start? = nil, streamFolder: Bool = false) async throws -> ChatRoute {
+        guard let connection = connections[desktopId] else { throw DesktopConnectionError.notConnected }
+        let result = try await connection.newTask(projectId: projectId, streamId: streamId, prompt: prompt, mode: mode, images: images, start: start, streamFolder: streamFolder)
+        return ChatRoute(desktopId: desktopId, tabId: result.tabId)
+    }
+
+    /// `project.new` (§8.18): a folder `name` in the desktop's projects folder,
+    /// `git init` in it, and a project for it. Returns its ID; it shows up with the next inbox.
+    func newProject(desktopId: String, name: String) async throws -> String {
+        guard let connection = connections[desktopId] else { throw DesktopConnectionError.notConnected }
+        return try await connection.newProject(name: name)
+    }
+
+    /// `stream.new` (§8.12): a new stream in the project, on a new worktree
+    /// or in the project folder. Returns its ID; it shows up with the next inbox.
+    func newStream(desktopId: String, projectId: String, name: String, worktree: Bool, branch: String?, baseBranch: String?) async throws -> String {
+        guard let connection = connections[desktopId] else { throw DesktopConnectionError.notConnected }
+        return try await connection.newStream(projectId: projectId, name: name, worktree: worktree, branch: branch, baseBranch: baseBranch)
+    }
+
+    /// `branches.list` (§8.13): the From picker's branches. `unsupported`
+    /// means the project can't have worktrees.
+    func listBranches(desktopId: String, projectId: String) async throws -> BranchesListResult {
+        guard let connection = connections[desktopId] else { throw DesktopConnectionError.notConnected }
+        return try await connection.listBranches(projectId: projectId)
+    }
+
+    /// `tokens.usage` (§8.22): the agents' tokens per project, for one
+    /// project or (nil) every project the desktop shows this phone.
+    func tokensUsage(desktopId: String, projectId: String? = nil) async throws -> TokensUsageResult {
+        guard let connection = connections[desktopId] else { throw DesktopConnectionError.notConnected }
+        return try await connection.tokensUsage(projectId: projectId)
+    }
+
+    /// `task.close` (§8.7): archives the task. It leaves with the next inbox.
+    func closeTask(desktopId: String, _ params: TaskCloseParams) async throws -> TaskCloseResult {
+        guard let connection = connections[desktopId] else { throw DesktopConnectionError.notConnected }
+        return try await connection.closeTask(params)
+    }
+
+    /// `task.land` (§8.15): a stopped landing's Ask agent to fix, Abort or
+    /// Retry. The task's new landing (or its leaving) comes with the next inbox.
+    func landTask(desktopId: String, _ params: TaskLandParams) async throws -> TaskLandResult {
+        guard let connection = connections[desktopId] else { throw DesktopConnectionError.notConnected }
+        return try await connection.landTask(params)
+    }
+
+    /// `task.draft.start` (§8.31). The task's chat comes with the next inbox.
+    func startDraft(_ ref: TaskRef, prompt: String) async throws {
         guard let connection = connections[ref.desktopId] else { throw DesktopConnectionError.notConnected }
-        let tabId = try await connection.newChat(taskId: ref.taskId)
-        return ChatRoute(desktopId: ref.desktopId, tabId: tabId)
+        try await connection.startDraft(taskId: ref.taskId, prompt: prompt)
+    }
+
+    /// `tab.close` (§8.8). The tab leaves with the next inbox.
+    func closeTab(desktopId: String, tabId: String) async throws {
+        guard let connection = connections[desktopId] else { throw DesktopConnectionError.notConnected }
+        try await connection.closeTab(tabId: tabId)
+    }
+
+    /// `pin.set` (§8.10). The list changes at once and the next inbox
+    /// confirms it; a failure puts it back and sets `pinError`.
+    func setPin(_ pin: InboxPin, pinned: Bool, desktopId: String) async {
+        guard let connection = connections[desktopId] else {
+            pinError = DesktopConnectionError.notConnected.localizedDescription
+            return
+        }
+        applyPin(pin, pinned: pinned, desktopId: desktopId)
+        do {
+            try await connection.setPin(pin, pinned: pinned)
+        } catch {
+            applyPin(pin, pinned: !pinned, desktopId: desktopId)
+            pinError = error.localizedDescription
+        }
+    }
+
+    private func applyPin(_ pin: InboxPin, pinned: Bool, desktopId: String) {
+        guard var inbox = inboxes[desktopId], inbox.isPinned(pin) != pinned else { return }
+        if pinned { inbox.pinned.append(pin) } else { inbox.pinned.removeAll { $0.key == pin.key } }
+        inboxes[desktopId] = inbox
+    }
+
+    /// `task.triage` (§8.11). The row moves at once and the next inbox
+    /// confirms it. A failure puts it back, unless an inbox has replaced it
+    /// meanwhile, and sets `triageError`; a failed `read` is left to the next inbox.
+    func triage(_ action: TaskTriageParams.Action, task ref: TaskRef) async {
+        guard let connection = connections[ref.desktopId] else {
+            if action != .read { triageError = DesktopConnectionError.notConnected.localizedDescription }
+            return
+        }
+        let before = task(ref)?.task
+        let applied = updateTask(ref) { $0.applying(action, now: Date()) }
+        do {
+            try await connection.triage(taskId: ref.taskId, action)
+        } catch {
+            guard action != .read else { return }
+            if let before, let applied, task(ref)?.task == applied { updateTask(ref) { _ in before } }
+            triageError = error.localizedDescription
+        }
+    }
+
+    /// `queue.update` (§8.16), answered by the desktop: the Queue sheet's Add
+    /// and Save, which show their own error. Returns the new prompt's id for `add`.
+    @discardableResult
+    func updateQueue(_ action: QueueUpdateParams.Action, projectId: String, desktopId: String) async throws -> String? {
+        guard let connection = connections[desktopId] else { throw DesktopConnectionError.notConnected }
+        return try await connection.updateQueue(projectId: projectId, action)
+    }
+
+    /// `queue.update` from a row or a switch: the queue changes at once and the
+    /// next inbox confirms it. A failure puts it back, unless an inbox has
+    /// replaced it meanwhile, and sets `queueError`.
+    func changeQueue(_ action: QueueUpdateParams.Action, projectId: String, desktopId: String) async {
+        guard let connection = connections[desktopId] else {
+            queueError = DesktopConnectionError.notConnected.localizedDescription
+            return
+        }
+        let before = project(projectId, desktopId: desktopId)
+        let applied = updateProject(projectId, desktopId: desktopId) { $0.applying(action) }
+        do {
+            try await connection.updateQueue(projectId: projectId, action)
+        } catch {
+            if let before, let applied, project(projectId, desktopId: desktopId) == applied {
+                updateProject(projectId, desktopId: desktopId) { _ in before }
+            }
+            queueError = error.localizedDescription
+        }
+    }
+
+    /// `queue.run` (§8.16): Run now. The task and the shorter queue come with
+    /// the next inbox; a failure sets `queueError`.
+    func runQueued(_ itemId: String, projectId: String, desktopId: String) async {
+        guard let connection = connections[desktopId] else {
+            queueError = DesktopConnectionError.notConnected.localizedDescription
+            return
+        }
+        let key = "\(desktopId)/\(itemId)"
+        guard !startingQueued.contains(key) else { return }
+        startingQueued.insert(key)
+        defer { startingQueued.remove(key) }
+        do {
+            try await connection.runQueued(projectId: projectId, itemId: itemId)
+        } catch {
+            queueError = error.localizedDescription
+        }
+    }
+
+    func isStartingQueued(_ itemId: String, desktopId: String) -> Bool {
+        startingQueued.contains("\(desktopId)/\(itemId)")
+    }
+
+    // MARK: - Schedules (§8.25)
+
+    /// `schedule.update`, answered by the desktop: the schedule sheet's Save,
+    /// which shows its own error. Returns the schedule's id.
+    @discardableResult
+    func updateSchedule(_ action: ScheduleUpdateParams.Action, projectId: String, desktopId: String) async throws -> String {
+        guard let connection = connections[desktopId] else { throw DesktopConnectionError.notConnected }
+        return try await connection.updateSchedule(projectId: projectId, action)
+    }
+
+    /// `schedule.update` from a row (Pause, Resume, Delete): the next inbox
+    /// shows it; a failure sets `scheduleError`.
+    func changeSchedule(_ action: ScheduleUpdateParams.Action, projectId: String, desktopId: String) async {
+        do {
+            try await updateSchedule(action, projectId: projectId, desktopId: desktopId)
+        } catch {
+            scheduleError = error.localizedDescription
+        }
+    }
+
+    /// `schedule.run`: Run now. The task comes with the next inbox; a failure sets `scheduleError`.
+    func runSchedule(_ scheduleId: String, projectId: String, desktopId: String) async {
+        guard let connection = connections[desktopId] else {
+            scheduleError = DesktopConnectionError.notConnected.localizedDescription
+            return
+        }
+        let key = "\(desktopId)/\(scheduleId)"
+        guard !startingSchedules.contains(key) else { return }
+        startingSchedules.insert(key)
+        defer { startingSchedules.remove(key) }
+        do {
+            try await connection.runSchedule(projectId: projectId, scheduleId: scheduleId)
+        } catch {
+            scheduleError = error.localizedDescription
+        }
+    }
+
+    func isStartingSchedule(_ scheduleId: String, desktopId: String) -> Bool {
+        startingSchedules.contains("\(desktopId)/\(scheduleId)")
+    }
+
+    // MARK: - App runs (§8.19)
+
+    /// `stream.run`: start, stop or restart the stream's app run. The new
+    /// `run` comes with the next inbox; a failure (the desktop's message, e.g.
+    /// a spawn error) sets `runError`. One action per stream at a time.
+    /// `commandId` picks one of the stream's commands (empty: an older
+    /// desktop's single one); `taskId` runs it in that task's own worktree
+    /// (`stream.run.task`). One action per command at a time.
+    func controlRun(_ action: StreamRunParams.Action, projectId: String, streamId: String, commandId: String, desktopId: String, taskId: String? = nil) async {
+        guard let connection = connections[desktopId] else {
+            runError = DesktopConnectionError.notConnected.localizedDescription
+            return
+        }
+        let key = "\(desktopId)/\(streamId)/\(commandId)"
+        guard pendingRuns[key] == nil else { return }
+        pendingRuns[key] = action
+        defer { pendingRuns[key] = nil }
+        do {
+            try await connection.controlRun(projectId: projectId, streamId: streamId, action: action, commandId: commandId, taskId: taskId)
+        } catch {
+            runError = error.localizedDescription
+        }
+    }
+
+    /// The Run, Stop or Restart in flight for the command, if any.
+    func pendingRun(streamId: String, commandId: String, desktopId: String) -> StreamRunParams.Action? {
+        pendingRuns["\(desktopId)/\(streamId)/\(commandId)"]
+    }
+
+    /// `stream.logs`: the end of a command's run output.
+    func runLogs(projectId: String, streamId: String, commandId: String, desktopId: String) async throws -> StreamLogsResult {
+        guard let connection = connections[desktopId] else { throw DesktopConnectionError.notConnected }
+        return try await connection.runLogs(projectId: projectId, streamId: streamId, commandId: commandId)
+    }
+
+    // MARK: - Push (§8.29)
+
+    /// `stream.push.status` for each stream, all at once. A stream that fails
+    /// (`unsupported`: a shell-command project, a detached folder) loses its
+    /// Push rather than showing an error nobody asked for.
+    func loadPushStatuses(projectId: String, streamIds: [String], desktopId: String) async {
+        guard supports(DesktopFeature.streamPush, on: desktopId), let connection = connections[desktopId] else { return }
+        await withTaskGroup(of: (String, StreamPushStatus?).self) { group in
+            for streamId in streamIds {
+                group.addTask { (streamId, try? await connection.streamPushStatus(projectId: projectId, streamId: streamId)) }
+            }
+            for await (streamId, status) in group {
+                pushStatuses["\(desktopId)/\(streamId)"] = status
+            }
+        }
+    }
+
+    func pushStatus(streamId: String, desktopId: String) -> StreamPushStatus? {
+        pushStatuses["\(desktopId)/\(streamId)"]
+    }
+
+    func isPushing(streamId: String, desktopId: String) -> Bool {
+        pushingStreams.contains("\(desktopId)/\(streamId)")
+    }
+
+    /// `stream.push`: the result's `message` goes to `pushOutcome` whatever it
+    /// says (a failed push is still a result); then the status is asked again
+    /// for the new `ahead`. One push per stream at a time.
+    func pushStream(projectId: String, streamId: String, desktopId: String) async {
+        let key = "\(desktopId)/\(streamId)"
+        guard let connection = connections[desktopId] else {
+            pushOutcome = PushOutcome(failed: true, message: DesktopConnectionError.notConnected.localizedDescription)
+            return
+        }
+        guard !pushingStreams.contains(key) else { return }
+        pushingStreams.insert(key)
+        defer { pushingStreams.remove(key) }
+        do {
+            let result = try await connection.streamPush(projectId: projectId, streamId: streamId)
+            pushOutcome = PushOutcome(failed: result.isFailure, message: result.message)
+        } catch {
+            pushOutcome = PushOutcome(failed: true, message: error.localizedDescription)
+        }
+        pushStatuses[key] = try? await connection.streamPushStatus(projectId: projectId, streamId: streamId)
+    }
+
+    // MARK: - Commands (§8.21)
+
+    /// `stream.commands.get`: the project's own commands (`streamId` nil) or a stream's own.
+    func streamCommands(projectId: String, streamId: String?, desktopId: String) async throws -> StreamCommandsResult {
+        guard let connection = connections[desktopId] else { throw DesktopConnectionError.notConnected }
+        return try await connection.streamCommands(projectId: projectId, streamId: streamId)
+    }
+
+    /// `stream.commands.set`: saves the Commands sheet. The merged commands come with the next inbox.
+    func setStreamCommands(_ commands: [StreamCommandEntry], projectId: String, streamId: String?, desktopId: String) async throws {
+        guard let connection = connections[desktopId] else { throw DesktopConnectionError.notConnected }
+        try await connection.setStreamCommands(projectId: projectId, streamId: streamId, commands: commands)
+    }
+
+    /// `stream.commands.suggest`: what Claude suggests; nothing is saved.
+    func suggestStreamCommands(projectId: String, streamId: String?, desktopId: String) async throws -> [SuggestedCommand] {
+        guard let connection = connections[desktopId] else { throw DesktopConnectionError.notConnected }
+        return try await connection.suggestStreamCommands(projectId: projectId, streamId: streamId)
+    }
+
+    private func project(_ projectId: String, desktopId: String) -> InboxProject? {
+        inboxes[desktopId]?.projects.first { $0.id == projectId }
+    }
+
+    @discardableResult
+    private func updateProject(_ projectId: String, desktopId: String, _ change: (InboxProject) -> InboxProject) -> InboxProject? {
+        guard var inbox = inboxes[desktopId], let p = inbox.projects.firstIndex(where: { $0.id == projectId }) else { return nil }
+        let next = change(inbox.projects[p])
+        inbox.projects[p] = next
+        inboxes[desktopId] = inbox
+        return next
+    }
+
+    /// Opening an unread task reads it on the desktop too (§8.3).
+    func markRead(_ ref: TaskRef) {
+        guard supports(DesktopFeature.taskTriage, on: ref.desktopId), !isOffline(ref.desktopId),
+              task(ref)?.task.unread == true else { return }
+        Task { await triage(.read, task: ref) }
+    }
+
+    @discardableResult
+    private func updateTask(_ ref: TaskRef, _ change: (InboxTask) -> InboxTask) -> InboxTask? {
+        guard var inbox = inboxes[ref.desktopId] else { return nil }
+        for p in inbox.projects.indices {
+            guard let t = inbox.projects[p].tasks.firstIndex(where: { $0.id == ref.taskId }) else { continue }
+            let next = change(inbox.projects[p].tasks[t])
+            inbox.projects[p].tasks[t] = next
+            inboxes[ref.desktopId] = inbox
+            return next
+        }
+        return nil
     }
 
     // MARK: - Chat cache
@@ -202,6 +622,11 @@ final class AppModel {
             let sorted = features.sorted()
             if let index = desktops.firstIndex(where: { $0.id == desktopId }), desktops[index].features != sorted {
                 desktops[index].features = sorted
+                store.saveDesktops(desktops)
+            }
+        case .hostKind(let kind):
+            if let index = desktops.firstIndex(where: { $0.id == desktopId }), desktops[index].hostKind != kind {
+                desktops[index].hostKind = kind
                 store.saveDesktops(desktops)
             }
         case .pairing(.revoked):
@@ -370,7 +795,7 @@ struct TaskRef: Hashable, Sendable {
     var taskId: String
 }
 
-/// A claude-chat tab opened from a task's detail.
+/// A claude-chat tab: the conversation a task opens on.
 struct ChatRoute: Hashable, Sendable {
     var desktopId: String
     var tabId: String
@@ -390,8 +815,10 @@ extension AppModel {
     static let mockOnlineId = "4f1c2b9e7d6a53108e2f9c4b1a7d3e60"
     static let mockOfflineId = "9a8b7c6d5e4f30211203f4e5d6c7b8a9"
 
-    /// Two paired desktops: one live (mock connection), one offline with a cached inbox.
-    static func mock() -> AppModel {
+    /// Two paired desktops: one live (mock connection), one offline with a
+    /// cached inbox. `offlineIsServer` (`-mockServer`) makes the offline one a
+    /// DevTool server, as its last hello would have.
+    static func mock(offlineIsServer: Bool = false) -> AppModel {
         let now = Date()
         let lastSeen = now.addingTimeInterval(-47 * 60)
         let relay = URL(string: "wss://relay.devtool.awantech.sk")!
@@ -407,16 +834,17 @@ extension AppModel {
             desktopX25519PublicKey: Data(repeating: 3, count: 32).base64URLEncodedString,
             desktopEd25519PublicKey: Data(repeating: 4, count: 32).base64URLEncodedString,
             keysReference: KeychainStore.deviceIdentityLabel,
-            pairedAt: now.addingTimeInterval(-86_400 * 10), lastSeen: lastSeen
+            pairedAt: now.addingTimeInterval(-86_400 * 10), lastSeen: lastSeen,
+            hostKind: offlineIsServer ? .server : nil
         )
         var cached = MockInbox.sample(desktopId: mockOfflineId, desktopName: "studio-mini", now: lastSeen)
         cached.projects = [
             InboxProject(id: "p-ml", name: "model-eval", emoji: "🧪", tasks: [
                 InboxTask(id: "t-bench", name: "benchmark-suite", lastInteractedAt: lastSeen.unixMilliseconds - 300_000, tabs: [
-                    InboxTab(id: "o-1", type: .claude, title: "Claude Code", status: .working, since: lastSeen.unixMilliseconds - 600_000, activity: "Running pytest"),
+                    InboxTab(id: "o-1", type: .claude, title: "Claude Code", status: .working, since: lastSeen.unixMilliseconds - 600_000, activity: "Running pytest", topic: "Speed up the benchmark suite"),
                     InboxTab(id: "o-2", type: .terminal, title: "zsh", status: .idle, since: lastSeen.unixMilliseconds - 900_000),
                     InboxTab(id: "o-3", type: .claudeChat, title: "Claude", status: .attention, since: lastSeen.unixMilliseconds - 120_000,
-                             activity: "Wants to run pytest"),
+                             activity: "Wants to run pytest", topic: "Why is eval-42 flaky?"),
                 ]),
             ]),
         ]
@@ -438,4 +866,11 @@ extension AppModel {
         let chatCache = InMemoryChatCacheStore([CachedChat(desktopId: mockOfflineId, view: transcript, savedAt: lastSeen)])
         return AppModel(factory: factory, store: store, chatCache: chatCache)
     }
+}
+
+/// A push's outcome for the alert (§8.29).
+struct PushOutcome: Equatable {
+    /// Not `pushed` or `nothing`, or no answer at all.
+    var failed: Bool
+    var message: String
 }

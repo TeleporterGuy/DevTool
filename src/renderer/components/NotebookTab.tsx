@@ -54,7 +54,7 @@ import {
 import type { editor } from 'monaco-editor'
 import { useApp } from '../context/AppContext'
 import { useDirtyBufferStore } from '../context/DirtyBufferContext'
-import { FILE_BROWSER_REFRESH_MS } from '../hooks/fileBrowserRefresh'
+import { pollWhileVisible } from '../hooks/fileBrowserRefresh'
 import NotebookCellView from './NotebookCell'
 import { scheduleResumeAfterNotebookReorder } from './notebookCellEditor'
 import ThemedSelect from './ThemedSelect'
@@ -62,6 +62,8 @@ import { formatShortcutForApp, shortcutPlatform } from '../../shared/shortcut-la
 import { agentLinkPath, agentLinkShortcut, formatAgentLink, selectionLines } from '../../shared/agent-link'
 import { showAgentLinkNotice, useLinkToAgent } from '../agentLink/linkToAgent'
 import { paletteEvents } from '../palette/paletteEvents'
+import { findTaskInProject, taskTabs } from '../../shared/streams'
+import { useHostPlatform } from '../hostPlatform'
 
 interface Props {
   tabId: string
@@ -94,7 +96,8 @@ export default function NotebookTab({
   const dirtyBuffers = useDirtyBufferStore()
   const monacoConfig = config ?? DEFAULT_CONFIG
   const projectRecord = projects.find((item) => item.id === projectId)
-  const taskRecord = projectRecord?.tasks.find((t) => t.id === taskId)
+  const taskRecord = findTaskInProject(projectRecord, taskId)
+  const hostPlatformName = useHostPlatform(projectRecord?.host)
   const projectConda: ProjectCondaSelection = {
     condaEnvName: projectRecord?.condaEnvName,
     condaEnvPrefix: projectRecord?.condaEnvPrefix
@@ -174,7 +177,7 @@ export default function NotebookTab({
   const refreshContent = useCallback((force = false) => {
     const requestId = requestIdRef.current + 1
     requestIdRef.current = requestId
-    window.api.fbReadFile(projectDir, filePath).then((text) => {
+    window.api.fbReadFile(projectDir, filePath, projectId).then((text) => {
       if (requestId !== requestIdRef.current) return
       if (!force && dirtyRef.current) return
       try {
@@ -207,7 +210,7 @@ export default function NotebookTab({
       condaOverrideRef.current = null
       setKernelBootReady(true)
     })
-  }, [filePath, projectDir])
+  }, [filePath, projectDir, projectId])
 
   useEffect(() => {
     setDoc(null)
@@ -228,7 +231,7 @@ export default function NotebookTab({
   useEffect(() => {
     if (!visible) return
     refreshContent()
-    const intervalId = window.setInterval(() => refreshContent(), FILE_BROWSER_REFRESH_MS)
+    const stopPolling = pollWhileVisible(() => refreshContent())
     const handleFocus = () => refreshContent()
     const handleReload = (event: Event) => {
       const detail = (event as CustomEvent<{ tabId?: string }>).detail
@@ -238,7 +241,7 @@ export default function NotebookTab({
     window.addEventListener('focus', handleFocus)
     window.addEventListener('reload-file-tab', handleReload)
     return () => {
-      window.clearInterval(intervalId)
+      stopPolling()
       window.removeEventListener('focus', handleFocus)
       window.removeEventListener('reload-file-tab', handleReload)
     }
@@ -253,7 +256,7 @@ export default function NotebookTab({
     if (!current) return Promise.resolve()
     const value = serializeNotebook(current)
     setSaveError(null)
-    return window.api.fbWriteFile(projectDir, filePath, value).then(() => {
+    return window.api.fbWriteFile(projectDir, filePath, value, projectId).then(() => {
       savedRef.current = value
       diskIdsRef.current = storedCellIds(value)
       dirtyRef.current = serializeNotebook(docRef.current ?? current) !== value
@@ -265,7 +268,7 @@ export default function NotebookTab({
       setSaveError(message ? `Save failed: ${message}` : 'Save failed.')
       throw err
     })
-  }, [filePath, projectDir])
+  }, [filePath, projectDir, projectId])
 
   const saveContent = useCallback(() => {
     void writeBuffer().catch(() => {})
@@ -402,7 +405,7 @@ export default function NotebookTab({
   useEffect(() => {
     if (!everVisible) return
     let cancelled = false
-    window.api.condaListEnvs().then((result) => {
+    window.api.condaListEnvs(projectId).then((result) => {
       if (cancelled) return
       setCondaEnvs(result.envs)
       if (result.error && result.envs.length === 0) setCondaListError(result.error)
@@ -411,7 +414,7 @@ export default function NotebookTab({
       if (!cancelled) setCondaListError(err instanceof Error ? err.message : 'Failed to list conda envs')
     })
     return () => { cancelled = true }
-  }, [everVisible])
+  }, [everVisible, projectId])
 
   const clearRunQueue = useCallback(() => {
     runStateRef.current = idleRunQueue()
@@ -604,7 +607,8 @@ export default function NotebookTab({
     void window.api.notebookKernelInterrupt(tabId)
   }, [clearRunQueue, tabId])
 
-  const condaPlatform = window.api?.platform ?? ''
+  // The kernel and its envs are on the project's host (a DevTool server's, or here).
+  const condaPlatform = hostPlatformName
   const condaOverride = notebookCondaEnvFromMetadata(doc?.metadata)
   const effectiveConda = notebookKernelCondaSelection(condaOverride, projectConda)
   const condaValue = condaOverride
@@ -775,7 +779,7 @@ export default function NotebookTab({
               suspendEditors={suspendEditors}
               onFocus={() => setActiveCellId(cell.id)}
               onLinkToAgent={(kind, lines) => linkNotebook(kind, cell.id, lines)}
-              agentAvailable={!!taskRecord && [...taskRecord.tabs.left, ...taskRecord.tabs.right].some((t) => isAgentTabType(t.type))}
+              agentAvailable={!!taskRecord && taskTabs(taskRecord).some((t) => isAgentTabType(t.type))}
               onEditorChange={(ed) => {
                 if (ed) cellEditorRef.current = { cellId: cell.id, editor: ed }
                 else if (cellEditorRef.current?.cellId === cell.id) cellEditorRef.current = null

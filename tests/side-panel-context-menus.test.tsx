@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import React from 'react'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { GitStatusResult } from '../src/shared/types'
 
 void React
@@ -36,11 +36,11 @@ afterEach(() => {
 })
 
 describe('notes right-click menu', () => {
-  it('opens, renames and deletes (after asking)', () => {
+  it('opens, renames and deletes (after asking)', async () => {
     render(<NotesList />)
     fireEvent.contextMenu(screen.getByText('Ideas'))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Open' }))
-    expect(app.openOrFocusNoteTab).toHaveBeenCalledWith('p1', 't1', 'left', 'n1')
+    expect(app.openOrFocusNoteTab).toHaveBeenCalledWith('p1', 't1', 'focused', 'n1')
 
     fireEvent.contextMenu(screen.getByText('Ideas'))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
@@ -54,11 +54,12 @@ describe('notes right-click menu', () => {
     fireEvent.contextMenu(screen.getByText('Ideas'))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete…' }))
     expect(confirm).toHaveBeenCalled()
+    await Promise.resolve()
     expect(app.deleteNote).not.toHaveBeenCalled()
     confirm.mockReturnValue(true)
     fireEvent.contextMenu(screen.getByText('Ideas'))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete…' }))
-    expect(app.deleteNote).toHaveBeenCalledWith('p1', 'n1')
+    await waitFor(() => expect(app.deleteNote).toHaveBeenCalledWith('p1', 'n1'))
   })
 })
 
@@ -67,19 +68,51 @@ describe('git panel right-click menu', () => {
     staged: [],
     unstaged: [{ relativePath: 'src/a.ts', status: 'M' }, { relativePath: 'gone.ts', status: 'D' }],
     untracked: [],
-    summary: {} as GitStatusResult['summary']
+    summary: {} as GitStatusResult['summary'],
+    repos: []
   }
+  status.repos = [{ path: '', staged: status.staged, unstaged: status.unstaged, untracked: status.untracked }]
 
-  it('reveals a file, and discards only after asking', () => {
+  it('reveals a file, and discards only after asking', async () => {
     render(<GitStatus gitStatus={status} projectDir="/repo" onFileClick={vi.fn()} />)
     fireEvent.contextMenu(screen.getByText('src/a.ts'))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Reveal in Finder' }))
-    expect(window.api.revealInFolder).toHaveBeenCalledWith('/repo', 'src/a.ts')
+    expect(window.api.revealInFolder).toHaveBeenCalledWith('/repo', 'src/a.ts', undefined)
 
     vi.stubGlobal('confirm', vi.fn(() => true))
     fireEvent.contextMenu(screen.getByText('src/a.ts'))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Discard changes…' }))
-    expect(window.api.fbGitDiscard).toHaveBeenCalledWith('/repo', ['src/a.ts'])
+    await waitFor(() => expect(window.api.fbGitDiscard).toHaveBeenCalledWith('/repo', '', ['src/a.ts'], undefined))
+  })
+
+  it('gives each nested repo its own block, with repo-relative rows and operations', async () => {
+    const entry = { relativePath: 'lib/x/b.ts', status: 'M' as const }
+    const nested: GitStatusResult = {
+      staged: [], unstaged: [entry], untracked: [], summary: {} as GitStatusResult['summary'],
+      repos: [{ path: 'lib/x', staged: [], unstaged: [entry], untracked: [] }]
+    }
+    render(<GitStatus gitStatus={nested} projectDir="/repo" onFileClick={vi.fn()} />)
+    expect(screen.getByText('lib/x')).toBeTruthy()
+    vi.stubGlobal('confirm', vi.fn(() => true))
+    fireEvent.contextMenu(screen.getByText('b.ts'))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Discard changes…' }))
+    await waitFor(() => expect(window.api.fbGitDiscard).toHaveBeenCalledWith('/repo', 'lib/x', ['lib/x/b.ts'], undefined))
+  })
+
+  it('shows why a repo was skipped instead of a commit box', () => {
+    const skipped: GitStatusResult = {
+      staged: [], unstaged: [], untracked: [], summary: {} as GitStatusResult['summary'],
+      repos: [{ path: 'vendor/x', staged: [], unstaged: [], untracked: [], skipped: 'Not scanned: filters' }]
+    }
+    render(<GitStatus gitStatus={skipped} projectDir="/repo" onFileClick={vi.fn()} />)
+    expect(screen.getByText('Not scanned: filters')).toBeTruthy()
+    expect(screen.queryByPlaceholderText('Commit message…')).toBeNull()
+  })
+
+  it('says so when the project holds no repo at all', () => {
+    const none: GitStatusResult = { staged: [], unstaged: [], untracked: [], summary: {} as GitStatusResult['summary'], repos: [] }
+    render(<GitStatus gitStatus={none} projectDir="/repo" onFileClick={vi.fn()} />)
+    expect(screen.getByText('Not a git repository')).toBeTruthy()
   })
 
   it('offers no reveal for a deleted file', () => {

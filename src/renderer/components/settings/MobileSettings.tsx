@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
-import type { MobileConnectionState, MobileState } from '../../../shared/mobile'
-import { isUnencryptedRemoteRelay, isValidRelayUrl, normalizeRelayUrl, UNENCRYPTED_RELAY_WARNING } from '../../../shared/mobile'
-import { Field, FormGroup, Group, GroupRow, GrpHead, HelperText, InlineConfirm, LinkBtn, SetBlock, Switch } from '../ui'
+import type { MobileConnectionState, MobileState, MobileUpdateSide } from '../../../shared/mobile'
+import { FormGroup, Group, GroupRow, GrpHead, HelperText, InlineConfirm, LinkBtn, SetBlock, Switch } from '../ui'
+import { RelayLine } from './RelaySettings'
 import {
   formatCountdown,
   formatLastSeen,
@@ -10,6 +10,7 @@ import {
   useNow
 } from '../../hooks/useMobileState'
 import { renderPairingQr } from './pairingQr'
+import { stripBidi } from '../../../shared/printable'
 
 function describeConnection(connection: MobileConnectionState): string {
   switch (connection.kind) {
@@ -29,16 +30,21 @@ function connectionDot(connection: MobileConnectionState): string {
   }
 }
 
+/** What to do when a phone and this desktop speak different protocol versions. */
+function updateAdvice(update: MobileUpdateSide): string {
+  return update === 'phone'
+    ? 'Update DevTool on your iPhone. This desktop no longer talks to its version.'
+    : 'This phone needs a newer DevTool on this computer. Update DevTool here.'
+}
+
 function errorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err)
   // Electron prefixes rejected invokes with "Error invoking remote method '…': Error: ".
   return raw.replace(/^Error invoking remote method '[^']+': (\w+Error: )?/, '')
 }
 
-export default function MobileSettings(): React.ReactElement {
+export default function MobileSettings({ onOpenRelay }: { onOpenRelay: () => void }): React.ReactElement {
   const [state, setState] = useMobileState()
-  const [relayDraft, setRelayDraft] = useState<string | null>(null)
-  const [relayError, setRelayError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [qr, setQr] = useState<{ uri: string; image: string | null } | null>(null)
   const [copied, setCopied] = useState(false)
@@ -79,16 +85,6 @@ export default function MobileSettings(): React.ReactElement {
       .catch(err => setActionError(errorMessage(err)))
   }
 
-  const commitRelay = () => {
-    if (relayDraft === null) return
-    const url = normalizeRelayUrl(relayDraft)
-    if (url === state.relayUrl) { setRelayDraft(null); setRelayError(null); return }
-    if (!isValidRelayUrl(url)) { setRelayError('Use a ws:// or wss:// address.'); return }
-    setRelayError(null)
-    setRelayDraft(null)
-    run(() => window.api.mobileSetRelayUrl(url))
-  }
-
   const copyLink = (uri: string) => {
     void navigator.clipboard.writeText(uri).then(() => {
       setCopied(true)
@@ -100,7 +96,6 @@ export default function MobileSettings(): React.ReactElement {
 
   return (
     <>
-      <GrpHead>Mobile</GrpHead>
       <Group>
         <GroupRow
           label="Connect phones to this desktop"
@@ -115,27 +110,7 @@ export default function MobileSettings(): React.ReactElement {
       </Group>
       <HelperText>Paired phones see your projects, tasks and agent status. Traffic is end-to-end encrypted.</HelperText>
 
-      <FormGroup>
-        <SetBlock label="Relay">
-          <Field
-            value={relayDraft ?? state.relayUrl}
-            onChange={(e) => { setRelayDraft(e.target.value); setRelayError(null) }}
-            onBlur={commitRelay}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') commitRelay()
-              if (e.key === 'Escape') { setRelayDraft(null); setRelayError(null) }
-            }}
-            spellCheck={false}
-            placeholder="wss://relay.example.com"
-          />
-          <HelperText>
-            {relayError ?? 'Phones reach this desktop through the relay. It only ever sees encrypted traffic.'}
-          </HelperText>
-          {!relayError && isUnencryptedRemoteRelay(relayDraft ?? state.relayUrl) && (
-            <HelperText><span className="text-warn">{UNENCRYPTED_RELAY_WARNING}</span></HelperText>
-          )}
-        </SetBlock>
-      </FormGroup>
+      <RelayLine onOpenRelay={onOpenRelay} />
 
       <GrpHead
         actions={inviteLive && !pending ? <LinkBtn onClick={() => run(() => window.api.mobileCancelPairing())}>Cancel</LinkBtn> : undefined}
@@ -146,7 +121,7 @@ export default function MobileSettings(): React.ReactElement {
         <div ref={pairSectionRef}>
           {pending ? (
             <div role="alert" className="rounded-md border border-accent bg-accent/10 px-3 py-2.5 flex flex-col gap-1.5">
-              <div className="text-base text-text font-medium">{pending.name} wants to pair</div>
+              <div className="text-base text-text font-medium">{stripBidi(pending.name)} wants to pair</div>
               <div className="text-sm text-text-muted">
                 {pending.online
                   ? 'Accept only if this is your phone and you just scanned the code.'
@@ -188,6 +163,13 @@ export default function MobileSettings(): React.ReactElement {
           )}
         </div>
       </FormGroup>
+      {state.incompatible && (
+        <HelperText>
+          <span className="text-warn">
+            {state.incompatible.name}: {updateAdvice(state.incompatible.update)}
+          </span>
+        </HelperText>
+      )}
       {actionError && <HelperText><span className="text-danger">{actionError}</span></HelperText>}
 
       <GrpHead>Paired phones</GrpHead>
@@ -199,8 +181,10 @@ export default function MobileSettings(): React.ReactElement {
             <GroupRow
               key={device.id}
               icon={<span className={`w-1.5 h-1.5 rounded-full ${device.online ? 'bg-ssh-connected' : 'bg-status-exited'}`} />}
-              label={device.name}
-              sub={`${device.online ? 'Online' : formatLastSeen(device.lastSeen, now)}${device.push ? ' · Notifications on' : ''}`}
+              label={stripBidi(device.name)}
+              sub={device.outdated
+                ? <span className="text-warn">{updateAdvice(device.outdated)}</span>
+                : `${device.online ? 'Online' : formatLastSeen(device.lastSeen, now)}${device.push ? ' · Notifications on' : ''}`}
               trailing={
                 <InlineConfirm
                   trigger="Revoke"

@@ -10,13 +10,14 @@ import { createNoiseChannelFactory } from '../src/main/mobile/channel'
 import { createInvite } from '../src/main/mobile/invite'
 import { TabActivityRegistry } from '../src/main/tab-activity-registry'
 import { DEFAULT_MOBILE_CONFIG, type MobileConfig, type MobileState } from '../src/shared/mobile'
-import { createHomeTask, type ProjectsData } from '../src/shared/types'
+import type { ProjectsData } from '../src/shared/types'
 import type { AppMessage, InboxEvent } from '../protocol/ts/index.ts'
 import { startRelayServer, type RelayServer } from '../relay/src/server.ts'
 import { MemoryStore } from '../relay/src/store.ts'
 import { RelayPhone, waitFor } from './helpers/relay-phone'
 import { ChatBridge } from '../src/main/mobile/chat-bridge'
 import { FakeChats } from './helpers/fake-chats'
+import { fixtureProject } from './helpers/streams-fixtures'
 import type { ChatViewEvent } from '../protocol/ts/index.ts'
 
 /**
@@ -36,15 +37,15 @@ const encryptor: SecretEncryptor = {
 
 const PROJECTS: ProjectsData = {
   projects: [
-    {
+    fixtureProject({
       id: 'p1', name: 'api-server', emoji: '🚀', directory: '/src/api',
-      tasks: [createHomeTask('p1').task, {
+      tasks: [{
         id: 't1', name: 'fix-auth',
-        tabs: { left: [{ id: 'tab-chat', type: 'claude-chat', title: 'Claude', sessionId: 'sess-e2e' }, { id: 'tab-web', type: 'browser', title: 'Docs' }], right: [] },
-        activeTab: { left: 'tab-chat', right: null }, splitOpen: false, splitRatio: 0.5
+        tabs: { left: [{ id: 'tab-chat', type: 'claude-chat', title: 'Claude', sessionId: 'sess-e2e' }, { id: 'tab-web', type: 'browser', title: 'Docs' }] },
+        activeTab: { left: 'tab-chat' }
       }]
-    },
-    { id: 'p2', name: 'secret', directory: '/src/secret', hideFromMobile: true, tasks: [createHomeTask('p2').task] }
+    }),
+    fixtureProject({ id: 'p2', name: 'secret', directory: '/src/secret', hideFromMobile: true, tasks: [] })
   ],
   tags: [],
   projectOrder: ['p1', 'p2'],
@@ -176,7 +177,7 @@ describe('mobile end to end (real relay)', () => {
     registry.working('tab-chat')
     registry.applyHook('tab-chat', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'npm test' } })
     await waitFor(() => inboxEvents(phone.phone.messages).some(e => e.inbox.projects[0].tasks[0].tabs[0].status === 'working'
-      && e.inbox.projects[0].tasks[0].tabs[0].activity === 'Bash · npm test'), 'working inbox event', 4000)
+      && e.inbox.projects[0].tasks[0].tabs[0].activity === 'Running tests · npm test'), 'working inbox event', 4000)
     const seqs = inboxEvents(phone.phone.messages).map(e => e.seq)
     expect(seqs).toEqual(seqs.map((_, i) => i + 1))
 

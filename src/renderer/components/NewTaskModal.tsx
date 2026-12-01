@@ -1,23 +1,48 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import type { Project, Tag, WorkspaceConfig } from '../../shared/types'
-import { isShellCommandProject } from '../../shared/types'
+import { ArrowUp, ChevronDown, Plus, X } from 'lucide-react'
+import { isChatTabType, type AppConfig, type Project, type PromptBoxAgent, type Tag } from '../../shared/types'
 import { dirBasename } from '../../shared/paths'
-import { Modal, SetBlock, Field, LinkBtn, PrimaryButton, HelperText, Switch, menuCls, menuItemCls } from './ui'
+import { Field, HelperText, SegCtl, menuItemCls } from './ui'
 import AddLocalProject from './AddLocalProject'
-import { branchSlug, defaultBaseBranch, isNewTaskDraftValid, matchProjects } from './newTask'
-import type { NewTaskTarget } from './newTask'
-import { Plus } from 'lucide-react'
+import ChipMenu from './claude-chat/ChipMenu'
+import { AttachmentStrip, toChatImages, useImageAttachments, type Attachment } from './claude-chat/imageAttachments'
+import { isNewTaskDraftValid, matchProjects } from './newTask'
+import type { NewTaskKind, NewTaskSubmission, NewTaskTarget } from './newTask'
+import { PROMPT_BOX_AGENT_LABEL, agentTakesMode, availablePromptAgents, pickPromptAgent } from './promptBox'
+import { currentStreamId } from '../../shared/streams'
+import { AgentMenu, EFFORT_OPTIONS, MODE_OPTIONS, modeLabel, nextMode, useModelOptions } from './promptChips'
+import AutopilotChips from './desk/AutopilotChips'
+import { normalizeLoopSettings } from '../../shared/loop'
+import { AUTOPILOT_OFF, autopilotAvailable, loopAvailable, startsInOwnWorktree, busyChoices, busyInSameFolder, canQueueStart, effectiveBusyChoice, type BusyChoice, type DeskAutopilot } from './desk/deskStart'
+import SameFolderWarning from './desk/SameFolderWarning'
+import { useAllTabStatuses } from '../context/TabStatusContext'
+import { useDialog } from '../hooks/useDialog'
 
 interface Props {
   projects: Project[]
   /** Pre-selected project — the one you were last looking at. */
   defaultProjectId: string | null
+  /** The task this window shows: its stream is the pre-selected one. */
+  selectedTaskId?: string | null
+  /** Pre-selected stream (of the default project), overriding the one above. */
+  defaultStreamId?: string | null
+  /**
+   * Open on the project filter rather than the prompt: picking where the task
+   * goes is usually the first thing you do. Off when the caller already chose
+   * the project (New task from a project or stream).
+   */
+  pickProjectFirst?: boolean
+  /** The prompt to start with (the compose box's text, when it opened this form). */
+  initialPrompt?: string
+  /** Images to start with (the compose box's, likewise). */
+  initialImages?: Attachment[]
   getProjectDir: (project: Project) => string
+  /** Which agents are switched on, and the last agent and mode a prompt went to. */
+  config: Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'promptBoxAgent' | 'promptBoxMode'> & Partial<Pick<AppConfig, 'autopilotReview'>>
   allTags: readonly Tag[]
   onEnsureTag: (name: string) => string
   onAddProject: (name: string, directory: string, tagIds?: string[]) => Project
-  onCreate: (target: NewTaskTarget, name: string) => void
-  onCreateWorkspace: (target: NewTaskTarget, name: string, workspace: WorkspaceConfig) => void
+  onCreate: (submission: NewTaskSubmission) => void
   onClose: () => void
 }
 
@@ -32,6 +57,35 @@ interface TargetRow {
   adhoc: boolean
 }
 
+/**
+ * A task typed here and closed without starting (Escape, a click outside, the ×)
+ * is kept whole: prompt, pictures, where it was going (project or directory,
+ * stream), terminal or agent, and the agent's settings. It comes back only when
+ * the dialog opens on that same destination, so a prompt written for one project
+ * is never sent to another. Window-local and in memory: a restart starts empty.
+ */
+interface UnsentDraft {
+  prompt: string
+  images: Attachment[]
+  target: NewTaskTarget
+  streamId: string | null
+  kind: NewTaskKind
+  picked: PromptBoxAgent | null
+  mode: string
+  model: string
+  effort: string
+  inStreamFolder: boolean
+}
+/** One kept draft per destination: project or directory, and stream. */
+const unsentDrafts = new Map<string, UnsentDraft>()
+
+function draftKey(target: NewTaskTarget, streamId: string | null): string {
+  return `${target.kind === 'project' ? `p:${target.projectId}` : `d:${target.directory}`}|${streamId ?? ''}`
+}
+
+/** Tests only. */
+export function resetUnsentPromptForTests(): void { unsentDrafts.clear() }
+
 function sameTarget(a: NewTaskTarget | null, b: NewTaskTarget): boolean {
   if (!a || a.kind !== b.kind) return false
   return a.kind === 'project' && b.kind === 'project'
@@ -40,10 +94,10 @@ function sameTarget(a: NewTaskTarget | null, b: NewTaskTarget): boolean {
 }
 
 /**
- * Compose a task the way you compose a mail: pick where it goes, give it a
- * subject, send. The optional workspace toggle is the one thing the tree's
- * "+ Task" can't do in a single step, so it lives here rather than forcing a
- * second trip through the project row.
+ * Start a task the way you start an agent: say where (project and stream), say
+ * what, send. The first prompt names the task and opens the chosen agent on it;
+ * sent empty, the task opens on its prompt box. A terminal task opens a terminal,
+ * named after its optional start-up command (typed into it once it starts).
  *
  * The destination list holds exactly one highlighted row, and that row is what
  * gets created — there is no separate "cursor" that can drift away from the
@@ -52,43 +106,56 @@ function sameTarget(a: NewTaskTarget | null, b: NewTaskTarget): boolean {
 export default function NewTaskModal({
   projects,
   defaultProjectId,
+  selectedTaskId,
+  defaultStreamId,
+  pickProjectFirst = false,
+  initialPrompt = '',
+  initialImages,
   getProjectDir,
+  config,
   allTags,
   onEnsureTag,
   onAddProject,
   onCreate,
-  onCreateWorkspace,
   onClose
 }: Props): React.ReactElement {
+  const cardRef = useDialog<HTMLDivElement>()
   const [target, setTarget] = useState<NewTaskTarget | null>(() => {
     if (defaultProjectId && projects.some(p => p.id === defaultProjectId)) {
       return { kind: 'project', projectId: defaultProjectId }
     }
     return projects[0] ? { kind: 'project', projectId: projects[0].id } : null
   })
-  const [name, setName] = useState('')
-  const [workspace, setWorkspace] = useState(false)
-  // null means "still following the task name"; typing in the field pins it.
-  const [branchOverride, setBranchOverride] = useState<string | null>(null)
-  const [branches, setBranches] = useState<string[]>([])
-  const [branchesLoading, setBranchesLoading] = useState(false)
-  const [baseBranch, setBaseBranch] = useState('')
-  const [filter, setFilter] = useState('')
+  // The kept draft, when this dialog opens where it was going (and nothing else was handed in).
+  const [kept] = useState<UnsentDraft | null>(() => {
+    if (!target || initialPrompt || initialImages?.length) return null
+    return unsentDrafts.get(draftKey(target, defaultStreamId ?? null)) ?? null
+  })
+  const [prompt, setPrompt] = useState(() => initialPrompt || kept?.prompt || '')
+  const [restored, setRestored] = useState(() => kept !== null)
+  const [picked, setPicked] = useState<PromptBoxAgent | null>(kept?.picked ?? null)
+  const [mode, setMode] = useState(kept?.mode ?? config.promptBoxMode ?? '')
+  const modelOptions = useModelOptions()
+  const [model, setModel] = useState(kept?.model ?? '')
+  const [effort, setEffort] = useState(kept?.effort ?? '')
+  const [kind, setKind] = useState<NewTaskKind>(kept?.kind ?? 'agent')
+  // Skip the worktree the stream gives: work in its folder (deploys and the like).
+  const [inStreamFolder, setInStreamFolder] = useState(kept?.inStreamFolder ?? false)
+  // Off every time; "+ Codex review" starts the way Settings has it.
+  const [autopilot, setAutopilot] = useState<DeskAutopilot>({ ...AUTOPILOT_OFF, review: config.enableCodex && !!config.autopilotReview })
+  // Null: the target project's current stream.
+  const [pickedStreamId, setPickedStreamId] = useState<string | null>(defaultStreamId ?? null)
+  // With one project there is no filter to type into, so the prompt keeps focus.
+  const startOnPicker = pickProjectFirst && projects.length > 1
+  const [pickerOpen, setPickerOpen] = useState(startOnPicker)
   const [projectFilter, setProjectFilter] = useState('')
   // The directory picked via "Use a directory…", if any. No project record exists
   // for it yet — one is minted only if this draft is actually created.
   const [pickedDir, setPickedDir] = useState<string | null>(null)
-  const [addMenuOpen, setAddMenuOpen] = useState(false)
   const [newProjectOpen, setNewProjectOpen] = useState(false)
-  const [creating, setCreating] = useState(false)
-  const [cancelling, setCancelling] = useState(false)
-  const [error, setError] = useState('')
   const projectListRef = useRef<HTMLDivElement>(null)
-  const nameRef = useRef<HTMLInputElement>(null)
-  // git has no abort once it starts cutting a worktree, so "cancel" means: ignore
-  // whatever comes back, and undo it. Checked after every await, not just the first.
-  const cancelledRef = useRef(false)
-  const mountedRef = useRef(true)
+  const pickerRef = useRef<HTMLDivElement>(null)
+  const promptRef = useRef<HTMLTextAreaElement>(null)
 
   const project = useMemo(
     () => (target?.kind === 'project' ? projects.find(p => p.id === target.projectId) ?? null : null),
@@ -124,19 +191,51 @@ export default function NewTaskModal({
   // project record behind it, so both come straight off the path.
   const targetDir = project ? getProjectDir(project) : pickedDir && target?.kind === 'dir' ? pickedDir : ''
   const targetLabel = project ? project.name : target?.kind === 'dir' ? dirBasename(target.directory) : ''
-  // Shell-command projects have no directory to make a worktree in.
-  const workspaceSupported = target?.kind === 'dir' || (!!project && !isShellCommandProject(project))
-  const workspaceOn = workspace && workspaceSupported
-  const branch = branchOverride ?? branchSlug(name)
+  // A picked stream that isn't the target project's falls back to its current one.
+  const streamId = project
+    ? (project.streams.some(stream => stream.id === pickedStreamId) ? pickedStreamId! : currentStreamId(project, selectedTaskId))
+    : undefined
+  const streamOptions = project?.streams.map(stream => ({ value: stream.id, label: stream.name })) ?? []
+  const streamLabel = project?.streams.find(stream => stream.id === streamId)?.name ?? 'main'
+  const terminal = kind === 'terminal'
+  const statuses = useAllTabStatuses()
+  const stream = project?.streams.find(candidate => candidate.id === streamId)
+  // The Folder chip: only where the task would otherwise get a worktree of its own.
+  const offersFolder = !!project && startsInOwnWorktree(project, stream)
+  const inFolder = offersFolder && inStreamFolder
+  const folderLabel = stream?.workspace ? `${stream.name} worktree` : 'Project folder'
+  const busy = useMemo(
+    () => (project && !terminal ? busyInSameFolder(project, stream, (tabId) => statuses[tabId], inFolder) : []),
+    [project, stream, terminal, statuses, inFolder]
+  )
+  const [pickedChoice, setPickedChoice] = useState<BusyChoice | null>(null)
+  // Shell-command projects run their own command in every terminal.
+  const takesCommand = terminal && !project?.shellCommand
+  const agents = useMemo(
+    () => (target ? availablePromptAgents(config, project ?? {}) : []),
+    [config, project, target]
+  )
+  const agent = terminal ? undefined : pickPromptAgent(picked ?? config.promptBoxAgent, agents)
+  const takesMode = !!agent && agentTakesMode(agent)
+  const canAutopilot = autopilotAvailable(project ?? undefined, agent ?? null)
+  // A loop's checkpoints and resets need a worktree of its own.
+  const canLoop = canAutopilot && target?.kind === 'project' && !inFolder && loopAvailable(project ?? undefined, stream)
+  // Without an agent to hand it to, there is no prompt — the task opens blank.
+  const promptText = agent || takesCommand ? prompt.trim() : ''
+  // Only the chat view takes images; switching away hides them rather than dropping them.
+  const takesImages = !!agent && isChatTabType(agent)
+  const attachments = useImageAttachments(takesImages, initialImages ?? kept?.images)
+  const images = takesImages ? attachments.images : []
+  // Images go with a prompt: one alone would name the task and branch after nothing.
+  const imagesNeedPrompt = images.length > 0 && !promptText
+  const choices = project ? busyChoices(project, stream, canQueueStart(agent ?? null, images.length) && !!promptText) : []
+  const choice = effectiveBusyChoice(busy, choices, pickedChoice)
 
   /** Point the composer somewhere else, dropping everything the old target loaded. */
   const selectTarget = (next: NewTaskTarget): void => {
     setTarget(next)
-    // Another repo means other branches.
-    setBranches([])
-    setBaseBranch('')
-    setFilter('')
-    setError('')
+    // Another project means other streams: start on its current one.
+    setPickedStreamId(null)
   }
 
   // Keep the selection inside the visible list: if the filter hides whatever was
@@ -152,180 +251,144 @@ export default function NewTaskModal({
     selectTarget(rows[0].target)
   }, [rows, projects])
 
-  // Follow the selection — this also brings it into view on open.
+  // Follow the selection — this also brings it into view when the picker opens.
   useEffect(() => {
-    if (cursor < 0) return
+    if (cursor < 0 || !pickerOpen) return
     const row = projectListRef.current?.children[cursor] as HTMLElement | undefined
     row?.scrollIntoView({ block: 'nearest' })
-  }, [cursor])
+  }, [cursor, pickerOpen])
 
-  // However the dialog goes away — Escape, backdrop, or the parent dropping it —
-  // it takes any request it started with it.
+  // Grow with the text, up to a cap.
   useEffect(() => {
-    cancelledRef.current = false
-    mountedRef.current = true
-    return () => {
-      cancelledRef.current = true
-      mountedRef.current = false
-    }
-  }, [])
+    const el = promptRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 240)}px`
+  }, [prompt])
 
-  /** Give up on the dialog, and on anything it has in flight. */
+  const focusPrompt = (): void => { requestAnimationFrame(() => promptRef.current?.focus()) }
+
+  // Read at close time: the Escape listener below keeps the requestClose of the render it was bound in.
+  const latest = useRef<UnsentDraft | null>(null)
+  latest.current = target
+    ? { prompt, images: attachments.images, target, streamId: pickedStreamId, kind, picked, mode, model, effort, inStreamFolder }
+    : null
+  // Kept under where the dialog opened (that is where it looks next time), and
+  // under where it ended up when the destination was changed in it.
+  const openedKey = useRef(target ? draftKey(target, defaultStreamId ?? null) : null)
+  const forgetDraft = (): void => {
+    if (openedKey.current) unsentDrafts.delete(openedKey.current)
+    if (target) unsentDrafts.delete(draftKey(target, pickedStreamId))
+  }
   const requestClose = (): void => {
-    // First press while git is working stays up to say so; a second one bails out
-    // and lets the unwind finish on its own.
-    if (creating && !cancelling) {
-      cancelledRef.current = true
-      setCancelling(true)
-      setError('')
-      return
+    const now = latest.current
+    forgetDraft()
+    if (now && (now.prompt.trim() || now.images.length)) {
+      // Under where it is going now: changed in the dialog, it belongs to the new destination only.
+      unsentDrafts.set(draftKey(now.target, now.streamId), now)
     }
     onClose()
   }
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
+      // A chip menu already took this one.
+      if (e.key !== 'Escape' || e.defaultPrevented) return
       // Escape peels off one layer at a time: the nested "add project" dialog
       // first, so it never takes the composer down with it.
       if (newProjectOpen) {
         setNewProjectOpen(false)
         return
       }
-      if (addMenuOpen) {
-        setAddMenuOpen(false)
+      if (pickerOpen) {
+        setPickerOpen(false)
+        focusPrompt()
         return
       }
       requestClose()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose, creating, cancelling, newProjectOpen, addMenuOpen])
+  }, [onClose, newProjectOpen, pickerOpen])
 
   useEffect(() => {
-    if (!addMenuOpen) return
-    const close = (): void => setAddMenuOpen(false)
+    if (!pickerOpen) return
+    const close = (e: MouseEvent): void => {
+      if (!pickerRef.current?.contains(e.target as Node)) setPickerOpen(false)
+    }
     window.addEventListener('mousedown', close)
     return () => window.removeEventListener('mousedown', close)
-  }, [addMenuOpen])
+  }, [pickerOpen])
 
-  // Branches are only fetched once you actually ask for a workspace — the common
-  // case is a plain task, and a git call per project switch would be wasted work.
-  useEffect(() => {
-    if (!workspaceOn || !targetDir) return
-    let cancelled = false
-    setBranchesLoading(true)
-    setError('')
-    window.api.workspaceListBranches({
-      projectDir: targetDir,
-      projectId: project?.ssh ? project.id : undefined,
-      sshConfig: project?.ssh
+  const draft = { target, prompt: promptText }
+  const valid = isNewTaskDraftValid(draft) && !imagesNeedPrompt
+
+  /**
+   * `forceAutopilot`: ⌘↵, which starts on Autopilot even with the chip off (the
+   * chip's review choice still holds). A busy folder's warning decides the rest
+   * (`choice`); Autopilot doesn't wait in the queue, so it starts here instead.
+   */
+  const handleCreate = (forceAutopilot = false): void => {
+    if (!valid || !target) return
+    forgetDraft()
+    const run = canAutopilot && promptText && (forceAutopilot || autopilot.on) ? autopilot : null
+    if (choice === 'queue' && !run) { handleQueue(); return }
+    const where = {
+      ...(target.kind === 'project' && streamId ? { streamId } : {}),
+      ...(inFolder ? { inStreamFolder: true } : {})
+    }
+    if (terminal) {
+      onCreate({ target, ...where, terminal: takesCommand && promptText ? { command: promptText } : {} })
+      return
+    }
+    const start = agent && promptText
+      ? {
+          agent,
+          prompt: {
+            text: promptText,
+            // Autopilot runs in auto mode unless you picked a mode yourself.
+            ...(takesMode && (mode || run) ? { mode: mode || 'auto' } : {}),
+            // Codex on Autopilot works in its own auto preset, or its first question hands the task back.
+            ...(agent === 'codex-chat' && run ? { mode: 'auto' } : {}),
+            ...(agent === 'claude-chat' && model ? { model } : {}),
+            ...(agent === 'claude-chat' && effort ? { effort } : {}),
+            ...(images.length > 0 ? { images: toChatImages(images) } : {})
+          }
+        }
+      : undefined
+    const loopSettings = run && start && run.loop && canLoop ? normalizeLoopSettings(run.loop) : null
+    onCreate({
+      target, ...where, start,
+      ...(run && start ? { autopilot: { review: !loopSettings && run.review, ...(loopSettings ? { loop: loopSettings } : {}) } } : {}),
+      // A loop's checkpoints and resets need a worktree of its own.
+      ...(choice === 'worktree' || (loopSettings && project && !startsInOwnWorktree(project, stream)) ? { ownWorktree: true } : {})
     })
-      .then(list => {
-        if (cancelled) return
-        setBranches(list)
-        setBaseBranch(defaultBaseBranch(list))
-      })
-      .catch(err => {
-        if (cancelled) return
-        setBranches([])
-        setBaseBranch('')
-        setError(err instanceof Error ? err.message : 'Failed to list branches. Is this a git repository?')
-      })
-      .finally(() => {
-        if (!cancelled) setBranchesLoading(false)
-      })
-    return () => { cancelled = true }
-  }, [workspaceOn, targetDir, project])
-
-  const filteredBranches = filter
-    ? branches.filter(b => b.toLowerCase().includes(filter.toLowerCase()))
-    : branches
-
-  const valid = isNewTaskDraftValid({ target, name, workspace: workspaceOn, branch, baseBranch })
-
-  /** The unwind is done — drop the dialog, unless the user already walked away. */
-  const finishCancel = (): void => {
-    if (!mountedRef.current) return
-    setCreating(false)
-    setCancelling(false)
-    onClose()
   }
 
-  const handleCreate = async (): Promise<void> => {
-    if (!valid || creating || !target) return
-    const taskName = name.trim()
-
-    if (!workspaceOn) {
-      onCreate(target, taskName)
-      return
-    }
-
-    cancelledRef.current = false
-    setCreating(true)
-    setCancelling(false)
-    setError('')
-
-    const workspaceTarget = {
-      projectDir: targetDir,
-      projectId: project?.ssh ? project.id : undefined,
-      sshConfig: project?.ssh
-    }
-
-    let result: Awaited<ReturnType<typeof window.api.workspaceCreate>>
-    try {
-      result = await window.api.workspaceCreate({
-        ...workspaceTarget,
-        name: branch.trim(),
-        baseBranch
-      })
-    } catch (err) {
-      // A cancelled failure has nothing to unwind — git got no further than we did.
-      if (cancelledRef.current) {
-        finishCancel()
-        return
-      }
-      if (!mountedRef.current) return
-      setError(err instanceof Error ? err.message : 'Failed to create workspace')
-      setCreating(false)
-      return
-    }
-
-    if (!cancelledRef.current) {
-      onCreateWorkspace(target, taskName, {
-        worktreePath: result.worktreePath,
-        branchName: result.branchName,
-        baseBranch,
-        relativeProjectPath: result.relativeProjectPath
-      })
-      return
-    }
-
-    // Cancelled while git was working: the worktree is on disk with nothing
-    // pointing at it. Force is safe here — the branch is seconds old and sits on
-    // its base, so there is no uncommitted or unmerged work to protect.
-    try {
-      await window.api.workspaceDelete({
-        ...workspaceTarget,
-        worktreePath: result.worktreePath,
-        branchName: result.branchName,
-        baseBranch,
-        force: true
-      })
-    } catch (err) {
-      // Never drop an orphan quietly: if we can't undo it, name it so the user can.
-      if (!mountedRef.current) return
-      const why = err instanceof Error ? err.message : 'unknown error'
-      setError(`Cancelled, but the workspace at ${result.worktreePath} could not be removed (${why}). Delete it by hand.`)
-      setCreating(false)
-      setCancelling(false)
-      return
-    }
-    finishCancel()
+  /** The warning's Queue: the chat starts once the agents in its folder finish. */
+  const handleQueue = (): void => {
+    if (!valid || !target || target.kind !== 'project' || !agent || !promptText) return
+    forgetDraft()
+    onCreate({
+      target,
+      ...(streamId ? { streamId } : {}),
+      ...(inFolder ? { inStreamFolder: true } : {}),
+      start: { agent, prompt: { text: promptText, ...(takesMode && mode ? { mode } : {}) } },
+      queue: true
+    })
   }
 
-  const submitOnEnter = (e: React.KeyboardEvent): void => {
-    if (e.key === 'Enter') void handleCreate()
+  const onPromptKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      handleCreate(true)
+    } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      handleCreate()
+    } else if (e.key === 'Tab' && e.shiftKey && takesMode) {
+      e.preventDefault()
+      setMode(nextMode(mode))
+    }
   }
 
   const onProjectFilterKeyDown = (e: React.KeyboardEvent): void => {
@@ -335,21 +398,30 @@ export default function NewTaskModal({
       const delta = e.key === 'ArrowDown' ? 1 : -1
       const next = Math.min(Math.max((cursor < 0 ? 0 : cursor) + delta, 0), rows.length - 1)
       selectTarget(rows[next].target)
-    } else if (e.key === 'Enter') {
-      // The destination is already picked — Enter here just moves you along to
-      // the thing you still have to type.
+    } else if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey)) {
+      // The destination is already picked — Enter (or Tab) here just moves you
+      // along to the thing you still have to type.
+      if (e.nativeEvent.isComposing) return
       e.preventDefault()
-      nameRef.current?.focus()
+      setPickerOpen(false)
+      focusPrompt()
     }
   }
 
+  const choose = (next: NewTaskTarget): void => {
+    selectTarget(next)
+    setPickerOpen(false)
+    focusPrompt()
+  }
+
   const handlePickDirectory = async (): Promise<void> => {
-    const picked = await window.api.pickDirectory()
-    if (!picked || !mountedRef.current) return
-    setPickedDir(picked)
+    setPickerOpen(false)
+    const dir = await window.api.pickDirectory()
+    if (!dir) return
+    setPickedDir(dir)
     setProjectFilter('')
-    selectTarget({ kind: 'dir', directory: picked })
-    nameRef.current?.focus()
+    selectTarget({ kind: 'dir', directory: dir })
+    focusPrompt()
   }
 
   const handleAddProject = (projectName: string, directory: string, tagIds?: string[]): void => {
@@ -357,182 +429,238 @@ export default function NewTaskModal({
     setNewProjectOpen(false)
     setProjectFilter('')
     selectTarget({ kind: 'project', projectId: created.id })
-    nameRef.current?.focus()
+    focusPrompt()
   }
+
+  const placeholder = !target
+    ? 'Pick a project first'
+    : terminal
+      ? takesCommand
+        ? 'Start-up command (optional), e.g. npm run dev. Enter opens the terminal'
+        : 'Custom shell projects run their own command. Enter opens the terminal.'
+    : agent
+      ? `What should ${PROMPT_BOX_AGENT_LABEL[agent]} work on? Enter to start, Shift+Enter for a new line`
+      : project?.shellCommand
+        ? 'Custom shell projects take no prompt. Enter opens the task.'
+        : 'No agent is switched on in Settings. Enter opens the task.'
 
   return (
     <>
-      <Modal
-        title="New task"
-        onClose={requestClose}
-        footer={
-          <>
-            <LinkBtn onClick={requestClose}>{cancelling ? 'Close anyway' : 'Cancel'}</LinkBtn>
-            <PrimaryButton onClick={() => void handleCreate()} disabled={!valid || creating}>
-              {cancelling ? 'Cancelling…' : creating ? 'Creating…' : 'Create'}
-            </PrimaryButton>
-          </>
-        }
-      >
-        <SetBlock
-          label={
-            <span className="flex items-baseline gap-1.5">
-              <span>Project</span>
-              {/* Naming the destination in the label is what makes a filter that
-                  matches nothing harmless: you can still read where this goes. */}
-              {targetLabel && (
-                <span className="text-sm font-normal text-text-muted truncate" title={targetDir || targetLabel}>
-                  — {targetLabel}
-                </span>
-              )}
-            </span>
-          }
+      <div data-modal className="ui-fade-in fixed inset-0 z-(--z-modal) flex items-start justify-center pt-[min(14vh,120px)] pb-4 bg-black/45 backdrop-blur-[2px]" onClick={requestClose}>
+        <div
+          ref={cardRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label="New task"
+          className="w-[640px] max-w-[90vw] max-h-full rounded-xl border border-border bg-surface shadow-pop flex flex-col gap-3 p-4"
+          onClick={(e) => e.stopPropagation()}
         >
-          <div className="flex gap-2">
-            {/* One project is nothing to filter — the input would just be noise. */}
-            {projects.length > 1 && (
-              <Field
-                className="flex-1"
-                value={projectFilter}
-                onChange={(e) => setProjectFilter(e.target.value)}
-                placeholder="Filter projects…"
-                onKeyDown={onProjectFilterKeyDown}
-              />
-            )}
-            <div className="relative ml-auto">
+          <header className="flex items-center gap-1.5 min-w-0">
+            <h2 className="text-md font-semibold text-text m-0 shrink-0">New task</h2>
+            <span className="text-md text-text-muted shrink-0">in</span>
+            <div ref={pickerRef} className="relative min-w-0">
               <button
-                className="h-(--ctl-h) px-2.5 flex items-center rounded-md bg-field text-text-muted hover:text-text border border-border cursor-pointer"
-                onClick={(e) => { e.stopPropagation(); setAddMenuOpen(!addMenuOpen) }}
-                title="Add a destination"
-                aria-label="Add a destination"
+                type="button"
+                aria-label="Project"
+                aria-expanded={pickerOpen}
+                title={targetDir || targetLabel || undefined}
+                onClick={() => setPickerOpen(!pickerOpen)}
+                className="inline-flex items-center gap-1 max-w-full h-7 px-2 rounded-md border-0 bg-surface-3 text-md text-text cursor-pointer hover:bg-sel disabled:opacity-50 disabled:cursor-default"
               >
-                <Plus size={14} />
-              </button>
-              {addMenuOpen && (
-                <div
-                  className={`absolute top-full right-0 mt-1 z-(--z-menu) whitespace-nowrap ${menuCls}`}
-                  onMouseDown={(e) => e.stopPropagation()}
-                >
-                  <button
-                    className={menuItemCls}
-                    onClick={() => { setAddMenuOpen(false); setNewProjectOpen(true) }}
-                  >
-                    New project…
-                  </button>
-                  <button
-                    className={menuItemCls}
-                    onClick={() => { setAddMenuOpen(false); void handlePickDirectory() }}
-                  >
-                    Use a directory…
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-          <div
-            ref={projectListRef}
-            role="group"
-            aria-label="Destination"
-            className="max-h-[160px] overflow-y-auto rounded-md border border-border bg-field p-1"
-          >
-            {rows.length === 0 && (
-              <div className="px-2 py-1.5 text-sm text-text-muted">
-                {projects.length === 0 ? 'No projects yet' : 'No matching projects'}
-              </div>
-            )}
-            {rows.map(row => (
-              <button
-                key={row.key}
-                title={row.title}
-                // The background belongs to exactly one branch below: a static
-                // `bg-transparent` here would out-rank `bg-sel` in the utility
-                // layer and the selected row would draw as if nothing was picked.
-                className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-base text-text border-0 cursor-pointer ${cursor >= 0 && rows[cursor].key === row.key ? 'bg-sel' : 'bg-transparent hover:bg-surface-3'}`}
-                onClick={() => selectTarget(row.target)}
-              >
-                <span className="truncate">{row.label}</span>
-                {row.adhoc && (
-                  <span className="text-2xs px-1 py-px rounded-sm bg-surface-3 text-text-muted shrink-0">dir</span>
+                <span className="truncate">{targetLabel || 'Choose a project'}</span>
+                {target?.kind === 'dir' && (
+                  <span className="text-2xs px-1 py-px rounded-sm bg-surface text-text-muted shrink-0">dir</span>
                 )}
+                <ChevronDown size={13} className="shrink-0 opacity-70" />
               </button>
-            ))}
-          </div>
-          {projects.length === 0 && !pickedDir && (
-            <HelperText>Tasks live in a project — add one, or point this task at a directory.</HelperText>
-          )}
-        </SetBlock>
-
-        <SetBlock label="Task name">
-          <Field
-            ref={nameRef}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="What needs doing?"
-            autoFocus
-            onKeyDown={submitOnEnter}
-          />
-        </SetBlock>
-
-        <SetBlock
-          label={
-            <span className="flex items-center justify-between gap-3">
-              <span>Isolate in a workspace</span>
-              <Switch
-                checked={workspaceOn}
-                onChange={setWorkspace}
-                disabled={!workspaceSupported}
+              {pickerOpen && (
+                <div className="absolute top-full left-0 mt-1 z-(--z-menu) w-72 bg-surface border-[0.5px] border-border rounded-lg p-1 shadow-pop flex flex-col gap-1">
+                  {/* One project is nothing to filter — the input would just be noise. */}
+                  {projects.length > 1 && (
+                    <Field
+                      value={projectFilter}
+                      onChange={(e) => setProjectFilter(e.target.value)}
+                      placeholder="Filter projects…"
+                      onKeyDown={onProjectFilterKeyDown}
+                      autoFocus
+                    />
+                  )}
+                  <div
+                    ref={projectListRef}
+                    role="group"
+                    aria-label="Destination"
+                    className="max-h-[240px] overflow-y-auto"
+                  >
+                    {rows.length === 0 && (
+                      <div className="px-2.5 py-1 text-sm text-text-muted">
+                        {projects.length === 0 ? 'No projects yet' : 'No matching projects'}
+                      </div>
+                    )}
+                    {rows.map(row => (
+                      <button
+                        key={row.key}
+                        type="button"
+                        title={row.title}
+                        // The background belongs to exactly one branch below: a static
+                        // `bg-transparent` here would out-rank `bg-sel` in the utility
+                        // layer and the selected row would draw as if nothing was picked.
+                        className={`flex w-full items-center gap-1.5 rounded-md px-2.5 py-1 text-left text-sm text-text border-0 cursor-pointer ${cursor >= 0 && rows[cursor].key === row.key ? 'bg-sel' : 'bg-transparent hover:bg-surface-3'}`}
+                        onClick={() => choose(row.target)}
+                      >
+                        <span className="truncate">{row.label}</span>
+                        {row.adhoc && (
+                          <span className="text-2xs px-1 py-px rounded-sm bg-surface-3 text-text-muted shrink-0">dir</span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="border-t border-hair pt-1">
+                    <button type="button" className={menuItemCls} onClick={() => { setPickerOpen(false); setNewProjectOpen(true) }}>
+                      <Plus size={12} className="inline mr-1" />New project…
+                    </button>
+                    <button type="button" className={menuItemCls} onClick={() => void handlePickDirectory()}>
+                      <Plus size={12} className="inline mr-1" />Use a directory…
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+            {project && project.streams.length > 1 && (
+              <>
+                <span className="text-md text-text-subtle shrink-0">›</span>
+                <ChipMenu
+                  label={streamLabel}
+                  title="Stream"
+                  placement="down"
+                  options={streamOptions}
+                  value={streamId ?? ''}
+                  onChange={(v) => { setPickedStreamId(v); focusPrompt() }}
+                />
+              </>
+            )}
+            <span className="ml-auto shrink-0">
+              <SegCtl
+                compact
+                options={[{ value: 'agent', label: 'Agent' }, { value: 'terminal', label: 'Terminal' }] as const}
+                value={kind}
+                onChange={(next) => { setKind(next); focusPrompt() }}
               />
             </span>
-          }
-          sub={
-            workspaceSupported
-              ? 'Creates a git worktree on a new branch and points the task at it.'
-              : 'Not available for custom shell projects.'
-          }
-        >
-          {workspaceOn && (
-            <div className="flex flex-col gap-3 pt-1">
-              <SetBlock label={<span className="text-sm text-text-muted">Branch</span>}>
-                <Field
-                  value={branch}
-                  onChange={(e) => setBranchOverride(e.target.value)}
-                  placeholder="feature-name"
-                  onKeyDown={submitOnEnter}
-                />
-              </SetBlock>
+            <button
+              type="button"
+              onClick={requestClose}
+              className="size-7 shrink-0 inline-flex items-center justify-center bg-transparent border-0 text-text-muted cursor-pointer rounded-md hover:text-text hover:bg-sel transition-colors duration-(--motion-fast)"
+              title="Close (Esc)"
+              aria-label="Close"
+              data-dialog-close
+            >
+              <X size={15} />
+            </button>
+          </header>
 
-              <SetBlock label={<span className="text-sm text-text-muted">Base branch</span>}>
-                <Field
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                  placeholder="Filter branches…"
-                />
-                <div className="max-h-[160px] overflow-y-auto rounded-md border border-border bg-field p-1">
-                  {filteredBranches.length === 0 && (
-                    <div className="px-2 py-1.5 text-sm text-text-muted">
-                      {branchesLoading ? 'Loading…' : branches.length === 0 ? 'No branches' : 'No matching branches'}
-                    </div>
-                  )}
-                  {filteredBranches.map(b => (
-                    <button
-                      key={b}
-                      className={`block w-full rounded-md px-2 py-1 text-left text-base text-text border-0 cursor-pointer ${b === baseBranch ? 'bg-sel' : 'bg-transparent hover:bg-surface-3'}`}
-                      onClick={() => setBaseBranch(b)}
-                    >
-                      {b}
-                    </button>
-                  ))}
-                </div>
-              </SetBlock>
+          {/* What can grow is bounded by the window, so the prompt and Create stay on screen at any size.
+              (The card itself doesn't scroll: its pickers and chip menus are popups that would be clipped.) */}
+          {project && prompt.trim() !== '' && (
+            <div className="max-h-[28vh] overflow-y-auto shrink min-h-0">
+            <SameFolderWarning
+              project={project}
+              stream={stream}
+              busy={busy}
+              offerStream={false}
+              choices={choices}
+              choice={choice}
+              onChoose={setPickedChoice}
+            />
             </div>
           )}
-        </SetBlock>
 
-        {cancelling && (
-          <HelperText>Cancelling — removing the workspace git already started.</HelperText>
-        )}
-        {error && <HelperText><span className="text-danger">{error}</span></HelperText>}
-      </Modal>
+          <div
+            className="relative rounded-xl border-[0.5px] bg-field shadow-[0_1px_3px_rgba(0,0,0,0.12)] border-border-strong focus-within:border-border-focus transition-colors duration-(--motion-fast)"
+            {...attachments.dropProps}
+          >
+            <div className="max-h-[20vh] overflow-y-auto"><AttachmentStrip images={images} onRemove={attachments.remove} /></div>
+            <textarea
+              ref={promptRef}
+              rows={terminal ? 1 : 3}
+              value={prompt}
+              disabled={!agent && !takesCommand}
+              autoFocus={!startOnPicker}
+              aria-label={terminal ? 'Start-up command' : 'First prompt'}
+              placeholder={placeholder}
+              onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={onPromptKeyDown}
+              onPaste={attachments.onPaste}
+              className={`block w-full resize-none bg-transparent border-0 outline-none px-3 pt-2.5 pb-1 text-base text-text placeholder:text-text-subtle leading-[1.5] ${terminal ? 'font-mono min-h-[40px]' : 'min-h-[82px]'} max-h-[min(15rem,30vh)] disabled:cursor-default`}
+            />
+            <div className="flex items-end gap-1 px-1.5 pb-1.5">
+              <div className="flex-1 min-w-0 flex items-center gap-0.5 flex-wrap">
+                {agent && <AgentMenu agents={agents} value={agent} onChange={(a) => { setPicked(a); focusPrompt() }} placement="down" />}
+                {agent === 'claude-chat' && (
+                  <ChipMenu label={`Model: ${modelOptions.find((m) => m.value === model)?.label ?? model}`} title="Model" placement="down" options={modelOptions} value={model} onChange={(v) => { setModel(v); focusPrompt() }} />
+                )}
+                {takesMode && (
+                  <ChipMenu label={`Mode: ${modeLabel(mode)}`} title="Permission mode (Shift+Tab cycles)" placement="down" options={MODE_OPTIONS} value={mode} onChange={(v) => { setMode(v); focusPrompt() }} />
+                )}
+                {agent === 'claude-chat' && (
+                  <ChipMenu label={`Effort: ${effort || 'Default'}`} title="Thinking effort" placement="down" options={EFFORT_OPTIONS} value={effort} onChange={(v) => { setEffort(v); focusPrompt() }} />
+                )}
+                {offersFolder && (
+                  <ChipMenu
+                    label={`Folder: ${inFolder ? folderLabel : 'Own worktree'}`}
+                    title="Folder"
+                    placement="down"
+                    options={[{ value: 'own', label: 'Own worktree' }, { value: 'stream', label: folderLabel }]}
+                    value={inFolder ? 'stream' : 'own'}
+                    onChange={(v) => { setInStreamFolder(v === 'stream'); focusPrompt() }}
+                  />
+                )}
+                {canAutopilot && (
+                  <span className="ml-1 flex items-center gap-1">
+                    <AutopilotChips value={autopilot} onChange={(next) => { setAutopilot(next); focusPrompt() }} loop={canLoop} codex={config.enableCodex} />
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                title={terminal ? 'Open the terminal (Enter)' : promptText ? (canAutopilot ? 'Start (Enter) · on Autopilot (⌘Enter)' : 'Start (Enter)') : 'Create an empty task (Enter)'}
+                aria-label="Create task"
+                disabled={!valid}
+                onClick={() => handleCreate()}
+                className="w-6 h-6 shrink-0 inline-flex items-center justify-center rounded-md border-0 bg-accent text-accent-ink cursor-pointer hover:brightness-105 disabled:opacity-35 disabled:cursor-default"
+              >
+                <ArrowUp size={14} strokeWidth={2.5} />
+              </button>
+            </div>
+          </div>
+
+          {restored && (prompt.trim() !== '' || attachments.images.length > 0) && (
+            <div className="flex items-center gap-2 text-sm text-text-muted" data-testid="new-task-restored">
+              <span>Your unsent {kind === 'terminal' ? 'command' : 'prompt'} for this {target?.kind === 'dir' ? 'directory' : 'project'} is back.</span>
+              <button
+                type="button"
+                className="p-0 border-0 bg-transparent text-sm text-text underline underline-offset-2 decoration-[color-mix(in_srgb,currentColor_40%,transparent)] cursor-pointer hover:decoration-current"
+                onClick={() => { setPrompt(''); attachments.clear(); setRestored(false); forgetDraft(); focusPrompt() }}
+              >
+                Clear
+              </button>
+            </div>
+          )}
+          {imagesNeedPrompt ? (
+            <HelperText>Add a prompt to send the images with.</HelperText>
+          ) : !target ? (
+            <HelperText>Tasks live in a project — add one, or point this task at a directory.</HelperText>
+          ) : (
+            <HelperText>
+              {terminal
+                ? `A terminal task in ${streamLabel}. It is named after the start-up command, or "Terminal"; rename it from the sidebar.`
+                : agent
+                ? `The first prompt names the task.${takesImages ? ' Paste or drop images to send them with it.' : ''}${canAutopilot ? ' ⌘↵ starts it on Autopilot.' : ''} Send it empty to open the task without starting an agent.`
+                : 'The task opens empty; add a terminal or browser tab from there.'}
+              {inFolder && ` It works in the ${stream?.workspace ? `${stream.name} worktree` : 'project folder'}, with no worktree of its own and nothing to land.`}
+            </HelperText>
+          )}
+        </div>
+      </div>
 
       {newProjectOpen && (
         <AddLocalProject

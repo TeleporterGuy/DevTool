@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react'
-import type { CleanupActivity, EditorLineNumbers, EditorRenderWhitespace, EditorWordWrap, IdleTaskCleanupConfig, NewTaskAutoOpen, TabStatusValue, TerminalColorScheme } from '../../shared/types'
+import React, { useState } from 'react'
+import { FileDiff, Inbox, Palette, Plug, RadioTower, RefreshCw, Server, Smartphone, Sparkles, SquareTerminal, X, type LucideIcon } from 'lucide-react'
+import type { EditorLineNumbers, EditorRenderWhitespace, EditorWordWrap, PromptBoxAgent, TerminalColorScheme } from '../../shared/types'
+import { PROMPT_BOX_AGENTS } from '../../shared/types'
+import { PROMPT_BOX_AGENT_LABEL } from './promptBox'
 import { useApp } from '../context/AppContext'
-import { useAllTabStatuses } from '../context/TabStatusContext'
-import { findIdleCleanupCandidates } from '../../shared/idle-cleanup'
-import { isAutoOpenAvailable } from './newTaskTabs'
+import { useDialog } from '../hooks/useDialog'
 import { TERMINAL_SCHEME_OPTIONS } from './terminalThemes'
 import {
   EDITOR_FONT_SIZE_MAX,
@@ -11,36 +12,19 @@ import {
   EDITOR_TAB_SIZE_MAX,
   EDITOR_TAB_SIZE_MIN
 } from './monacoOptions'
-import { GrpHead, FormGroup, SetBlock, Group, GroupRow, SegCtl, Switch, Field, Select, HelperText, Disclosure, LinkBtn } from './ui'
+import { GrpHead, FormGroup, SetBlock, Group, GroupRow, SegCtl, Switch, Field, Select, HelperText, LinkBtn } from './ui'
 import ExternalIdesSettings from './ExternalIdesSettings'
 import MobileSettings from './settings/MobileSettings'
+import McpSettings from './settings/McpSettings'
+import HostsSettings from './settings/HostsSettings'
+import RelaySettings from './settings/RelaySettings'
 import UpdatesSettings from './settings/UpdatesSettings'
-import { formatShortcutForApp } from '../../shared/shortcut-label'
+import { OUTPUT_STYLES, OUTPUT_STYLE_LABEL, type OutputStyle } from '../../shared/output-style'
 
 interface Props {
   onClose: () => void
-}
-
-/** How strongly a status protects a task from cleanup — the stronger claim wins a merge. */
-const STATUS_WEIGHT: Record<string, number> = { attention: 3, working: 2, exited: 1 }
-
-/**
- * Main hears the hooks; a window additionally runs the bell/quiet heuristics for
- * tools that have none. Neither view is complete, so the preview takes whichever
- * one makes the stronger claim about the tab.
- */
-function mergeTabStatuses(
-  local: Record<string, TabStatusValue>,
-  fromMain: Record<string, TabStatusValue> | undefined
-): Record<string, TabStatusValue> {
-  if (!fromMain) return local
-  const merged = { ...local }
-  for (const [tabId, status] of Object.entries(fromMain)) {
-    const weight = STATUS_WEIGHT[status ?? ''] ?? 0
-    const currentWeight = STATUS_WEIGHT[merged[tabId] ?? ''] ?? 0
-    if (weight > currentWeight) merged[tabId] = status
-  }
-  return merged
+  /** The page to open on; Appearance when missing or unknown. */
+  initialTab?: string
 }
 
 const editorWordWrapOptions: Array<{ value: EditorWordWrap; label: string }> = [
@@ -64,14 +48,21 @@ const editorWhitespaceOptions: Array<{ value: EditorRenderWhitespace; label: str
   { value: 'none', label: 'None' }
 ]
 
-const newTaskAutoOpenOptions: Array<{ value: NewTaskAutoOpen; label: string }> = [
-  { value: 'none', label: 'Nothing' },
-  { value: 'claude', label: 'Claude Code' },
-  { value: 'codex', label: 'Codex' },
-  { value: 'pi', label: 'Pi' },
-  { value: 'terminal', label: 'Terminal' },
-  { value: 'browser', label: 'Browser' }
+/** Settings → Inbox → Keep done tasks; 0 keeps them all. */
+const DONE_RETENTION_OPTIONS: Array<{ days: number; label: string }> = [
+  { days: 7, label: '1 week' },
+  { days: 30, label: '30 days' },
+  { days: 90, label: '90 days' },
+  { days: 365, label: '1 year' },
+  { days: 0, label: 'Forever' }
 ]
+
+const uiScaleOptions = [
+  { value: '0.9', label: '90%' },
+  { value: '1', label: '100%' },
+  { value: '1.1', label: '110%' },
+  { value: '1.25', label: '125%' }
+] as const
 
 const themeOptions = [
   { value: 'system', label: 'System' },
@@ -85,54 +76,59 @@ function parseNumberInput(value: string, fallback: number, min: number, max: num
   return Math.min(max, Math.max(min, parsed))
 }
 
-type SettingsTab = 'appearance' | 'terminal' | 'editor' | 'ai' | 'sidebar' | 'tasks' | 'mobile' | 'updates'
+export type SettingsTab = 'appearance' | 'terminal' | 'editor' | 'ai' | 'sidebar' | 'mobile' | 'mcp' | 'hosts' | 'relay' | 'updates'
 
-const tabs: Array<{ id: SettingsTab; label: string }> = [
-  { id: 'appearance', label: 'Appearance' },
-  { id: 'terminal', label: 'Terminal' },
-  { id: 'editor', label: 'Editor & Diff' },
-  { id: 'ai', label: 'AI Tools' },
-  { id: 'sidebar', label: 'Sidebar' },
-  { id: 'tasks', label: 'Tasks' },
-  { id: 'mobile', label: 'Mobile' },
-  { id: 'updates', label: 'Updates' }
+interface TabInfo {
+  id: SettingsTab
+  label: string
+  icon: LucideIcon
+  /** Under the page title: what the page is for. */
+  blurb: string
+}
+
+/** The rail, in groups: how DevTool looks and works here, then where code runs and who reaches it. */
+const tabGroups: Array<{ label: string; tabs: TabInfo[] }> = [
+  {
+    label: 'App',
+    tabs: [
+      { id: 'appearance', label: 'Appearance', icon: Palette, blurb: 'How DevTool looks.' },
+      { id: 'terminal', label: 'Terminal', icon: SquareTerminal, blurb: 'Type, colors and behavior of terminal tabs.' },
+      { id: 'editor', label: 'Editor & Diff', icon: FileDiff, blurb: 'The file editor, notebook cells and diff tabs.' },
+      { id: 'ai', label: 'AI Tools', icon: Sparkles, blurb: 'Which agents a task can start, and how they run.' },
+      { id: 'sidebar', label: 'Inbox', icon: Inbox, blurb: 'The task list in the sidebar, and where new projects go.' }
+    ]
+  },
+  {
+    label: 'Remote',
+    tabs: [
+      { id: 'hosts', label: 'Hosts', icon: Server, blurb: 'Where your projects run. Each project picks one host when you make it; the status bar shows which.' },
+      { id: 'mobile', label: 'Mobile', icon: Smartphone, blurb: 'Your phone sees this desktop\'s projects and tasks, and can start and answer them.' },
+      { id: 'relay', label: 'Relay', icon: RadioTower, blurb: 'How phones and DevTool servers reach this computer.' },
+      { id: 'mcp', label: 'MCP access', icon: Plug, blurb: 'Let other apps on this computer, such as Stem, start and follow DevTool tasks over MCP.' }
+    ]
+  },
+  {
+    label: 'About',
+    tabs: [
+      { id: 'updates', label: 'Updates', icon: RefreshCw, blurb: 'This DevTool\'s version and new releases.' }
+    ]
+  }
 ]
 
-export default function Settings({ onClose }: Props): React.ReactElement {
-  const { config, projects, pinnedItems, updateConfig } = useApp()
-  const localStatuses = useAllTabStatuses()
-  const [activeTab, setActiveTab] = useState<SettingsTab>('appearance')
-  const [previewOpen, setPreviewOpen] = useState(false)
-  // What the sweep itself would see. Read from main rather than from this window,
-  // which is blind to the other windows' selections and to their agents.
-  const [activity, setActivity] = useState<CleanupActivity | null>(null)
+const tabs = tabGroups.flatMap(group => group.tabs)
 
-  useEffect(() => {
-    let alive = true
-    void window.api.getCleanupActivity()
-      .then(next => { if (alive) setActivity(next) })
-      .catch(() => {})
-    return () => { alive = false }
-  }, [])
+/** Old page ids still sent by links: Servers is a section of Hosts now. */
+function resolveTab(id: string | undefined): { tab: SettingsTab; focus?: 'servers' } {
+  if (id === 'servers') return { tab: 'hosts', focus: 'servers' }
+  return { tab: tabs.find(t => t.id === id)?.id ?? 'appearance' }
+}
 
-  const cleanup = config?.idleTaskCleanup
-  // Deliberately ignores the master switch: the point of the preview is to check what the
-  // knobs would do *before* turning silent deletion on.
-  const cleanupPreview = useMemo(() => {
-    if (!cleanup) return []
-    return findIdleCleanupCandidates({
-      projects,
-      pinnedItems,
-      // This window's heuristic statuses (terminal bells, Codex activity) merged
-      // with main's hook-driven ones: both protect, neither replaces the other.
-      statuses: mergeTabStatuses(localStatuses, activity?.statuses),
-      openTaskIds: activity?.openTaskIds ?? [],
-      liveTabIds: activity?.liveTabIds ?? [],
-      dirtyTabIds: activity?.dirtyTabIds ?? [],
-      config: cleanup,
-      now: Date.now()
-    })
-  }, [cleanup, projects, pinnedItems, localStatuses, activity])
+export default function Settings({ onClose, initialTab }: Props): React.ReactElement {
+  const { config, updateConfig, setMainTaskWorktreesEverywhere } = useApp()
+  const [initial] = useState(() => resolveTab(initialTab))
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initial.tab)
+  const page = tabs.find(t => t.id === activeTab) ?? tabs[0]
+  const cardRef = useDialog<HTMLDivElement>(onClose)
 
   if (!config) return <div />
 
@@ -141,15 +137,24 @@ export default function Settings({ onClose }: Props): React.ReactElement {
       case 'appearance':
         return (
           <>
-            <GrpHead>Appearance</GrpHead>
             <FormGroup>
               <SetBlock label="Application theme">
                 <SegCtl
+                  label="Application theme"
                   options={themeOptions}
                   value={config.theme}
                   onChange={(theme) => updateConfig({ theme })}
                 />
                 <HelperText>System follows the macOS appearance.</HelperText>
+              </SetBlock>
+              <SetBlock label="Interface size" divider>
+                <SegCtl
+                  label="Interface size"
+                  options={uiScaleOptions}
+                  value={(uiScaleOptions.find(o => Number(o.value) === (config.uiScale ?? 1))?.value ?? '1')}
+                  onChange={(value) => updateConfig({ uiScale: Number(value) })}
+                />
+                <HelperText>Scales the whole window: lists, dialogs and controls. Terminal and editor text keep their own size (⌘+ and ⌘− while one is focused).</HelperText>
               </SetBlock>
             </FormGroup>
           </>
@@ -282,10 +287,8 @@ export default function Settings({ onClose }: Props): React.ReactElement {
       case 'editor':
         return (
           <>
-            <GrpHead>Editor & Diff</GrpHead>
             <FormGroup>
-              <HelperText>Applies to Monaco-backed file editor, notebook cells, and diff tabs.</HelperText>
-              <SetBlock label="Font family" divider>
+              <SetBlock label="Font family">
                 <Field
                   value={config.editorFontFamily}
                   onChange={(e) => updateConfig({ editorFontFamily: e.target.value })}
@@ -425,7 +428,7 @@ export default function Settings({ onClose }: Props): React.ReactElement {
               />
               <GroupRow
                 label="Keep the computer awake while agents work"
-                sub="While an agent tab is working, the system doesn't go to sleep. The display still can."
+                sub="While an agent is working, the system doesn't go to sleep. The display still can."
                 trailing={
                   <Switch
                     checked={config.keepAwakeWhileWorking}
@@ -434,6 +437,54 @@ export default function Settings({ onClose }: Props): React.ReactElement {
                 }
               />
             </Group>
+
+            <GrpHead>Quick task</GrpHead>
+            <FormGroup>
+              <SetBlock label="Agent">
+                <Select
+                  value={config.deskAgent}
+                  onChange={(e) => updateConfig({ deskAgent: e.target.value as PromptBoxAgent })}
+                >
+                  {PROMPT_BOX_AGENTS.filter(agent => (agent.startsWith('codex') ? config.enableCodex : agent.startsWith('pi') ? config.enablePi : config.enableClaude) || agent === config.deskAgent).map(agent => (
+                    <option key={agent} value={agent}>{agent.endsWith('-chat') ? `${PROMPT_BOX_AGENT_LABEL[agent]} (chat)` : PROMPT_BOX_AGENT_LABEL[agent]}</option>
+                  ))}
+                </Select>
+                <HelperText>
+                  What the sidebar&apos;s &ldquo;Ask or give a task&hellip;&rdquo; box and the ⌘K bar start. Options&hellip; picks another for one task.
+                </HelperText>
+              </SetBlock>
+            </FormGroup>
+            {config.enableCodex && (
+              <Group>
+                <GroupRow
+                  label="Codex reviews Autopilot tasks"
+                  sub="A quick task fired with ⌘↵ goes on Autopilot; with this on, Codex reviews its changes before it lands. The New task form has its own switch."
+                  trailing={
+                    <Switch
+                      checked={config.autopilotReview}
+                      onChange={(autopilotReview) => updateConfig({ autopilotReview })}
+                    />
+                  }
+                />
+              </Group>
+            )}
+
+            <GrpHead>Responses</GrpHead>
+            <FormGroup>
+              <SetBlock label="Response style">
+                <Select
+                  value={config.outputStyle}
+                  onChange={(e) => updateConfig({ outputStyle: e.target.value as OutputStyle })}
+                >
+                  {OUTPUT_STYLES.map(style => (
+                    <option key={style} value={style}>{OUTPUT_STYLE_LABEL[style]}</option>
+                  ))}
+                </Select>
+                <HelperText>
+                  How Claude, Codex and Pi write their answers, in every project and on your DevTool servers too. An agent that is already running uses the new style after it restarts.
+                </HelperText>
+              </SetBlock>
+            </FormGroup>
 
             <GrpHead>Claude Code</GrpHead>
             {config.enableClaude && (
@@ -463,21 +514,21 @@ export default function Settings({ onClose }: Props): React.ReactElement {
               </FormGroup>
             )}
             <FormGroup>
-              <SetBlock label="New Claude tabs open as">
+              <SetBlock label="New Claude tasks open as">
                 <SegCtl
                   options={[{ value: 'terminal', label: 'Terminal' }, { value: 'chat', label: 'Chat' }] as const}
                   value={config.claudeDefaultView}
                   onChange={(claudeDefaultView) => updateConfig({ claudeDefaultView })}
                 />
                 <HelperText>
-                  Chat drives the same `claude` (your login, settings and hooks) in DevTool&apos;s own UI. Right-click a Claude tab to switch it between the two.
+                  Chat drives the same `claude` (your login, settings and hooks) in DevTool&apos;s own UI. Switch a task between the two from the … menu in its header.
                 </HelperText>
               </SetBlock>
             </FormGroup>
             <Group>
               <GroupRow
-                label="Lazy-load Claude tabs"
-                sub="Tabs with prior history wait for a Resume click, saving tokens after a restart."
+                label="Lazy-load Claude tasks"
+                sub="After a restart, Claude Code and Pi tasks with history wait for a Resume click, saving tokens. Chat tasks start only when you send."
                 trailing={
                   <Switch
                     checked={config.lazyLoadClaude}
@@ -514,6 +565,18 @@ export default function Settings({ onClose }: Props): React.ReactElement {
                     </HelperText>
                   </SetBlock>
                 </FormGroup>
+                <FormGroup>
+                  <SetBlock label="New Codex tasks open as">
+                    <SegCtl
+                      options={[{ value: 'terminal', label: 'Terminal' }, { value: 'chat', label: 'Chat' }] as const}
+                      value={config.codexDefaultView}
+                      onChange={(codexDefaultView) => updateConfig({ codexDefaultView })}
+                    />
+                    <HelperText>
+                      Chat drives the same `codex` (your login and settings) in DevTool&apos;s own UI. Switch a task between the two from the … menu in its header.
+                    </HelperText>
+                  </SetBlock>
+                </FormGroup>
               </>
             )}
 
@@ -544,13 +607,34 @@ export default function Settings({ onClose }: Props): React.ReactElement {
                     </HelperText>
                   </SetBlock>
                 </FormGroup>
+                <FormGroup>
+                  <SetBlock label="New Pi tasks open as">
+                    <SegCtl
+                      options={[{ value: 'terminal', label: 'Terminal' }, { value: 'chat', label: 'Chat' }] as const}
+                      value={config.piDefaultView}
+                      onChange={(piDefaultView) => updateConfig({ piDefaultView })}
+                    />
+                    <HelperText>
+                      Chat drives the same `pi` (your login and settings) in DevTool&apos;s own UI. Switch a task between the two from the … menu in its header.
+                    </HelperText>
+                  </SetBlock>
+                </FormGroup>
               </>
             )}
           </>
         )
 
       case 'mobile':
-        return <MobileSettings />
+        return <MobileSettings onOpenRelay={() => setActiveTab('relay')} />
+
+      case 'hosts':
+        return <HostsSettings onOpenRelay={() => setActiveTab('relay')} focus={initial.tab === 'hosts' ? initial.focus : undefined} />
+
+      case 'relay':
+        return <RelaySettings />
+
+      case 'mcp':
+        return <McpSettings />
 
       case 'updates':
         return <UpdatesSettings />
@@ -558,325 +642,176 @@ export default function Settings({ onClose }: Props): React.ReactElement {
       case 'sidebar':
         return (
           <>
-            <GrpHead>Sidebar</GrpHead>
             <FormGroup>
-              <SetBlock label="Sidebar opens on">
+              <SetBlock label="Group the list">
                 <SegCtl
                   options={[
-                    { value: 'projects', label: 'Projects' },
-                    { value: 'inbox', label: 'Inbox' }
+                    { value: 'flat', label: 'By status' },
+                    { value: 'grouped', label: 'By project' }
                   ] as const}
-                  value={config.defaultSidebarTab}
-                  onChange={(defaultSidebarTab) => updateConfig({ defaultSidebarTab })}
+                  value={config.inboxLayout}
+                  onChange={(inboxLayout) => updateConfig({ inboxLayout })}
                 />
-                <HelperText>Applies to new windows; each window remembers the tab you switch to.</HelperText>
+                <HelperText>By project puts each tab's tasks under a header per project, pinned projects first. The button beside the tabs switches it too.</HelperText>
               </SetBlock>
             </FormGroup>
 
             <Group>
               <GroupRow
-                label="Highlight recently focused tasks"
+                label="Leave the task after sending"
+                sub="Once a prompt goes to the agent, the window empties so you can pick another task or start a new one. The answer comes back unread in the Inbox. Pinned tasks stay open."
                 trailing={
                   <Switch
-                    checked={config.taskRecencyHighlight.enabled}
-                    onChange={(enabled) => updateConfig({
-                      taskRecencyHighlight: { ...config.taskRecencyHighlight, enabled }
-                    })}
-                  />
-                }
-              />
-              <GroupRow
-                label="Show Recent Activity panel"
-                trailing={
-                  <Switch
-                    checked={config.activityPanel.enabled}
-                    onChange={(enabled) => updateConfig({
-                      activityPanel: { ...config.activityPanel, enabled }
-                    })}
+                    checked={config.leaveTaskOnSend}
+                    onChange={(leaveTaskOnSend) => updateConfig({ leaveTaskOnSend })}
                   />
                 }
               />
             </Group>
 
             <FormGroup>
-              <SetBlock label="Highlight mode">
-                <SegCtl
-                  options={[
-                    { value: 'rank', label: 'Rank' },
-                    { value: 'time', label: 'Time decay' }
-                  ] as const}
-                  value={config.taskRecencyHighlight.mode}
-                  disabled={!config.taskRecencyHighlight.enabled}
-                  onChange={(mode) => updateConfig({
-                    taskRecencyHighlight: { ...config.taskRecencyHighlight, mode }
-                  })}
-                />
-              </SetBlock>
-              <SetBlock
-                label={config.taskRecencyHighlight.mode === 'rank' ? 'Show top N tasks' : 'Fade after N minutes'}
-                divider
-              >
-                <Field
-                  type="number"
-                  className="w-24"
-                  disabled={!config.taskRecencyHighlight.enabled}
-                  min={config.taskRecencyHighlight.mode === 'rank' ? 1 : 5}
-                  max={config.taskRecencyHighlight.mode === 'rank' ? 20 : 10080}
-                  value={
-                    config.taskRecencyHighlight.mode === 'rank'
-                      ? config.taskRecencyHighlight.rankCount
-                      : config.taskRecencyHighlight.timeWindowMinutes
-                  }
-                  onChange={(e) => {
-                    if (config.taskRecencyHighlight.mode === 'rank') {
-                      updateConfig({
-                        taskRecencyHighlight: {
-                          ...config.taskRecencyHighlight,
-                          rankCount: parseNumberInput(e.target.value, 5, 1, 20)
-                        }
-                      })
-                    } else {
-                      updateConfig({
-                        taskRecencyHighlight: {
-                          ...config.taskRecencyHighlight,
-                          timeWindowMinutes: parseNumberInput(e.target.value, 1440, 5, 10080)
-                        }
-                      })
-                    }
-                  }}
-                />
-                <HelperText>
-                  {config.taskRecencyHighlight.mode === 'rank'
-                    ? 'The most recently focused tasks stay highlighted.'
-                    : 'Highlights fade as tasks go untouched.'}
-                </HelperText>
-              </SetBlock>
-            </FormGroup>
-
-            <GrpHead>New task</GrpHead>
-            <FormGroup>
-              <SetBlock label="Open automatically">
+              <SetBlock label="Keep done tasks">
                 <Select
-                  value={config.newTaskAutoOpen}
-                  onChange={(e) => updateConfig({ newTaskAutoOpen: e.target.value as NewTaskAutoOpen })}
+                  value={String(config.doneRetentionDays)}
+                  onChange={(e) => updateConfig({ doneRetentionDays: Number(e.target.value) })}
                 >
-                  {newTaskAutoOpenOptions.map((option) => {
-                    const available = isAutoOpenAvailable(option.value, config)
-                    return (
-                      <option key={option.value} value={option.value} disabled={!available}>
-                        {available ? option.label : `${option.label} (turned off in AI Tools)`}
-                      </option>
-                    )
-                  })}
+                  {!DONE_RETENTION_OPTIONS.some(option => option.days === config.doneRetentionDays) && (
+                    <option value={config.doneRetentionDays}>{config.doneRetentionDays} days</option>
+                  )}
+                  {DONE_RETENTION_OPTIONS.map(option => (
+                    <option key={option.days} value={option.days}>{option.label}</option>
+                  ))}
                 </Select>
-                <HelperText>
-                  {isAutoOpenAvailable(config.newTaskAutoOpen, config)
-                    ? `Applies to the New task composer (${formatShortcutForApp('CmdOrCtrl+N')}, or the pencil in the inbox) — the + Task button in the project tree still makes an empty task.`
-                    : 'That tool is turned off under AI Tools, so new tasks open nothing. Turn it on there, or pick another option.'}
-                </HelperText>
-              </SetBlock>
-            </FormGroup>
-          </>
-        )
-
-      case 'tasks': {
-        const idle = config.idleTaskCleanup
-        const updateIdle = (patch: Partial<IdleTaskCleanupConfig>): void => {
-          updateConfig({ idleTaskCleanup: { ...idle, ...patch } })
-        }
-        const bothRules = idle.byAge.enabled && idle.byCount.enabled
-        const noRules = !idle.byAge.enabled && !idle.byCount.enabled
-
-        return (
-          <>
-            <GrpHead>Idle task cleanup</GrpHead>
-            <Group>
-              <GroupRow
-                label="Automatically delete idle tasks"
-                sub="Sweeps at launch and every hour. Deletion is silent, but projects.json is snapshotted into backups/ first."
-                trailing={
-                  <Switch
-                    checked={idle.enabled}
-                    onChange={(enabled) => updateIdle({ enabled })}
-                  />
-                }
-              />
-            </Group>
-
-            <GrpHead>Rules</GrpHead>
-            <Group>
-              <GroupRow
-                label="Idle longer than"
-                sub="Counts anything that happened in the task — your focus or an agent's activity."
-                trailing={
-                  <>
-                    <Field
-                      type="number"
-                      className="w-20"
-                      min={1}
-                      max={365}
-                      disabled={!idle.byAge.enabled}
-                      value={idle.byAge.days}
-                      onChange={(e) => updateIdle({
-                        byAge: { ...idle.byAge, days: parseNumberInput(e.target.value, 14, 1, 365) }
-                      })}
-                    />
-                    <span className="text-base text-text-muted">days</span>
-                    <Switch
-                      checked={idle.byAge.enabled}
-                      onChange={(enabled) => updateIdle({ byAge: { ...idle.byAge, enabled } })}
-                    />
-                  </>
-                }
-              />
-              <GroupRow
-                label="Project holds more than"
-                sub="Least-recently-active first. Every task occupies a slot, even ones cleanup may not delete."
-                trailing={
-                  <>
-                    <Field
-                      type="number"
-                      className="w-20"
-                      min={1}
-                      max={500}
-                      disabled={!idle.byCount.enabled}
-                      value={idle.byCount.maxTasks}
-                      onChange={(e) => updateIdle({
-                        byCount: { ...idle.byCount, maxTasks: parseNumberInput(e.target.value, 20, 1, 500) }
-                      })}
-                    />
-                    <span className="text-base text-text-muted">tasks</span>
-                    <Switch
-                      checked={idle.byCount.enabled}
-                      onChange={(enabled) => updateIdle({ byCount: { ...idle.byCount, enabled } })}
-                    />
-                  </>
-                }
-              />
-            </Group>
-
-            <FormGroup>
-              <SetBlock label="Match">
-                <SegCtl
-                  options={[
-                    { value: 'and', label: 'Both rules' },
-                    { value: 'or', label: 'Either rule' }
-                  ] as const}
-                  value={idle.combine}
-                  disabled={!bothRules}
-                  onChange={(combine) => updateIdle({ combine })}
-                />
-                <HelperText>
-                  {noRules
-                    ? 'No rule is on, so nothing will ever be deleted.'
-                    : !bothRules
-                      ? 'Only one rule is on, so it decides on its own.'
-                      : idle.combine === 'and'
-                        ? 'A task must be both too old and over the cap before it goes.'
-                        : 'Either condition alone is enough — the most aggressive setting.'}
-                </HelperText>
+                <HelperText>Closed tasks and streams older than this are deleted for good from the Done lists, with their terminal scrollback. The agents&apos; own session files stay.</HelperText>
               </SetBlock>
             </FormGroup>
 
-            <GrpHead>Safeguards</GrpHead>
+            <FormGroup>
+              <SetBlock label="Projects folder">
+                <div className="flex items-center gap-2.5">
+                  <Field
+                    className="flex-1"
+                    value={config.projectsDir}
+                    onChange={(e) => updateConfig({ projectsDir: e.target.value })}
+                    placeholder="/path/to/projects"
+                  />
+                  <LinkBtn
+                    onClick={() => {
+                      void window.api.pickDirectory().then((picked) => {
+                        if (picked) updateConfig({ projectsDir: picked })
+                      })
+                    }}
+                  >
+                    Browse
+                  </LinkBtn>
+                </div>
+                <HelperText>New project… makes a folder here and runs git init in it.</HelperText>
+              </SetBlock>
+            </FormGroup>
+
             <Group>
               <GroupRow
-                label="Only delete settled tasks"
-                sub="Off means untriaged tasks go too once they are quiet. Unread tasks are never deleted either way."
+                label="Worktrees on main"
+                sub="Every project's new tasks in main get a worktree of their own, branched off the project folder's branch, and Done lands them back. Applies to all projects now and to new ones; Project Settings can still change one."
                 trailing={
                   <Switch
-                    checked={idle.settledOnly}
-                    onChange={(settledOnly) => updateIdle({ settledOnly })}
+                    checked={config.mainTaskWorktrees}
+                    onChange={(mainTaskWorktrees) => {
+                      updateConfig({ mainTaskWorktrees })
+                      setMainTaskWorktreesEverywhere(mainTaskWorktrees)
+                    }}
                   />
                 }
               />
               <GroupRow
-                label="Also delete spotless workspaces"
-                sub="Only when nothing is uncommitted and the branch is merged. Removes the worktree and the merged branch."
+                label="Set up worktrees without asking"
+                sub="A new worktree runs its repo's .devtool/worktree.json setup commands right away, and a repo without one gets DevTool's suggested setup committed. Off asks before each new or changed setup runs."
                 trailing={
                   <Switch
-                    checked={idle.includeCleanWorkspaces}
-                    onChange={(includeCleanWorkspaces) => updateIdle({ includeCleanWorkspaces })}
+                    checked={config.autoWorktreeSetup}
+                    onChange={(autoWorktreeSetup) => updateConfig({ autoWorktreeSetup })}
                   />
                 }
               />
             </Group>
-            <HelperText>
-              Pinned, snoozed, unread and currently-open tasks are always kept, as is anything
-              with a running or waiting agent. Home tasks are never touched.
-            </HelperText>
 
-            <FormGroup>
-              <Disclosure
-                label={
-                  cleanupPreview.length === 1
-                    ? '1 task matches these rules right now'
-                    : `${cleanupPreview.length} tasks match these rules right now`
+            <Group>
+              <GroupRow
+                label="Show project icons"
+                sub="A project's tile beside its name in the sidebar and the task header."
+                trailing={
+                  <Switch
+                    checked={config.showProjectIcons}
+                    onChange={(showProjectIcons) => updateConfig({ showProjectIcons })}
+                  />
                 }
-                open={previewOpen}
-                onToggle={() => setPreviewOpen(prev => !prev)}
-              >
-                {cleanupPreview.length > 0 && (
-                  <div className="flex flex-col gap-1 pt-1.5">
-                    {cleanupPreview.map(candidate => (
-                      <div key={candidate.taskId} className="text-sm text-text-muted truncate">
-                        <span className="text-text">{candidate.taskName}</span>
-                        {' · '}{candidate.projectName}
-                        {candidate.workspace && <span className="text-text-subtle"> · workspace, only if clean</span>}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </Disclosure>
-              <HelperText>
-                {idle.enabled
-                  ? 'These go on the next sweep.'
-                  : 'Cleanup is off, so nothing will be deleted — this is what would go if you turned it on.'}
-              </HelperText>
-            </FormGroup>
+              />
+            </Group>
           </>
         )
-      }
     }
   }
 
   return (
-    <div className="fixed inset-0 z-(--z-modal) flex items-center justify-center bg-black/50">
-      <div className="w-[680px] max-w-[90vw] h-[520px] max-h-[85vh] rounded-xl border border-border bg-surface shadow-pop flex flex-col overflow-hidden">
-        {/* header */}
-        <div className="flex items-center justify-between px-4 h-(--ctl-h-lg) mt-1 shrink-0">
-          <h2 className="text-md font-semibold text-text m-0">Settings</h2>
-          <button
-            onClick={onClose}
-            className="bg-transparent border-0 text-text-muted cursor-pointer text-lg leading-none px-1 rounded-sm hover:text-text"
-            title="Close"
-          >
-            &times;
-          </button>
-        </div>
+    <div className="ui-fade-in fixed inset-0 z-(--z-modal) flex items-center justify-center bg-black/45 backdrop-blur-[2px]" data-modal onClick={onClose}>
+      <div
+        ref={cardRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-title"
+        onClick={(e) => e.stopPropagation()}
+        className="w-[860px] max-w-[92vw] h-[640px] max-h-[88vh] ui-rise-in rounded-2xl border border-border bg-surface shadow-pop flex overflow-hidden">
+        {/* left rail */}
+        <nav className="w-48 shrink-0 bg-surface-2 border-r border-hair flex flex-col px-2 pb-3 overflow-y-auto" aria-label="Settings pages">
+          <h2 id="settings-title" className="m-0 px-2.5 pt-4 pb-3 text-md font-semibold text-text">Settings</h2>
+          {tabGroups.map(group => (
+            <div key={group.label} className="flex flex-col gap-px mb-3">
+              <div className="px-2.5 pb-1 text-2xs font-semibold uppercase tracking-[0.06em] text-text-subtle">{group.label}</div>
+              {group.tabs.map(tab => {
+                const Icon = tab.icon
+                const active = activeTab === tab.id
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    aria-current={active ? 'page' : undefined}
+                    className={[
+                      'flex items-center gap-2.5 text-left rounded-md px-2.5 py-[5px] text-base cursor-pointer border-0',
+                      'transition-colors duration-(--motion-fast)',
+                      active ? 'bg-sel text-text' : 'bg-transparent text-text-muted hover:text-text hover:bg-surface-3'
+                    ].join(' ')}
+                    data-testid={`settings-tab-${tab.id}`}
+                  >
+                    <Icon size={15} strokeWidth={1.75} className={`shrink-0 ${active ? 'text-accent' : ''}`} />
+                    {tab.label}
+                  </button>
+                )
+              })}
+            </div>
+          ))}
+        </nav>
 
-        {/* split: tabs + panel */}
-        <div className="flex flex-1 min-h-0">
-          {/* left rail */}
-          <div className="w-40 border-r border-hair py-2 px-2 flex flex-col gap-0.5 shrink-0">
-            {tabs.map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={[
-                  'text-left rounded-md px-2.5 py-1 text-base cursor-pointer bg-transparent border-0',
-                  'transition-colors duration-(--motion-fast)',
-                  activeTab === tab.id ? 'bg-sel text-text' : 'text-text-muted hover:text-text'
-                ].join(' ')}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          {/* right panel */}
+        {/* page */}
+        <div className="flex-1 min-w-0 flex flex-col">
+          <header className="flex items-start gap-3 px-6 pt-5 pb-4 border-b border-hair shrink-0">
+            <div className="flex-1 min-w-0 flex flex-col gap-1">
+              <h3 className="m-0 text-lg font-semibold text-text tracking-[-0.01em]">{page.label}</h3>
+              <p className="m-0 text-sm text-text-muted leading-snug">{page.blurb}</p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="shrink-0 -mr-2 -mt-1 w-7 h-7 flex items-center justify-center bg-transparent border-0 text-text-muted cursor-pointer rounded-md hover:text-text hover:bg-surface-3"
+              title="Close (Esc)"
+              aria-label="Close settings"
+              data-dialog-close
+            >
+              <X size={15} />
+            </button>
+          </header>
           {/* Cards must keep their intrinsic height — the panel scrolls instead of squashing them. */}
-          <div className="flex-1 overflow-y-auto px-4 pb-4 flex flex-col gap-2 [&>*]:shrink-0">
+          <div className="flex-1 overflow-y-auto px-6 pt-4 pb-6 flex flex-col gap-2.5 [&>*]:shrink-0" data-testid="settings-page">
             {renderTabContent()}
           </div>
         </div>

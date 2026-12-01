@@ -14,11 +14,14 @@ import {
   useNativeTheme,
   useSelectionSync,
   useTasksRemovedListener,
+  useTabsRemovedListener,
+  useTabsRestartListener,
+  useTabsMovedListener,
   useWindowFocused,
   useWindowTitle
 } from './appState/useWindowEffects'
 import { useConnectSsh } from './appState/remote'
-import { useTaskInbox, type TaskInboxActions } from './appState/useTaskInbox'
+import { useLeaveOnPutAway, useTaskInbox, type PutAwayActions, type TaskInboxActions } from './appState/useTaskInbox'
 import { useSelection, type SelectionActions } from './appState/useSelection'
 import { useProjects, type ProjectsActions } from './appState/useProjects'
 import { useTasks, type TasksActions } from './appState/useTasks'
@@ -26,6 +29,7 @@ import { useTabs, type TabsActions } from './appState/useTabs'
 import { useNotes, type NotesActions } from './appState/useNotes'
 import { useWindowLayout, type WindowLayoutActions } from './appState/useWindowLayout'
 import { useZoom, type ZoomActions } from './appState/useZoom'
+import { findTaskInProject } from '../../shared/streams'
 
 export { buildWindowTitle } from './appState/windowTitle'
 export type { DirtyClosePrompt, DirtyCloseChoice } from './appState/useDirtyClosePrompt'
@@ -54,6 +58,7 @@ export type AppActions =
   & AppDataState
   & SelectionActions
   & TaskInboxActions
+  & PutAwayActions
   & ProjectsActions
   & TasksActions
   & TabsActions
@@ -67,6 +72,9 @@ export function useAppState(): AppActions {
   const theme = useNativeTheme()
   const dirty = useDirtyClosePrompt()
   useTasksRemovedListener(core.updateWindowViewState)
+  useTabsRemovedListener()
+  useTabsRestartListener()
+  useTabsMovedListener()
   const windowFocused = useWindowFocused()
   usePersistence(core)
   const connectSsh = useConnectSsh()
@@ -74,17 +82,18 @@ export function useAppState(): AppActions {
 
   const inbox = useTaskInbox(core)
   const selection = useSelection(core, connectSsh, inbox.markTaskVisited)
+  const putAway = useLeaveOnPutAway(core, inbox, selection.selectProjectHome, selection.setSelectedProjectId)
   const projectActions = useProjects(core, {
     connectSsh,
     confirmDiscardDirty: dirty.confirmDiscardDirty,
     selectProject: selection.setSelectedProjectId
   })
-  const tasks = useTasks(core, { confirmDiscardDirty: dirty.confirmDiscardDirty })
+  const tasks = useTasks(core, { confirmDiscardDirty: dirty.confirmDiscardDirty, switchToTask: selection.switchToTask })
   const tabs = useTabs(core, { connectSsh, confirmDiscardDirty: dirty.confirmDiscardDirty })
   const notes = useNotes(core, {
     addTab: tabs.addTab,
     setActiveTab: tabs.setActiveTab,
-    switchToTask: selection.switchToTask
+    taskForTab: tasks.taskForTab
   })
   const layout = useWindowLayout(core)
   const { config, projectsData, windowViewState } = core
@@ -94,7 +103,7 @@ export function useAppState(): AppActions {
   const selectedProjectId = windowViewState.selectedProjectId
   const selectedTaskId = windowViewState.selectedTaskId
   const selectedProject = projects.find(project => project.id === selectedProjectId) ?? null
-  const selectedTask = selectedProject?.tasks.find(task => task.id === selectedTaskId) ?? null
+  const selectedTask = findTaskInProject(selectedProject, selectedTaskId) ?? null
 
   const effectiveTheme = config?.theme === 'system' || !config ? theme : config.theme
   const effectiveTerminalTheme = config?.terminalTheme === 'system' || !config ? theme : config.terminalTheme
@@ -118,6 +127,7 @@ export function useAppState(): AppActions {
     dismissStateSyncError: core.dismissStateSyncError,
     ...selection,
     ...inbox,
+    ...putAway,
     ...projectActions,
     ...tasks,
     ...tabs,

@@ -13,6 +13,7 @@ import {
   reconcileWindowViewState,
   type PersistedWindowState,
   type Project,
+  type DeskViewState,
   type SidebarTab,
   type Tag,
   type TaskViewState,
@@ -21,6 +22,12 @@ import {
   type WindowViewState
 } from '../shared/types'
 import { normalizeMobileConfig } from '../shared/mobile'
+import { isOutputStyle } from '../shared/output-style'
+import { migratePinnedItems, migrateProjects } from '../shared/streams-migration'
+import { projectTasks } from '../shared/streams'
+import { atomicWriteFileSync } from './atomic-write'
+
+export { atomicWriteFileSync }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -32,63 +39,13 @@ function isFiniteNumber(value: unknown): value is number {
 
 const EMPTY_PROJECTS: () => ProjectsData = () => ({ projects: [], tags: [], projectOrder: [], pinnedItems: [] })
 
-/**
- * Write `data` to `target` so a crash leaves either the old file or the new one,
- * never a truncated mix: write a sibling temp file, fsync it, rename over the target.
- * Same directory so the rename stays on one filesystem (and is atomic on POSIX).
- */
-export function atomicWriteFileSync(target: string, data: string, mode?: number): void {
-  const tmp = `${target}.tmp-${process.pid}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
-  let fd: number | null = null
-  try {
-    // `mode` applies from creation, so a secret is never briefly world-readable.
-    fd = fs.openSync(tmp, 'w', mode)
-    fs.writeSync(fd, data)
-    fs.fsyncSync(fd)
-    fs.closeSync(fd)
-    fd = null
-    renameWithRetry(tmp, target)
-  } catch (err) {
-    if (fd !== null) {
-      try { fs.closeSync(fd) } catch { /* already failing */ }
-    }
-    try { fs.unlinkSync(tmp) } catch { /* may not exist */ }
-    throw err
-  }
-  if (process.platform !== 'win32') {
-    // Persist the rename itself. Best effort: some filesystems refuse fsync on a dir.
-    try {
-      const dirFd = fs.openSync(path.dirname(target), 'r')
-      try { fs.fsyncSync(dirFd) } finally { fs.closeSync(dirFd) }
-    } catch { /* ignore */ }
-  }
-}
-
-function renameWithRetry(from: string, to: string): void {
-  // On Windows a reader (antivirus, indexer) holding the target briefly makes the
-  // replace fail with EPERM/EBUSY; a short retry clears nearly all of those.
-  for (let attempt = 0; ; attempt++) {
-    try {
-      fs.renameSync(from, to)
-      return
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code
-      if (process.platform !== 'win32' || attempt >= 4 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) {
-        throw err
-      }
-      const until = Date.now() + 20 * (attempt + 1)
-      while (Date.now() < until) { /* brief sync backoff */ }
-    }
-  }
-}
-
-type JsonReadResult =
+export type JsonReadResult =
   | { kind: 'missing' }
   | { kind: 'ok'; raw: string; data: Record<string, unknown> }
   | { kind: 'corrupt'; error: unknown }
 
 /** Missing is a normal first run; anything else that fails is a file we must not overwrite blindly. */
-function readJsonRecord(file: string): JsonReadResult {
+export function readJsonRecord(file: string): JsonReadResult {
   let raw: string
   try {
     raw = fs.readFileSync(file, 'utf-8')
@@ -112,7 +69,7 @@ function fileStamp(): string {
 }
 
 /** Rename a bad file out of the way so nothing later overwrites it. Returns the new path, or null. */
-function quarantine(file: string): string | null {
+export function quarantine(file: string): string | null {
   const dest = `${file}.corrupt-${fileStamp()}`
   try {
     fs.renameSync(file, dest)
@@ -123,13 +80,32 @@ function quarantine(file: string): string | null {
   }
 }
 
+/**
+ * How a host's projects are normalized beyond the defaults. A desktop's local
+ * `projectOrder` and `pinnedItems` also name its server projects, which live in
+ * other stores; a server keeps tag ids its desktops own.
+ */
+export interface ProjectsNormalizeOptions {
+  /** Projects of other stores this data may refer to (a desktop's server projects, with `host`). */
+  foreignProjects?: readonly Project[]
+  /** Keep tag ids no tag here names (a server: tags belong to its desktops). */
+  keepUnknownTagIds?: boolean
+}
+
+export interface StorageOptions {
+  /** Read at every load and save of projects.json. */
+  projectsNormalize?: () => ProjectsNormalizeOptions
+}
+
 export class Storage {
   private configPath: string
   private projectsPath: string
   private windowSessionPath: string
   private backupsDir: string
+  private readonly projectsNormalize: () => ProjectsNormalizeOptions
 
-  constructor(dir: string) {
+  constructor(dir: string, options: StorageOptions = {}) {
+    this.projectsNormalize = options.projectsNormalize ?? (() => ({}))
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true })
     }
@@ -152,8 +128,7 @@ export class Storage {
   }
 
   /**
-   * Rotating snapshot of projects.json — recovery net if another instance clobbers it,
-   * and the only thing standing behind a silent idle-cleanup deletion.
+   * Rotating snapshot of projects.json — recovery net if another instance clobbers it.
    *
    * Returns whether a snapshot now exists on disk. Callers that merely want a safety
    * net (startup) ignore it; a caller that is about to delete the user's tasks must
@@ -198,7 +173,12 @@ export class Storage {
 
   loadConfig(): AppConfig {
     const result = readJsonRecord(this.configPath)
-    if (result.kind === 'missing') return { ...DEFAULT_CONFIG }
+    if (result.kind === 'missing') {
+      // No settings and no projects: a fresh install, so the first window asks
+      // whether main's tasks get worktrees (FirstRunWorktreesPrompt).
+      const fresh = !fs.existsSync(this.projectsPath)
+      return { ...DEFAULT_CONFIG, mainTaskWorktreesAsked: !fresh }
+    }
     if (result.kind === 'corrupt') {
       // Keep the user's settings file for manual recovery instead of letting the
       // next save overwrite it with defaults.
@@ -211,7 +191,15 @@ export class Storage {
     }
     try {
       const parsed = result.data
-      const { collapsedFolderIds: _legacy, ...rest } = parsed
+      // Retired keys: the folder tree's collapse state, the new-task auto-open
+      // setting the empty task's prompt box replaced, idle task cleanup,
+      // "working tasks last" (the Inbox gives Working its own folded group now),
+      // and the Recent Activity panel (the Inbox replaced it).
+      const {
+        collapsedFolderIds: _legacy, newTaskAutoOpen: _autoOpen, idleTaskCleanup: _idle, inboxWorkingLast: _workingLast,
+        activityPanel: _activityPanel,
+        ...rest
+      } = parsed
       const config = { ...DEFAULT_CONFIG, ...rest } as AppConfig
       config.windowsTerminal = coerceWindowsTerminal(config.windowsTerminal)
       const savedEditors = (rest.externalEditors && typeof rest.externalEditors === 'object')
@@ -222,6 +210,7 @@ export class Storage {
         defaultId: typeof savedEditors?.defaultId === 'string' ? savedEditors.defaultId : null
       }
       config.mobile = normalizeMobileConfig(rest.mobile)
+      if (!isOutputStyle(config.outputStyle)) config.outputStyle = DEFAULT_CONFIG.outputStyle
       return config
     } catch {
       return { ...DEFAULT_CONFIG }
@@ -243,7 +232,7 @@ export class Storage {
     if (result.kind === 'missing') return EMPTY_PROJECTS()
     if (result.kind === 'ok') {
       try {
-        return Storage.normalizeProjectsData(result.data)
+        return this.normalizeProjects(result.data)
       } catch (err) {
         return this.recoverProjects(err)
       }
@@ -262,7 +251,7 @@ export class Storage {
       if (backup.kind !== 'ok') continue
       let data: ProjectsData
       try {
-        data = Storage.normalizeProjectsData(backup.data)
+        data = this.normalizeProjects(backup.data)
       } catch {
         continue
       }
@@ -279,15 +268,24 @@ export class Storage {
     return EMPTY_PROJECTS()
   }
 
-  static normalizeProjectsData(data: Record<string, unknown>): ProjectsData {
-    const allProjects: Project[] = Array.isArray(data.projects) ? data.projects : []
+  /** {@link Storage.normalizeProjectsData} with this host's options. */
+  normalizeProjects(data: ProjectsData | Record<string, unknown>): ProjectsData {
+    return Storage.normalizeProjectsData(data as Record<string, unknown>, this.projectsNormalize())
+  }
+
+  static normalizeProjectsData(data: Record<string, unknown>, options: ProjectsNormalizeOptions = {}): ProjectsData {
+    // Pre-streams data (Project › Task › Tab) is converted here, once: the result is
+    // in the new shape, so the next save writes it and later loads skip this.
+    const migration = migrateProjects(Array.isArray(data.projects) ? data.projects : [])
+    const allProjects: Project[] = migration.projects
     // A hidden ad-hoc project is only ever a home for tasks; once the last real
     // one is gone it has no reason to exist. Dropping it here catches every
-    // writer at once — including main's idle-cleanup sweep, which removes tasks
+    // writer at once — including main's own writes for a phone, which remove tasks
     // without going through the renderer. Safe because such a project is always
     // created in the same write as its first task.
     const projects = allProjects.filter(p => !isSpentEphemeralProject(p))
-    const projectIds = new Set(projects.map(p => p.id))
+    const foreignProjects = options.foreignProjects ?? []
+    const projectIds = new Set([...projects, ...foreignProjects].map(p => p.id))
     const tagIds = new Set(
       (Array.isArray(data.tags) ? data.tags as Tag[] : [])
         .filter((t): t is Tag => typeof t?.id === 'string' && typeof t?.name === 'string')
@@ -314,21 +312,21 @@ export class Storage {
 
     const normalizedProjects = projects.map(project => ({
       ...project,
-      tagIds: (project.tagIds ?? []).filter(id => tagIds.has(id))
+      tagIds: options.keepUnknownTagIds ? (project.tagIds ?? []) : (project.tagIds ?? []).filter(id => tagIds.has(id))
     }))
 
     const now = Date.now()
     for (const project of normalizedProjects) {
-      if (!Array.isArray(project.tasks)) continue
-      for (const task of project.tasks) {
+      for (const task of projectTasks(project)) {
         const legacy = (task as { lastFocusedAt?: unknown }).lastFocusedAt
         if (typeof legacy === 'number' && task.lastInteractedAt === undefined) {
           task.lastInteractedAt = legacy
         }
         delete (task as { lastFocusedAt?: unknown }).lastFocusedAt
-        // A task with no activity stamp at all reads as infinitely idle, which would make it
-        // the first thing idle-cleanup deletes. Start its clock now instead: nothing should
-        // be deleted on the basis of data we never recorded.
+        // Retired: a task whose worktree waited for its first prompt to name the branch.
+        delete (task as { workspaceDraft?: unknown }).workspaceDraft
+        // A task with no activity stamp at all would sort as the oldest thing in the
+        // inbox and the sidebar; start its clock now instead.
         if (task.lastInteractedAt === undefined && task.inbox?.eventAt === undefined) {
           task.lastInteractedAt = now
         }
@@ -339,12 +337,15 @@ export class Storage {
       projects: normalizedProjects,
       tags,
       projectOrder,
-      pinnedItems: normalizePinnedItems(data.pinnedItems, normalizedProjects)
-    })
+      pinnedItems: normalizePinnedItems(
+        migratePinnedItems(data.pinnedItems, migration.migratedStreamIds),
+        [...normalizedProjects, ...foreignProjects]
+      )
+    }, { foreignProjects, keepUnknownTagIds: options.keepUnknownTagIds })
   }
 
   saveProjects(data: ProjectsData): void {
-    const normalized = Storage.normalizeProjectsData(data as unknown as Record<string, unknown>)
+    const normalized = this.normalizeProjects(data)
     atomicWriteFileSync(this.projectsPath, JSON.stringify(normalized, null, 2))
   }
 
@@ -375,9 +376,8 @@ export class Storage {
       return createDefaultWindowSessionState()
     }
 
-    const tagIds = new Set(projectsData.tags.map(tag => tag.id))
     const windows = data.windows
-      .map((entry) => Storage.normalizePersistedWindowState(entry, projectsData.projects, tagIds, defaultSidebarTab))
+      .map((entry) => Storage.normalizePersistedWindowState(entry, projectsData.projects, defaultSidebarTab))
       .filter((entry): entry is PersistedWindowState => entry !== null)
 
     return { windows }
@@ -386,7 +386,6 @@ export class Storage {
   private static normalizePersistedWindowState(
     value: unknown,
     projects: Project[],
-    tagIds: Set<string>,
     defaultSidebarTab: SidebarTab
   ): PersistedWindowState | null {
     if (!isRecord(value)) return null
@@ -394,7 +393,7 @@ export class Storage {
     const geometry = Storage.normalizeWindowGeometry(value.geometry)
     if (!geometry) return null
 
-    const viewState = Storage.normalizeWindowViewState(value.viewState, projects, tagIds, defaultSidebarTab)
+    const viewState = Storage.normalizeWindowViewState(value.viewState, projects, defaultSidebarTab)
     return { geometry, viewState }
   }
 
@@ -419,7 +418,6 @@ export class Storage {
   private static normalizeWindowViewState(
     value: unknown,
     projects: Project[],
-    tagIds: Set<string>,
     defaultSidebarTab: SidebarTab
   ): WindowViewState {
     if (!isRecord(value)) {
@@ -428,12 +426,6 @@ export class Storage {
 
     const projectIds = new Set(projects.map(p => p.id))
     const taskStates = Storage.normalizeTaskStates(value.taskStates)
-    const legacySelected = Array.isArray(value.selectedTagIds)
-      ? value.selectedTagIds
-      : []
-    const selectedTagIds = legacySelected.filter(
-      (id): id is string => typeof id === 'string' && tagIds.has(id)
-    )
     const expandedProjectIds = Array.isArray(value.expandedProjectIds)
       ? value.expandedProjectIds.filter((id): id is string => typeof id === 'string' && projectIds.has(id))
       : []
@@ -445,20 +437,19 @@ export class Storage {
       {
         selectedProjectId: typeof value.selectedProjectId === 'string' ? value.selectedProjectId : null,
         selectedTaskId: typeof value.selectedTaskId === 'string' ? value.selectedTaskId : null,
-        selectedTagIds,
         expandedProjectIds,
+        ...(isRecord(value.streamExpansion) ? { streamExpansion: value.streamExpansion as Record<string, boolean> } : {}),
         taskStates,
         fileBrowserOpen: typeof value.fileBrowserOpen === 'boolean' ? value.fileBrowserOpen : false,
         fileBrowserWidth: isFiniteNumber(value.fileBrowserWidth) ? value.fileBrowserWidth : 250,
         fileBrowserActiveTab,
         sidebarWidth: isFiniteNumber(value.sidebarWidth) ? value.sidebarWidth : 240,
-        sidebarProjectsCollapsed: typeof value.sidebarProjectsCollapsed === 'boolean' ? value.sidebarProjectsCollapsed : false,
         sidebarTab: (value.sidebarTab === 'inbox' || value.sidebarTab === 'projects')
           ? value.sidebarTab
-          : defaultSidebarTab
+          : defaultSidebarTab,
+        ...(isRecord(value.desk) ? { desk: value.desk as DeskViewState } : {})
       },
-      projects,
-      tagIds
+      projects
     )
   }
 
@@ -468,22 +459,18 @@ export class Storage {
     const taskStates: Record<string, TaskViewState> = {}
     for (const [taskId, taskState] of Object.entries(value)) {
       if (!isRecord(taskState)) continue
-      const activeTab = isRecord(taskState.activeTab) ? taskState.activeTab : {}
       const fileBrowserActiveTab = (taskState.fileBrowserActiveTab === 'files'
         || taskState.fileBrowserActiveTab === 'git'
         || taskState.fileBrowserActiveTab === 'notes')
         ? taskState.fileBrowserActiveTab
         : undefined
-      taskStates[taskId] = {
-        activeTab: {
-          left: typeof activeTab.left === 'string' ? activeTab.left : null,
-          right: typeof activeTab.right === 'string' ? activeTab.right : null
-        },
-        splitOpen: typeof taskState.splitOpen === 'boolean' ? taskState.splitOpen : false,
-        splitRatio: isFiniteNumber(taskState.splitRatio) ? taskState.splitRatio : 0.5,
+      // Older builds also kept `activeTab.left|right`, `splitOpen` and `splitRatio`
+      // here; the pane layout now lives on the task, so those are dropped.
+      const next: TaskViewState = {
         ...(typeof taskState.fileBrowserOpen === 'boolean' ? { fileBrowserOpen: taskState.fileBrowserOpen } : {}),
         ...(fileBrowserActiveTab !== undefined ? { fileBrowserActiveTab } : {})
       }
+      if (Object.keys(next).length > 0) taskStates[taskId] = next
     }
 
     return taskStates

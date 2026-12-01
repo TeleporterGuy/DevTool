@@ -19,7 +19,7 @@ function doc(file: string): Schema {
 
 const KNOWN = new Set([
   '$schema', '$id', '$defs', '$ref', 'title', 'description', 'type', 'required', 'properties',
-  'items', 'enum', 'const', 'pattern', 'minimum', 'oneOf', 'if', 'then'
+  'items', 'maxItems', 'enum', 'const', 'pattern', 'minimum', 'maxLength', 'oneOf', 'if', 'then'
 ])
 
 function resolve(ref: string, file: string): [Schema, string] {
@@ -54,6 +54,7 @@ function validate(schema: Schema, value: unknown, file: string, path = '$'): str
   if ('const' in schema && value !== schema.const) errors.push(`${path}: not ${JSON.stringify(schema.const)}`)
   if (schema.enum && !(schema.enum as unknown[]).includes(value)) errors.push(`${path}: not in enum`)
   if (schema.pattern && (typeof value !== 'string' || !new RegExp(schema.pattern as string).test(value))) errors.push(`${path}: pattern`)
+  if (typeof schema.maxLength === 'number' && typeof value === 'string' && value.length > schema.maxLength) errors.push(`${path}: maxLength`)
   if (typeof schema.minimum === 'number' && (typeof value !== 'number' || value < schema.minimum)) errors.push(`${path}: minimum`)
   const isObj = typeOk('object', value)
   if (isObj && schema.required) {
@@ -64,6 +65,7 @@ function validate(schema: Schema, value: unknown, file: string, path = '$'): str
       if (key in (value as Schema)) errors.push(...validate(sub, (value as Schema)[key], file, `${path}.${key}`))
     }
   }
+  if (typeof schema.maxItems === 'number' && Array.isArray(value) && value.length > schema.maxItems) errors.push(`${path}: maxItems`)
   if (Array.isArray(value) && schema.items) value.forEach((item, i) => errors.push(...validate(schema.items as Schema, item, file, `${path}[${i}]`)))
   if (schema.oneOf) {
     const passing = (schema.oneOf as Schema[]).filter((s) => validate(s, value, file, path).length === 0).length
@@ -125,6 +127,10 @@ describe('JSON Schema', () => {
       expect(validate({ $ref: `chat.schema.json#/$defs/${defs[s.op]}` }, s.expected, 'chat.schema.json'), s.json).toEqual([])
       checked++
     }
+    for (const s of chat.image.results) {
+      expect(validate({ $ref: 'chat.schema.json#/$defs/imageResult' }, s.expected, 'chat.schema.json'), s.json).toEqual([])
+      checked++
+    }
     for (const s of [...chat.events, ...chat.requests]) {
       if (!known(s.expected)) continue
       expect(validate(doc('app-message.schema.json'), s.expected, 'app-message.schema.json'), s.json).toEqual([])
@@ -134,5 +140,97 @@ describe('JSON Schema', () => {
       expect(validate(doc('app-message.schema.json'), JSON.parse(text), 'app-message.schema.json'), text).not.toEqual([])
     }
     expect(checked).toBeGreaterThan(8)
+  })
+
+  it('accepts the stream.new and branches.list samples and rejects the invalid ones (§8.12, §8.13)', () => {
+    const check = (def: string, value: unknown) => validate({ $ref: `app-message.schema.json#/$defs/${def}` }, value, 'app-message.schema.json')
+    for (const s of chat.streamNew.params) expect(check('streamNewParams', s.expected), s.json).toEqual([])
+    for (const s of chat.streamNew.results) expect(check('streamNewResult', s.expected), s.json).toEqual([])
+    for (const s of chat.branchesList.params) expect(check('branchesListParams', s.expected), s.json).toEqual([])
+    for (const s of chat.branchesList.results) expect(check('branchesListResult', s.expected), s.json).toEqual([])
+    for (const text of chat.streamNew.invalid.params) expect(check('streamNewParams', JSON.parse(text)), text).not.toEqual([])
+    for (const text of chat.branchesList.invalid.results) expect(check('branchesListResult', JSON.parse(text)), text).not.toEqual([])
+  })
+
+  it('accepts the tokens.usage samples and rejects the invalid ones (§8.22)', () => {
+    const check = (def: string, value: unknown) => validate({ $ref: `app-message.schema.json#/$defs/${def}` }, value, 'app-message.schema.json')
+    for (const s of chat.tokensUsage.params) expect(check('tokensUsageParams', s.expected), s.json).toEqual([])
+    for (const s of chat.tokensUsage.results) expect(check('tokensUsageResult', s.expected), s.json).toEqual([])
+    for (const text of chat.tokensUsage.invalid.params) expect(check('tokensUsageParams', JSON.parse(text)), text).not.toEqual([])
+    for (const text of chat.tokensUsage.invalid.results) expect(check('tokensUsageResult', JSON.parse(text)), text).not.toEqual([])
+  })
+
+  it('accepts the stream.run and stream.logs samples and rejects the invalid ones (§8.19)', () => {
+    const check = (def: string, value: unknown) => validate({ $ref: `app-message.schema.json#/$defs/${def}` }, value, 'app-message.schema.json')
+    for (const s of chat.streamRun.params) expect(check('streamRunParams', s.expected), s.json).toEqual([])
+    for (const json of chat.streamRun.results) expect(check('streamRunResult', JSON.parse(json)), json).toEqual([])
+    for (const s of chat.streamLogs.params) expect(check('streamLogsParams', s.expected), s.json).toEqual([])
+    for (const s of chat.streamLogs.results) expect(check('streamLogsResult', s.expected), s.json).toEqual([])
+    for (const text of chat.streamRun.invalid.params) expect(check('streamRunParams', JSON.parse(text)), text).not.toEqual([])
+    for (const text of chat.streamLogs.invalid.params) expect(check('streamLogsParams', JSON.parse(text)), text).not.toEqual([])
+    for (const text of chat.streamLogs.invalid.results) expect(check('streamLogsResult', JSON.parse(text)), text).not.toEqual([])
+  })
+
+  it('accepts the stream.commands samples and rejects the invalid ones (§8.21)', () => {
+    const check = (def: string, value: unknown) => validate({ $ref: `app-message.schema.json#/$defs/${def}` }, value, 'app-message.schema.json')
+    const file = chat.streamCommands
+    for (const s of file.params) expect(check('streamCommandsParams', s.expected), s.json).toEqual([])
+    for (const s of file.results) expect(check('streamCommandsResult', s.expected), s.json).toEqual([])
+    for (const s of file.setParams) expect(check('streamCommandsSetParams', s.expected), s.json).toEqual([])
+    for (const json of file.setResults) expect(check('streamCommandsSetResult', JSON.parse(json)), json).toEqual([])
+    for (const s of file.suggestResults) expect(check('streamCommandsSuggestResult', s.expected), s.json).toEqual([])
+    for (const text of file.invalid.params) expect(check('streamCommandsParams', JSON.parse(text)), text).not.toEqual([])
+    for (const text of file.invalid.results) expect(check('streamCommandsResult', JSON.parse(text)), text).not.toEqual([])
+    for (const text of file.invalid.suggestResults) expect(check('streamCommandsSuggestResult', JSON.parse(text)), text).not.toEqual([])
+    // Two names equal ignoring case is beyond the schema; every other invalid list fails it.
+    for (const text of file.invalid.setParams.filter((t: string) => !t.includes('RUN '))) {
+      expect(check('streamCommandsSetParams', JSON.parse(text)), text).not.toEqual([])
+    }
+  })
+
+  it('accepts the chat.queue samples and rejects the invalid ones (§8.24)', () => {
+    const check = (value: unknown) => validate({ $ref: 'chat.schema.json#/$defs/queueParams' }, value, 'chat.schema.json')
+    for (const s of chat.queue.params) expect(check(s.expected), s.json).toEqual([])
+    for (const text of chat.queue.invalid.params) expect(check(JSON.parse(text)), text).not.toEqual([])
+  })
+
+  it('accepts the queue.update and queue.run samples and rejects the invalid ones (§8.16)', () => {
+    const check = (def: string, value: unknown) => validate({ $ref: `app-message.schema.json#/$defs/${def}` }, value, 'app-message.schema.json')
+    for (const s of chat.queueUpdate.params) expect(check('queueUpdateParams', s.expected), s.json).toEqual([])
+    for (const s of chat.queueUpdate.results) expect(check('queueUpdateResult', s.expected), s.json).toEqual([])
+    for (const s of chat.queueRun.params) expect(check('queueRunParams', s.expected), s.json).toEqual([])
+    for (const s of chat.queueRun.results) expect(check('queueRunResult', s.expected), s.json).toEqual([])
+    for (const text of chat.queueRun.invalid.params) expect(check('queueRunParams', JSON.parse(text)), text).not.toEqual([])
+    for (const text of chat.queueRun.invalid.results) expect(check('queueRunResult', JSON.parse(text)), text).not.toEqual([])
+  })
+
+  it('accepts the task.close and task.land samples and rejects the invalid ones (§8.7, §8.15)', () => {
+    const check = (def: string, value: unknown) => validate({ $ref: `app-message.schema.json#/$defs/${def}` }, value, 'app-message.schema.json')
+    for (const s of chat.taskClose.results) expect(check('taskCloseResult', s.expected), s.json).toEqual([])
+    for (const s of chat.taskLand.params) expect(check('taskLandParams', s.expected), s.json).toEqual([])
+    for (const s of chat.taskLand.results) expect(check('taskLandResult', s.expected), s.json).toEqual([])
+    for (const text of chat.taskLand.invalid.params) expect(check('taskLandParams', JSON.parse(text)), text).not.toEqual([])
+    for (const text of chat.taskLand.invalid.results) expect(check('taskLandResult', JSON.parse(text)), text).not.toEqual([])
+  })
+
+  it('accepts the chat.commands, chat.btw and chat.permissions samples and rejects the invalid ones (§8.14)', () => {
+    const check = (def: string, value: unknown) => validate({ $ref: `chat.schema.json#/$defs/${def}` }, value, 'chat.schema.json')
+    for (const s of chat.commands.results) expect(check('commandsResult', s.expected), s.json).toEqual([])
+    for (const s of chat.btw.results) expect(check('btwResult', s.expected), s.json).toEqual([])
+    for (const s of chat.permissions.results) expect(check('permissionsResult', s.expected), s.json).toEqual([])
+    for (const s of chat.permissions.updateParams) expect(check('permissionsUpdateParams', s.expected), s.json).toEqual([])
+    for (const text of chat.commands.invalid.results) expect(check('commandsResult', JSON.parse(text)), text).not.toEqual([])
+    for (const text of chat.btw.invalid.results) expect(check('btwResult', JSON.parse(text)), text).not.toEqual([])
+    for (const text of chat.permissions.invalid.results) expect(check('permissionsResult', JSON.parse(text)), text).not.toEqual([])
+    for (const text of chat.permissions.invalid.updateParams) expect(check('permissionsUpdateParams', JSON.parse(text)), text).not.toEqual([])
+  })
+
+  it('accepts the chat.plugins samples and rejects the invalid ones (§8.28)', () => {
+    const check = (def: string, value: unknown) => validate({ $ref: `chat.schema.json#/$defs/${def}` }, value, 'chat.schema.json')
+    for (const s of chat.plugins.results) expect(check('pluginsResult', s.expected), s.json).toEqual([])
+    for (const s of chat.plugins.changeParams) expect(check('pluginsChangeParams', s.expected), s.json).toEqual([])
+    for (const s of chat.plugins.changeResults) expect(check('pluginsChangeResult', s.expected), s.json).toEqual([])
+    for (const text of (chat.plugins.invalid.results as string[]).filter((t) => t !== 'null')) expect(check('pluginsResult', JSON.parse(text)), text).not.toEqual([])
+    for (const text of chat.plugins.invalid.changeParams) expect(check('pluginsChangeParams', JSON.parse(text)), text).not.toEqual([])
   })
 })

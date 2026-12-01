@@ -2,15 +2,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import React from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { Project } from '../src/shared/types'
+import { createMainStream, type Project } from '../src/shared/types'
 
 void React
+
+/** The app state ProjectSettings reads; the host tests swap in saved hosts and projects. */
+const app: { config: { hosts?: unknown[] }; projects: Project[] } = { config: {}, projects: [] }
 
 vi.mock('../src/renderer/context/AppContext', () => ({
   useApp: () => ({
     effectiveTheme: 'dark' as const,
     tags: [],
-    addTag: () => ''
+    addTag: () => '',
+    config: app.config,
+    projects: app.projects
   })
 }))
 
@@ -27,7 +32,7 @@ function localProject(patch: Partial<Project> = {}): Project {
     id: 'p1',
     name: 'Demo',
     directory: 'C:\\Repos\\demo',
-    tasks: [],
+    streams: [createMainStream('p1')],
     ...patch
   }
 }
@@ -52,6 +57,32 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  app.config = {}
+  app.projects = []
+})
+
+describe('ProjectSettings host field', () => {
+  it('lets a custom-shell project switch to another shell and saves its command', async () => {
+    const project = localProject({ directory: '', shellCommand: { command: 'bash -l' } })
+    app.config = { hosts: [{ kind: 'shell', name: 'Other', command: 'zsh -l' }] }
+    app.projects = [project]
+    const onSave = vi.fn()
+    render(<ProjectSettings project={project} onSave={onSave} onClose={vi.fn()} />)
+    fireEvent.click(screen.getByRole('combobox', { name: 'Host' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Other' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ shellCommand: { command: 'zsh -l' } }))
+  })
+
+  it('keeps a local project on this Mac', () => {
+    const project = localProject()
+    app.config = {}
+    app.projects = [project]
+    render(<ProjectSettings project={project} onSave={vi.fn()} onClose={vi.fn()} />)
+    const host = screen.getByRole('combobox', { name: 'Host' }) as HTMLButtonElement
+    expect(host.textContent).toContain('This Mac')
+    expect(host.disabled).toBe(true)
+  })
 })
 
 describe('ProjectSettings conda picker', () => {
@@ -103,5 +134,44 @@ describe('ProjectSettings conda picker', () => {
       />
     )
     expect(screen.queryByLabelText('Conda environment')).toBeNull()
+  })
+
+  it('lists a server project\'s envs on its server, and browses the server\'s folders for its directory', async () => {
+    const api = window.api as unknown as Record<string, ReturnType<typeof vi.fn>>
+    api.condaListEnvs.mockResolvedValue({
+      executable: { kind: 'micromamba', file: '/home/me/bin/micromamba' },
+      envs: [{ name: 'torch', prefix: '/home/me/micromamba/envs/torch' }]
+    })
+    api.serverListDirs = vi.fn((_host: string, dir: string) => Promise.resolve(dir === '/home/me/apps'
+      ? { path: '/home/me/apps', parent: '/home/me', entries: [{ name: 'api', path: '/home/me/apps/api', git: true }] }
+      : { path: '/home/me/apps/api', parent: '/home/me/apps', entries: [] }))
+    const onSave = vi.fn()
+    render(
+      <ProjectSettings
+        project={localProject({ directory: '/home/me/apps', host: 'srvA' })}
+        onSave={onSave}
+        onClose={vi.fn()}
+      />
+    )
+    const picker = await screen.findByRole('combobox', { name: 'Conda environment' })
+    await waitFor(() => expect((picker as HTMLButtonElement).disabled).toBe(false))
+    expect(api.condaListEnvs).toHaveBeenCalledWith('p1')
+
+    // Browse… lists the server's folders (no native dialog for them).
+    fireEvent.click(screen.getByTitle('Browse'))
+    expect(api.pickDirectory).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByText('api'))
+    await waitFor(() => expect(api.serverListDirs).toHaveBeenLastCalledWith('srvA', '/home/me/apps/api', { showHidden: false }))
+    fireEvent.click(screen.getByText('Use this folder'))
+    expect((screen.getByPlaceholderText('/path/to/project') as HTMLInputElement).value).toBe('/home/me/apps/api')
+
+    fireEvent.click(picker)
+    fireEvent.click(await screen.findByRole('option', { name: 'torch' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+      directory: '/home/me/apps/api',
+      condaEnvName: 'torch',
+      condaEnvPrefix: '/home/me/micromamba/envs/torch'
+    }))
   })
 })

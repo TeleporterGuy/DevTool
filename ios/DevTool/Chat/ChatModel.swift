@@ -2,6 +2,7 @@ import DevToolKit
 import Foundation
 import Observation
 import OSLog
+import UIKit
 
 /// One open chat screen: opens the chat on the desktop, applies `evt chat`
 /// through `ChatState`, re-opens after a `seq` gap or a new session, and runs
@@ -26,6 +27,8 @@ final class ChatModel {
     private(set) var loadingEarlier = false
     private(set) var sending = false
     private(set) var interrupting = false
+    /// Tasks whose `chat.task.stop` is on its way (§8.20).
+    private(set) var stoppingTasks: Set<String> = []
     /// Prompts with an answer in flight.
     private(set) var answering: Set<String> = []
     /// Why the last answer to a prompt failed (shown on its card).
@@ -36,6 +39,19 @@ final class ChatModel {
     private(set) var showingCache = false
     /// When the cached transcript was saved.
     private(set) var cachedAt: Date?
+    /// The `/` menu (`chat.commands`, §8.14); nil until first fetched.
+    private(set) var commands: [ChatCommand]?
+    /// Find in the thread (`chat.search`, §8.23): the matches, and the one on screen.
+    private(set) var searchMatches = ChatSearchMatches.empty
+    private(set) var searchIndex = -1
+    /// A search, or the earlier pages a match needs, on its way.
+    private(set) var searching = false
+    /// The query the matches are for; nil before the first answer.
+    private(set) var searchedQuery: String?
+    /// The item holding the current match; `searchJump` changes each time the screen should go to it.
+    private(set) var searchFocus: String?
+    private(set) var searchJump = 0
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
 
     /// Where the model gets its connection, cached transcript and answer authorization.
     struct Dependencies {
@@ -56,8 +72,14 @@ final class ChatModel {
     /// Events that arrive while `chat.open` is in flight.
     @ObservationIgnored private var buffered: [ChatEvent] = []
     @ObservationIgnored private var opening = false
-    @ObservationIgnored private var openGeneration = 0
+    /// A new session or a seq gap came while `chat.open` was in flight: open again after it.
+    @ObservationIgnored private var reopen = false
+    /// Counts `run()` calls, so a superseded run's late cancellation doesn't stop the new one.
+    @ObservationIgnored private var runs = 0
     @ObservationIgnored private let log = Logger(subsystem: "sk.awantech.devtool", category: "chat")
+    /// Tool-result images fetched this screen (`chat.image`), the largest copy of each.
+    @ObservationIgnored private var images: [ChatImageRef: (side: Int, image: UIImage)] = [:]
+    @ObservationIgnored private var loadingCommands = false
 
     init(route: ChatRoute, dependencies: Dependencies) {
         self.route = route
@@ -73,22 +95,31 @@ final class ChatModel {
 
     /// Subscribes and opens. Returns when `stop()` is called or the task is cancelled.
     func run() async {
-        guard listener == nil, let connection = connection() else {
-            if connection() == nil { phase = .failed("This desktop isn't connected.") }
+        guard let connection = connection() else {
+            phase = .failed("This desktop isn't connected.")
             return
         }
+        // The screen came back before the last run's stop landed: take over its
+        // subscription instead of returning and letting that stop end it.
+        runs += 1
+        let run = runs
+        listener?.cancel()
         let stream = await connection.chatEvents()
-        listener = Task { [weak self] in
+        guard run == runs else { return }
+        let listener = Task { [weak self] in
             for await event in stream {
                 guard let self else { return }
                 self.handle(event)
             }
         }
+        self.listener = listener
         await open()
         await withTaskCancellationHandler {
-            await listener?.value
+            await listener.value
         } onCancel: {
-            Task { @MainActor [weak self] in self?.stop() }
+            Task { @MainActor [weak self] in
+                if self?.runs == run { self?.stop() }
+            }
         }
     }
 
@@ -104,25 +135,36 @@ final class ChatModel {
         }
     }
 
+    /// Opens the chat. Asked again while an open is in flight (a new session,
+    /// a seq gap), it opens once more after that one: its result may belong to
+    /// a session the desktop has already forgotten.
     private func open() async {
-        guard let connection = connection(), !opening else { return }
+        guard !opening else {
+            reopen = true
+            return
+        }
         opening = true
-        openGeneration += 1
-        let generation = openGeneration
+        defer { opening = false }
+        repeat {
+            reopen = false
+            await openOnce()
+        } while reopen
+    }
+
+    private func openOnce() async {
+        guard let connection = connection() else { return }
         buffered = []
         if state == nil { phase = .loading }
-        defer { opening = false }
         do {
             let result = try await connection.openChat(tabId: route.tabId)
-            guard generation == openGeneration else { return }
+            if reopen { return }
             var next = ChatState(open: result)
             // Events that raced the open: stale ones are ignored, later ones applied.
             let pending = buffered
             buffered = []
             for event in pending where next.apply(event) == .gap {
                 // Lost events while opening: try again.
-                opening = false
-                await open()
+                reopen = true
                 return
             }
             state = next
@@ -131,6 +173,7 @@ final class ChatModel {
             phase = .ready
             saveNow()
         } catch let error as DesktopConnectionError {
+            if reopen { return }
             switch error {
             case .desktopOffline, .notConnected, .connectionLost, .timeout:
                 if state == nil, let cached = dependencies.loadCache() {
@@ -145,6 +188,7 @@ final class ChatModel {
                 phase = .failed(error.localizedDescription)
             }
         } catch {
+            if reopen { return }
             phase = .failed(error.localizedDescription)
         }
     }
@@ -201,32 +245,166 @@ final class ChatModel {
     // MARK: Actions
 
     func loadEarlier() async {
+        _ = await loadEarlierPage(limit: 50)
+    }
+
+    /// One `chat.earlier` page; false when there was none to load or it failed.
+    private func loadEarlierPage(limit: Int) async -> Bool {
         guard let connection = connection(), let state, state.view.hasEarlier, !loadingEarlier,
               let first = state.view.items.first
-        else { return }
+        else { return false }
         loadingEarlier = true
         defer { loadingEarlier = false }
         do {
-            let page = try await connection.earlierChatItems(tabId: route.tabId, before: first.id, limit: 50)
+            let page = try await connection.earlierChatItems(tabId: route.tabId, before: first.id, limit: limit)
             self.state?.prepend(page)
             scheduleSave()
+            return !page.items.isEmpty
         } catch {
             show(error)
+            return false
         }
     }
 
-    /// Returns true when the desktop took the message.
-    func send(_ text: String) async -> Bool {
+    // MARK: Find in the thread (§8.23)
+
+    /// Searches the whole chat on the desktop as you type, then goes to the newest match.
+    func search(_ query: String) {
+        searchTask?.cancel()
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            clearSearch()
+            return
+        }
+        searchTask = Task { [weak self] in
+            guard (try? await Task.sleep(for: .milliseconds(250))) != nil, let self else { return }
+            guard let connection = self.connection() else { return }
+            self.searching = true
+            do {
+                let result = try await connection.searchChat(tabId: self.route.tabId, query: query)
+                guard !Task.isCancelled else { return }
+                self.searchMatches = ChatSearchMatches(result)
+                self.searchedQuery = query
+                await self.goToMatch(self.searchMatches.count - 1)
+            } catch {
+                if !Task.isCancelled { self.show(error) }
+            }
+            if !Task.isCancelled { self.searching = false }
+        }
+    }
+
+    /// The next (`1`, newer) or previous (`-1`, older) match, wrapping around.
+    func stepSearch(_ direction: Int) {
+        guard searchMatches.count > 0 else { return }
+        let index = searchMatches.step(from: searchIndex, by: direction)
+        searchTask?.cancel()
+        searchTask = Task { [weak self] in
+            guard let self else { return }
+            self.searching = true
+            await self.goToMatch(index)
+            if !Task.isCancelled { self.searching = false }
+        }
+    }
+
+    func endSearch() {
+        searchTask?.cancel()
+        clearSearch()
+    }
+
+    private func clearSearch() {
+        searchMatches = .empty
+        searchIndex = -1
+        searchFocus = nil
+        searchedQuery = nil
+        searching = false
+    }
+
+    /// Loads earlier pages until the match's item is in the transcript, then asks the screen to go there.
+    private func goToMatch(_ index: Int) async {
+        searchIndex = index
+        guard let id = searchMatches.itemId(at: index) else {
+            searchFocus = nil
+            return
+        }
+        while state?.view.items.contains(where: { $0.id == id }) == false, state?.view.hasEarlier == true, !Task.isCancelled {
+            guard await loadEarlierPage(limit: ChatOp.maxEarlierLimit) else { break }
+        }
+        guard !Task.isCancelled else { return }
+        searchFocus = id
+        searchJump += 1
+    }
+
+    /// Returns true when the desktop took the message. `mode` (§8.24) only for a
+    /// desktop that lists `chat.queue`.
+    func send(_ text: String, images: [SentImage] = [], mode: ChatSendMode? = nil) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let connection = connection() else { return false }
         sending = true
         defer { sending = false }
         do {
-            try await connection.sendChat(tabId: route.tabId, text: text)
+            try await connection.sendChat(tabId: route.tabId, text: text, images: images, mode: mode)
             return true
         } catch {
             show(error)
             return false
+        }
+    }
+
+    /// `chat.queue` (§8.24): edit, remove or send now a queued message. The queue's
+    /// new state comes with the next chat event.
+    func queue(_ action: ChatQueueParams.Action, _ id: String, text: String? = nil) async {
+        guard let connection = connection() else { return }
+        do {
+            try await connection.queueChat(tabId: route.tabId, id: id, action: action, text: text)
+        } catch {
+            show(error)
+        }
+    }
+
+    /// `!command` (§8.17): the desktop runs it; its row arrives as a chat item.
+    /// Returns true when the desktop took it.
+    func runBash(_ command: String) async -> Bool {
+        guard let connection = connection() else { return false }
+        sending = true
+        defer { sending = false }
+        do {
+            try await connection.runBash(tabId: route.tabId, command: command)
+            return true
+        } catch {
+            show(error)
+            return false
+        }
+    }
+
+    /// The reply a fork is being made from (§8.27); one at a time.
+    var forking: String?
+
+    /// Fork the chat after the reply `itemId` (§8.27): a sibling task, idle.
+    /// You stay here; a toast says what it is called.
+    func fork(_ itemId: String) async {
+        guard let connection = connection(), forking == nil else { return }
+        forking = itemId
+        defer { forking = nil }
+        flash("Forking…")
+        do {
+            let result = try await connection.forkChat(tabId: route.tabId, itemId: itemId)
+            flash(result.sharesFolder
+                ? "Forked to “\(result.name)”. It shares this folder, so both agents edit the same files."
+                : "Forked to “\(result.name)”. It's in the Inbox.")
+        } catch {
+            show(error)
+        }
+    }
+
+    /// A task's Stop (§8.20); its new status comes with a later chat event.
+    func stopTask(_ taskId: String) async {
+        guard let connection = connection(), !stoppingTasks.contains(taskId) else { return }
+        stoppingTasks.insert(taskId)
+        defer { stoppingTasks.remove(taskId) }
+        do {
+            try await connection.stopChatTask(tabId: route.tabId, taskId: taskId)
+        } catch {
+            show(error)
         }
     }
 
@@ -269,6 +447,77 @@ final class ChatModel {
         } catch {
             answerErrors[prompt.id] = error.localizedDescription
         }
+    }
+
+    /// `chat.settings`: one of mode, model or effort; "" for model or effort is
+    /// the default. The new values come back in the next chat event.
+    func updateSettings(mode: String? = nil, model: String? = nil, effort: String? = nil) async {
+        guard !showingCache, let connection = connection() else { return }
+        do {
+            try await connection.updateChatSettings(tabId: route.tabId, mode: mode, model: model, effort: effort)
+        } catch {
+            show(error)
+        }
+    }
+
+    /// `chat.image` (§8.9): a tool-result image whose longest side is at most
+    /// `maxSide` pixels. A larger copy already fetched serves a smaller ask.
+    func image(_ ref: ChatImageRef, maxSide: Int) async throws -> UIImage {
+        if let cached = images[ref], cached.side >= maxSide { return cached.image }
+        guard let connection = connection() else { throw DesktopConnectionError.notConnected }
+        let result = try await connection.chatImage(tabId: route.tabId, itemId: ref.itemId, index: ref.index, maxSide: maxSide)
+        guard let image = UIImage(data: result.data) else {
+            throw DesktopConnectionError.badResponse("\(result.mediaType) image could not be decoded")
+        }
+        if (images[ref]?.side ?? 0) < maxSide { images[ref] = (maxSide, image) }
+        return image
+    }
+
+    // MARK: The / menu (§8.14)
+
+    /// Fetches the `/` menu once per open chat; again while it comes back empty
+    /// (Claude hasn't reported its commands yet).
+    func loadCommands() async {
+        guard commands?.isEmpty ?? true, !loadingCommands, !showingCache, let connection = connection() else { return }
+        loadingCommands = true
+        defer { loadingCommands = false }
+        do {
+            commands = try await connection.chatCommands(tabId: route.tabId)
+        } catch {
+            log.notice("chat.commands failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Whether the menu marks `name` as terminal-only.
+    func isTerminalOnly(_ name: String) -> Bool {
+        commands?.first { $0.name == name }?.terminalOnly ?? false
+    }
+
+    func askSideQuestion(_ question: String) async throws -> ChatBtwResult {
+        guard let connection = connection() else { throw DesktopConnectionError.notConnected }
+        return try await connection.askSideQuestion(tabId: route.tabId, question: question)
+    }
+
+    func permissionSources() async throws -> [ChatPermissionSource] {
+        guard let connection = connection() else { throw DesktopConnectionError.notConnected }
+        return try await connection.chatPermissions(tabId: route.tabId)
+    }
+
+    func updatePermission(_ kind: ChatPermissionKind, _ behavior: ChatPermissionBehavior, rule: String,
+                          _ action: ChatPermissionAction) async throws -> [ChatPermissionSource] {
+        guard let connection = connection() else { throw DesktopConnectionError.notConnected }
+        return try await connection.updateChatPermission(
+            .init(tabId: route.tabId, kind: kind, behavior: behavior, rule: rule, action: action))
+    }
+
+    func plugins(query: String?) async throws -> ChatPluginsResult {
+        guard let connection = connection() else { throw DesktopConnectionError.notConnected }
+        return try await connection.chatPlugins(tabId: route.tabId, query: query)
+    }
+
+    func changePlugin(_ action: ChatPluginAction, _ pluginId: String, scope: ChatPluginScope?) async throws -> ChatPluginsChangeResult {
+        guard let connection = connection() else { throw DesktopConnectionError.notConnected }
+        return try await connection.changeChatPlugin(.init(tabId: route.tabId, action: action, pluginId: pluginId, scope: scope))
     }
 
     func detail(for itemId: String) async throws -> ChatDetail {

@@ -11,17 +11,26 @@ const win = { platform: 'win32' as const, path: path.win32 }
 const posix = { platform: 'linux' as const, path: path.posix }
 
 describe('notebookAllowedCwdRoots', () => {
-  it('includes the project directory and each task worktree', () => {
+  it('includes the project directory and each stream worktree', () => {
     expect(
       notebookAllowedCwdRoots({
         directory: 'C:\\proj',
-        tasks: [
+        streams: [
           { workspace: { worktreePath: 'C:\\proj\\.worktrees\\t1' } },
           { workspace: { worktreePath: 'C:\\proj\\.worktrees\\t1' } },
           {}
         ]
       })
     ).toEqual(['C:\\proj', 'C:\\proj\\.worktrees\\t1'])
+  })
+
+  it('includes a task’s own worktree', () => {
+    expect(
+      notebookAllowedCwdRoots({
+        directory: '/proj',
+        streams: [{ workspace: { worktreePath: '/proj/.worktrees/s' }, tasks: [{ workspace: { worktreePath: '/proj/.worktrees/s--t' } }, {}] }]
+      })
+    ).toEqual(['/proj', '/proj/.worktrees/s', '/proj/.worktrees/s--t'])
   })
 })
 

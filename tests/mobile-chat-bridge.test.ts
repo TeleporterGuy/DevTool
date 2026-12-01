@@ -1,29 +1,29 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatBridge, CHAT_EVENT_INTERVAL_MS, type ChatPhone } from '../src/main/mobile/chat-bridge'
-import { createHomeTask, type ProjectsData, type Tab } from '../src/shared/types'
-import type { ChatItem, ChatPrompt, ChatState } from '../src/shared/claude-chat'
+import type { ProjectsData, Tab, WorkspaceConfig } from '../src/shared/types'
+import type { ChatItem, ChatPrompt, ChatState, ChatTask } from '../src/shared/claude-chat'
 import type { AppMessage, ChatParams, ChatViewEvent } from '../protocol/ts/index.ts'
 import { FakeChats } from './helpers/fake-chats'
+import { fixtureProject } from './helpers/streams-fixtures'
 
 const chatTab: Tab = { id: 'tab-chat', type: 'claude-chat', title: 'Claude', sessionId: 'sess-1' }
 
 function projects(overrides: { hide?: boolean; tabs?: Tab[] } = {}): ProjectsData {
   return {
-    projects: [{
-      id: 'p1', name: 'api', directory: '/src/api', hideFromMobile: overrides.hide, aiToolArgs: { claude: '--verbose  --x' },
+    projects: [fixtureProject({
+      id: 'p1', name: 'api', directory: '/src/api', hideFromMobile: overrides.hide || undefined, aiToolArgs: { claude: '--verbose  --x' },
       tasks: [
-        { ...createHomeTask('p1').task, tabs: { left: [{ id: 'tab-home-chat', type: 'claude-chat', title: 'Home', sessionId: 's' }], right: [] } },
         {
-          id: 't1', name: 'fix', workspace: { worktreePath: '/wt/fix', relativeProjectPath: 'pkg' },
-          tabs: { left: overrides.tabs ?? [chatTab, { id: 'tab-term', type: 'terminal', title: 'zsh' }, { id: 'tab-new', type: 'claude-chat', title: 'New' }], right: [] },
-          activeTab: { left: 'tab-chat', right: null }, splitOpen: false, splitRatio: 0.5
+          id: 't1', name: 'fix', workspace: { worktreePath: '/wt/fix', relativeProjectPath: 'pkg' } as WorkspaceConfig,
+          tabs: { left: overrides.tabs ?? [chatTab, { id: 'tab-term', type: 'terminal', title: 'zsh' }, { id: 'tab-new', type: 'claude-chat', title: 'New' }] },
+          activeTab: { left: 'tab-chat' }
         }
       ]
-    }],
+    })],
     tags: [],
     projectOrder: ['p1'],
     pinnedItems: []
-  } as ProjectsData
+  }
 }
 
 function text(id: string, value: string, streaming = false): ChatItem {
@@ -81,8 +81,8 @@ describe('ChatBridge', () => {
     return who.messages.filter((m): m is ChatViewEvent => m.t === 'evt' && m.e === 'chat')
   }
 
-  it('answers not-found for unknown, hidden, home, non-chat and never-mounted tabs', async () => {
-    for (const tabId of ['nope', 'tab-term', 'tab-home-chat', 'tab-new']) {
+  it('answers not-found for unknown, hidden, non-chat and never-mounted tabs', async () => {
+    for (const tabId of ['nope', 'tab-term', 'tab-new']) {
       expect(await req('chat.open', { tabId })).toMatchObject({ ok: false, error: { code: 'not-found' } })
     }
     data = projects({ hide: true })
@@ -106,7 +106,7 @@ describe('ChatBridge', () => {
     chats.runtimes.clear()
     data = projects({ tabs: [chatTab] })
     await req('chat.open', { tabId: 'tab-chat' })
-    expect(chats.runtimes.get('tab-chat')?.config).toEqual({ cwd: '/wt/fix/pkg', sessionId: 'sess-1', projectId: undefined, sshConfig: undefined, extraArgs: ['--verbose', '--x'] })
+    expect(chats.runtimes.get('tab-chat')?.config).toEqual({ cwd: '/wt/fix/pkg', sessionId: 'sess-1', projectId: 'p1', sshConfig: undefined, extraArgs: ['--verbose', '--x'] })
   })
 
   it('streams diffs: throttled to 4/s, prompts and status at once, seq from the open', async () => {
@@ -271,6 +271,43 @@ describe('ChatBridge', () => {
     expect(events()).toMatchObject([{ upserts: [{ id: 'i5', markdown: 'edited again' }], removes: [] }])
   })
 
+  it('starts nothing in a moving project: sends refused, a stopped chat stays stopped (§8.30)', async () => {
+    const asked: string[] = []
+    const reason = 'This project is moving to another host; nothing new starts in it until the move ends.'
+    bridge = new ChatBridge({
+      chats,
+      projects: { peek: () => data },
+      timers: { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
+      log: () => {},
+      // As HostMoves.tabStartRefusal: `always` refuses a live tab too, else only one with no process.
+      startRefusal: (tabId, always) => { asked.push(`${tabId}:${always}`); return always || !chats.runtimes.has(tabId) ? reason : null }
+    })
+    expect(await req('chat.open', { tabId: 'tab-chat' })).toEqual({ t: 'res', id: expect.any(Number), ok: false, error: { code: 'unsupported', message: reason } })
+    expect(chats.runtimes.size).toBe(0)
+    chats.update('tab-chat', (s) => ({ ...s, busy: true }))
+    expect(await req('chat.open', { tabId: 'tab-chat' })).toMatchObject({ ok: true })
+    expect(await req('chat.interrupt', { tabId: 'tab-chat' })).toMatchObject({ ok: true })
+    expect(await req('chat.send', { tabId: 'tab-chat', text: 'hi' })).toMatchObject({ ok: false, error: { code: 'unsupported', message: reason } })
+    expect(chats.sent).toEqual([])
+    expect(await req('chat.close', { tabId: 'tab-chat' })).toMatchObject({ ok: true })
+    expect(asked).toEqual(['tab-chat:false', 'tab-chat:false', 'tab-chat:false', 'tab-chat:true'])
+  })
+
+  it('tells the host about a phone Stop before interrupting (Autopilot hands the task back)', async () => {
+    const order: string[] = []
+    const interrupt = chats.interrupt.bind(chats)
+    chats.interrupt = async (tabId: string) => { order.push(`interrupt:${tabId}`); await interrupt(tabId) }
+    bridge = new ChatBridge({
+      chats,
+      projects: { peek: () => data },
+      timers: { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
+      log: () => {},
+      onInterrupt: (tabId) => order.push(`stop:${tabId}`)
+    })
+    expect(await req('chat.interrupt', { tabId: 'tab-chat' })).toMatchObject({ ok: true })
+    expect(order).toEqual(['stop:tab-chat', 'interrupt:tab-chat'])
+  })
+
   it('reports the open tab per phone and announces phone sends before they happen (push, §7.6)', async () => {
     const sends: string[] = []
     bridge = new ChatBridge({
@@ -287,6 +324,380 @@ describe('ChatBridge', () => {
     expect(sends).toEqual(['phone-1:tab-chat:0'])
     bridge.dropPhone('phone-1')
     expect(bridge.openTab('phone-1')).toBeNull()
+  })
+
+  it('starts a task.new chat: attaches, applies the mode, then sends as the phone (§8.4)', async () => {
+    const sends: string[] = []
+    bridge = new ChatBridge({
+      chats,
+      projects: { peek: () => data },
+      timers: { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
+      log: () => {},
+      onPhoneSend: (phoneId, tabId) => sends.push(`${phoneId}:${tabId}:${chats.modes.length}`)
+    })
+    await bridge.startTask('phone-1', 'tab-chat', 'Fix the login', 'plan')
+    expect(chats.runtimes.get('tab-chat')?.config.sessionId).toBe('sess-1')
+    expect(chats.modes).toEqual([{ tabId: 'tab-chat', mode: 'plan' }])
+    expect(chats.sent).toEqual([{ tabId: 'tab-chat', text: 'Fix the login' }])
+    expect(sends).toEqual(['phone-1:tab-chat:1'])
+
+    await bridge.startTask('phone-1', 'tab-chat', 'Again')
+    expect(chats.modes).toHaveLength(1)
+    await expect(bridge.startTask('phone-1', 'nope', 'x')).rejects.toMatchObject({ code: 'not-found' })
+  })
+
+  it('makes a task\'s own worktree before its chat starts, and stops on a git failure', async () => {
+    // t1's stream as a new worktree stream: t1 is still to get a worktree of its own.
+    data = { ...data, projects: data.projects.map(p => ({ ...p, streams: p.streams.map(s => (s.workspace ? { ...s, taskWorktrees: true as const } : s)) })) }
+    const own: WorkspaceConfig = { worktreePath: '/wt/fix--task', branchName: 'fix--task', baseBranch: 'fix', relativeProjectPath: 'pkg' }
+    const asked: string[] = []
+    let fail = false
+    bridge = new ChatBridge({
+      chats,
+      projects: { peek: () => data },
+      timers: { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
+      log: () => {},
+      worktrees: {
+        ensure: async (projectId, taskId) => {
+          asked.push(`${projectId}:${taskId}`)
+          if (fail) return { status: 'failed', error: 'git said no' }
+          data = { ...data, projects: data.projects.map(p => ({ ...p, streams: p.streams.map(s => ({ ...s, tasks: s.tasks.map(t => (t.id === taskId ? { ...t, workspace: own } : t)) })) })) }
+          return { status: 'ready', workspace: own }
+        }
+      }
+    })
+
+    fail = true
+    await expect(bridge.startTask('phone-1', 'tab-chat', 'Go')).rejects.toMatchObject({ code: 'internal' })
+    expect(chats.runtimes.has('tab-chat')).toBe(false)
+
+    fail = false
+    await bridge.startTask('phone-1', 'tab-chat', 'Go')
+    expect(chats.runtimes.get('tab-chat')?.config.cwd).toBe('/wt/fix--task/pkg')
+    // Made once: the task has its worktree from then on.
+    await req('chat.open', { tabId: 'tab-chat' })
+    expect(asked).toEqual(['p1:t1', 'p1:t1'])
+  })
+
+  it('sends the pickers and meter the composer shows, labelled the same way', async () => {
+    const models = [
+      { value: 'default', displayName: 'Default (recommended)' },
+      { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', description: 'Most capable', supportedEffortLevels: ['low', 'high'] },
+      { value: 'haiku', resolvedModel: 'claude-haiku-4-5', displayName: 'Haiku 4.5' }
+    ]
+    chats.update('tab-chat', (s) => ({
+      ...s,
+      models,
+      info: { model: 'claude-opus-5-5', applied: { model: 'claude-opus-5-5', effort: 'high' } },
+      usage: { contextTokens: 48_123.4, contextMax: 200_000, costUsd: 1.374, fiveHour: { utilization: 41.6, resetsAt: '2026-10-03T14:30:00Z' }, sevenDay: { utilization: 7 } }
+    }))
+    const res = await req('chat.open', { tabId: 'tab-chat' })
+    const view = (res as { result: { view: Record<string, unknown> } }).result.view
+    expect(view.settings).toEqual({
+      modelName: 'Opus 5.5',
+      models: [{ value: 'opus', label: 'Opus 5.5', description: 'Most capable' }, { value: 'haiku', label: 'Haiku 4.5' }],
+      defaultEffort: 'high',
+      efforts: ['low', 'high']
+    })
+    expect(view.usage).toEqual({
+      contextTokens: 48_123, contextMax: 200_000, costCents: 137,
+      fiveHour: { used: 42, resetsAt: Date.parse('2026-10-03T14:30:00Z') }, sevenDay: { used: 7 }
+    })
+
+    // A picked model reports its wire id once the session starts; the phone gets the row's value.
+    chats.update('tab-chat', (s) => ({ ...s, info: { model: 'claude-haiku-4-5-20251001', modelPicked: true, effort: 'low', applied: { model: 'claude-haiku-4-5-20251001', effort: 'low' } } }))
+    expect(events().at(-1)?.settings).toEqual(expect.objectContaining({ model: 'haiku', modelName: 'Haiku 4.5', effort: 'low', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }))
+    expect(events().at(-1)?.settings).not.toHaveProperty('defaultEffort')
+  })
+
+  it('chat.settings applies mode, model and effort in the composer order; "" is the default', async () => {
+    chats.update('tab-chat', (s) => ({ ...s, models: [{ value: 'opus', displayName: 'Opus', supportedEffortLevels: ['low', 'high'] }, { value: 'haiku', displayName: 'Haiku' }] }))
+    expect(await req('chat.settings', { tabId: 'tab-chat', mode: 'plan', model: 'opus', effort: 'high' })).toMatchObject({ ok: true, result: {} })
+    expect(chats.modes).toEqual([{ tabId: 'tab-chat', mode: 'plan' }])
+    expect(chats.settings).toEqual([{ tabId: 'tab-chat', model: 'opus' }, { tabId: 'tab-chat', effort: 'high' }])
+
+    expect(await req('chat.settings', { tabId: 'tab-chat', model: '', effort: '' })).toMatchObject({ ok: true })
+    expect(chats.settings.slice(2)).toEqual([{ tabId: 'tab-chat', model: undefined }, { tabId: 'tab-chat', effort: undefined }])
+
+    expect(await req('chat.settings', { tabId: 'tab-chat', model: 'gpt' })).toMatchObject({ ok: false, error: { code: 'bad-request' } })
+    // Haiku lists no levels, so the fallback list applies; Opus takes only low and high.
+    expect(await req('chat.settings', { tabId: 'tab-chat', model: 'opus', effort: 'max' })).toMatchObject({ ok: false, error: { code: 'bad-request' } })
+    expect(await req('chat.settings', { tabId: 'nope', mode: 'plan' })).toMatchObject({ ok: false, error: { code: 'not-found' } })
+  })
+
+  it('counts tool-result images in the view and serves them with chat.image (§8.9)', async () => {
+    const png = Buffer.from('png-bytes').toString('base64')
+    chats.update('tab-chat', (s: ChatState) => ({
+      ...s,
+      items: [
+        { kind: 'tool', id: 'shot', name: 'Read', label: 'Read shot.png', input: { file_path: 'shot.png' }, status: 'done', result: '', images: [{ mediaType: 'image/png', data: png }, { mediaType: 'image/jpeg', data: png }] },
+        text('t1', 'Here it is')
+      ]
+    }))
+    const open = await req('chat.open', { tabId: 'tab-chat' })
+    expect((open as { result: { view: { items: unknown[] } } }).result.view.items[0]).toMatchObject({ kind: 'tool', id: 'shot', images: 2 })
+
+    // Without a codec the op is unsupported; with one, small images go as they are.
+    expect(await req('chat.image', { tabId: 'tab-chat', itemId: 'shot', index: 0 })).toMatchObject({ ok: false, error: { code: 'unsupported' } })
+    bridge = new ChatBridge({
+      chats,
+      projects: { peek: () => data },
+      timers: { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
+      log: (m) => logs.push(m),
+      images: { decode: () => null }
+    })
+    expect(await req('chat.image', { tabId: 'tab-chat', itemId: 'shot', index: 1, maxSide: 300 })).toMatchObject({ ok: true, result: { mediaType: 'image/jpeg', data: png } })
+    for (const params of [{ itemId: 'shot', index: 2 }, { itemId: 't1', index: 0 }, { itemId: 'nope', index: 0 }]) {
+      expect(await req('chat.image', { tabId: 'tab-chat', ...params })).toMatchObject({ ok: false, error: { code: 'not-found' } })
+    }
+  })
+
+  it('lists the composer\'s / menu with chat.commands, btw and permissions first (§8.14)', async () => {
+    expect(await req('chat.commands', { tabId: 'tab-chat' })).toMatchObject({ ok: true })
+    expect(chats.runtimes.get('tab-chat')?.config.cwd).toBe('/wt/fix/pkg')
+    chats.update('tab-chat', (s) => ({
+      ...s,
+      commands: [
+        { name: 'compact', description: 'Summarize the conversation', argumentHint: '<instructions>' },
+        { name: 'permissions', description: 'Manage permissions' },
+        { name: 'config', description: 'Open config panel' },
+        { name: 'review', description: '' }
+      ]
+    }))
+    expect(await req('chat.commands', { tabId: 'tab-chat' })).toEqual(expect.objectContaining({
+      ok: true,
+      result: {
+        commands: [
+          { name: 'btw', description: 'Ask a quick side question — the answer stays out of the conversation', argumentHint: '<question>' },
+          { name: 'plugins', description: 'Install, enable and remove Claude Code plugins', terminalOnly: true },
+          { name: 'compact', description: 'Summarize the conversation', argumentHint: '<instructions>' },
+          { name: 'permissions', description: 'Manage permissions' },
+          { name: 'config', description: 'Open config panel', terminalOnly: true },
+          { name: 'review' }
+        ]
+      }
+    }))
+    expect(await req('chat.commands', { tabId: 'nope' })).toMatchObject({ ok: false, error: { code: 'not-found' } })
+  })
+
+  it('asks /btw side questions without sending into the chat (§8.14)', async () => {
+    expect(await req('chat.btw', { tabId: 'tab-chat', question: 'why?' })).toMatchObject({ ok: true, result: { response: 'An answer' } })
+    chats.sideAnswer = { response: null, synthetic: true }
+    const res = await req('chat.btw', { tabId: 'tab-chat', question: 'again?' })
+    expect(res).toEqual(expect.objectContaining({ ok: true, result: { response: null, synthetic: true } }))
+    expect(chats.sideQuestions).toEqual([{ tabId: 'tab-chat', question: 'why?' }, { tabId: 'tab-chat', question: 'again?' }])
+    expect(chats.sent).toEqual([])
+    chats.askSideQuestion = async () => { throw new Error('Claude is not running.') }
+    expect(await req('chat.btw', { tabId: 'tab-chat', question: 'x' })).toMatchObject({ ok: false, error: { code: 'internal', message: 'Claude is not running.' } })
+  })
+
+  it('queues or steers with chat.send\'s mode, and edits, removes or sends a queued message (§8.24)', async () => {
+    expect(await req('chat.send', { tabId: 'tab-chat', text: 'later', mode: 'queue' })).toMatchObject({ ok: true })
+    expect(await req('chat.send', { tabId: 'tab-chat', text: 'now', mode: 'steer' })).toMatchObject({ ok: true })
+    expect(await req('chat.send', { tabId: 'tab-chat', text: 'plain' })).toMatchObject({ ok: true })
+    expect(chats.sendModes).toEqual(['queue', 'steer', undefined])
+
+    chats.queuedIds = new Set(['q1', 'q2'])
+    expect(await req('chat.queue', { tabId: 'tab-chat', id: 'q1', action: 'edit', text: 'later, edited' })).toMatchObject({ ok: true, result: {} })
+    expect(await req('chat.queue', { tabId: 'tab-chat', id: 'q1', action: 'send' })).toMatchObject({ ok: true })
+    expect(await req('chat.queue', { tabId: 'tab-chat', id: 'q2', action: 'remove' })).toMatchObject({ ok: true })
+    expect(chats.queueOps.map((o) => o.op)).toEqual([
+      { op: 'edit', id: 'q1', text: 'later, edited' },
+      { op: 'send', id: 'q1' },
+      { op: 'remove', id: 'q2' }
+    ])
+    expect(await req('chat.queue', { tabId: 'tab-chat', id: 'q1', action: 'remove' })).toMatchObject({ ok: false, error: { code: 'gone' } })
+    expect(await req('chat.queue', { tabId: 'nope', id: 'q1', action: 'remove' })).toMatchObject({ ok: false, error: { code: 'not-found' } })
+  })
+
+  it('shows the queue in the view, its texts capped (§8.24)', async () => {
+    const { viewStatus } = await import('../src/main/mobile/chat-view')
+    const { emptyChatState } = await import('../src/shared/claude-chat')
+    const state = { ...emptyChatState(), busy: true, queue: [{ id: 'q1', text: 'x'.repeat(20000), images: 0, at: 1 }, { id: 'q2', text: 'pic', images: 2, at: 2 }] }
+    const status = viewStatus(state)
+    expect(status.queue?.map((q) => q.id)).toEqual(['q1', 'q2'])
+    expect(status.queue?.[0].text.length).toBe(16000)
+    expect(status.queue?.[0]).not.toHaveProperty('images')
+    expect(status.queue?.[1]).toEqual({ id: 'q2', text: 'pic', images: 2 })
+    expect(viewStatus(emptyChatState())).not.toHaveProperty('queue')
+  })
+
+  it('runs !commands in the chat\'s shell without sending into the chat (§8.17)', async () => {
+    expect(await req('chat.bash', { tabId: 'tab-chat', command: 'git status' })).toMatchObject({ ok: true, result: {} })
+    expect(chats.bashCommands).toEqual([{ tabId: 'tab-chat', command: 'git status' }])
+    expect(chats.sent).toEqual([])
+    expect(await req('chat.bash', { tabId: 'nope', command: 'ls' })).toMatchObject({ ok: false, error: { code: 'not-found' } })
+  })
+
+  it('searches the whole chat, also before the phone\'s window (§8.23)', async () => {
+    const items: ChatItem[] = []
+    for (let i = 0; i < 100; i++) items.push(text(`t${i}`, i % 10 === 0 ? `Needle ${i}` : `hay ${i}`))
+    items.push({ kind: 'tool', id: 'tool1', name: 'Bash', label: 'Run it', input: { command: 'grep needle' }, status: 'done', result: 'needle needle' })
+    chats.update('tab-chat', (s) => ({ ...s, items }))
+    const res = await req('chat.search', { tabId: 'tab-chat', query: 'NEEDLE' })
+    expect(res).toMatchObject({ ok: true, result: { total: 13 } })
+    const { matches } = (res as { result: { matches: { itemId: string; count: number }[] } }).result
+    expect(matches[0]).toEqual({ itemId: 't0', count: 1 })
+    expect(matches.at(-1)).toEqual({ itemId: 'tool1', count: 3 })
+    expect(await req('chat.search', { tabId: 'nope', query: 'x' })).toMatchObject({ ok: false, error: { code: 'not-found' } })
+  })
+
+  it('reads and edits /permissions rules in the chat\'s folder; remote projects are unsupported (§8.14)', async () => {
+    expect(await req('chat.permissions', { tabId: 'tab-chat' })).toMatchObject({ ok: false, error: { code: 'unsupported' } })
+    const rules: Record<string, string[]> = { allow: ['Read'], ask: [], deny: [] }
+    const calls: unknown[] = []
+    bridge = new ChatBridge({
+      chats,
+      projects: { peek: () => data },
+      timers: { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
+      log: (m) => logs.push(m),
+      permissions: {
+        read: async (cwd) => {
+          calls.push(['read', cwd])
+          return [
+            { kind: 'localSettings', path: `${cwd}/.claude/settings.local.json`, exists: true, allow: [...rules.allow], ask: [], deny: [...rules.deny], defaultMode: 'plan' },
+            { kind: 'userSettings', path: '/home/.claude/settings.json', exists: true, allow: [], ask: [], deny: [], error: "Couldn't read it" }
+          ]
+        },
+        update: async (cwd, kind, behavior, rule, action) => {
+          calls.push(['update', cwd, kind, behavior, rule, action])
+          rules[behavior] = action === 'add' ? [...rules[behavior], rule] : rules[behavior].filter((r) => r !== rule)
+        }
+      }
+    })
+    expect(await req('chat.permissions', { tabId: 'tab-chat' })).toEqual(expect.objectContaining({
+      ok: true,
+      result: {
+        sources: [
+          { kind: 'localSettings', path: '/wt/fix/pkg/.claude/settings.local.json', exists: true, allow: ['Read'], ask: [], deny: [] },
+          { kind: 'userSettings', path: '/home/.claude/settings.json', exists: true, allow: [], ask: [], deny: [], error: "Couldn't read it" }
+        ]
+      }
+    }))
+    const update = await req('chat.permissions.update', { tabId: 'tab-chat', kind: 'localSettings', behavior: 'deny', rule: 'WebFetch', action: 'add' })
+    expect(update).toMatchObject({ ok: true, result: { sources: [{ kind: 'localSettings', deny: ['WebFetch'] }, { kind: 'userSettings' }] } })
+    expect(calls).toEqual([['read', '/wt/fix/pkg'], ['update', '/wt/fix/pkg', 'localSettings', 'deny', 'WebFetch', 'add'], ['read', '/wt/fix/pkg']])
+
+    data.projects[0].ssh = { host: 'box', remoteDir: '/srv/api' } as NonNullable<ProjectsData['projects'][number]['ssh']>
+    const remote = await req('chat.permissions', { tabId: 'tab-chat' })
+    expect(remote).toMatchObject({ ok: false, error: { code: 'unsupported', message: expect.stringContaining('remote host') } })
+    expect(calls).toHaveLength(3)
+  })
+
+  it('lists, searches and changes /plugins in the chat\'s folder, then reloads the session (§8.28)', async () => {
+    expect(await req('chat.plugins', { tabId: 'tab-chat' })).toMatchObject({ ok: false, error: { code: 'unsupported' } })
+    const calls: unknown[] = []
+    let now = 1000
+    const catalog = {
+      installed: [
+        { id: 'feature-dev@official', name: 'feature-dev', marketplace: 'official', version: '1.0.1', scope: 'user', enabled: true },
+        { id: 'helper@synced', name: 'helper', marketplace: 'synced', scope: 'synced', enabled: true, notes: ['Shadowed'] }
+      ],
+      available: [
+        { id: 'code-review@official', name: 'code-review', marketplace: 'official', description: 'x'.repeat(600), installCount: 9000 },
+        { id: 'swift-lsp@official', name: 'swift-lsp', marketplace: 'official', installCount: 10 }
+      ]
+    }
+    bridge = new ChatBridge({
+      chats,
+      projects: { peek: () => data },
+      timers: { now: () => now, setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
+      log: (m) => logs.push(m),
+      plugins: {
+        list: async (cwd) => {
+          calls.push(['list', cwd])
+          return catalog
+        },
+        change: async (cwd, action, id, scope) => {
+          calls.push(['change', cwd, action, id, scope])
+          if (id === 'broken@official') throw new Error('Plugin "broken" not found')
+        }
+      }
+    })
+    const all = await req('chat.plugins', { tabId: 'tab-chat' })
+    expect(all).toMatchObject({ ok: true, result: { availableCount: 2 } })
+    const result = (all as { result: { installed: unknown[]; available: { id: string; description?: string; installed?: true }[] } }).result
+    expect(result.installed).toEqual([
+      { id: 'feature-dev@official', name: 'feature-dev', marketplace: 'official', version: '1.0.1', scope: 'user', enabled: true },
+      { id: 'helper@synced', name: 'helper', marketplace: 'synced', scope: 'synced', enabled: true, notes: ['Shadowed'] }
+    ])
+    expect(result.available.map((p) => p.id)).toEqual(['code-review@official', 'swift-lsp@official'])
+    expect(result.available[0].description).toHaveLength(500)
+    // A search finds an installed plugin too, marked; the list is cached meanwhile.
+    expect(await req('chat.plugins', { tabId: 'tab-chat', query: 'feature' })).toMatchObject({
+      ok: true, result: { available: [{ id: 'feature-dev@official', installed: true }] }
+    })
+    expect(calls).toEqual([['list', '/wt/fix/pkg']])
+
+    expect(await req('chat.plugins.change', { tabId: 'tab-chat', action: 'install', pluginId: 'swift-lsp@official', scope: 'local' }))
+      .toMatchObject({ ok: true, result: { reloaded: true } })
+    expect(chats.pluginReloads).toEqual(['tab-chat'])
+    chats.pluginReload = { reloaded: false, errorCount: 0 }
+    expect(await req('chat.plugins.change', { tabId: 'tab-chat', action: 'disable', pluginId: 'helper@synced' })).toEqual(expect.objectContaining({ ok: true, result: {} }))
+    chats.pluginReload = { reloaded: true, errorCount: 2 }
+    expect(await req('chat.plugins.change', { tabId: 'tab-chat', action: 'enable', pluginId: 'helper@synced' }))
+      .toMatchObject({ ok: true, result: { reloaded: true, pluginErrors: 2 } })
+    expect(await req('chat.plugins.change', { tabId: 'tab-chat', action: 'install', pluginId: 'broken@official' }))
+      .toMatchObject({ ok: false, error: { code: 'internal', message: 'Plugin "broken" not found' } })
+    expect(await req('chat.plugins.change', { tabId: 'tab-chat', action: 'install', pluginId: '-y' }))
+      .toMatchObject({ ok: false, error: { code: 'bad-request' } })
+    // A change dropped the cache: the next list asks again.
+    now += 1
+    await req('chat.plugins', { tabId: 'tab-chat' })
+    expect(calls.filter((c) => (c as string[])[0] === 'list')).toHaveLength(2)
+
+    data.projects[0].ssh = { host: 'box', remoteDir: '/srv/api' } as NonNullable<ProjectsData['projects'][number]['ssh']>
+    expect(await req('chat.plugins', { tabId: 'tab-chat' })).toMatchObject({ ok: false, error: { code: 'unsupported', message: expect.stringContaining('remote host') } })
+  })
+
+  it('sends the task pill\'s rows on the item throttle, and stops a task (§8.20)', async () => {
+    const now = Date.now()
+    const workflow: ChatTask = {
+      id: 'wf1', kind: 'workflow', description: 'Review the diff', background: true, status: 'running', startedAt: now - 5000, lastTool: 'review:bugs',
+      workflow: {
+        phases: [{ index: 1, title: 'Review', started: true }, { index: 2, title: 'Verify', started: false }],
+        agents: [{ index: 1, label: 'review:bugs', phaseIndex: 1, state: 'running', startedAt: now - 4000, lastTool: 'git diff' }]
+      }
+    }
+    chats.update('tab-chat', (s) => ({
+      ...s,
+      tasks: {
+        wf1: workflow,
+        a1: { id: 'a1', kind: 'subagent', description: 'Look around', agentType: 'Explore', background: false, status: 'running', startedAt: now - 1000, lastTool: 'Grep' },
+        // Started by a subagent: part of its work, not a row.
+        n1: { id: 'n1', kind: 'shell', description: 'ls', background: false, nested: true, status: 'running', startedAt: now },
+        // Finished past the linger: gone.
+        old: { id: 'old', kind: 'shell', description: 'old', background: true, status: 'completed', startedAt: now - 200_000, endedAt: now - 100_000 }
+      }
+    }))
+    const res = await req('chat.open', { tabId: 'tab-chat' })
+    const view = (res as { result: { view: { tasks?: unknown[] } } }).result.view
+    expect(view.tasks).toEqual([
+      {
+        id: 'wf1', kind: 'workflow', description: 'Review the diff', status: 'running', startedAt: now - 5000, background: true,
+        workflow: {
+          phases: [{ title: 'Review', started: true }, { title: 'Verify' }],
+          agents: [{ label: 'review:bugs', phase: 0, state: 'running', startedAt: now - 4000, lastTool: 'git diff' }]
+        }
+      },
+      { id: 'a1', kind: 'subagent', description: 'Look around', status: 'running', startedAt: now - 1000, agentType: 'Explore', detail: 'Grep' }
+    ])
+
+    // Progress ticks wait for the throttle, as streaming text does.
+    chats.update('tab-chat', (s) => ({ ...s, tasks: { ...s.tasks, a1: { ...s.tasks.a1, lastTool: 'Read', toolUses: 2 } } }))
+    expect(events()).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(CHAT_EVENT_INTERVAL_MS)
+    expect(events()).toHaveLength(1)
+    expect(events()[0].tasks?.[1]).toMatchObject({ id: 'a1', detail: 'Read', toolUses: 2 })
+
+    expect(await req('chat.task.stop', { tabId: 'tab-chat', taskId: 'a1' })).toMatchObject({ ok: true, result: {} })
+    expect(chats.stoppedTasks).toEqual([{ tabId: 'tab-chat', taskId: 'a1' }])
+    expect(await req('chat.task.stop', { tabId: 'tab-chat', taskId: 'nope' })).toMatchObject({ ok: false, error: { code: 'not-found' } })
+    // A finished task has nothing to stop.
+    expect(await req('chat.task.stop', { tabId: 'tab-chat', taskId: 'old' })).toMatchObject({ ok: true })
+    expect(chats.stoppedTasks).toHaveLength(1)
+    chats.stopTaskResult = false
+    expect(await req('chat.task.stop', { tabId: 'tab-chat', taskId: 'wf1' })).toMatchObject({ ok: false, error: { code: 'internal' } })
   })
 
   it('reports a failing manager call as internal', async () => {

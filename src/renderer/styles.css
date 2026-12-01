@@ -36,6 +36,8 @@
 
   /* semantic */
   --color-danger: #d97b6c;
+  /* Text on a filled danger button. */
+  --color-danger-ink: #1d0d09;
   --color-warn: #d9a441;
   --color-info: #6e9fca;
   --color-success: #5fae74;
@@ -47,6 +49,19 @@
   --color-ssh-connected: #5fae74;
   --color-ssh-connecting: #d9a441;
   --color-ssh-disconnected: #d97b6c;
+
+  /* state — the desk layout's "colour means state only" set; classic maps them onto its own */
+  --color-needs: #d9a441;
+  --color-answered: #6e9fca;
+  --color-running: #5fae74;
+  --color-crashed: #d97b6c;
+
+  /* desk surfaces — a row under the pointer, the selected row, body text, a chip's or key's outline */
+  --color-row-hover: #2a2722;
+  --color-row-sel: #322e28;
+  --color-body: #f0ece4;
+  --color-line: #45403a;
+  --color-control: #7c766c;
 
   /* type scale — 13px body */
   --text-2xs: 10px;
@@ -71,6 +86,7 @@
   --shadow-focus: 0 0 0 3px var(--color-sel);
   --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.18);
   --shadow-btn: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 1px 1px rgba(0, 0, 0, 0.12);
+  --shadow-raise: 0 1px 2px rgba(0, 0, 0, 0.25);
 
   /* font */
   --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -106,6 +122,110 @@
   --color-ssh-disconnected: #c53030;
 }
 
+/*
+ * The desk (2026-10-30 redesign, the only layout since step 9): graphite
+ * neutrals, and colour that means state only. Same token names, so every
+ * component follows. The warm values above stay as the base because Stem
+ * shares them. <html> gets .layout-desk from App.tsx; the light theme has its
+ * own graphite-light set below.
+ */
+.layout-desk {
+  --font-sans: 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.layout-desk:not(.theme-light) {
+  --color-bg: #0f1012;
+  --color-surface: #141518;
+  --color-surface-2: #191a1e;
+  --color-surface-3: #202227;
+  --color-field: #1a1b1f;
+  --color-text: #ececed;
+  --color-text-muted: #9a9ca3;
+  --color-text-subtle: #8a8d95;
+  --color-border: #2a2c31;
+  --color-border-strong: #363940;
+  --color-border-focus: #8cb2ff;
+  --color-hair: #222428;
+  --color-sel: rgba(236, 236, 237, 0.08);
+  --color-accent: #ececed;
+  --color-accent-ink: #111214;
+  --color-accent-400: #ececed;
+  --color-accent-500: #d6d6d8;
+  --color-danger: #f0806e;
+  --color-danger-ink: #1d0d09;
+  --color-warn: #e8b04b;
+  --color-info: #8cb2ff;
+  --color-success: #6cc58f;
+  --color-status-working: #9a9ca3;
+  --color-status-attention: #e8b04b;
+  --color-status-exited: #6b6e76;
+  --color-needs: #e8b04b;
+  --color-answered: #8cb2ff;
+  --color-running: #6cc58f;
+  --color-crashed: #f0806e;
+  --color-row-hover: #1a1b1f;
+  --color-row-sel: #212329;
+  --color-body: #d6d6d8;
+  --color-line: #2f3237;
+  /* Outline of a text field or an off switch: 3:1 against the surfaces it sits on. */
+  --color-control: #6b6e76;
+  --shadow-pop: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 16px 40px -8px rgba(0, 0, 0, 0.6), 0 4px 12px -2px rgba(0, 0, 0, 0.35);
+  --shadow-raise: 0 1px 2px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --scroll-thumb: rgba(236, 236, 237, 0.14);
+  --scroll-thumb-hover: rgba(236, 236, 237, 0.26);
+}
+
+/* Graphite light: cool paper-white neutrals; state colours darkened to read on white. */
+.layout-desk.theme-light {
+  --color-bg: #ffffff;
+  --color-surface: #f6f6f8;
+  --color-surface-2: #f0f0f3;
+  --color-surface-3: #e8e9ec;
+  --color-field: #ffffff;
+  --color-text: #17181b;
+  --color-text-muted: #52555c;
+  --color-text-subtle: #62656d;
+  --color-border: #dcdde1;
+  --color-border-strong: #c8cad0;
+  --color-border-focus: #2a59bf;
+  --color-hair: #e4e5e8;
+  --color-sel: rgba(23, 24, 27, 0.07);
+  --color-accent: #17181b;
+  --color-accent-ink: #ffffff;
+  --color-accent-400: #17181b;
+  --color-accent-500: #2a2c31;
+  --color-danger: #b03a2e;
+  --color-danger-ink: #ffffff;
+  --color-warn: #8a5600;
+  --color-info: #2a59bf;
+  --color-success: #23744a;
+  --color-status-working: #6b6e76;
+  --color-status-attention: #8a5600;
+  --color-status-exited: #878a92;
+  --color-ssh-connected: #23744a;
+  --color-ssh-connecting: #8a5600;
+  --color-ssh-disconnected: #b03a2e;
+  --color-needs: #8a5600;
+  --color-answered: #2a59bf;
+  --color-running: #23744a;
+  --color-crashed: #b03a2e;
+  --color-row-hover: #eeeef1;
+  --color-row-sel: #e6e7eb;
+  --color-body: #2a2c31;
+  --color-line: #d5d7dc;
+  --color-control: #878a92;
+  --shadow-pop: 0 0 0 1px rgba(15, 16, 20, 0.06), 0 16px 40px -8px rgba(15, 16, 20, 0.18), 0 4px 12px -2px rgba(15, 16, 20, 0.08);
+  --shadow-raise: 0 1px 2px rgba(15, 16, 20, 0.06), 0 0 0 0.5px rgba(15, 16, 20, 0.04);
+  --scroll-thumb: rgba(23, 24, 27, 0.16);
+  --scroll-thumb-hover: rgba(23, 24, 27, 0.3);
+}
+
+/* Working pulses at 1 Hz (desk layout). */
+@keyframes desk-pulse { 0%, 100% { opacity: 1 } 50% { opacity: 0.35 } }
+.desk-pulse { animation: desk-pulse 1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .desk-pulse { animation: none; } }
+
 @layer base {
   :root {
     /* Geometry tokens outside Tailwind namespaces — consume via h-(--ctl-h),
@@ -139,15 +259,40 @@
     line-height: 1.5;
   }
 
-  *::-webkit-scrollbar { width: 5px; height: 5px; }
-  *::-webkit-scrollbar-track { background: transparent; }
-  *::-webkit-scrollbar-thumb { background: rgba(240, 236, 228, 0.18); border-radius: 3px; }
-  .theme-light *::-webkit-scrollbar-thumb { background: rgba(0, 0, 0, 0.2); }
+  *::-webkit-scrollbar { width: 8px; height: 8px; }
+  *::-webkit-scrollbar-track, *::-webkit-scrollbar-corner { background: transparent; }
+  /* A 4px thumb inside an 8px gutter: easy to grab, quiet to look at. */
+  *::-webkit-scrollbar-thumb {
+    background: var(--scroll-thumb, rgba(240, 236, 228, 0.18));
+    border: 2px solid transparent; background-clip: padding-box; border-radius: 8px;
+  }
+  *::-webkit-scrollbar-thumb:hover { background-color: var(--scroll-thumb-hover, rgba(240, 236, 228, 0.3)); }
+  .theme-light:not(.layout-desk) *::-webkit-scrollbar-thumb { background-color: rgba(0, 0, 0, 0.2); }
+
+  ::selection { background: color-mix(in srgb, var(--color-border-focus) 32%, transparent); }
+
+  /* Keyboard focus: one clear ring everywhere; the mouse doesn't get it. */
+  :where(button, a, [role="tab"], [role="menuitem"], [role="checkbox"], [tabindex]:not([tabindex="-1"])):focus-visible {
+    outline: 2px solid var(--color-border-focus);
+    outline-offset: 1px;
+  }
+  .xterm :focus-visible, .monaco-editor :focus-visible { outline: none; }
+
+  body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 }
+
+/* Entrances for floating surfaces: menus drop in, dialogs rise in. */
+@keyframes ui-pop-in { from { opacity: 0; transform: translateY(-3px) scale(0.985); } to { opacity: 1; transform: none; } }
+@keyframes ui-rise-in { from { opacity: 0; transform: translateY(6px) scale(0.985); } to { opacity: 1; transform: none; } }
+@keyframes ui-fade-in { from { opacity: 0; } to { opacity: 1; } }
+.ui-pop-in { animation: ui-pop-in 120ms cubic-bezier(0.2, 0.8, 0.2, 1); transform-origin: top; }
+.ui-rise-in { animation: ui-rise-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.ui-fade-in { animation: ui-fade-in 140ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .ui-pop-in, .ui-rise-in, .ui-fade-in { animation: none; } }
 
 @layer utilities {
   .sidebar-hidden .content-toolbar { padding-left: 76px; background: var(--color-surface-2); border-bottom: none; }
-  .sidebar-hidden .tab-bar { padding-left: 76px; }
+  .sidebar-hidden .tab-bar:not([data-pane-index]), .sidebar-hidden .tab-bar[data-pane-index="0"] { padding-left: 76px; }
 
   /* Blinking status dots, ticked at 1Hz from statusPulse.ts — an infinite CSS
      animation here would keep the compositor emitting frames at 60fps while idle. */
@@ -172,8 +317,14 @@
   .note-preview strong { font-weight: 600; }
   .note-preview em { font-style: italic; }
 
-  .note-preview a { color: var(--color-accent); text-decoration: none; }
-  .note-preview a:hover { text-decoration: underline; }
+  /* Underlined at rest: the accent can sit close to the text colour, and a link must still read as one. */
+  .note-preview a {
+    color: var(--color-accent);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+    text-underline-offset: 2px;
+  }
+  .note-preview a:hover { text-decoration-color: currentColor; }
 
   .note-preview ul, .note-preview ol { margin-bottom: 12px; padding-left: 24px; }
   .note-preview li { margin-bottom: 4px; }
@@ -328,19 +479,33 @@
   .note-preview.chat-md pre { margin-bottom: 8px; padding: 8px 10px; background: var(--color-surface); border: 0.5px solid var(--color-border); }
   .note-preview.chat-md pre code { font-size: 12px; }
   .note-preview.chat-md .chat-code { position: relative; }
-  .chat-code-copy {
-    position: absolute; top: 4px; right: 4px; padding: 1px 6px; border-radius: 4px;
-    border: 0.5px solid var(--color-border); background: var(--color-surface-2);
-    color: var(--color-text-muted); font: inherit; font-size: 11px; cursor: pointer;
+  .chat-code-actions {
+    position: absolute; top: 4px; right: 4px; display: flex; gap: 4px;
     opacity: 0; transition: opacity var(--motion-fast);
   }
-  .chat-code:hover .chat-code-copy, .chat-code-copy:focus-visible { opacity: 1; }
-  .chat-code-copy:hover { color: var(--color-text); background: var(--color-surface-3); }
+  .chat-code-btn {
+    padding: 1px 6px; border-radius: 4px;
+    border: 0.5px solid var(--color-border); background: var(--color-surface-2);
+    color: var(--color-text-muted); font: inherit; font-size: 11px; cursor: pointer;
+  }
+  .chat-code:hover .chat-code-actions, .chat-code-actions:focus-within { opacity: 1; }
+  .chat-code-btn:hover { color: var(--color-text); background: var(--color-surface-3); }
   .note-preview.chat-md code { font-size: 0.88em; padding: 1px 4px; }
+  /* Inline-code padding must not reach a fenced block: it would indent only the first line. */
+  .note-preview.chat-md pre code { padding: 0; font-size: 12px; }
   .note-preview.chat-md table { font-size: 12px; margin-bottom: 8px; }
   .note-preview.chat-md th, .note-preview.chat-md td { padding: 4px 8px; }
   .chat-streaming > *:last-child::after {
     content: ''; display: inline-block; width: 6px; height: 1em; margin-left: 2px;
     vertical-align: text-bottom; background: var(--color-accent); opacity: 0.7;
   }
+}
+
+/* Find in a chat thread (chatFind.ts): every match, and the one you are on. */
+::highlight(chat-find) {
+  background-color: color-mix(in srgb, var(--color-accent) 30%, transparent);
+}
+::highlight(chat-find-current) {
+  background-color: var(--color-accent);
+  color: var(--color-accent-ink);
 }

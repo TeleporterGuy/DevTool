@@ -1,85 +1,53 @@
-import { app, BrowserWindow, ipcMain, nativeTheme, powerSaveBlocker, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeTheme, powerMonitor, shell } from 'electron'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { HostServices } from './host/host-services'
+import { ServerHub } from './servers/server-hub'
+import { desktopBundle, desktopBundleDir } from './servers/desktop-bundle'
+import { DEFAULT_INSTALL_URL } from '../shared/servers'
+import { DesktopRouting } from './servers/desktop-routing'
+import { registerProjectMoveHandlers, registerServerHandlers, registerSshInstallHandlers, type ProjectMoveControl, type SshInstallControl } from './ipc/servers'
+import { SshInstallSessions } from './servers/ssh-install'
+import { ProjectMover } from './servers/project-move'
+import { ProjectMoves, moveEndpoint, type MoveEndpointsDeps } from './servers/project-move-job'
+import { registerProjectMovesHandlers } from './ipc/project-moves'
+import { MOVE_PROGRESS_EVENT } from './ipc/host-move'
+import type { MoveHostProgress } from '../shared/host-move'
+import { probeSshHost } from './servers/ssh-probe'
+import { MAIN_CLIENT_ID } from './servers/server-projects'
+import { sshInstallTargetOf } from '../shared/project-move'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
-import { Storage } from './storage'
-import { CONFIG_DIR } from './config-dir'
-import { ScrollbackStorage } from './scrollback-storage'
-import { PtyManager } from './pty-manager'
-import { PtySessions } from './pty-sessions'
-import { HookServer } from './hook-server'
-import { HookInjector, hookEndpointFor } from './hook-injector'
-import { ClaudeChatManager } from './claude-chat/chat-manager'
-import { SshConnectionManager } from './ssh-connection-manager'
-import { CodexSessionManager } from './codex-session-manager'
-import { RemoteWorkspaceManager } from './remote-workspace-manager'
-import { WorkspaceManager } from './workspace-manager'
-import { NotesStorage } from './notes-storage'
-import { RevisionStore } from './revision-store'
-import { TabActivityRegistry } from './tab-activity-registry'
-import { SleepBlocker } from './sleep-blocker'
-import type { ActivityUpdate } from '../shared/agent-activity'
-import { runIdleCleanupSweep, type IdleCleanupEnvironment } from './idle-cleanup-sweep'
-import { tearDownTaskTabs } from './task-teardown'
-import { PaletteFrecencyStorage } from './palette-frecency-storage'
-import { agentCommandOverride, resolveAgentCommand } from './resolve-agent-command'
-import { findGitBashExe, getShellEnv, setPortableNodeDir } from './shell-env'
+import * as nodePty from 'node-pty'
+import { getShellEnv } from './shell-env'
+import { sshExecutable } from './resolve-agent-command'
+import { normalizeMobileConfig } from '../shared/mobile'
+import type { HostEnv } from './host/host-env'
+import { createDesktopHostEnv, logDebug } from './desktop-host-env'
+import { WindowClientHub, windowClientId } from './window-client-hub'
 import { createIpcRegistrar } from './ipc/registrar'
 import { createAppUrlMatcher } from './ipc/sender'
-import { allowedLocalRoots, resolveAllowedDirectory } from './ipc/path-allowlist'
-import { registerAppStateHandlers } from './ipc/app-state'
-import { registerWindowHandlers } from './ipc/window'
-import { registerSshHandlers, routeBrowserDirectQuietly, routeBrowserThroughSocks } from './ipc/ssh'
-import { registerAgentHandlers } from './ipc/agents'
-import { registerTerminalHandlers } from './ipc/terminals'
-import { registerWorkspaceHandlers } from './ipc/workspaces'
-import { registerFileBrowserHandlers } from './ipc/file-browser'
-import { registerGitHandlers } from './ipc/git'
-import { registerNotebookHandlers } from './ipc/notebooks'
-import { isRemoteProject, isShellCommandProject } from '../shared/types'
-import {
-  NOTEBOOK_ERROR_REMOTE,
-  NOTEBOOK_ERROR_SHELL_PROJECT,
-  resolveNotebookKernelCondaEnv,
-  type NotebookKernelCondaOverride
-} from '../shared/notebook'
-import { notebookAllowedCwdRoots, resolveNotebookKernelCwd } from './notebook-cwd'
-import { listCondaEnvs, listCondaEnvsForNotebookKernel, resolveProjectCondaEnv } from './conda-env'
-import { NotebookKernelManager } from './notebook-kernel'
-import { safeWebContentsSend } from './safe-ipc-send'
-import type { CondaEnvInfo } from '../shared/conda'
-import { registerMobileHandlers } from './ipc/mobile'
+import { registerWindowHandlers, type WindowIpcContext } from './ipc/window'
+import { registerArtifactPreviewHandlers } from './artifact-preview'
+import { answerServerProxyLogins, registerServerBrowserHandlers, registerSocksProxyHandlers, routeBrowserDirectQuietly, routeBrowserThroughServerProxy, routeBrowserThroughSocks } from './ipc/socks-proxy'
+import { registerServerIdeHandlers } from './ipc/server-ide'
+import { ServerBrowserProxies } from './servers/server-browser-proxy'
+import { ServerIde } from './servers/server-ide'
+import { LOCAL_HOST } from './servers/host-router'
+import { TCP_STREAM_KIND, connectTcpStream, type TcpTarget } from './host/link/tcp-stream'
+import type { LinkStream } from './host/link/stream'
+import { openRemoteFolderInEditor } from './external-ide'
 import { registerUpdateHandlers } from './ipc/updates'
 import { createUpdates, type Updates } from './updates'
 import { probeRedirect } from './release-redirect'
 import { decideUpdateMode } from '../shared/updates'
-import { MobileService } from './mobile/mobile-service'
-import { PairingsStore } from './mobile/pairings-store'
-import { IdentityStore } from './mobile/identity'
-import { createInvite } from './mobile/invite'
-import { RelayClient } from './mobile/relay-client'
-import { createNoiseChannelFactory } from './mobile/channel'
-import { ChatBridge } from './mobile/chat-bridge'
-import { PushEmitter } from './mobile/push-emitter'
-import { addChatTab } from './mobile/new-chat'
-import { AppErrorCode, CHAT_NEW_FEATURE } from '../../protocol/ts/index.ts'
-import { normalizeMobileConfig } from '../shared/mobile'
 import type {
-  AppConfig,
-  CleanupActivity,
   PersistedWindowState,
   Project,
-  ProjectsData,
   SshConfig,
-  Task,
-  TunnelConfig,
-  WorkspaceDeleteRequest,
-  WorkspaceDeleteResult,
   WindowGeometry,
-  WindowViewState,
-  NotesRecord
+  WindowViewState
 } from '../shared/types'
 import {
   buildWindowViewState,
@@ -89,19 +57,6 @@ import {
 } from '../shared/types'
 
 const execFileAsync = promisify(execFile)
-
-/**
- * Let the windows come up before the first sweep: what is on screen, which
- * buffers are unsaved and which PTYs are alive are all safeguards main only
- * learns once the renderers have reported in.
- */
-const IDLE_CLEANUP_STARTUP_DELAY_MS = 15_000
-const IDLE_CLEANUP_INTERVAL_MS = 60 * 60_000
-const DEBUG_LOG_PATH = path.join(CONFIG_DIR, 'debug.log')
-
-function clone<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T
-}
 
 function getWindowGeometry(window: BrowserWindow): WindowGeometry {
   const bounds = window.isMaximized() ? window.getNormalBounds() : window.getBounds()
@@ -114,127 +69,287 @@ function getWindowGeometry(window: BrowserWindow): WindowGeometry {
   }
 }
 
+/**
+ * The desktop shell: windows and their persisted state, native dialogs, the
+ * theme, updates and the browser tabs' SOCKS routing, around a local
+ * {@link HostServices} that does everything else.
+ */
 export class AppRuntime {
-  private readonly storage = new Storage(CONFIG_DIR)
-  private readonly scrollbackStorage = new ScrollbackStorage(path.join(CONFIG_DIR, 'scrollback'))
-  private readonly notesStorage = new NotesStorage(CONFIG_DIR)
-  private readonly paletteFrecencyStorage = new PaletteFrecencyStorage(CONFIG_DIR)
-  private readonly ptyManager = new PtyManager()
-  /** Native notebook tabs' Jupyter kernels, one per tab. */
-  private readonly notebookKernels = new NotebookKernelManager()
-  /** tabId -> token of a kernel start still awaiting its conda lookup. */
-  private readonly pendingNotebookStarts = new Map<string, number>()
-  private notebookStartCounter = 0
-  private readonly hookServer = new HookServer((message) => this.logDebug(message))
-  private readonly codexSessionManager = new CodexSessionManager()
-  private readonly workspaceManager = new WorkspaceManager()
-  private readonly remoteWorkspaceManager = new RemoteWorkspaceManager()
-  private readonly windows = new Map<number, BrowserWindow>()
+  /** The windows, as the host's clients. */
+  private readonly clients = new WindowClientHub<BrowserWindow>()
+  private readonly host: HostServices
+  private readonly env: HostEnv
+  /** The DevTool servers this desktop paired with, on the relay socket the phones use. */
+  private servers!: ServerHub
+  /** Add server › Install over SSH: the ssh ptys, one per dialog that started one. */
+  private sshInstalls!: SshInstallSessions
+  /** Move to a DevTool server: an SSH project becomes a server's. */
+  private mover!: ProjectMover
+  /** Move to…: a project between this Mac and its servers, with its data (plan 2026-11-26). */
+  private moves!: ProjectMoves
+  /** Server projects and the router that sends a server project's calls to its server. */
+  private readonly routing: DesktopRouting
   private readonly windowStates = new Map<number, PersistedWindowState>()
-  private readonly ptySessions: PtySessions
-  /** Main's authoritative view of what every tab's agent is doing. */
-  private readonly activityRegistry = new TabActivityRegistry()
-  private readonly sleepBlocker: SleepBlocker
-  /** Tabs with an unsaved editor buffer, per window — a task holding one is not swept. */
-  private readonly dirtyTabsByWindow = new Map<number, Set<string>>()
-  /** Which window last reported each hook-less tab's status (`report-tab-status`). */
-  private readonly statusReporters = new Map<string, number>()
-  private hookInjector!: HookInjector
-  private sshManager!: SshConnectionManager
-  /** Claude chat tabs' processes — the Agent SDK counterpart of `ptySessions`. */
-  private chatManager!: ClaudeChatManager
-  /** Phones: relay connection, pairing and the inbox they see. Dormant while Mobile is off. */
-  private mobileService!: MobileService
   private updates!: Updates
   private started = false
   private quitting = false
   private socksProxyEnabled = new Map<string, boolean>()
   private socksProxyStarting = new Map<string, Promise<number>>()
-  private readonly projectsStore: RevisionStore<ProjectsData>
-  private readonly notesStore: RevisionStore<NotesRecord>
-  private config: AppConfig
+  /** Browser tabs of server projects: an authenticated HTTP proxy per server (plan step 9). */
+  private serverBrowser: ServerBrowserProxies | null = null
+  /** Open in IDE for server projects: DevTool's ssh config and a socket per server (plan step 9). */
+  private serverIde: ServerIde | null = null
   private startupWindowStates: PersistedWindowState[]
-  private idleCleanupTimer: NodeJS.Timeout | null = null
-  private idleCleanupScheduled = false
-  private idleCleanupRunning = false
 
   constructor(private readonly createWindow: (viewState?: WindowViewState | null, geometry?: WindowGeometry | null) => BrowserWindow) {
-    this.storage.backupProjectsOnStartup()
-    this.projectsStore = new RevisionStore<ProjectsData>({
-      initial: this.storage.loadProjects(),
-      normalize: (data) => Storage.normalizeProjectsData(data as unknown as Record<string, unknown>),
-      persist: (data) => this.storage.saveProjects(data),
-      broadcast: (envelope) => this.broadcastToAllWindows('projects-updated', envelope)
+    this.env = createDesktopHostEnv()
+    this.routing = new DesktopRouting({ configDir: this.env.configDir, windows: this.clients, log: (message) => this.logDebug(message), images: this.env.images })
+    this.host = new HostServices({
+      env: this.env,
+      clients: this.clients,
+      onTaskArchived: (taskId) => this.forgetTaskInWindowStates(taskId),
+      projects: { foreign: () => this.routing.foreignProjects() }
     })
-    // Notes only gained a canonical copy in main when they gained a revision: before
-    // that `notes-save` proxied straight to disk, which is why note changes never
-    // reached the other windows at all.
-    this.notesStore = new RevisionStore<NotesRecord>({
-      initial: this.notesStorage.load(),
-      persist: (data) => this.notesStorage.save(data),
-      broadcast: (envelope) => this.broadcastToAllWindows('notes-updated', envelope)
-    })
-    this.config = this.storage.loadConfig()
-    setPortableNodeDir(this.config.portableNodeDir)
-    this.sleepBlocker = new SleepBlocker(
-      powerSaveBlocker,
-      () => this.activityRegistry.getSnapshot(),
-      () => this.config.keepAwakeWhileWorking !== false,
-      (message) => this.logDebug(message)
-    )
-    this.activityRegistry.subscribe(() => this.sleepBlocker.update())
-    this.ptySessions = new PtySessions({
-      ptyManager: this.ptyManager,
-      scrollbackStorage: this.scrollbackStorage,
-      activityRegistry: this.activityRegistry,
-      sshManager: () => this.sshManager,
-      hookInjector: () => this.hookInjector,
-      hookPort: () => this.hookServer.getPort(),
-      hookToken: () => this.hookServer.getToken(),
-      getConfig: () => this.config,
-      broadcastAgentActivity: (tabId) => this.broadcastAgentActivity(tabId),
-      sendToWindow: (windowId, channel, ...args) => this.sendToWindow(windowId, channel, ...args),
-      log: (message) => this.logDebug(message),
-      condaEnvForProject: (projectId) => this.condaEnvForLocalProject(projectId),
-      onKill: (tabId) => this.shutdownNotebookKernel(tabId)
-    })
-    this.startupWindowStates = this.storage.loadWindowSession(
-      this.projectsStore.peek(),
-      this.config.defaultSidebarTab
-    ).windows
-  }
-
-  /**
-   * The one write path for canonical projects state from inside main (idle cleanup
-   * and anything after it). Going through here is what bumps the revision and tells
-   * the windows, so a main-side deletion cannot be resurrected by a stale renderer.
-   */
-  commitProjects(next: ProjectsData): ProjectsData {
-    return this.projectsStore.commit(next).data
-  }
-
-  getProjectsData(): ProjectsData {
-    return this.projectsStore.peek()
+    this.routing.attachHost(this.host)
+    this.startupWindowStates = this.host.storage.loadWindowSession(this.allProjectsData(), 'inbox').windows
   }
 
   async start(): Promise<void> {
     if (this.started) return
     this.started = true
 
-    await this.hookServer.start()
-    this.logDebug(`start hookPort=${this.hookServer.getPort()}`)
-    this.hookInjector = new HookInjector(this.hookServer.getPort(), this.hookServer.getToken())
-    this.sshManager = new SshConnectionManager(path.join(CONFIG_DIR, 'ssh'), this.hookServer.getPort())
-    this.notebookKernels.onEvent((tabId, event) => {
-      this.broadcastToAllWindows('notebook-kernel-event', tabId, event)
+    await this.host.start()
+    this.servers = this.createServerHub()
+    this.sshInstalls = this.createSshInstalls()
+    this.mover = this.createProjectMover()
+    this.moves = this.createProjectMoves()
+    // The phones see the moves too (SPEC.md §8.30), minus projects hidden from them.
+    this.host.mobileMoves.attach({
+      list: () => this.moves.list(),
+      hidden: (projectId) => {
+        const project = this.host.getProjectsData().projects.find(p => p.id === projectId)
+          ?? this.routing.foreignProjects().find(p => p.id === projectId)
+        return !!project?.hideFromMobile
+      }
     })
-    this.chatManager = this.createChatManager()
-    this.mobileService = this.createMobileService()
     this.updates = this.createUpdates()
+    this.createServerTools()
     this.registerEventForwarders()
     this.registerIpcHandlers()
-    this.mobileService.start()
+    this.moves.start()
     this.updates.start()
+  }
+
+  private installUrl(): string {
+    return process.env.DEVTOOL_INSTALL_URL?.trim() || DEFAULT_INSTALL_URL
+  }
+
+  private createSshInstalls(): SshInstallSessions {
+    return new SshInstallSessions({
+      spawn: (file, args, options) => nodePty.spawn(file, args, options),
+      send: (clientId, channel, ...args) => this.clients.send(clientId, channel, ...args),
+      token: () => {
+        // The invite on screen, unless it is about to lapse or a server already used it.
+        const invite = this.servers.getState().invite
+        if (invite?.status === 'waiting' && invite.expiresAt - Date.now() > 60_000) return invite.token
+        return this.servers.createInvite().token
+      },
+      installUrl: () => this.installUrl(),
+      ssh: () => sshExecutable(),
+      env: () => getShellEnv(),
+      log: (message) => this.logDebug(message)
+    })
+  }
+
+  private createProjectMover(): ProjectMover {
+    return new ProjectMover({
+      local: {
+        peek: () => this.host.getProjectsData(),
+        commit: (data) => { this.host.commitProjects(data) },
+        archive: (projectId) => this.host.archiveOf(projectId),
+        liveTabs: (tabIds) => this.host.liveTabs(tabIds),
+        endTabs: (project) => this.host.endProjectTabs(project)
+      },
+      servers: this.routing.projects,
+      call: (serverId, ch, args) => this.servers.call(serverId, MAIN_CLIENT_ID, ch, args),
+      unpin: (tabId) => this.routing.index.unpin(tabId),
+      tabsMoved: (event) => this.clients.broadcast('tabs-moved', event),
+      closeSsh: (projectId, ssh) => this.closeSshProject(projectId, ssh),
+      log: (message) => this.logDebug(message)
+    })
+  }
+
+  private createProjectMoves(): ProjectMoves {
+    const log = (message: string) => this.logDebug(message)
+    const serverName = (serverId: string) => this.servers.getState().servers.find(s => s.id === serverId)?.name ?? 'a removed server'
+    const endpoints: MoveEndpointsDeps = {
+      configDir: this.env.configDir,
+      local: {
+        moves: this.host.moves,
+        peek: () => this.host.getProjectsData(),
+        commit: (data) => { this.host.commitProjects(data) },
+        addArchive: (projectId, archive) => this.host.addArchive(projectId, archive),
+        forgetArchive: (projectId) => this.host.forgetArchive(projectId),
+        savedSecretCount: (projectId) => this.host.savedSecretCount(projectId),
+        startStreamRun: (projectId, streamId, commandId) => this.host.startStreamRun(projectId, streamId, commandId)
+      },
+      hub: this.servers,
+      servers: this.routing.projects,
+      serverName,
+      log
+    }
+    return new ProjectMoves({
+      configDir: this.env.configDir,
+      endpoint: (endpoint) => moveEndpoint(endpoints, endpoint),
+      servers: () => this.servers.getState().servers.map(s => ({ id: s.id, name: s.name, online: s.state === 'online' && this.routing.projects.isOnline(s.id) })),
+      findProject: (projectId) => {
+        const local = this.host.getProjectsData().projects.find(p => p.id === projectId)
+        if (local) return { project: local, from: { kind: 'local' } }
+        const foreign = this.routing.foreignProjects().find(p => p.id === projectId)
+        return foreign?.host ? { project: foreign, from: { kind: 'server', serverId: foreign.host } } : null
+      },
+      tabsMoved: (event) => this.clients.broadcast('tabs-moved', event),
+      unpin: (tabId) => this.routing.index.unpin(tabId),
+      adoptNotes: (projectId, notes) => { this.host.adoptNotes(projectId, notes) },
+      onProgress: (listener) => {
+        const stops = [
+          this.host.onMoveProgress((event) => listener({ kind: 'local' }, event)),
+          this.servers.onEvent((event) => {
+            if (event.ch === MOVE_PROGRESS_EVENT && event.args[0] && typeof event.args[0] === 'object') {
+              listener({ kind: 'server', serverId: event.serverId }, event.args[0] as MoveHostProgress)
+            }
+          })
+        ]
+        return () => { for (const stop of stops) stop() }
+      },
+      onServersChanged: (listener) => this.servers.onStateChange(() => listener()),
+      sshMove: (projectId, serverId) => this.mover.move(projectId, serverId),
+      changed: (moves) => {
+        this.clients.broadcast('project-moves-changed', moves)
+        this.host.mobileMoves.changed()
+      },
+      log
+    })
+  }
+
+  /** One of this desktop's SSH projects, or a readable refusal. */
+  private sshProject(projectId: string): Project & { ssh: SshConfig } {
+    const project = this.host.getProjectsData().projects.find(p => p.id === projectId)
+    if (!project?.ssh || project.host) throw new Error('That is not an SSH project on this computer.')
+    return project as Project & { ssh: SshConfig }
+  }
+
+  /** The SSH project's ControlMaster socket while it is connected. */
+  private sshControlPath(projectId: string): string | null {
+    const ssh = this.host.sshManager
+    return ssh.getStatus(projectId) === 'connected' ? ssh.getSocketPath(projectId) : null
+  }
+
+  /** As `ssh-disconnect` does: browser tabs back on a direct connection first, then the master, tunnel and SOCKS go. */
+  private async closeSshProject(projectId: string, ssh: SshConfig): Promise<void> {
+    if (this.socksProxyEnabled.get(projectId)) {
+      await routeBrowserDirectQuietly(projectId)
+      this.clients.broadcast('socks-proxy-status-changed', projectId, false)
+    }
+    this.socksProxyEnabled.delete(projectId)
+    this.socksProxyStarting.delete(projectId)
+    await this.host.sshManager.disconnect(projectId, ssh)
+  }
+
+  private projectMoveControl(): ProjectMoveControl {
+    return {
+      probe: async (projectId) => {
+        const project = this.sshProject(projectId)
+        return probeSshHost(project.ssh, {
+          controlPath: this.sshControlPath(projectId),
+          sshCommand: sshExecutable(),
+          run: (file, args, options) => execFileAsync(file, args, { ...options, env: getShellEnv() })
+        })
+      },
+      move: (projectId, serverId) => this.mover.move(projectId, serverId)
+    }
+  }
+
+  private sshInstallControl(): SshInstallControl {
+    const sessions = this.sshInstalls
+    return {
+      start: (clientId, target, size, options) => {
+        if (!options.projectId) return sessions.start(clientId, target, size)
+        // An SSH project's machine: its own target, and its ControlMaster when up.
+        const project = this.sshProject(options.projectId)
+        return sessions.start(clientId, sshInstallTargetOf(project.ssh), size, { controlPath: this.sshControlPath(project.id) ?? undefined })
+      },
+      write: (clientId, sessionId, data) => sessions.write(clientId, sessionId, data),
+      resize: (clientId, sessionId, cols, rows) => sessions.resize(clientId, sessionId, cols, rows),
+      stop: (clientId, sessionId) => sessions.stop(clientId, sessionId)
+    }
+  }
+
+  private createServerHub(): ServerHub {
+    const mobile = () => normalizeMobileConfig(this.host.getConfig().mobile)
+    const servers = new ServerHub({
+      configDir: this.env.configDir,
+      relay: this.host.relay,
+      identity: this.host.identity,
+      relayUrl: () => mobile().relayUrl,
+      build: { version: app.getVersion(), commit: '', builtAt: '', bundleSha: '' },
+      bundle: desktopBundle(desktopBundleDir({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath() })),
+      installUrl: () => this.installUrl(),
+      desktopName: () => mobile().desktopName?.trim() || os.hostname().replace(/\.local$/, ''),
+      log: (message) => this.logDebug(message)
+    })
+    servers.onStateChange((state) => this.clients.broadcast('servers-state-changed', state))
+    this.routing.attachHub(servers)
+    this.host.onConfigChanged(() => servers.relayUrlChanged())
+    servers.start()
+    return servers
+  }
+
+  /** A connected `tcp` stream the server dials (protocol/SERVER.md §6.3). */
+  private openTcp(serverId: string, target: TcpTarget): Promise<LinkStream> {
+    return connectTcpStream(() => this.servers.openStream(serverId, TCP_STREAM_KIND, target))
+  }
+
+  /** The DevTool server a project lives on; null for this desktop's own. */
+  private serverOf(projectId: string): string | null {
+    const host = this.routing.index.hostOfProject(projectId)
+    return host && host !== LOCAL_HOST ? host : null
+  }
+
+  /** Browser tabs on server ports and Open in IDE over SSH, both through `tcp` streams. */
+  private createServerTools(): void {
+    const log = (message: string) => this.logDebug(message)
+    const serverBrowser = new ServerBrowserProxies({
+      openTcp: (serverId, target) => this.openTcp(serverId, target),
+      route: (projectId, port) => routeBrowserThroughServerProxy(projectId, port),
+      log
+    })
+    const serverIde = new ServerIde({
+      configDir: this.env.configDir,
+      // Tests and live checks point this at a scratch file, never the user's own.
+      userSshConfig: process.env.DEVTOOL_USER_SSH_CONFIG?.trim() || path.join(os.homedir(), '.ssh', 'config'),
+      home: os.homedir(),
+      platform: process.platform,
+      servers: () => this.servers.getState(),
+      call: (serverId, ch, args) => this.servers.call(serverId, MAIN_CLIENT_ID, ch, args),
+      openTcp: (serverId, target) => this.openTcp(serverId, target),
+      desktopName: () => normalizeMobileConfig(this.host.getConfig().mobile).desktopName?.trim() || os.hostname().replace(/\.local$/, ''),
+      execPath: process.execPath,
+      launch: (editor, alias, folder) => openRemoteFolderInEditor(editor, alias, folder),
+      log
+    })
+    this.serverBrowser = serverBrowser
+    this.serverIde = serverIde
+    answerServerProxyLogins(() => this.serverBrowser)
+    let paired = new Set(this.servers.getState().servers.map((s) => s.id))
+    this.servers.onStateChange((state) => {
+      const now = new Set(state.servers.map((s) => s.id))
+      for (const serverId of paired) if (!now.has(serverId)) void serverBrowser.forget(serverId)
+      paired = now
+      serverIde.serversChanged(state)
+    })
+    this.servers.onBeforeRemove((serverId) => serverIde.revoke(serverId))
+    void serverIde.start().catch((err: unknown) => log(`serverIde start error=${err instanceof Error ? err.message : String(err)}`))
   }
 
   /** The updater, for the app menu's "Check for Updates…". */
@@ -259,8 +374,8 @@ export class AppRuntime {
     return createUpdates({
       mode,
       appVersion: app.getVersion(),
-      autoCheck: () => this.config.autoCheckUpdates !== false,
-      broadcast: (status) => this.broadcastToAllWindows('updates-status', status),
+      autoCheck: () => this.host.getConfig().autoCheckUpdates !== false,
+      broadcast: (status) => this.clients.broadcast('updates-status', status),
       openExternal: (url) => { void shell.openExternal(url).catch(() => {}) },
       probeRedirect: (url) => probeRedirect(url),
       now: () => Date.now(),
@@ -274,93 +389,15 @@ export class AppRuntime {
     })
   }
 
-  private createMobileService(): MobileService {
-    const mobileDir = path.join(CONFIG_DIR, 'mobile')
-    const log = (message: string) => this.logDebug(message)
-    // Loaded on first use (Mobile on, or a pairing started), never at startup:
-    // safeStorage can raise a Keychain prompt on macOS.
-    const identity = new IdentityStore(mobileDir, {
-      isAvailable: () => safeStorage.isEncryptionAvailable(),
-      encrypt: (plaintext) => safeStorage.encryptString(plaintext),
-      decrypt: (ciphertext) => safeStorage.decryptString(ciphertext)
-    }, log)
-    const desktopName = () => normalizeMobileConfig(this.config.mobile).desktopName?.trim() || os.hostname().replace(/\.local$/, '')
-    // The emitter and the service need each other: it sends through the service, and
-    // the bridge (inside the service's deps) tells it which turns a phone started.
-    let service: MobileService | null = null
-    let bridge: ChatBridge | null = null
-    const push = new PushEmitter({
-      chats: this.chatManager,
-      projects: { peek: () => this.projectsStore.peek() },
-      targets: () => service?.pushTargets() ?? [],
-      openTab: (phoneId) => bridge?.openTab(phoneId) ?? null,
-      send: (phoneId, data) => service?.sendPush(phoneId, data) ?? Promise.resolve('not-sent'),
-      desktopId: () => identity.peekId(),
-      now: () => Date.now(),
-      log
-    })
-    bridge = new ChatBridge({
-      chats: this.chatManager,
-      projects: { peek: () => this.projectsStore.peek() },
-      timers: {
-        now: () => Date.now(),
-        setTimeout: (fn, ms) => setTimeout(fn, ms),
-        clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>)
-      },
-      log,
-      onPhoneSend: (phoneId, tabId) => push.phoneSent(phoneId, tabId)
-    })
-    push.start()
-    service = new MobileService({
-      getConfig: () => normalizeMobileConfig(this.config.mobile),
-      saveConfig: (mobile) => this.applyConfig({ mobile }),
-      projects: {
-        peek: () => this.projectsStore.peek(),
-        subscribe: (listener) => this.projectsStore.subscribe(() => listener())
-      },
-      activity: this.activityRegistry,
-      pairings: new PairingsStore(mobileDir, log),
-      getDesktopId: () => identity.peekId(),
-      defaultDesktopName: () => os.hostname().replace(/\.local$/, ''),
-      createTransport: () => new RelayClient({
-        ed25519: () => identity.get().ed25519,
-        deviceId: () => identity.get().id,
-        log: (message) => this.logDebug(`mobile ${message}`)
-      }),
-      channels: createNoiseChannelFactory({
-        staticKey: () => identity.get().x25519,
-        app: `devtool/${app.getVersion()}`,
-        desktopName,
-        features: () => [CHAT_NEW_FEATURE],
-        log
-      }),
-      createInvite: (options) => createInvite(identity.get(), options),
-      broadcastState: (state) => this.broadcastToAllWindows('mobile-state-changed', state),
-      log,
-      chat: bridge,
-      newChat: (taskId) => {
-        if (!this.config.enableClaude) {
-          return { ok: false, code: AppErrorCode.Unsupported, message: 'Claude is turned off on this desktop' }
-        }
-        const added = addChatTab(this.projectsStore.peek(), taskId)
-        if (!added.ok) return added
-        this.commitProjects(added.data)
-        return { ok: true, tabId: added.tabId }
-      }
-    })
-    return service
-  }
-
   registerWindow(window: BrowserWindow, initialViewState?: WindowViewState | null): void {
-    this.windows.set(window.id, window)
+    const clientId = this.clients.add(window)
     this.windowStates.set(window.id, {
       geometry: getWindowGeometry(window),
       viewState: initialViewState
         ? cloneWindowViewState(initialViewState)
-        : buildWindowViewState(this.projectsStore.peek().projects, this.config)
+        : buildWindowViewState(this.allProjectsData().projects, this.host.getConfig())
     })
     this.logDebug(`registerWindow windowId=${window.id}`)
-    this.scheduleIdleCleanup()
     const syncGeometry = () => {
       this.updateWindowGeometry(window.id)
     }
@@ -370,21 +407,15 @@ export class AppRuntime {
     window.on('unmaximize', syncGeometry)
     window.on('closed', () => {
       this.logDebug(`windowClosed windowId=${window.id}`)
-      this.windows.delete(window.id)
-      // A closed window's unsaved buffers went with it; leaving them behind would
-      // protect their tasks from cleanup forever.
-      this.dirtyTabsByWindow.delete(window.id)
-      for (const [tabId, windowId] of this.statusReporters) {
-        if (windowId !== window.id) continue
-        this.statusReporters.delete(tabId)
-        this.activityRegistry.unreported(tabId)
-      }
+      this.clients.remove(clientId)
       if (!this.quitting) {
         this.windowStates.delete(window.id)
         this.persistWindowSession()
       }
-      this.chatManager.detachWindow(window.id)
-      this.ptySessions.detachWindow(window.id)
+      this.serverBrowser?.releaseClient(clientId)
+      this.host.detachClient(clientId)
+      this.servers?.detachClient(clientId)
+      this.sshInstalls?.detachClient(clientId)
     })
   }
 
@@ -397,150 +428,16 @@ export class AppRuntime {
   }
 
   /**
-   * Idle-task cleanup runs here, not in a renderer. A window's picture of what is
-   * running is per-window by construction, so the window that happened to be asked
-   * could not see an agent working in another one and deleted it anyway (finding
-   * #7). Main receives every hook event, owns every PTY and knows every window's
-   * selection, so it is the only process that can answer "is this safe to delete?".
+   * Main's own copy of each window's selection is what gets persisted on quit,
+   * so a task main archived (a phone's close, a landing) has to leave it too.
    */
-  private scheduleIdleCleanup(): void {
-    if (this.idleCleanupScheduled) return
-    this.idleCleanupScheduled = true
-    setTimeout(() => void this.runIdleCleanup(), IDLE_CLEANUP_STARTUP_DELAY_MS)
-    this.idleCleanupTimer = setInterval(() => void this.runIdleCleanup(), IDLE_CLEANUP_INTERVAL_MS)
-  }
-
-  /** One sweep at a time: the hourly tick must not overlap a sweep still awaiting git. */
-  private async runIdleCleanup(): Promise<void> {
-    if (this.idleCleanupRunning) return
-    this.idleCleanupRunning = true
-    try {
-      await runIdleCleanupSweep(this.idleCleanupEnvironment())
-    } catch (err) {
-      this.logDebug(`idleCleanupFailed error=${err instanceof Error ? err.message : String(err)}`)
-    } finally {
-      this.idleCleanupRunning = false
-    }
-  }
-
-  private idleCleanupEnvironment(): IdleCleanupEnvironment {
-    return {
-      readProjects: () => {
-        const data = this.projectsStore.peek()
-        return { projects: data.projects, pinnedItems: data.pinnedItems ?? [] }
-      },
-      readConfig: () => this.config.idleTaskCleanup,
-      readActivity: () => this.getCleanupActivity(),
-      now: () => Date.now(),
-      backupProjects: () => this.storage.backupProjectsOnStartup(),
-      deleteWorkspace: (project, task) => this.deleteTaskWorkspace(project, task),
-      removeTask: (project, task) => this.removeTaskFromMain(project, task),
-      forgetWorkspace: (project, task) => this.forgetTaskWorkspace(project, task),
-      log: (message) => this.logDebug(message)
-    }
-  }
-
-  /** Tasks selected in any window — only this process sees all of them. */
-  private getOpenTaskIds(): string[] {
-    const ids = new Set<string>()
-    for (const state of this.windowStates.values()) {
-      if (state.viewState.selectedTaskId) ids.add(state.viewState.selectedTaskId)
-    }
-    return [...ids]
-  }
-
-  /** Tabs whose process is still running, including ones no window currently shows. */
-  private getLiveTabIds(): string[] {
-    return [...this.ptySessions.liveTabIds(), ...this.chatManager.liveTabIds()]
-  }
-
-  private getDirtyTabIds(): string[] {
-    const ids = new Set<string>()
-    for (const tabIds of this.dirtyTabsByWindow.values()) {
-      for (const tabId of tabIds) ids.add(tabId)
-    }
-    return [...ids]
-  }
-
-  private async deleteTaskWorkspace(project: Project, task: Task) {
-    if (!task.workspace) return { status: 'ok' as const }
-    // No `force`: this both checks that the worktree is clean and the branch merged
-    // *and* performs the deletion when it is. Anything else leaves it untouched.
-    return this.deleteWorkspace({
-      projectDir: project.ssh ? project.ssh.remoteDir : project.directory,
-      projectId: project.ssh ? project.id : undefined,
-      sshConfig: project.ssh,
-      worktreePath: task.workspace.worktreePath,
-      branchName: task.workspace.branchName,
-      baseBranch: task.workspace.baseBranch
-    })
-  }
-
-  /** The worktree is gone but the task stayed: leave no record pointing at nothing. */
-  private forgetTaskWorkspace(project: Project, task: Task): void {
-    this.logDebug(`idleCleanupWorkspaceOrphaned project=${project.id} task=${task.id}`)
-    const data = this.projectsStore.peek()
-    this.commitProjects({
-      ...data,
-      projects: data.projects.map(candidate => candidate.id !== project.id ? candidate : {
-        ...candidate,
-        tasks: candidate.tasks.map(existing => {
-          if (existing.id !== task.id) return existing
-          const { workspace: _gone, ...rest } = existing
-          return rest
-        })
-      })
-    })
-  }
-
-  /**
-   * Delete a task on main's own behalf, doing here every piece of teardown
-   * `useAppState.removeTask` does in a window — the PTYs (which outlive a hidden
-   * tab), the scrollback files, the hook injections and the activity entries.
-   * A renderer only tears down tabs it has mounted, so nothing here may be left
-   * to the broadcast; the broadcast covers only what is renderer-local (xterm
-   * instances, per-window status entries, view state).
-   */
-  private async removeTaskFromMain(project: Project, task: Task): Promise<void> {
-    const tabIds = await tearDownTaskTabs(project, task, {
-      killPty: (tabId) => {
-        this.ptySessions.discard(tabId)
-        this.chatManager.close(tabId)
-      },
-      deleteScrollback: (tabId) => this.scrollbackStorage.delete(tabId),
-      forgetActivity: (tabId) => {
-        this.statusReporters.delete(tabId)
-        this.activityRegistry.remove(tabId)
-        this.broadcastAgentActivity(tabId)
-      },
-      releaseHooks: (owner, dir, tabId) => owner.ssh
-        ? this.cleanupRemoteHooks(owner.id, owner.ssh, dir, tabId)
-        : this.hookInjector.cleanup(dir, tabId)
-    })
-
-    // Sent before the state commit, and on the same ordered channel: a window that
-    // learns the task is gone first unmounts its tabs, and the components that own
-    // the xterm instances and status entries would no longer be listening.
-    this.broadcastToAllWindows('tasks-removed', { projectId: project.id, taskId: task.id, tabIds })
-
-    const data = this.projectsStore.peek()
-    this.commitProjects({
-      ...data,
-      projects: data.projects.map(candidate =>
-        candidate.id === project.id
-          ? { ...candidate, tasks: candidate.tasks.filter(existing => existing.id !== task.id) }
-          : candidate
-      )
-    })
-
-    // Main's own copy of each window's selection is what gets persisted on quit,
-    // so it has to forget the task too.
+  private forgetTaskInWindowStates(taskId: string): void {
     for (const [windowId, state] of this.windowStates.entries()) {
       const taskStates = { ...state.viewState.taskStates }
-      const hadTaskState = task.id in taskStates
-      const wasSelected = state.viewState.selectedTaskId === task.id
+      const hadTaskState = taskId in taskStates
+      const wasSelected = state.viewState.selectedTaskId === taskId
       if (!hadTaskState && !wasSelected) continue
-      delete taskStates[task.id]
+      delete taskStates[taskId]
       this.windowStates.set(windowId, {
         geometry: cloneWindowGeometry(state.geometry),
         viewState: {
@@ -554,35 +451,23 @@ export class AppRuntime {
   }
 
   async shutdown(): Promise<void> {
-    if (this.idleCleanupTimer) {
-      clearInterval(this.idleCleanupTimer)
-      this.idleCleanupTimer = null
-    }
     this.persistWindowSession()
-    this.mobileService?.stop()
     this.updates?.close()
-    this.ptySessions.saveAllScrollback()
-    this.ptySessions.killAll()
-    this.notebookKernels.shutdownAll()
-    this.chatManager.closeAll()
-    this.sleepBlocker.release()
-    this.hookInjector.cleanupAll()
-    await this.hookServer.stop()
-    await this.sshManager.disconnectAll().catch(() => {})
+    this.sshInstalls?.stopAll()
+    await this.moves?.dispose()
+    this.servers?.stop()
+    await Promise.all([this.serverBrowser?.stop(), this.serverIde?.stop()]).catch(() => {})
+    await this.host.shutdown()
   }
 
   private registerEventForwarders(): void {
-    for (const endpoint of ['session-start', 'working', 'stopped', 'notification', 'activity']) {
-      this.hookServer.on(endpoint, (tabId: string, body: Record<string, unknown>) => this.handleHook(endpoint, tabId, body))
-    }
+    const sshManager = this.host.sshManager
 
-    this.sshManager.on('status-changed', async (projectId: string, status: string) => {
-      this.logDebug(`sshStatus projectId=${projectId} status=${status}`)
-      this.broadcastToAllWindows('ssh-status-changed', projectId, status)
-
+    // After the host's own listener, which tells the windows the new status.
+    sshManager.on('status-changed', async (projectId: string, status: string) => {
       if (status === 'disconnected' && this.socksProxyEnabled.get(projectId)) {
         await routeBrowserDirectQuietly(projectId)
-        this.broadcastToAllWindows('socks-proxy-status-changed', projectId, false)
+        this.clients.broadcast('socks-proxy-status-changed', projectId, false)
       }
 
       if (status === 'connected') {
@@ -590,22 +475,24 @@ export class AppRuntime {
       }
     })
 
-    this.sshManager.on('tunnel-status-changed', (projectId: string, status: string, error?: string) => {
-      this.logDebug(`tunnelStatus projectId=${projectId} status=${status}${error ? ` error=${error}` : ''}`)
-      this.broadcastToAllWindows('ssh-tunnel-status-changed', projectId, status, error)
+    // A master that slept through its connection's death still answers the
+    // health check's `-O check`; probe end to end so it is replaced right away.
+    powerMonitor.on('resume', () => {
+      this.logDebug('powerResume verifying ssh connections')
+      sshManager.verifyAll()
     })
 
-    this.sshManager.on('socks-proxy-status-changed', async (projectId: string, enabled: boolean) => {
+    sshManager.on('socks-proxy-status-changed', async (projectId: string, enabled: boolean) => {
       if (!enabled) {
         await routeBrowserDirectQuietly(projectId)
-        this.broadcastToAllWindows('socks-proxy-status-changed', projectId, false)
+        this.clients.broadcast('socks-proxy-status-changed', projectId, false)
 
-        const config = this.sshManager.getConfig(projectId)
-        if (this.socksProxyEnabled.get(projectId) && config && this.sshManager.getStatus(projectId) === 'connected') {
+        const config = sshManager.getConfig(projectId)
+        if (this.socksProxyEnabled.get(projectId) && config && sshManager.getStatus(projectId) === 'connected') {
           try {
-            const port = await this.sshManager.startSocksProxy(projectId, config)
+            const port = await sshManager.startSocksProxy(projectId, config)
             await routeBrowserThroughSocks(projectId, port)
-            this.broadcastToAllWindows('socks-proxy-status-changed', projectId, true, port)
+            this.clients.broadcast('socks-proxy-status-changed', projectId, true, port)
           } catch {
             // Auto-restart failed — stay in direct mode
           }
@@ -614,103 +501,8 @@ export class AppRuntime {
     })
 
     nativeTheme.on('updated', () => {
-      this.broadcastToAllWindows('theme-changed', nativeTheme.shouldUseDarkColors ? 'dark' : 'light')
+      this.clients.broadcast('theme-changed', nativeTheme.shouldUseDarkColors ? 'dark' : 'light')
     })
-  }
-
-  /**
-   * One hook event, from a terminal tab's curl (hook server) or a chat tab's SDK
-   * process (in-process). Each has two consumers: the windows, which draw the
-   * status dot for the tabs they mount, and the activity registry, which is what
-   * idle cleanup and the sidebar's activity line read.
-   */
-  private handleHook(endpoint: string, tabId: string, body: Record<string, unknown>): void {
-    switch (endpoint) {
-      case 'session-start':
-        this.activityRegistry.touch(tabId)
-        this.recordAgentActivity(tabId, body)
-        this.broadcastToAttachedWindows(tabId, 'hook-session-start', tabId, body)
-        return
-      case 'working':
-        this.activityRegistry.working(tabId)
-        this.recordAgentActivity(tabId, body)
-        this.broadcastToAttachedWindows(tabId, 'hook-working', tabId)
-        return
-      case 'stopped':
-        this.activityRegistry.stopped(tabId)
-        this.recordAgentActivity(tabId, body)
-        this.broadcastToAttachedWindows(tabId, 'hook-stopped', tabId)
-        return
-      case 'notification':
-        this.activityRegistry.notification(tabId, body)
-        this.recordAgentActivity(tabId, body)
-        this.broadcastToAttachedWindows(tabId, 'hook-notification', tabId, body)
-        return
-      default: {
-        // Everything else Claude reports (tools, permission dialogs, API failures,
-        // subagents, compaction). `hook-activity` is sent even without a status
-        // change, because any hook proves the agent is alive (the stale-working timer).
-        const update = this.recordAgentActivity(tabId, body)
-        const statusEvent = update?.statusEvent ?? null
-        if (statusEvent) this.activityRegistry.statusEvent(tabId, statusEvent)
-        this.broadcastToAttachedWindows(tabId, 'hook-activity', tabId, statusEvent)
-      }
-    }
-  }
-
-  private createChatManager(): ClaudeChatManager {
-    return new ClaudeChatManager({
-      sendToWindow: (windowId, channel, ...args) => this.sendToWindow(windowId, channel, ...args),
-      resolveLocalClaude: () => resolveAgentCommand(agentCommandOverride('claude', this.config).trim() || 'claude'),
-      localEnv: () => getShellEnv(),
-      ensureSsh: (projectId, sshConfig) => this.ensureSshConnected(projectId, sshConfig),
-      remoteCommand: (projectId, sshConfig, cwd, claudeArgs, env) => ({
-        file: this.sshManager.getSshCommand(),
-        args: this.sshManager.buildStdioSpawnArgs(projectId, sshConfig, 'claude', claudeArgs, env, cwd)
-      }),
-      bashSpawn: (config, command) => {
-        if (config.sshConfig && config.projectId) {
-          return {
-            file: this.sshManager.getSshCommand(),
-            args: this.sshManager.buildStdioSpawnArgs(config.projectId, config.sshConfig, 'bash', ['-c', command], {}, config.cwd)
-          }
-        }
-        const env = getShellEnv()
-        const shell = process.platform === 'win32'
-          ? findGitBashExe() ?? 'bash.exe'
-          : env.SHELL || '/bin/sh'
-        return { file: shell, args: ['-c', command], cwd: config.cwd, env }
-      },
-      remoteExec: async (projectId, sshConfig, script) => {
-        const { stdout } = await execFileAsync(this.sshManager.getSshCommand(), [
-          '-S', this.sshManager.getSocketPath(projectId),
-          `${sshConfig.username}@${sshConfig.host}`,
-          script
-        ], { timeout: 30_000, maxBuffer: 512 * 1024 * 1024 })
-        return stdout
-      },
-      onHook: (tabId, body) => {
-        const event = typeof body.hook_event_name === 'string' ? body.hook_event_name : ''
-        this.handleHook(hookEndpointFor(event), tabId, body)
-      },
-      onPromptResolved: (tabId, prompt) => {
-        this.handleHook('activity', tabId, { hook_event_name: 'DevtoolPromptResolved', tool_use_id: prompt.toolUseId })
-      },
-      onProcessChange: (tabId, running, error) => {
-        // A fresh process says nothing about the old one's status; an ended one is
-        // 'exited' only when it died on its own — a chat restarts on the next send.
-        if (running || !error) this.activityRegistry.reset(tabId)
-        else this.activityRegistry.exited(tabId)
-        this.broadcastAgentActivity(tabId)
-      },
-      log: (message) => this.logDebug(message)
-    })
-  }
-
-  private async ensureSshConnected(projectId: string, sshConfig: SshConfig): Promise<void> {
-    if (this.sshManager.getStatus(projectId) === 'connected') return
-    await this.sshManager.connect(projectId, sshConfig, { tunnel: this.getProjectTunnel(projectId) ?? null })
-    this.sshManager.startHealthChecks(projectId, sshConfig)
   }
 
   /** Restore the SOCKS proxy the user enabled for a project. Runs on every
@@ -718,13 +510,14 @@ export class AppRuntime {
    *  a recovered connection isn't left without the proxy that was configured. */
   private async restoreSocksProxy(projectId: string): Promise<void> {
     if (!this.socksProxyEnabled.get(projectId)) return
-    if (this.sshManager.getSocksProxy(projectId)) return
-    const sshConfig = this.sshManager.getConfig(projectId)
+    const sshManager = this.host.sshManager
+    if (sshManager.getSocksProxy(projectId)) return
+    const sshConfig = sshManager.getConfig(projectId)
     if (!sshConfig) return
     try {
-      const port = await this.sshManager.startSocksProxy(projectId, sshConfig)
+      const port = await sshManager.startSocksProxy(projectId, sshConfig)
       await routeBrowserThroughSocks(projectId, port)
-      this.broadcastToAllWindows('socks-proxy-status-changed', projectId, true, port)
+      this.clients.broadcast('socks-proxy-status-changed', projectId, true, port)
     } catch {
       // Keep SSH connected even when restoring the SOCKS proxy fails.
     }
@@ -733,47 +526,30 @@ export class AppRuntime {
   private registerIpcHandlers(): void {
     const log = (message: string) => this.logDebug(message)
     const isAppUrl = createAppUrlMatcher(process.env.ELECTRON_RENDERER_URL)
-    const ipc = createIpcRegistrar({
+    const ipc = createIpcRegistrar<WindowIpcContext>({
       ipcMain,
       senderPolicy: {
-        isAppWebContents: (webContentsId) => {
-          for (const window of this.windows.values()) {
-            if (!window.isDestroyed() && window.webContents.id === webContentsId) return true
-          }
-          return false
-        },
+        isAppWebContents: (webContentsId) => this.clients.forWebContents(webContentsId) !== null,
         isAppUrl
       },
+      context: (event) => {
+        const window = this.clients.forWebContents(event.sender.id)
+        if (!window) throw new Error('sender is not a DevTool window')
+        return { clientId: windowClientId(window.id), isFocused: () => window.isFocused(), window }
+      },
       log
     })
-    const resolveRoot = (dir: string) => this.resolveAllowedDirectory(dir)
+    const resolveRoot = (dir: string) => this.host.resolveAllowedDirectory(dir)
 
-    registerAppStateHandlers(ipc, {
-      projectsStore: this.projectsStore,
-      notesStore: this.notesStore,
-      paletteFrecency: this.paletteFrecencyStorage,
-      getAgentActivity: () => this.activityRegistry.getActivitySnapshot(),
-      getCleanupActivity: () => this.getCleanupActivity(),
-      reportTabStatus: (windowId, tabId, status) => {
-        this.statusReporters.set(tabId, windowId)
-        this.activityRegistry.reported(tabId, status)
-      },
-      setDirtyTabs: (windowId, tabIds) => {
-        if (tabIds.length === 0) this.dirtyTabsByWindow.delete(windowId)
-        else this.dirtyTabsByWindow.set(windowId, new Set(tabIds))
-      },
-      backupProjects: () => this.storage.backupProjectsOnStartup(),
-      getConfig: () => this.config,
-      applyConfig: (patch) => this.applyConfig(patch),
-      log
-    })
+    // Every host channel goes through the router: a server project's calls run on its server.
+    this.host.registerIpcHandlers(this.routing.wrap(ipc))
 
     registerWindowHandlers(ipc, {
       loadViewState: (windowId) => {
-        const state = windowId !== null ? this.windowStates.get(windowId) ?? null : null
+        const state = this.windowStates.get(windowId) ?? null
         return state
           ? cloneWindowViewState(state.viewState)
-          : buildWindowViewState(this.projectsStore.peek().projects, this.config)
+          : buildWindowViewState(this.allProjectsData().projects, this.host.getConfig())
       },
       saveViewState: (window, viewState) => {
         const current = this.windowStates.get(window.id)
@@ -787,123 +563,48 @@ export class AppRuntime {
         this.logDebug(`openWindow seeded=${viewState ? 'yes' : 'no'}`)
         this.createWindow(viewState, null)
       },
-      getConfig: () => this.config,
-      assertAllowedDirectory: resolveRoot
+      getConfig: () => this.host.getConfig(),
+      assertAllowedDirectory: resolveRoot,
+      isServerProject: (projectId) => this.routing.isServerProject(projectId),
+      openOnServer: async (editor, projectId, folder) => {
+        const serverId = this.serverOf(projectId)
+        if (!serverId || !this.serverIde) throw new Error('This project is not on a DevTool server')
+        await this.serverIde.open(editor, serverId, folder)
+      }
     })
 
-    registerSshHandlers(ipc, {
-      sshManager: () => this.sshManager,
-      getProjectTunnel: (projectId) => this.getProjectTunnel(projectId),
+    registerSocksProxyHandlers(ipc, {
+      sshManager: () => this.host.sshManager,
       socksProxyEnabled: this.socksProxyEnabled,
       socksProxyStarting: this.socksProxyStarting,
-      broadcast: (channel, ...args) => this.broadcastToAllWindows(channel, ...args),
+      broadcast: (channel, ...args) => this.clients.broadcast(channel, ...args),
       log
     })
-
-    registerAgentHandlers(ipc, {
-      sshManager: () => this.sshManager,
-      hookInjector: () => this.hookInjector,
-      codexSessionManager: this.codexSessionManager,
-      chatManager: () => this.chatManager,
-      ensureSshConnected: (projectId, sshConfig) => this.ensureSshConnected(projectId, sshConfig),
-      cleanupRemoteHooks: (projectId, sshConfig, remoteDir, tabId) =>
-        this.cleanupRemoteHooks(projectId, sshConfig, remoteDir, tabId),
-      forgetActivity: (tabId) => {
-        this.statusReporters.delete(tabId)
-        this.activityRegistry.remove(tabId)
-        this.broadcastAgentActivity(tabId)
-      },
-      assertAllowedDirectory: resolveRoot
+    registerServerBrowserHandlers(ipc, {
+      proxies: () => this.serverBrowser!,
+      serverOf: (projectId) => this.serverOf(projectId)
+    })
+    registerServerIdeHandlers(ipc, {
+      state: (serverId) => this.serverIde!.state(serverId),
+      setup: (serverId, consent) => this.serverIde!.setup(serverId, consent),
+      serverOf: (projectId) => this.serverOf(projectId)
     })
 
-    registerTerminalHandlers(ipc, { ptySessions: this.ptySessions, log })
-
-    registerWorkspaceHandlers(ipc, {
-      workspaceManager: this.workspaceManager,
-      remoteWorkspaceManager: this.remoteWorkspaceManager,
-      ensureSshConnected: (projectId, sshConfig) => this.ensureSshConnected(projectId, sshConfig),
-      socketPath: (projectId) => this.sshManager.getSocketPath(projectId),
-      deleteWorkspace: (request) => this.deleteWorkspace(request)
-    })
-
-    registerFileBrowserHandlers(ipc, { resolveRoot })
-    registerGitHandlers(ipc, { resolveRoot })
-    registerNotebookHandlers(ipc, {
-      startKernel: (tabId, projectId, cwd, override) => this.startNotebookKernel(tabId, projectId, cwd, override),
-      execute: (tabId, requestId, code, cellId) => this.notebookKernels.execute(tabId, requestId, code, cellId),
-      interrupt: (tabId) => this.notebookKernels.interrupt(tabId),
-      shutdown: (tabId) => this.shutdownNotebookKernel(tabId),
-      listCondaEnvs: () => listCondaEnvs({}, { force: true })
-    })
-    registerMobileHandlers(ipc, { mobile: () => this.mobileService })
+    registerArtifactPreviewHandlers(ipc)
     registerUpdateHandlers(ipc, { updates: () => this.updates })
+    registerServerHandlers(ipc, { servers: () => this.servers })
+    registerSshInstallHandlers(ipc, { sshInstalls: () => this.sshInstallControl() })
+    registerProjectMoveHandlers(ipc, { moves: () => this.projectMoveControl() })
+    registerProjectMovesHandlers(ipc, { moves: () => this.moves })
   }
 
-  /**
-   * A renderer-supplied local directory, accepted only when it is (inside) a
-   * known local project or one of its task worktrees; returns its real path.
-   */
-  private resolveAllowedDirectory(dir: string): Promise<string> {
-    return resolveAllowedDirectory(dir, allowedLocalRoots(this.projectsStore.peek().projects))
-  }
-
-  private getCleanupActivity(): CleanupActivity {
-    return {
-      openTaskIds: this.getOpenTaskIds(),
-      statuses: this.activityRegistry.getSnapshot(),
-      liveTabIds: this.getLiveTabIds(),
-      dirtyTabIds: this.getDirtyTabIds()
-    }
-  }
-
-  private applyConfig(patch: Partial<AppConfig>): void {
-    this.config = { ...this.config, ...patch }
-    this.storage.saveConfig(this.config)
-    setPortableNodeDir(this.config.portableNodeDir)
-    this.sleepBlocker.update()
-    this.broadcastToAllWindows('config-updated', clone(this.config))
-  }
-
-  /** Shared by the `workspace-delete` IPC and the idle sweep, which runs it with no `force`. */
-  private async deleteWorkspace(request: WorkspaceDeleteRequest): Promise<WorkspaceDeleteResult> {
-    if (request.sshConfig && request.projectId) {
-      await this.ensureSshConnected(request.projectId, request.sshConfig)
-      return this.remoteWorkspaceManager.delete(this.sshManager.getSocketPath(request.projectId), {
-        ...request,
-        projectId: request.projectId,
-        sshConfig: request.sshConfig
-      })
-    }
-    return this.workspaceManager.delete(request)
-  }
-
-  /** Release a tab's remote hook injection, running the remote script for the last owner. */
-  private async cleanupRemoteHooks(
-    projectId: string,
-    sshConfig: SshConfig,
-    remoteDir: string | undefined,
-    tabId: string
-  ): Promise<void> {
-    const effectiveRemoteDir = remoteDir || sshConfig.remoteDir
-    const isLast = this.hookInjector.remoteCleanup(projectId, effectiveRemoteDir, tabId)
-    if (!isLast) return
-
-    if (this.sshManager.getStatus(projectId) !== 'connected') return
-    const cleanupScript = this.hookInjector.buildRemoteCleanupScript(effectiveRemoteDir)
-    const cleanupArgs = [
-      '-S', this.sshManager.getSocketPath(projectId),
-      `${sshConfig.username}@${sshConfig.host}`,
-      cleanupScript
-    ]
-    try {
-      await execFileAsync(this.sshManager.getSshCommand(), cleanupArgs, { timeout: 5000 })
-    } catch {
-      // Best-effort cleanup
-    }
+  /** This desktop's projects plus every server's, as the windows list them. */
+  private allProjectsData() {
+    return this.routing.mergedProjects(this.host.getProjectsData())
   }
 
   private updateWindowGeometry(windowId: number): void {
-    const window = this.windows.get(windowId)
+    const window = this.clients.get(windowClientId(windowId))
     const current = this.windowStates.get(windowId)
     if (!window || window.isDestroyed() || !current) return
 
@@ -914,115 +615,12 @@ export class AppRuntime {
   }
 
   private persistWindowSession(): void {
-    this.storage.saveWindowSession({
+    this.host.storage.saveWindowSession({
       windows: Array.from(this.windowStates.values()).map((state) => clonePersistedWindowState(state))
     })
   }
 
   private logDebug(message: string): void {
-    try {
-      if (!fs.existsSync(CONFIG_DIR)) {
-        fs.mkdirSync(CONFIG_DIR, { recursive: true })
-      }
-      fs.appendFileSync(DEBUG_LOG_PATH, `[${new Date().toISOString()}] ${message}\n`)
-    } catch {
-      // Best-effort logging only.
-    }
-  }
-
-  /**
-   * Fold a hook body into the tab's activity and push it to every window — the
-   * sidebar lists tasks that are not mounted in the window showing them.
-   */
-  private recordAgentActivity(tabId: string, body: Record<string, unknown>): ActivityUpdate | null {
-    const update = this.activityRegistry.applyHook(tabId, body)
-    if (update) this.broadcastToAllWindows('agent-activity', tabId, update.activity)
-    return update
-  }
-
-  private broadcastAgentActivity(tabId: string): void {
-    this.broadcastToAllWindows('agent-activity', tabId, this.activityRegistry.getActivity(tabId))
-  }
-
-  private broadcastToAllWindows(channel: string, ...args: unknown[]): void {
-    for (const window of this.windows.values()) {
-      safeWebContentsSend(window, channel, ...args)
-    }
-  }
-
-  /** Local PTYs only. Remote tabs run on the SSH host, which has its own python. */
-  private condaEnvForLocalProject(projectId?: string): CondaEnvInfo | undefined {
-    if (!projectId) return undefined
-    const project = this.projectsStore.peek().projects.find((item) => item.id === projectId)
-    if (!project) return undefined
-    const resolved = resolveProjectCondaEnv(project)
-    if (!resolved) {
-      if (project.condaEnvName?.trim() || project.condaEnvPrefix?.trim()) {
-        this.logDebug(
-          `condaEnv missing name=${project.condaEnvName ?? ''} prefix=${project.condaEnvPrefix ?? ''} projectId=${projectId}`
-        )
-      }
-      return undefined
-    }
-    this.logDebug(`condaEnv name=${resolved.name} prefix=${resolved.prefix} projectId=${projectId}`)
-    return resolved
-  }
-
-  /** Cancels a start still waiting on the conda lookup, then stops a running kernel. */
-  private shutdownNotebookKernel(tabId: string): void {
-    this.pendingNotebookStarts.delete(tabId)
-    this.notebookKernels.shutdown(tabId)
-  }
-
-  private async startNotebookKernel(
-    tabId: string,
-    projectId: string,
-    cwd: string,
-    condaOverride?: NotebookKernelCondaOverride | null
-  ): Promise<{ error?: string; code?: string }> {
-    const fail = (code: string, message: string): { error: string; code: string } => {
-      this.broadcastToAllWindows('notebook-kernel-event', tabId, { event: 'fail', code, message })
-      return { error: message, code }
-    }
-    const project = this.projectsStore.peek().projects.find((item) => item.id === projectId)
-    if (!project) return { error: 'Project not found.', code: 'no-project' }
-    if (isRemoteProject(project)) return fail('remote', NOTEBOOK_ERROR_REMOTE)
-    if (isShellCommandProject(project)) return fail('shell-project', NOTEBOOK_ERROR_SHELL_PROJECT)
-    const cwdResult = resolveNotebookKernelCwd(cwd, notebookAllowedCwdRoots(project))
-    if (!cwdResult.ok) return fail('cwd', cwdResult.error)
-    const override = condaOverride
-      ? { condaEnvName: condaOverride.name, condaEnvPrefix: condaOverride.prefix }
-      : null
-    const hasOverride = !!(override?.condaEnvName?.trim() || override?.condaEnvPrefix?.trim())
-    const token = ++this.notebookStartCounter
-    this.pendingNotebookStarts.set(tabId, token)
-    // Override: live conda list only. No override: existing project-default resolve.
-    const listedEnvs = hasOverride ? await listCondaEnvsForNotebookKernel() : []
-    // The tab was closed (or a newer start began) while conda was listing envs.
-    if (this.pendingNotebookStarts.get(tabId) !== token) return {}
-    this.pendingNotebookStarts.delete(tabId)
-    const projectResolved = hasOverride ? null : resolveProjectCondaEnv(project)
-    const resolved = resolveNotebookKernelCondaEnv(override, project, listedEnvs, projectResolved, process.platform)
-    if (!resolved.ok) return fail(resolved.code, resolved.error)
-    const condaEnv = resolved.env ?? undefined
-    this.logDebug(
-      `notebookKernelStart tabId=${tabId} projectId=${projectId} cwd=${cwdResult.cwd} conda=${condaEnv?.name ?? ''} prefix=${condaEnv?.prefix ?? ''}`
-    )
-    return this.notebookKernels.start(tabId, condaEnv, cwdResult.cwd)
-  }
-
-  private getProjectTunnel(projectId: string): TunnelConfig | undefined {
-    return this.projectsStore.peek().projects.find((project) => project.id === projectId)?.tunnel
-  }
-
-  private broadcastToAttachedWindows(tabId: string, channel: string, ...args: unknown[]): void {
-    const windowIds = this.ptySessions.attachedWindows(tabId) ?? this.chatManager?.attachedWindows(tabId)
-    if (!windowIds) return
-    for (const windowId of windowIds) this.sendToWindow(windowId, channel, ...args)
-  }
-
-  private sendToWindow(windowId: number, channel: string, ...args: unknown[]): void {
-    const window = this.windows.get(windowId)
-    if (window) safeWebContentsSend(window, channel, ...args)
+    logDebug(message)
   }
 }

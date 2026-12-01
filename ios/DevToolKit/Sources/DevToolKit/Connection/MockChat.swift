@@ -1,9 +1,13 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 
 /// One canned chat held by `MockDesktopConnection` (the desktop side of a
 /// claude-chat tab, as far as the phone can tell).
 struct MockChatTranscript: Sendable {
     var title: String
+    /// `codex` / `pi`; nil = Claude.
+    var agent: String? = nil
     var status: ChatStatus
     var items: [ChatItem]
     var prompts: [ChatPrompt]
@@ -19,9 +23,38 @@ struct MockChatTranscript: Sendable {
         return "\(prefix)-\(nextId)"
     }
 
+    /// What a desktop on a claude.ai plan sends: the pickers and a part-used meter.
+    static func settings(model: String?, now: Int64) -> (ChatSettings, ChatUsage) {
+        let models = [
+            ChatModelOption(value: "opus", label: "Opus 4.5", description: "Most capable for complex work"),
+            ChatModelOption(value: "sonnet", label: "Sonnet 4.5", description: "Best for everyday tasks"),
+            ChatModelOption(value: "haiku", label: "Haiku 4.5", description: "Fastest for quick answers"),
+        ]
+        let name = model.flatMap { m in models.first { m.contains($0.value) }?.label }
+        let settings = ChatSettings(modelName: name, models: models, defaultEffort: "medium",
+                                    efforts: ["low", "medium", "high", "xhigh", "max"])
+        let usage = ChatUsage(contextTokens: 64_000, contextMax: 200_000, costCents: 412,
+                              fiveHour: ChatLimitWindow(used: 38, resetsAt: now + 2 * 3_600_000 + 16 * 60_000),
+                              sevenDay: ChatLimitWindow(used: 81, resetsAt: now + 3 * 86_400_000),
+                              models: [ChatModelLimitWindow(name: "Fable", used: 22, resetsAt: now + 3 * 86_400_000)])
+        return (settings, usage)
+    }
+
+    static func status(turnStartedAt: Int64, permissionMode: String, model: String) -> ChatStatus {
+        let (settings, usage) = Self.settings(model: model, now: Date().unixMilliseconds)
+        return ChatStatus(busy: true, turnStartedAt: turnStartedAt, process: .running, permissionMode: permissionMode,
+                          model: model, settings: settings, usage: usage)
+    }
+
+    /// A new chat's status: idle, on the default model.
+    static func freshStatus() -> ChatStatus {
+        let (settings, usage) = Self.settings(model: "claude-opus-4-5", now: Date().unixMilliseconds)
+        return ChatStatus(settings: settings, usage: usage)
+    }
+
     func view(tabId: String) -> ChatView {
         let windowed = Array(items.suffix(Self.window))
-        return ChatView(tabId: tabId, title: title, status: status, items: windowed,
+        return ChatView(tabId: tabId, title: title, agent: agent, status: status, items: windowed,
                         hasEarlier: items.count > windowed.count, prompts: prompts)
     }
 
@@ -29,6 +62,44 @@ struct MockChatTranscript: Sendable {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return nil }
         let start = max(0, index - limit)
         return ChatEarlierResult(items: Array(items[start..<index]), hasEarlier: start > 0)
+    }
+
+    /// `chat.search` (§8.23): every item, its details included, case-insensitive.
+    func search(_ query: String) -> ChatSearchResult {
+        var hits: [ChatSearchHit] = []
+        for item in items {
+            let count = Self.occurrences(of: query, in: searchText(item))
+            if count > 0 { hits.append(ChatSearchHit(itemId: item.id, count: count)) }
+        }
+        return ChatSearchResult(matches: hits, total: hits.reduce(0) { $0 + $1.count })
+    }
+
+    private func searchText(_ item: ChatItem) -> String {
+        var parts: [String]
+        switch item.content {
+        case .user(let text, _, _, _): parts = [text]
+        case .text(let markdown, _): parts = [markdown]
+        case .thinking(let preview, _): parts = [preview]
+        case .tool(let tool): parts = [tool.summary]
+        case .notice(let text, _): parts = [text]
+        case .unknown: parts = []
+        }
+        switch details[item.id] {
+        case .tool(let input, let result)?: parts += [input, result ?? ""]
+        default: break
+        }
+        return parts.joined(separator: "\n")
+    }
+
+    static func occurrences(of query: String, in text: String) -> Int {
+        guard !query.isEmpty else { return 0 }
+        var count = 0
+        var range = text.startIndex..<text.endIndex
+        while let found = text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive], range: range) {
+            count += 1
+            range = found.upperBound..<text.endIndex
+        }
+        return count
     }
 
     mutating func upsert(_ item: ChatItem) {
@@ -47,7 +118,7 @@ struct MockChatTranscript: Sendable {
 /// Canned chats for `-mockDesktop`, keyed by tab ID (the claude-chat tabs of `MockInbox.sample`).
 enum MockChats {
     static func all(now: Date = Date()) -> [String: MockChatTranscript] {
-        ["tab-1": fixAuth(now: now), "tab-8": loginRedesign(now: now), "tab-11": usageCharts(now: now)]
+        ["tab-1": fixAuth(now: now), "tab-8": loginRedesign(now: now), "tab-11": usageCharts(now: now), "tab-13": cacheHeaders(now: now)]
     }
 
     private static func toolDetail(_ input: JSONValue, _ result: String?) -> ChatDetail {
@@ -83,6 +154,8 @@ enum MockChats {
                 streaming: false)),
             ChatItem(id: "t1", .tool(ChatTool(name: "Grep", summary: "Grep \"refreshToken\" in src/", status: .done, hasDetail: true))),
             ChatItem(id: "t2", .tool(ChatTool(name: "Read", summary: "Read src/auth/refresh.ts", status: .done, hasDetail: true))),
+            ChatItem(id: "t2s", .tool(ChatTool(name: "mcp__browser__screenshot", summary: "Screenshot of /login after a stale refresh", status: .done,
+                                                hasDetail: true, images: 2))),
             ChatItem(id: "a1", .text(markdown: """
                 Found it. `verifyRefreshToken` throws a `TokenExpiredError`, but `refresh.ts` only catches `JsonWebTokenError`, \
                 so the expired case falls through to the generic handler and becomes a **500**.
@@ -96,7 +169,7 @@ enum MockChats {
             ChatItem(id: "n1", .notice(text: "Permission mode changed to Accept edits", tone: .muted)),
             ChatItem(id: "t5", .tool(ChatTool(name: "Task", summary: "Explore: other callers of verifyRefreshToken", status: .done, hasDetail: true,
                                                 childCount: 6, lastChild: "Read src/routes/session.ts"))),
-            ChatItem(id: "a2", .text(markdown: "The fix is in. The only other caller (`routes/session.ts`) already handles expiry. Running the auth tests now.", streaming: false)),
+            ChatItem(id: "a2", .text(markdown: "The fix is in, per the [jsonwebtoken docs](https://github.com/auth0/node-jsonwebtoken#errors--codes). Running the auth tests now; CI runs the whole suite as well: https://github.com/acme/api/actions", streaming: false), forkable: true),
             ChatItem(id: "t6", .tool(ChatTool(name: "Bash", summary: "npm test -- auth", status: .waiting, hasDetail: true))),
         ]
         details["t1"] = toolDetail(.object(["pattern": "refreshToken", "path": "src/", "output_mode": "content"]), """
@@ -130,15 +203,53 @@ enum MockChats {
         details["a1"] = .text(markdown: "Found it. `verifyRefreshToken` throws a `TokenExpiredError` …")
 
         let now = now.unixMilliseconds
+        var status = MockChatTranscript.status(turnStartedAt: now - 95_000, permissionMode: "acceptEdits", model: "claude-opus-4-5")
+        status.tasks = MockChats.fixAuthTasks(now: now)
         return MockChatTranscript(
             title: "Claude",
-            status: ChatStatus(busy: true, turnStartedAt: now - 95_000, process: .running, permissionMode: "acceptEdits", model: "claude-opus-4-5"),
+            status: status,
             items: items,
             prompts: [ChatPrompt(id: "p-bash", .permission(ChatPermission(
                 toolName: "Bash", title: "Run a shell command", summary: "npm test -- auth",
                 detail: "npm test -- auth\n\nRun the auth test suite\ncwd: ~/code/api-server",
                 canAlwaysAllow: true)))],
             details: details,
+            nextId: 100
+        )
+    }
+
+    /// api-server / cache-headers: a Codex chat waiting to run a command outside its sandbox.
+    static func cacheHeaders(now: Date) -> MockChatTranscript {
+        let items: [ChatItem] = [
+            ChatItem(id: "u1", .user(text: "Send long-lived cache headers on everything under /static.", images: nil, queued: false, failed: false)),
+            ChatItem(id: "t1", .tool(ChatTool(name: "Bash", summary: "Bash · rg -n \"static\" src/server.ts", status: .done, hasDetail: true))),
+            ChatItem(id: "a1", .text(markdown: "The static files go through `express.static` in `src/server.ts`. I'll add `maxAge` and `immutable`, then check the headers against the running server.", streaming: false)),
+            ChatItem(id: "t2", .tool(ChatTool(name: "MultiEdit", summary: "Editing server.ts", status: .done, hasDetail: true))),
+            ChatItem(id: "t3", .tool(ChatTool(name: "Bash", summary: "Bash · curl -sI localhost:3000/static/app.js", status: .waiting, hasDetail: true))),
+        ]
+        let settings = ChatSettings(modelName: "GPT-6.1-Sol", models: [
+            ChatModelOption(value: "gpt-6.1-sol", label: "GPT-6.1-Sol"),
+            ChatModelOption(value: "gpt-6-luna", label: "GPT-6-Luna"),
+        ], defaultEffort: "medium", efforts: ["low", "medium", "high", "xhigh"], modes: [
+            ChatModelOption(value: "read-only", label: "Read only", description: "Read files and answer; ask before any edit or command that changes something"),
+            ChatModelOption(value: "ask", label: "Ask", description: "Work in the project folder; ask before going outside it or using the network"),
+            ChatModelOption(value: "auto", label: "Auto", description: "Work in the project folder without asking"),
+            ChatModelOption(value: "full-access", label: "Full access", description: "No sandbox and no questions — everything is allowed"),
+        ])
+        let usage = ChatUsage(contextTokens: 21_000, contextMax: 475_000,
+                              sevenDay: ChatLimitWindow(used: 49, resetsAt: now.unixMilliseconds + 2 * 86_400_000))
+        return MockChatTranscript(
+            title: "Codex",
+            agent: "codex",
+            // One message queued for when this turn ends (§8.24).
+            status: ChatStatus(busy: true, turnStartedAt: now.unixMilliseconds - 20_000, process: .running, permissionMode: "ask",
+                               model: "gpt-6.1-sol", settings: settings, usage: usage,
+                               queue: [ChatQueued(id: "q-cdn", text: "Then do the same for the CDN config in infra/cdn.tf")]),
+            items: items,
+            prompts: [ChatPrompt(id: "p-net", .permission(ChatPermission(
+                toolName: "Bash", title: "Allow Bash?", summary: "Bash · curl -sI localhost:3000/static/app.js",
+                detail: "curl -sI localhost:3000/static/app.js\n\nNeeds network access", canAlwaysAllow: false)))],
+            details: [:],
             nextId: 100
         )
     }
@@ -151,6 +262,13 @@ enum MockChats {
             ChatItem(id: "a1", .text(markdown: """
                 There are four auth screens today: **Login**, **Sign up**, **Forgot password** and **2FA**. \
                 They share `AuthLayout.tsx` but each hard-codes its own spacing.
+
+                | Screen | Padding | Fields |
+                | :--- | ---: | ---: |
+                | Login | `24px` | 2 |
+                | Sign up | `32px` | 4 |
+                | Forgot password | `20px` | 1 |
+                | 2FA | `28px` | 1 |
 
                 Before I propose a layout I need two decisions from you.
                 """, streaming: false)),
@@ -171,7 +289,7 @@ enum MockChats {
         ]
         return MockChatTranscript(
             title: "Claude",
-            status: ChatStatus(busy: true, turnStartedAt: now.unixMilliseconds - 40_000, process: .running, permissionMode: "default", model: "claude-sonnet-4-5"),
+            status: MockChatTranscript.status(turnStartedAt: now.unixMilliseconds - 40_000, permissionMode: "default", model: "claude-sonnet-4-5"),
             items: items,
             prompts: [ChatPrompt(id: "p-q", .question(questions))],
             details: ["t1": toolDetail(.object(["pattern": "src/pages/auth/**/*.tsx"]),
@@ -187,12 +305,12 @@ enum MockChats {
             ChatItem(id: "t1", .tool(ChatTool(name: "Read", summary: "Read src/charts/UsageChart.tsx", status: .done, hasDetail: true))),
             ChatItem(id: "t2", .tool(ChatTool(name: "Grep", summary: "Grep \"usage_events\" in api/", status: .error, hasDetail: true))),
             ChatItem(id: "n1", .notice(text: "Grep failed: api/ is not in this workspace", tone: .warning)),
-            ChatItem(id: "a1", .text(markdown: "I have enough to propose a plan.", streaming: false)),
+            ChatItem(id: "a1", .text(markdown: "I have enough to propose a plan.", streaming: false), forkable: true),
             ChatItem(id: "t3", .tool(ChatTool(name: "ExitPlanMode", summary: "Plan ready for review", status: .waiting, hasDetail: false))),
         ]
         return MockChatTranscript(
             title: "Claude",
-            status: ChatStatus(busy: true, turnStartedAt: now.unixMilliseconds - 20_000, process: .running, permissionMode: "plan", model: "claude-opus-4-5"),
+            status: MockChatTranscript.status(turnStartedAt: now.unixMilliseconds - 20_000, permissionMode: "plan", model: "claude-opus-4-5"),
             items: items,
             prompts: [ChatPrompt(id: "p-plan", .plan(markdown: """
                 ## Per-team usage chart
@@ -210,5 +328,145 @@ enum MockChats {
             ],
             nextId: 100
         )
+    }
+}
+
+extension MockChatTranscript {
+    /// A stand-in for a tool-result image (`chat.image`, §8.9): a PNG "screenshot"
+    /// whose longest side is `maxSide`, different per `index`.
+    static func image(index: Int, maxSide: Int) -> Data? {
+        let width = max(1, maxSide), height = max(1, maxSide * 5 / 8)
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let w = CGFloat(width), h = CGFloat(height)
+        let hues: [(CGFloat, CGFloat, CGFloat)] = [(0.18, 0.36, 0.86), (0.82, 0.30, 0.24), (0.20, 0.62, 0.38), (0.55, 0.32, 0.78)]
+        let (r, g, b) = hues[index % hues.count]
+        context.setFillColor(red: 0.97, green: 0.97, blue: 0.98, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        // A title bar, a card and a few "text" lines.
+        context.setFillColor(red: r, green: g, blue: b, alpha: 1)
+        context.fill(CGRect(x: 0, y: h * 0.88, width: w, height: h * 0.12))
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        context.fill(CGRect(x: w * 0.25, y: h * 0.18, width: w * 0.5, height: h * 0.6))
+        context.setFillColor(red: r, green: g, blue: b, alpha: 0.35)
+        for line in 0..<4 {
+            context.fill(CGRect(x: w * 0.3, y: h * (0.62 - CGFloat(line) * 0.1), width: w * (0.4 - CGFloat(line) * 0.05), height: h * 0.04))
+        }
+        guard let image = context.makeImage() else { return nil }
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
+    }
+}
+
+/// The `/` menu of a mock chat (§8.14): what a desktop lists once Claude has
+/// reported its commands, `btw` and `permissions` first.
+extension MockChats {
+    static let commands: [ChatCommand] = [
+        ChatCommand(name: "btw", description: "Ask a quick side question — the answer stays out of the conversation", argumentHint: "<question>"),
+        ChatCommand(name: "permissions", description: "View and edit allow, ask and deny rules"),
+        ChatCommand(name: "plugins", description: "Install, enable and remove Claude Code plugins", terminalOnly: true),
+        ChatCommand(name: "clear", description: "Clear conversation history and free up context"),
+        ChatCommand(name: "compact", description: "Clear conversation history but keep a summary in context",
+                    argumentHint: "<optional custom summarization instructions>"),
+        ChatCommand(name: "context", description: "Visualize current context usage as a colored grid"),
+        ChatCommand(name: "cost", description: "Show the total cost and duration of the current session"),
+        ChatCommand(name: "config", description: "Open config panel", terminalOnly: true),
+        ChatCommand(name: "init", description: "Initialize a new CLAUDE.md file with codebase documentation"),
+        ChatCommand(name: "model", description: "Set the AI model for Claude Code", argumentHint: "[model]"),
+        ChatCommand(name: "review", description: "Review a pull request", argumentHint: "<pr-number>"),
+        ChatCommand(name: "security-review", description: "Complete a security review of the pending changes on the current branch"),
+        ChatCommand(name: "deploy", description: "Deploy the API to staging or production (project skill)", argumentHint: "<staging|production>"),
+        ChatCommand(name: "release-notes", description: "Draft release notes from the commits since the last tag (skill)", argumentHint: "[since-tag]"),
+        ChatCommand(name: "resume", description: "Resume a conversation", terminalOnly: true),
+    ]
+
+    /// fix-auth's task pill (§8.20): a review workflow halfway through, an Explore
+    /// subagent and the dev server in the background.
+    static func fixAuthTasks(now: Int64) -> [ChatTask] {
+        let workflow = ChatWorkflow(
+            phases: [
+                ChatWorkflowPhase(title: "Review", detail: "one agent per concern", started: true),
+                ChatWorkflowPhase(title: "Verify", started: true),
+                ChatWorkflowPhase(title: "Report"),
+            ],
+            agents: [
+                ChatWorkflowAgent(label: "review:tokens", phase: 0, state: .done, startedAt: now - 80_000, durationMs: 41_000, tokens: 38_200),
+                ChatWorkflowAgent(label: "review:routes", phase: 0, state: .done, startedAt: now - 80_000, durationMs: 52_000, tokens: 44_900),
+                ChatWorkflowAgent(label: "review:tests", phase: 0, state: .failed, startedAt: now - 80_000, durationMs: 12_000, attempt: 2),
+                ChatWorkflowAgent(label: "verify:refresh.ts", phase: 1, state: .running, startedAt: now - 22_000, lastTool: "git diff src/auth/refresh.ts"),
+                ChatWorkflowAgent(label: "verify:session.ts", phase: 1, state: .queued),
+                ChatWorkflowAgent(label: "verify:middleware.ts", phase: 1, state: .queued),
+            ]
+        )
+        return [
+            ChatTask(id: "wf-review", kind: .workflow, description: "Review the refresh-token fix", startedAt: now - 82_000,
+                     background: true, toolUses: 46, tokens: 131_000, workflow: workflow),
+            ChatTask(id: "agent-callers", kind: .subagent, description: "Find other callers of verifyRefreshToken", startedAt: now - 9_000,
+                     agentType: "Explore", detail: "Grep", toolUses: 3, tokens: 8_400),
+            ChatTask(id: "shell-dev", kind: .shell, description: "Dev server", startedAt: now - 600_000, background: true, command: "npm run dev"),
+        ]
+    }
+
+    /// What a mock `!command` prints.
+    static func bashOutput(_ command: String) -> String {
+        if command.hasPrefix("git status") { return "On branch fix-auth\nnothing to commit, working tree clean" }
+        if command.hasPrefix("ls") { return "README.md\npackage.json\nsrc\ntests" }
+        return "ran: \(command)"
+    }
+
+    static func sideAnswer(_ question: String) -> String {
+        """
+        Short answer: the middleware checks `exp` **before** the signature, so an expired token \
+        never reaches `verify()` and falls through to the generic handler.
+
+        - `auth.ts:42` reads the claims with `decode()` first
+        - the 401 path only runs for `JsonWebTokenError`
+
+        (You asked: “\(question)”)
+        """
+    }
+
+    static func installedPlugins() -> [ChatInstalledPlugin] {
+        [
+            ChatInstalledPlugin(pluginId: "feature-dev@claude-plugins-official", name: "feature-dev", marketplace: "claude-plugins-official",
+                                version: "1.0.1", scope: "user", enabled: true),
+            ChatInstalledPlugin(pluginId: "security-guidance@synced", name: "security-guidance", marketplace: "synced", scope: "synced", enabled: true,
+                                notes: ["From claude.ai; the copy on this machine takes precedence"]),
+            ChatInstalledPlugin(pluginId: "swift-lsp@claude-plugins-official", name: "swift-lsp", marketplace: "claude-plugins-official",
+                                version: "1.0.0", scope: "local", enabled: false),
+        ]
+    }
+
+    /// The mock marketplaces, the most installed first.
+    static let marketplacePlugins: [ChatAvailablePlugin] = [
+        ChatAvailablePlugin(id: "superpowers@claude-plugins-official", name: "superpowers", marketplace: "claude-plugins-official",
+                            description: "Brainstorming, subagent-driven development with built-in code review, systematic debugging and red/green TDD.", installCount: 1_124_000),
+        ChatAvailablePlugin(id: "code-review@claude-plugins-official", name: "code-review", marketplace: "claude-plugins-official",
+                            description: "Automated code review for pull requests using several specialized agents with confidence-based scoring.", installCount: 478_000),
+        ChatAvailablePlugin(id: "context7@claude-plugins-official", name: "context7", marketplace: "claude-plugins-official",
+                            description: "Up-to-date documentation lookup through the Context7 MCP server.", installCount: 441_000),
+        ChatAvailablePlugin(id: "playwright@claude-plugins-official", name: "playwright", marketplace: "claude-plugins-official",
+                            description: "Browser automation and end-to-end testing through Microsoft's MCP server.", installCount: 358_000),
+        ChatAvailablePlugin(id: "commit-commands@claude-plugins-official", name: "commit-commands", marketplace: "claude-plugins-official",
+                            description: "Commands for git commits, pushes and pull requests.", installCount: 204_000),
+        ChatAvailablePlugin(id: "typescript-lsp@claude-plugins-official", name: "typescript-lsp", marketplace: "claude-plugins-official",
+                            description: "TypeScript and JavaScript language server for code intelligence.", installCount: 96_500),
+        ChatAvailablePlugin(id: "explanatory-output-style@claude-plugins-official", name: "explanatory-output-style", marketplace: "claude-plugins-official",
+                            description: "Adds educational insights about the choices Claude makes.", installCount: 41_000),
+        ChatAvailablePlugin(id: "release-notes@acme-tools", name: "release-notes", marketplace: "acme-tools",
+                            description: "Writes release notes from the commits since the last tag.", installCount: 950),
+    ]
+
+    static func permissionSources() -> [ChatPermissionSource] {
+        [
+            ChatPermissionSource(kind: .localSettings, path: "/Users/me/src/api-server/.claude/settings.local.json", exists: true,
+                                 allow: ["Bash(npm test:*)", "Bash(git diff:*)", "Read(./docs/**)"], deny: ["Bash(rm -rf:*)"]),
+            ChatPermissionSource(kind: .projectSettings, path: "/Users/me/src/api-server/.claude/settings.json", exists: true,
+                                 allow: ["WebFetch(domain:github.com)"], ask: ["Bash(git push:*)"]),
+            ChatPermissionSource(kind: .userSettings, path: "/Users/me/.claude/settings.json", exists: true,
+                                 allow: ["Bash(ls:*)"], deny: ["Read(./.env)"]),
+        ]
     }
 }

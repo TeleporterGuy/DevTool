@@ -1,11 +1,20 @@
 import type { SshConfig } from '../../shared/types'
+import { codexMcpArgs, type DevtoolMcpEndpoint } from '../devtool-mcp'
+import { detectServerTasks } from './background-servers'
 import {
+  artifactSources,
   bashContextBlocks,
+  type ArtifactSources,
   emptyChatState,
   isChatPermissionMode,
   reduceChat,
+  lastReplyFromItems,
+  CHAT_AGENT_FEATURES,
+  type ChatAgent,
   type ChatEvent,
   type ChatImage,
+  type ChatLogin,
+  type ChatLoginMethod,
   type ChatPrompt,
   type ChatPromptResponse,
   type ChatSideAnswer,
@@ -13,26 +22,42 @@ import {
   type ChatState
 } from '../../shared/claude-chat'
 import { randomUUID } from 'crypto'
+import { ChatSendQueue, holdsSend, turnEnd, type ChatQueueOp, type ChatSendMode } from '../../shared/chat-send-queue'
 import { ChatSession } from './chat-session'
+import type { AgentChatSession } from '../agent-chat/session'
+import { CodexChatSession } from '../agent-chat/codex-session'
+import { PiChatSession } from '../agent-chat/pi-session'
 import { runBash, type BashSpawn } from './bash-mode'
+import { artifactManifest, readArtifactFile } from './artifact-files'
+import type { ArtifactPreviewFile } from '../../shared/artifact-preview'
+import { accountFromStatus, loginArgs, loginUrlFrom, outputTail, startLogin, type LoginRun } from './auth'
 import { createRemoteSpawner, type RemoteCommand } from './remote-spawn'
+import { TAB_OWNER_ENV } from '../tab-processes'
 import { readLocalTranscript, readRemoteTranscript, SESSION_ID_RE } from './transcript'
+import { changePlugin, listPlugins } from './plugins'
+import type { PluginAction, PluginCatalog } from '../../shared/claude-plugins'
 
 /** What a window tells main about the chat tab it mounts. */
 export interface ChatTabConfig {
+  /** Which agent the tab runs; absent means Claude. */
+  agent?: ChatAgent
   /** Local dir, or the remote dir for an ssh project. */
   cwd: string
   sessionId: string
   projectId?: string
   sshConfig?: SshConfig
-  /** The project's extra Claude CLI args, already split. */
+  /** The project's extra CLI args for the tab's agent, already split. */
   extraArgs?: string[]
 }
 
 export interface ChatManagerDeps {
-  sendToWindow: (windowId: number, channel: string, ...args: unknown[]) => void
+  sendToClient: (clientId: string, channel: string, ...args: unknown[]) => void
   /** The local `claude` to run (Settings override, else PATH). */
   resolveLocalClaude: () => string
+  /** The local `codex` / `pi` to run (Settings override, else PATH). */
+  resolveLocalAgent: (agent: 'codex' | 'pi') => string
+  /** Windows: how to start a `.cmd` shim (through cmd.exe). */
+  wrapSpawn?: (file: string, args: string[]) => { file: string; args: string[] }
   /** Env for a local `claude`: the login shell's, as terminal tabs get. */
   localEnv: () => Record<string, string | undefined>
   /** Make sure the project's ssh master is up. */
@@ -41,15 +66,37 @@ export interface ChatManagerDeps {
   remoteCommand: (projectId: string, sshConfig: SshConfig, cwd: string, claudeArgs: string[], env: Record<string, string>) => RemoteCommand
   /** How to run a `!command` for this tab: its shell, locally or on the project's host. */
   bashSpawn: (config: ChatTabConfig, command: string) => BashSpawn
+  /** How to run `claude <args>` outside the session (`claude auth …`), locally or on the project's host. */
+  claudeSpawn: (config: ChatTabConfig, args: string[]) => BashSpawn
   /** Run a script on the project's host and return stdout. */
   remoteExec: (projectId: string, sshConfig: SshConfig, script: string) => Promise<string>
   /** A hook payload from the session, for the status/activity pipeline. */
   onHook: (tabId: string, body: Record<string, unknown>) => void
   onPromptResolved: (tabId: string, prompt: ChatPrompt, allowed: boolean) => void
-  /** The process started or ended (liveness for idle cleanup, status). */
+  /** The process started or ended (liveness, status). */
   onProcessChange: (tabId: string, running: boolean, error?: string) => void
   log: (message: string) => void
+  /** What the tab's agent is told about where it runs (`agent-context.ts`); null for none. */
+  agentContext?: (tabId: string) => string | null
+  /** Env the tab's agent lands/updates its task with (`agentHookEnv`); set on every spawn, local only. */
+  agentEnv?: (tabId: string) => Record<string, string>
+  /** Where the tab's agent reaches DevTool's MCP server (`devtool-mcp.ts`); null for nowhere. */
+  mcpEndpoint?: (tabId: string) => DevtoolMcpEndpoint | null
+  /**
+   * An event with known secret values taken out (`shared/secrets.ts`), before
+   * the state, the windows and the phone see it.
+   */
+  redact?: (event: ChatEvent) => ChatEvent
+  /**
+   * Every chat here signs in from another machine: this host is a DevTool
+   * server, whose windows are on a desktop. `/login` then asks for the pasted
+   * code, as for an SSH project (the CLI's browser would open on the server).
+   */
+  loginRemote?: boolean
 }
+
+/** `claude auth login` turning down a pasted code (it then waits for another). */
+const LOGIN_REJECTED_RE = /invalid|error|fail|expired/i
 
 /**
  * A non-window subscriber (the mobile bridge): called after every event, with the
@@ -65,9 +112,10 @@ interface ChatRuntime {
   config: ChatTabConfig
   state: ChatState
   seq: number
-  attached: Set<number>
+  /** Clients (windows) mounting the tab. */
+  attached: Set<string>
   listeners: Set<ChatListener>
-  session: ChatSession | null
+  session: AgentChatSession | null
   /** History loaded (or being loaded); later attaches wait on it. */
   ready: Promise<void>
   /** The transcript exists on disk, so a (re)start resumes rather than creates. */
@@ -77,6 +125,13 @@ interface ChatRuntime {
   effort?: string
   /** Finished `!command`s whose output goes to Claude with the next message. */
   bashContext: { id: string; blocks: string[] }[]
+  /** Messages sent with `queue` mid-turn, waiting for the turn to end. */
+  queue: ChatSendQueue
+  /** `/login` running `claude auth login`. */
+  loginRun?: LoginRun
+  /** Its output so far, and how long that was when the last code went in. */
+  loginOutput?: () => string
+  loginMark?: number
 }
 
 /**
@@ -94,9 +149,9 @@ export class ClaudeChatManager {
 
   constructor(private readonly deps: ChatManagerDeps) {}
 
-  async attach(windowId: number, tabId: string, config: ChatTabConfig): Promise<ChatSnapshot> {
+  async attach(clientId: string, tabId: string, config: ChatTabConfig): Promise<ChatSnapshot> {
     const runtime = this.runtimeFor(tabId, config)
-    runtime.attached.add(windowId)
+    runtime.attached.add(clientId)
     return this.ready(runtime)
   }
 
@@ -151,15 +206,21 @@ export class ClaudeChatManager {
     return { seq: runtime.seq, state: runtime.state }
   }
 
-  detach(windowId: number, tabId: string): void {
-    this.runtimes.get(tabId)?.attached.delete(windowId)
+  detach(clientId: string, tabId: string): void {
+    this.runtimes.get(tabId)?.attached.delete(clientId)
   }
 
-  detachWindow(windowId: number): void {
-    for (const runtime of this.runtimes.values()) runtime.attached.delete(windowId)
+  detachClient(clientId: string): void {
+    for (const runtime of this.runtimes.values()) runtime.attached.delete(clientId)
   }
 
-  attachedWindows(tabId: string): Set<number> | undefined {
+  /** The agent's last reply in full, from the live timeline; null when the tab has no runtime. */
+  lastReply(tabId: string): string | null {
+    const runtime = this.runtimes.get(tabId)
+    return runtime ? lastReplyFromItems(runtime.state.items) : null
+  }
+
+  attachedClients(tabId: string): Set<string> | undefined {
     return this.runtimes.get(tabId)?.attached
   }
 
@@ -175,10 +236,67 @@ export class ClaudeChatManager {
     return ids
   }
 
-  async send(tabId: string, text: string, images: ChatImage[] = []): Promise<void> {
+  /**
+   * Send a message. Mid-turn, `mode` picks what it does: `steer` (the default, and
+   * what older callers get) hands it to the running turn now; `queue` holds it
+   * until the turn ends, then sends it as the next message.
+   */
+  async send(tabId: string, text: string, images: ChatImage[] = [], mode?: ChatSendMode): Promise<void> {
     const runtime = this.runtimes.get(tabId)
     if (!runtime) throw new Error('chat tab not attached')
     await runtime.ready
+    if (holdsSend(mode, runtime.state)) {
+      if (!runtime.queue.add(text, images, Date.now())) throw new Error('The queue is full. Send or remove a queued message first.')
+      this.emitQueue(runtime)
+      return
+    }
+    await this.sendNow(runtime, text, images)
+  }
+
+  /** Edit, remove, or send now one queued message. False when it is no longer queued. */
+  async queueOp(tabId: string, op: ChatQueueOp): Promise<boolean> {
+    const runtime = this.runtimes.get(tabId)
+    if (!runtime) return false
+    switch (op.op) {
+      case 'edit': {
+        if (!runtime.queue.edit(op.id, op.text)) return false
+        this.emitQueue(runtime)
+        return true
+      }
+      case 'remove': {
+        if (!runtime.queue.take(op.id)) return false
+        this.emitQueue(runtime)
+        return true
+      }
+      case 'send': {
+        const entry = runtime.queue.take(op.id)
+        if (!entry) return false
+        this.emitQueue(runtime)
+        await runtime.ready
+        await this.sendNow(runtime, entry.text, entry.images)
+        return true
+      }
+    }
+  }
+
+  /** The turn ran to its end: the oldest queued message goes out as the next one. */
+  private sendQueued(runtime: ChatRuntime): void {
+    if (this.runtimes.get(runtime.tabId) !== runtime || runtime.state.busy) return
+    const entry = runtime.queue.shift()
+    if (!entry) return
+    this.emitQueue(runtime)
+    this.deps.log(`chatQueueSend tab=${runtime.tabId} left=${runtime.queue.size}`)
+    void this.sendNow(runtime, entry.text, entry.images).catch((err: unknown) => {
+      if (this.runtimes.get(runtime.tabId) !== runtime) return
+      this.emit(runtime, { t: 'notice', text: `Couldn't send a queued message: ${err instanceof Error ? err.message : String(err)}`, tone: 'error' })
+    })
+  }
+
+  private emitQueue(runtime: ChatRuntime): void {
+    this.emit(runtime, { t: 'queue', items: runtime.queue.view() })
+  }
+
+  private async sendNow(runtime: ChatRuntime, text: string, images: ChatImage[]): Promise<void> {
     if (!runtime.session || runtime.session.isEnded()) await this.startSession(runtime)
     if (!runtime.session) return
     const context = runtime.bashContext
@@ -215,8 +333,164 @@ export class ClaudeChatManager {
     this.emit(runtime, { t: 'bash-done', id, ...result })
   }
 
+  /**
+   * `/login`: run `claude auth login` where this tab's `claude` runs, show its
+   * progress as the tab's `login`, then restart an idle process so it signs in
+   * with the new account. A second `/login` replaces the first.
+   */
+  async login(tabId: string, method: ChatLoginMethod): Promise<void> {
+    const runtime = this.runtimes.get(tabId)
+    if (!runtime) throw new Error('chat tab not attached')
+    await runtime.ready
+    if (!this.claudeOnly(runtime, '/login')) return
+    this.endLogin(runtime)
+    const { config } = runtime
+    const remote = this.deps.loginRemote === true || !!(config.sshConfig && config.projectId)
+    const login: ChatLogin = { status: 'running', method, ...(remote ? { remote: true } : {}) }
+    this.emit(runtime, { t: 'login', login })
+    if (config.sshConfig && config.projectId) {
+      try {
+        await this.deps.ensureSsh(config.projectId, config.sshConfig)
+      } catch (err) {
+        this.emit(runtime, { t: 'login', login: { ...login, status: 'failed', error: err instanceof Error ? err.message : String(err) } })
+        return
+      }
+    }
+    // What the CLI has printed so far, and how much of it was there when a code went in.
+    let output = ''
+    const update = (patch: Partial<ChatLogin>): void => {
+      const current = runtime.state.login
+      if (current) this.emit(runtime, { t: 'login', login: { ...current, ...patch } })
+    }
+    const run: LoginRun = startLogin(this.deps.claudeSpawn(config, loginArgs(method)), (text) => {
+      output = text
+      if (runtime.loginRun !== run) return
+      const current = runtime.state.login
+      if (!current) return
+      if (!current.url) {
+        const url = loginUrlFrom(text)
+        if (url) update({ url })
+        return
+      }
+      // A bad code: the CLI says so and waits for another.
+      const reply = current.status === 'verifying' ? text.slice(runtime.loginMark ?? text.length) : ''
+      if (LOGIN_REJECTED_RE.test(reply)) update({ status: 'running', error: outputTail(reply, 2) })
+    })
+    runtime.loginRun = run
+    runtime.loginOutput = () => output
+    const result = await run.done
+    this.deps.log(`chatLogin tab=${tabId} method=${method} ok=${result.ok}`)
+    if (runtime.loginRun !== run || this.runtimes.get(tabId) !== runtime) return
+    runtime.loginRun = undefined
+    if (!result.ok) {
+      update({ status: 'failed', error: outputTail(result.output) || 'Sign-in failed.' })
+      return
+    }
+    const status = await runBash(this.deps.claudeSpawn(config, ['auth', 'status', '--json']))
+    if (this.runtimes.get(tabId) !== runtime) return
+    const account = accountFromStatus(status.stdout)
+    const { error: _error, ...done } = runtime.state.login ?? login
+    this.emit(runtime, { t: 'login', login: { ...done, status: 'done', ...(account ? { account } : {}) } })
+    this.restartForAuth(runtime)
+  }
+
+  /** The code the sign-in page showed, for a running `/login`. */
+  submitLoginCode(tabId: string, code: string): void {
+    const runtime = this.runtimes.get(tabId)
+    const login = runtime?.state.login
+    if (!runtime?.loginRun || !login || login.status !== 'running') return
+    runtime.loginMark = runtime.loginOutput?.().length
+    runtime.loginRun.submitCode(code)
+    const { error: _error, ...rest } = login
+    this.emit(runtime, { t: 'login', login: { ...rest, status: 'verifying' } })
+  }
+
+  /** Stop a running `/login`, or dismiss a finished one. */
+  dismissLogin(tabId: string): void {
+    const runtime = this.runtimes.get(tabId)
+    if (!runtime) return
+    this.endLogin(runtime)
+    this.emit(runtime, { t: 'login', login: null })
+  }
+
+  /** `/logout`: `claude auth logout` where this tab's `claude` runs. */
+  async logout(tabId: string): Promise<void> {
+    const runtime = this.runtimes.get(tabId)
+    if (!runtime) throw new Error('chat tab not attached')
+    await runtime.ready
+    if (!this.claudeOnly(runtime, '/logout')) return
+    this.endLogin(runtime)
+    if (runtime.state.login) this.emit(runtime, { t: 'login', login: null })
+    const { config } = runtime
+    if (config.sshConfig && config.projectId) await this.deps.ensureSsh(config.projectId, config.sshConfig)
+    const result = await runBash(this.deps.claudeSpawn(config, ['auth', 'logout']))
+    this.deps.log(`chatLogout tab=${tabId} exit=${result.exitCode}`)
+    if (this.runtimes.get(tabId) !== runtime) return
+    if (result.exitCode !== 0) {
+      this.emit(runtime, { t: 'notice', text: `Couldn't sign out: ${outputTail(result.stderr || result.stdout) || 'claude auth logout failed.'}`, tone: 'error' })
+      return
+    }
+    this.emit(runtime, { t: 'notice', text: 'Signed out. Use /login to sign in again.', tone: 'muted' })
+    this.restartForAuth(runtime)
+  }
+
+  /** Claude's own commands in another agent's chat: say so instead of running `claude`. */
+  private claudeOnly(runtime: ChatRuntime, command: string): boolean {
+    const agent = runtime.config.agent ?? 'claude'
+    if (agent === 'claude') return true
+    this.emit(runtime, { t: 'notice', text: `${command} is a Claude command; ${CHAT_AGENT_FEATURES[agent].label} signs in from its own terminal.`, tone: 'warning' })
+    return false
+  }
+
+  private endLogin(runtime: ChatRuntime): void {
+    const run = runtime.loginRun
+    runtime.loginRun = undefined
+    runtime.loginOutput = undefined
+    runtime.loginMark = undefined
+    run?.cancel()
+  }
+
+  /**
+   * A running `claude` keeps the credentials it started with: restart it, resuming
+   * the conversation. Mid-turn it is left alone; the next process picks them up.
+   */
+  private restartForAuth(runtime: ChatRuntime): void {
+    if (!runtime.session || runtime.session.isEnded() || runtime.state.busy) return
+    runtime.session.close()
+    void this.startSession(runtime)
+  }
+
   async interrupt(tabId: string): Promise<void> {
     await this.runtimes.get(tabId)?.session?.interrupt()
+  }
+
+  /** The published paths of an artifact's local copy ('' is the page), for a window showing it. */
+  artifactManifest(tabId: string, url: string): string[] {
+    return artifactManifest(this.artifactSources(tabId, url))
+  }
+
+  /** One file of an artifact's local copy, read where the chat runs. */
+  async artifactFile(tabId: string, url: string, published: string): Promise<ArtifactPreviewFile> {
+    const sources = this.artifactSources(tabId, url)
+    const { config } = this.runtimes.get(tabId)!
+    const { sshConfig, projectId } = config
+    return readArtifactFile(sources, published, {
+      cwd: config.cwd,
+      ...(sshConfig && projectId
+        ? { remoteExec: async (script: string) => {
+          await this.deps.ensureSsh(projectId, sshConfig)
+          return this.deps.remoteExec(projectId, sshConfig, script)
+        } }
+        : {})
+    })
+  }
+
+  private artifactSources(tabId: string, url: string): ArtifactSources {
+    const runtime = this.runtimes.get(tabId)
+    if (!runtime) throw new Error('Open the chat this artifact came from, then try again.')
+    const sources = artifactSources(runtime.state.items, url)
+    if (sources instanceof Error) throw sources
+    return sources
   }
 
   /** `/btw`. Starts (resuming) the process when it isn't running, like a send does. */
@@ -283,6 +557,27 @@ export class ClaudeChatManager {
     else this.emit(runtime, { t: 'meta', info: { effort } })
   }
 
+  /** `/plugins`: what the user's own `claude` has installed and can install, seen from `cwd`. */
+  listPlugins(cwd: string): Promise<PluginCatalog> {
+    return listPlugins(this.pluginCli(), cwd)
+  }
+
+  changePlugin(cwd: string, action: PluginAction, id: string, scope?: string): Promise<void> {
+    return changePlugin(this.pluginCli(), cwd, action, id, scope)
+  }
+
+  /** Load the changed plugins into the tab's running session. */
+  async reloadPlugins(tabId: string): Promise<{ reloaded: boolean; errorCount: number }> {
+    const session = this.runtimes.get(tabId)?.session
+    // Codex and Pi chats have no Claude plugins.
+    if (!(session instanceof ChatSession) || session.isEnded()) return { reloaded: false, errorCount: 0 }
+    return session.reloadPlugins()
+  }
+
+  private pluginCli(): { executable: () => string; env: () => Record<string, string | undefined> } {
+    return { executable: () => this.deps.resolveLocalClaude(), env: () => this.deps.localEnv() }
+  }
+
   /** End the process but keep the timeline (e.g. before the tab turns into a terminal). */
   stop(tabId: string): void {
     this.runtimes.get(tabId)?.session?.close()
@@ -292,6 +587,7 @@ export class ClaudeChatManager {
   close(tabId: string): void {
     const runtime = this.runtimes.get(tabId)
     if (!runtime) return
+    this.endLogin(runtime)
     runtime.session?.close()
     this.runtimes.delete(tabId)
   }
@@ -311,7 +607,8 @@ export class ClaudeChatManager {
       session: null,
       ready: Promise.resolve(),
       hasTranscript: false,
-      bashContext: []
+      bashContext: [],
+      queue: new ChatSendQueue(() => `q-${randomUUID()}`)
     }
     runtime.ready = this.loadHistory(runtime)
     this.runtimes.set(tabId, runtime)
@@ -320,6 +617,8 @@ export class ClaudeChatManager {
 
   private async loadHistory(runtime: ChatRuntime): Promise<void> {
     const { sessionId, cwd, projectId, sshConfig } = runtime.config
+    // Codex and Pi read their own history back when their session starts.
+    if ((runtime.config.agent ?? 'claude') !== 'claude') return
     if (!SESSION_ID_RE.test(sessionId)) return
     try {
       let messages: unknown[]
@@ -340,6 +639,8 @@ export class ClaudeChatManager {
 
   private async startSession(runtime: ChatRuntime): Promise<void> {
     if (runtime.session && !runtime.session.isEnded()) return
+    const agent = runtime.config.agent ?? 'claude'
+    if (agent !== 'claude') return this.startAgentSession(runtime, agent)
     const { tabId, config } = runtime
     const remote = config.sshConfig && config.projectId ? { projectId: config.projectId, sshConfig: config.sshConfig } : null
     let session: ChatSession | null = null
@@ -366,7 +667,7 @@ export class ClaudeChatManager {
         }
       )
     } else {
-      env = this.deps.localEnv()
+      env = { ...this.deps.localEnv(), ...this.deps.agentEnv?.(tabId), [TAB_OWNER_ENV]: tabId }
       executable = this.deps.resolveLocalClaude()
     }
 
@@ -380,7 +681,12 @@ export class ClaudeChatManager {
       model: runtime.model,
       permissionMode: runtime.permissionMode,
       effort: runtime.effort,
+      appendSystemPrompt: this.deps.agentContext?.(tabId) ?? undefined,
+      // The agent runs on the project's host over SSH, which can't reach this one's MCP server.
+      mcp: remote ? null : this.deps.mcpEndpoint?.(tabId) ?? null,
       spawn,
+      // A remote session's processes are on the other machine.
+      ...(remote ? {} : { detectServers: () => detectServerTasks(config.sessionId) }),
       onEvent,
       onHook: (body) => {
         if (runtime.session === session) this.deps.onHook(tabId, body)
@@ -408,11 +714,70 @@ export class ClaudeChatManager {
     }
   }
 
-  private emit(runtime: ChatRuntime, event: ChatEvent): void {
-    runtime.state = reduceChat(runtime.state, event)
+  /** A Codex or Pi chat: local, or on the DevTool server this host is. SSH projects use the terminal tab. */
+  private async startAgentSession(runtime: ChatRuntime, agent: 'codex' | 'pi'): Promise<void> {
+    const { tabId, config } = runtime
+    const label = CHAT_AGENT_FEATURES[agent].label
+    if (config.sshConfig && config.projectId) {
+      this.emit(runtime, { t: 'process', state: 'exited', at: Date.now(), error: `${label} chat isn't available for SSH projects yet. Open ${label} in a terminal tab instead.` })
+      return
+    }
+    let session: AgentChatSession | null = null
+    const options = {
+      cwd: config.cwd,
+      sessionId: config.sessionId,
+      executable: this.deps.resolveLocalAgent(agent),
+      env: { ...this.deps.localEnv(), ...this.deps.agentEnv?.(tabId), [TAB_OWNER_ENV]: tabId },
+      extraArgs: agentExtraArgs(agent, this.deps.mcpEndpoint?.(tabId) ?? null, this.deps.agentContext?.(tabId) ?? null, config.extraArgs),
+      model: runtime.model,
+      permissionMode: runtime.permissionMode,
+      effort: runtime.effort,
+      wrap: this.deps.wrapSpawn,
+      onEvent: (event: ChatEvent): void => {
+        if (runtime.session === session) this.emit(runtime, event)
+      },
+      onHook: (body: Record<string, unknown>): void => {
+        if (runtime.session === session) this.deps.onHook(tabId, body)
+      },
+      onPromptResolved: (prompt: ChatPrompt, allowed: boolean): void => {
+        if (runtime.session === session) this.deps.onPromptResolved(tabId, prompt, allowed)
+      },
+      onExit: (error?: string): void => {
+        if (runtime.session !== session) return
+        this.deps.log(`chatExit tab=${tabId} agent=${agent}${error ? ` error=${JSON.stringify(error.slice(0, 300))}` : ''}`)
+        this.deps.onProcessChange(tabId, false, error)
+      },
+      // A new thread: a restart resumes it, not the id the tab was made with.
+      onSessionId: (id: string): void => {
+        if (runtime.session === session) runtime.config = { ...runtime.config, sessionId: id }
+      },
+      log: this.deps.log
+    }
+    session = agent === 'codex' ? new CodexChatSession(options) : new PiChatSession(options)
+    runtime.session = session
+    this.deps.log(`chatStart tab=${tabId} agent=${agent} exe=${options.executable}`)
+    this.deps.onProcessChange(tabId, true)
+    try {
+      await session.start()
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      if (runtime.state.process !== 'exited') this.emit(runtime, { t: 'process', state: 'exited', at: Date.now(), error: `Couldn't start ${label}: ${message}` })
+      runtime.session = null
+      this.deps.onProcessChange(tabId, false, message)
+    }
+  }
+
+  private emit(runtime: ChatRuntime, raw: ChatEvent): void {
+    const event = this.deps.redact ? this.deps.redact(raw) : raw
+    const prev = runtime.state
+    runtime.state = reduceChat(prev, event)
+    // After this event has gone out everywhere, so the queued send's own events follow it.
+    if (runtime.queue.size > 0 && turnEnd(prev, runtime.state, event) === 'done') {
+      setTimeout(() => this.sendQueued(runtime), 0)
+    }
     runtime.seq += 1
-    for (const windowId of runtime.attached) {
-      this.deps.sendToWindow(windowId, 'chat-event', runtime.tabId, runtime.seq, event)
+    for (const clientId of runtime.attached) {
+      this.deps.sendToClient(clientId, 'chat-event', runtime.tabId, runtime.seq, event)
     }
     for (const listener of runtime.listeners) {
       try {
@@ -429,4 +794,19 @@ export class ClaudeChatManager {
       }
     }
   }
+}
+
+/**
+ * A Codex or Pi chat's args, DevTool's ahead of the project's own: for Codex its
+ * MCP server and DevTool's note as developer instructions (a TOML string; JSON's
+ * escapes are TOML's), for Pi the note appended to its system prompt. The note
+ * is left out on Windows, where an agent's `.cmd` shim runs under cmd.exe, which
+ * would reinterpret it.
+ */
+export function agentExtraArgs(agent: 'codex' | 'pi', mcp: DevtoolMcpEndpoint | null, context: string | null, extraArgs: string[] | undefined, platform: string = process.platform): string[] | undefined {
+  const note = platform !== 'win32' ? context : null
+  const ours = agent === 'codex'
+    ? [...(mcp ? codexMcpArgs(mcp) : []), ...(note ? ['-c', `developer_instructions=${JSON.stringify(note)}`] : [])]
+    : note ? ['--append-system-prompt', note] : []
+  return ours.length > 0 ? [...ours, ...(extraArgs ?? [])] : extraArgs
 }

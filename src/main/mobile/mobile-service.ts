@@ -1,15 +1,19 @@
+import type { StreamRunState } from '../../shared/stream-run'
 import type { AgentActivity } from '../../shared/agent-activity'
 import {
   normalizeRelayUrl,
   type MobileConfig,
   type MobileConnectionState,
+  type MobileIncompatiblePhone,
   type MobilePairedDevice,
   type MobilePairingInvite,
   type MobilePendingRequest,
   type MobileState
 } from '../../shared/mobile'
-import type { ProjectsData, TabStatusValue } from '../../shared/types'
+import type { GitDiffSummary, ProjectsData, TabStatusValue } from '../../shared/types'
+import type { PlanAccount } from '../../shared/plan-limits'
 import { buildInbox, inboxContentKey } from './inbox'
+import { MOVE_FROZEN_REASON } from '../host-move/quiesce'
 import type { ChatBridge, ChatPhone } from './chat-bridge'
 import type { MobilePairing, MobilePushRegistration } from './pairings-store'
 import {
@@ -19,10 +23,73 @@ import {
   b64uEncode,
   constantTimeEqual,
   deviceId,
-  parseChatNewParams,
+  parseStreamNewParams,
+  parseStreamRunParams,
+  parseStreamLogsParams,
+  parseStreamPushParams,
+  type StreamPushParams,
+  type InboxMove,
+  type StreamPushResult as MobileStreamPushResult,
+  type StreamPushStatusResult,
+  parseStreamCommandsParams,
+  parseStreamCommandsSetParams,
+  type StreamCommandsParams,
+  type StreamCommandsResult,
+  type StreamCommandsSetParams,
+  type StreamCommandsSuggestResult,
+  parseProjectNewParams,
+  parseBranchesListParams,
+  parseTokensUsageParams,
+  type TokensUsageParams,
+  type TokensUsageResult,
+  type StreamNewParams,
+  type StreamRunParams,
+  type StreamLogsParams,
+  type StreamLogsResult,
+  type ProjectNewParams,
+  type BranchesListResult,
+  parseTaskNewParams,
+  parseTaskCloseParams,
+  parseTaskLandParams,
+  parseChatForkParams,
+  type ChatForkParams,
+  type ChatForkResult,
+  type TaskLandParams,
+  type TaskLandResult,
+  parseTabCloseParams,
+  parsePinSetParams,
+  type PinSetParams,
+  parseTaskTriageParams,
+  parseTaskDraftStartParams,
+  type TaskDraftStartParams,
+  type TaskTriageParams,
+  parseQueueUpdateParams,
+  parseQueueRunParams,
+  type QueueUpdateParams,
+  type QueueRunParams,
+  parseScheduleUpdateParams,
+  parseScheduleRunParams,
+  type ScheduleUpdateParams,
+  type ScheduleRunParams,
+  type TaskNewParams,
+  type TaskCloseParams,
+  type TaskCloseResult,
   parseChatParams,
+  parseChatSettingsParams,
+  parseChatImageParams,
+  parseChatCommandsParams,
+  parseChatBtwParams,
+  parseChatBashParams,
+  parseChatSearchParams,
+  parseChatQueueParams,
+  parseChatTaskStopParams,
+  parseChatPermissionsParams,
+  parseChatPermissionsUpdateParams,
+  parseChatPluginsParams,
+  parseChatPluginsChangeParams,
   parsePushParams,
   PushOp,
+  PROTOCOL_VERSION,
   ProtocolError
 } from '../../../protocol/ts/index.ts'
 import type {
@@ -39,7 +106,8 @@ import type {
   PushResultValue,
   RevokeMessage,
   PushMessage,
-  PushedMessage
+  PushedMessage,
+  ChatParams
 } from '../../../protocol/ts/index.ts'
 
 /** What the service sends through the relay once authenticated (SPEC.md §3.2, §3.4). */
@@ -78,6 +146,12 @@ export interface RelayTransport {
   getState(): RelayTransportState
   onMessage(listener: (message: RelayServerMessage) => void): () => void
   onStateChange(listener: (state: RelayTransportState) => void): () => void
+  /**
+   * The relay keeps one offer per host. When a shared socket's other user (a
+   * desktop's server invite, a server's desktop code) sends its own `offer`, this
+   * QR stops working, so the service drops it.
+   */
+  onOfferTaken?(listener: () => void): () => void
 }
 
 /** What a phone's channel asks of the service. */
@@ -89,6 +163,11 @@ export interface ChannelHooks {
    * message 2 says. Called synchronously, before message 2 is written.
    */
   onHello(hello: VerifiedHello): HandshakeResult
+  /**
+   * Message 1 named a protocol version this desktop can't speak (§4.3); message 2
+   * answers `incompatible`. `update` is the side that is too old.
+   */
+  onIncompatible?(info: { update: 'phone' | 'desktop'; deviceName?: string }): void
   /** Message 2 went out; transport messages may flow (for `ok` and `pending`). */
   onEstablished(result: HandshakeResult): void
   /** A decrypted, parsed app message (SPEC.md §4.4). Unknown types never reach here. */
@@ -176,11 +255,90 @@ export interface MobileServiceDeps {
   timers?: MobileTimers
   /** Claude chat tabs (`chat.*`, SPEC.md §6). Without it those ops answer `unsupported`. */
   chat?: Pick<ChatBridge, 'request' | 'dropPhone' | 'dropAll' | 'projectsChanged'>
-  /** `chat.new` (SPEC.md §8.2): adds a chat tab to a task. Without it the op answers `unsupported`. */
-  newChat?(taskId: string): { ok: true; tabId: string } | { ok: false; code: string; message: string }
+  /** `task.new` (SPEC.md §8.4): a task with a chat started on a prompt. Without it the op answers `unsupported`. */
+  newTask?(phoneId: string, params: TaskNewParams): Promise<{ ok: true; taskId: string; tabId: string } | { ok: false; code: string; message: string }>
+  /**
+   * `task.close` (SPEC.md §8.7). Without it the op answers `unsupported`. `phone.version`
+   * is the session's protocol version: a version 2 phone knows no `landing` result.
+   */
+  closeTask?(params: TaskCloseParams, phone: { version: number }): Promise<{ ok: true; result: TaskCloseResult } | { ok: false; code: string; message: string }>
+  /** `task.land` (SPEC.md §8.15). Without it the op answers `unsupported`. */
+  landTask?(params: TaskLandParams): Promise<{ ok: true; result: TaskLandResult } | { ok: false; code: string; message: string }>
+  /** `task.draft.start` (SPEC.md §8.31). Without it the op answers `unsupported`. */
+  startDraft?(params: TaskDraftStartParams): Promise<{ ok: true } | { ok: false; code: string; message: string }>
+  /** `chat.fork` (SPEC.md §8.27). Without it the op answers `unsupported`. */
+  forkChat?(params: ChatForkParams): Promise<{ ok: true; result: ChatForkResult } | { ok: false; code: string; message: string }>
+  /** `tab.close` (SPEC.md §8.8). Without it the op answers `unsupported`. */
+  closeTab?(tabId: string): Promise<{ ok: true } | { ok: false; code: string; message: string }>
+  /** `pin.set` (SPEC.md §8.10). Without it the op answers `unsupported`. */
+  setPin?(params: PinSetParams): { ok: true } | { ok: false; code: string; message: string }
+  /** `task.triage` (SPEC.md §8.11). Without it the op answers `unsupported`. */
+  triageTask?(params: TaskTriageParams): { ok: true } | { ok: false; code: string; message: string }
+  /** `stream.new` (SPEC.md §8.12). Without it the op answers `unsupported`. */
+  newStream?(params: StreamNewParams): Promise<{ ok: true; streamId: string } | { ok: false; code: string; message: string }>
+  /** `project.new` (SPEC.md §8.18). Without it the op answers `unsupported`. */
+  newProject?(params: ProjectNewParams): Promise<{ ok: true; projectId: string } | { ok: false; code: string; message: string }>
+  /** Local projects whose folder is gone (§4.4 `missingFolder`); a change sends a fresh inbox. */
+  missingFolders?: { peek(): ReadonlySet<string>; subscribe(listener: () => void): () => void }
+  /**
+   * Project moves (SPEC.md §8.30): the projects this host froze to move them away,
+   * and the moves a desktop drives (a server has none). A change sends a fresh inbox.
+   */
+  projectMoves?: { moving(): ReadonlySet<string>; list(): InboxMove[]; subscribe(listener: () => void): () => void }
+  /** Plan windows per claude.ai login (§4.4 `limits`); a change sends a fresh inbox. */
+  planLimits?: { peek(): PlanAccount[]; subscribe(listener: () => void): () => void }
+  /** Tasks' lines added and removed (§4.4 `diff`); a change sends a fresh inbox. */
+  taskDiffs?: { peek(): ReadonlyMap<string, GitDiffSummary>; subscribe(listener: () => void): () => void }
+  /** Streams' app runs (§8.19): the inbox's `run` fields, `stream.run` and `stream.logs`. A change sends a fresh inbox. */
+  streamRuns?: {
+    /** The stream's command runs, in the order they first ran. */
+    states(streamId: string): StreamRunState[]
+    subscribe(listener: () => void): () => void
+    control(params: StreamRunParams): Promise<{ ok: true } | { ok: false; code: string; message: string }>
+    logs(params: StreamLogsParams): { ok: true; result: StreamLogsResult } | { ok: false; code: string; message: string }
+  }
+  /** `stream.push.status` and `stream.push` (SPEC.md §8.29). Without it both answer `unsupported`. */
+  streamPush?: {
+    status(params: StreamPushParams): Promise<{ ok: true; result: StreamPushStatusResult } | { ok: false; code: string; message: string }>
+    push(params: StreamPushParams): Promise<{ ok: true; result: MobileStreamPushResult } | { ok: false; code: string; message: string }>
+  }
+  /** `stream.commands.get`, `.set` and `.suggest` (SPEC.md §8.21). Without it the three answer `unsupported`. */
+  streamCommands?: {
+    get(params: StreamCommandsParams): { ok: true; result: StreamCommandsResult } | { ok: false; code: string; message: string }
+    set(params: StreamCommandsSetParams): { ok: true } | { ok: false; code: string; message: string }
+    suggest(params: StreamCommandsParams): Promise<{ ok: true; result: StreamCommandsSuggestResult } | { ok: false; code: string; message: string }>
+  }
+  /** `branches.list` (SPEC.md §8.13). Without it the op answers `unsupported`. */
+  listBranches?(projectId: string): Promise<({ ok: true } & BranchesListResult) | { ok: false; code: string; message: string }>
+  /** `tokens.usage` (SPEC.md §8.22). Without it the op answers `unsupported`. */
+  tokensUsage?(params: TokensUsageParams): Promise<{ ok: true; result: TokensUsageResult } | { ok: false; code: string; message: string }>
+  /** `queue.update` (SPEC.md §8.16). Without it (or `runQueued`) both queue ops answer `unsupported`. */
+  updateQueue?(params: QueueUpdateParams): { ok: true; itemId?: string } | { ok: false; code: string; message: string }
+  /** `queue.run` (SPEC.md §8.16): starts a queued prompt as a new task. */
+  runQueued?(params: QueueRunParams): Promise<{ ok: true; taskId: string } | { ok: false; code: string; message: string }>
+  /** `schedule.update` (SPEC.md §8.25). Without it (or `runSchedule`) both schedule ops answer `unsupported`. */
+  updateSchedule?(params: ScheduleUpdateParams): { ok: true; scheduleId: string } | { ok: false; code: string; message: string }
+  /** `schedule.run` (SPEC.md §8.25): starts a run of the schedule now. */
+  runSchedule?(params: ScheduleRunParams): Promise<{ ok: true; taskId: string } | { ok: false; code: string; message: string }>
 }
 
 // ---- The service -----------------------------------------------------------------
+
+/** Tab ops with params of their own (§8); the rest go through `parseChatParams`. */
+const CHAT_PARAM_PARSERS: Record<string, (params: unknown) => ChatParams> = {
+  [AppOp.ChatSettings]: parseChatSettingsParams,
+  [AppOp.ChatImage]: parseChatImageParams,
+  [AppOp.ChatCommands]: parseChatCommandsParams,
+  [AppOp.ChatBtw]: parseChatBtwParams,
+  [AppOp.ChatBash]: parseChatBashParams,
+  [AppOp.ChatSearch]: parseChatSearchParams,
+  [AppOp.ChatQueue]: parseChatQueueParams,
+  [AppOp.ChatTaskStop]: parseChatTaskStopParams,
+  [AppOp.ChatPermissions]: parseChatPermissionsParams,
+  [AppOp.ChatPermissionsUpdate]: parseChatPermissionsUpdateParams,
+  [AppOp.ChatPlugins]: parseChatPluginsParams,
+  [AppOp.ChatPluginsChange]: parseChatPluginsChangeParams
+}
 
 /** Inbox events go out at most this often per phone, trailing edge included. */
 export const INBOX_THROTTLE_MS = 1000
@@ -208,6 +366,8 @@ interface Session {
   lastInboxKey: string | null
   /** This session's handle in the chat bridge; replaced by every handshake. */
   chatPhone: ChatPhone
+  /** The protocol version this session speaks (§4.3): the lower of the two hellos' `v`. */
+  version: number
 }
 
 interface PendingRequest extends Omit<MobilePendingRequest, 'online'> {
@@ -255,6 +415,8 @@ export class MobileService {
   /** Bumped by every start/cancel so a slow `createInvite` cannot resurrect a cancelled one. */
   private inviteGeneration = 0
   private pending: PendingRequest | null = null
+  /** Phones whose last handshake was refused for its version, by phone ID (SPEC.md §4.3). */
+  private readonly incompatible = new Map<string, MobileIncompatiblePhone>()
   private pendingTimer: unknown = null
   private acceptedWhileAway: AcceptedWhileAway | null = null
   private inboxTimer: unknown = null
@@ -276,7 +438,12 @@ export class MobileService {
         this.deps.chat?.projectsChanged()
         this.scheduleInbox()
       }),
-      this.deps.activity.subscribe(() => this.scheduleInbox())
+      this.deps.activity.subscribe(() => this.scheduleInbox()),
+      ...(this.deps.missingFolders ? [this.deps.missingFolders.subscribe(() => this.scheduleInbox())] : []),
+      ...(this.deps.streamRuns ? [this.deps.streamRuns.subscribe(() => this.scheduleInbox())] : []),
+      ...(this.deps.taskDiffs ? [this.deps.taskDiffs.subscribe(() => this.scheduleInbox())] : []),
+      ...(this.deps.planLimits ? [this.deps.planLimits.subscribe(() => this.scheduleInbox())] : []),
+      ...(this.deps.projectMoves ? [this.deps.projectMoves.subscribe(() => this.scheduleInbox())] : [])
     ]
     if (this.deps.getConfig().enabled) this.connect()
     this.emitState()
@@ -297,8 +464,16 @@ export class MobileService {
     const config = this.deps.getConfig()
     const pairings = this.deps.pairings.list()
     const devices: MobilePairedDevice[] = pairings
-      .map((p) => ({ id: p.id, name: p.name, pairedAt: p.pairedAt, lastSeen: p.lastSeen, online: this.online.has(p.id), push: !!p.push }))
+      .map((p) => {
+        const outdated = this.incompatible.get(p.id)?.update
+        return { id: p.id, name: p.name, pairedAt: p.pairedAt, lastSeen: p.lastSeen, online: this.online.has(p.id), push: !!p.push, ...(outdated ? { outdated } : {}) }
+      })
       .sort((a, b) => a.pairedAt - b.pairedAt)
+    // A pairing attempt from an app too old (or too new) for this desktop.
+    const unpaired = [...this.incompatible.entries()]
+      .filter(([id]) => !this.deps.pairings.get(id))
+      .map(([, phone]) => phone)
+      .sort((a, b) => b.at - a.at)[0]
     return {
       enabled: config.enabled,
       relayUrl: config.relayUrl,
@@ -313,7 +488,8 @@ export class MobileService {
             online: this.online.has(this.pending.phoneId) || this.sessions.has(this.pending.phoneId)
           }
         : null,
-      devices
+      devices,
+      ...(unpaired ? { incompatible: unpaired } : {})
     }
   }
 
@@ -428,6 +604,7 @@ export class MobileService {
       if (session.role === 'paired') session.channel.send({ t: 'evt', e: 'pairing', status: 'revoked' })
       this.dropSession(phoneId)
     }
+    this.incompatible.delete(phoneId)
     const removed = this.deps.pairings.remove(phoneId)
     if (!removed) throw new MobileError('No such paired device')
     // Kept until the relay has it: a phone the relay still routes could keep talking.
@@ -481,6 +658,50 @@ export class MobileService {
     for (const id of [...this.pushReplies.keys()]) this.settlePush(id, 'error')
   }
 
+  /**
+   * Parse `params` (`bad-request` on failure), run `work`, and answer once it settles,
+   * unless this phone's session has been replaced by then.
+   */
+  /**
+   * A phone op that would change a project moving away (SPEC.md §8.30): the
+   * move packed it after the freeze, so the change would be lost on the target.
+   */
+  private movingRefusal(projectId: string | undefined): { ok: false; code: string; message: string } | null {
+    if (!projectId || !this.deps.projectMoves?.moving().has(projectId)) return null
+    return { ok: false, code: AppErrorCode.Unsupported, message: MOVE_FROZEN_REASON }
+  }
+
+  private projectOfTask(taskId: string): string | undefined {
+    return this.deps.projects.peek().projects
+      .find(p => p.streams.some(s => s.tasks.some(t => t.id === taskId)))?.id
+  }
+
+  private answerLater<P>(
+    session: Session,
+    id: number,
+    op: string,
+    parse: () => P,
+    work: (params: P) => Promise<{ ok: true; result: unknown; log: string } | { ok: false; code: string; message: string }>
+  ): void {
+    let params: P
+    try {
+      params = parse()
+    } catch (err) {
+      if (!(err instanceof ProtocolError)) throw err
+      session.channel.send({ t: 'res', id, ok: false, error: { code: AppErrorCode.BadRequest, message: err.message } })
+      return
+    }
+    work(params)
+      .catch((err: unknown) => ({ ok: false as const, code: AppErrorCode.Internal, message: err instanceof Error ? err.message : String(err) }))
+      .then((outcome) => {
+        this.log(`${op} phone=${session.phoneId} ${outcome.ok ? outcome.log : `error=${outcome.code}`}`)
+        if (this.sessions.get(session.phoneId) !== session) return
+        session.channel.send(outcome.ok
+          ? { t: 'res', id, ok: true, result: outcome.result }
+          : { t: 'res', id, ok: false, error: { code: outcome.code, message: outcome.message } })
+      })
+  }
+
   private handlePushOp(session: Session, id: number, op: string, params: unknown): boolean {
     let parsed: ReturnType<typeof parsePushParams>
     try {
@@ -506,9 +727,19 @@ export class MobileService {
     this.transport = transport
     this.transportUnsubs = [
       transport.onStateChange((state) => this.handleTransportState(state)),
-      transport.onMessage((message) => this.handleRelayMessage(message))
+      transport.onMessage((message) => this.handleRelayMessage(message)),
+      ...(transport.onOfferTaken ? [transport.onOfferTaken(() => this.offerTaken())] : [])
     ]
     transport.connect(this.deps.getConfig().relayUrl)
+    this.emitState()
+  }
+
+  /** Another offer (a server invite, a server's desktop code) took the relay's one slot: the QR on screen is dead. */
+  private offerTaken(): void {
+    if (!this.invite) return
+    this.log('pairing QR replaced by another offer')
+    this.inviteGeneration++
+    this.clearInvite()
     this.emitState()
   }
 
@@ -617,17 +848,29 @@ export class MobileService {
       role: 'handshaking',
       seq: 0,
       lastInboxKey: null,
-      chatPhone: undefined as unknown as ChatPhone
+      chatPhone: undefined as unknown as ChatPhone,
+      version: PROTOCOL_VERSION
     }
     session.chatPhone = this.chatPhoneFor(session)
     session.channel = this.deps.channels.create(phoneId, {
       sendFrame: (data) => {
         this.transport?.send({ t: 'frame', to: phoneId, data: b64uEncode(data) })
       },
+      onIncompatible: ({ update }) => {
+        // The hello's own deviceName is unauthenticated; only a paired phone's stored name is shown.
+        const name = this.deps.pairings.get(phoneId)?.name ?? 'A phone'
+        this.incompatible.set(phoneId, { name, update, at: this.timers.now() })
+        this.log(`handshake phone=${phoneId} result=incompatible update=${update}`)
+        this.emitState()
+      },
       onHello: (hello) => {
+        // Its version is fine now (it updated, or this desktop did).
+        if (this.incompatible.delete(phoneId)) this.emitState()
         // A new handshake on an existing channel starts a new session.
         session.seq = 0
         session.lastInboxKey = null
+        // The channel only gets here once the versions negotiated (§4.3).
+        session.version = Math.min(hello.hello.v, PROTOCOL_VERSION)
         this.resetChat(session)
         const result = this.decideHandshake(phoneId, hello)
         session.role = result === 'ok' ? 'paired' : result === 'pending' ? 'pending' : 'refused'
@@ -745,26 +988,245 @@ export class MobileService {
       return
     }
     if (this.handlePushOp(session, id, message.op, message.params)) return
-    if (message.op === AppOp.ChatNew && this.deps.newChat) {
-      let taskId: string
+    if (message.op === AppOp.TaskNew && this.deps.newTask) {
+      let params: TaskNewParams
       try {
-        taskId = parseChatNewParams(message.params).taskId
+        params = parseTaskNewParams(message.params)
       } catch (err) {
         if (!(err instanceof ProtocolError)) throw err
         session.channel.send({ t: 'res', id, ok: false, error: { code: AppErrorCode.BadRequest, message: err.message } })
         return
       }
-      const outcome = this.deps.newChat(taskId)
-      this.log(`chat.new task=${taskId} phone=${session.phoneId} ${outcome.ok ? `tab=${outcome.tabId}` : `error=${outcome.code}`}`)
+      this.deps.newTask(session.phoneId, params)
+        .catch((err: unknown) => ({ ok: false as const, code: AppErrorCode.Internal, message: err instanceof Error ? err.message : String(err) }))
+        .then((outcome) => {
+          this.log(`task.new project=${params.projectId} phone=${session.phoneId} ${outcome.ok ? `task=${outcome.taskId} tab=${outcome.tabId}` : `error=${outcome.code}`}`)
+          if (this.sessions.get(session.phoneId) !== session) return
+          session.channel.send(outcome.ok
+            ? { t: 'res', id, ok: true, result: { taskId: outcome.taskId, tabId: outcome.tabId } }
+            : { t: 'res', id, ok: false, error: { code: outcome.code, message: outcome.message } })
+        })
+      return
+    }
+    if (message.op === AppOp.TaskClose && this.deps.closeTask) {
+      const closeTask = this.deps.closeTask
+      this.answerLater(session, id, message.op, () => parseTaskCloseParams(message.params), async (params) => {
+        const moving = this.movingRefusal(this.projectOfTask(params.taskId))
+        if (moving) return moving
+        const outcome = await closeTask(params, { version: session.version })
+        return outcome.ok ? { ok: true, result: outcome.result, log: `task=${params.taskId} closed=${outcome.result.closed}` } : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.TaskLand && this.deps.landTask) {
+      const landTask = this.deps.landTask
+      this.answerLater(session, id, message.op, () => parseTaskLandParams(message.params), async (params) => {
+        const moving = this.movingRefusal(this.projectOfTask(params.taskId))
+        if (moving) return moving
+        const outcome = await landTask(params)
+        return outcome.ok ? { ok: true, result: outcome.result, log: `task=${params.taskId} action=${params.action} status=${outcome.result.status}` } : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.TaskDraftStart && this.deps.startDraft) {
+      const startDraft = this.deps.startDraft
+      this.answerLater(session, id, message.op, () => parseTaskDraftStartParams(message.params), async (params) => {
+        const moving = this.movingRefusal(this.projectOfTask(params.taskId))
+        if (moving) return moving
+        const outcome = await startDraft(params)
+        return outcome.ok ? { ok: true, result: {}, log: `task=${params.taskId}` } : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.ChatFork && this.deps.forkChat) {
+      const forkChat = this.deps.forkChat
+      this.answerLater(session, id, message.op, () => parseChatForkParams(message.params), async (params) => {
+        const outcome = await forkChat(params)
+        return outcome.ok ? { ok: true, result: outcome.result, log: `tab=${params.tabId} fork=${outcome.result.taskId}` } : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.TabClose && this.deps.closeTab) {
+      const closeTab = this.deps.closeTab
+      this.answerLater(session, id, message.op, () => parseTabCloseParams(message.params), async ({ tabId }) => {
+        const outcome = await closeTab(tabId)
+        return outcome.ok ? { ok: true, result: {}, log: `tab=${tabId}` } : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.ProjectNew && this.deps.newProject) {
+      const newProject = this.deps.newProject
+      this.answerLater(session, id, message.op, () => parseProjectNewParams(message.params), async (params) => {
+        const outcome = await newProject(params)
+        return outcome.ok ? { ok: true, result: { projectId: outcome.projectId }, log: `project=${outcome.projectId}` } : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.StreamNew && this.deps.newStream) {
+      const newStream = this.deps.newStream
+      this.answerLater(session, id, message.op, () => parseStreamNewParams(message.params), async (params) => {
+        const moving = this.movingRefusal(params.projectId)
+        if (moving) return moving
+        const outcome = await newStream(params)
+        return outcome.ok
+          ? { ok: true, result: { streamId: outcome.streamId }, log: `project=${params.projectId} worktree=${params.worktree} stream=${outcome.streamId}` }
+          : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.StreamRun && this.deps.streamRuns) {
+      const runs = this.deps.streamRuns
+      this.answerLater(session, id, message.op, () => parseStreamRunParams(message.params), async (params) => {
+        const outcome = await runs.control(params)
+        return outcome.ok ? { ok: true, result: {}, log: `stream=${params.streamId} action=${params.action}` } : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.StreamLogs && this.deps.streamRuns) {
+      const runs = this.deps.streamRuns
+      this.answerLater(session, id, message.op, () => parseStreamLogsParams(message.params), async (params) => {
+        const outcome = runs.logs(params)
+        return outcome.ok ? { ok: true, result: outcome.result, log: `stream=${params.streamId} chars=${outcome.result.text.length}` } : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.StreamPushStatus && this.deps.streamPush) {
+      const push = this.deps.streamPush
+      this.answerLater(session, id, message.op, () => parseStreamPushParams(message.params), async (params) => {
+        const outcome = await push.status(params)
+        return outcome.ok ? { ok: true, result: outcome.result, log: `stream=${params.streamId} ahead=${outcome.result.ahead}` } : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.StreamPush && this.deps.streamPush) {
+      const push = this.deps.streamPush
+      this.answerLater(session, id, message.op, () => parseStreamPushParams(message.params), async (params) => {
+        const outcome = await push.push(params)
+        return outcome.ok ? { ok: true, result: outcome.result, log: `stream=${params.streamId} status=${outcome.result.status}` } : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.StreamCommandsGet && this.deps.streamCommands) {
+      const commands = this.deps.streamCommands
+      this.answerLater(session, id, message.op, () => parseStreamCommandsParams(message.params), async (params) => {
+        const outcome = commands.get(params)
+        return outcome.ok ? { ok: true, result: outcome.result, log: `project=${params.projectId} stream=${params.streamId ?? '-'} commands=${outcome.result.commands.length}` } : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.StreamCommandsSet && this.deps.streamCommands) {
+      const commands = this.deps.streamCommands
+      this.answerLater(session, id, message.op, () => parseStreamCommandsSetParams(message.params), async (params) => {
+        const moving = this.movingRefusal(params.projectId)
+        if (moving) return moving
+        const outcome = commands.set(params)
+        return outcome.ok ? { ok: true, result: {}, log: `project=${params.projectId} stream=${params.streamId ?? '-'} commands=${params.commands.length}` } : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.StreamCommandsSuggest && this.deps.streamCommands) {
+      const commands = this.deps.streamCommands
+      this.answerLater(session, id, message.op, () => parseStreamCommandsParams(message.params), async (params) => {
+        const outcome = await commands.suggest(params)
+        return outcome.ok ? { ok: true, result: outcome.result, log: `project=${params.projectId} stream=${params.streamId ?? '-'} suggested=${outcome.result.commands.length}` } : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.BranchesList && this.deps.listBranches) {
+      const listBranches = this.deps.listBranches
+      this.answerLater(session, id, message.op, () => parseBranchesListParams(message.params), async ({ projectId }) => {
+        const outcome = await listBranches(projectId)
+        return outcome.ok
+          ? { ok: true, result: { branches: outcome.branches, defaultBase: outcome.defaultBase }, log: `project=${projectId} branches=${outcome.branches.length}` }
+          : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.TokensUsage && this.deps.tokensUsage) {
+      const tokensUsage = this.deps.tokensUsage
+      this.answerLater(session, id, message.op, () => parseTokensUsageParams(message.params), async (params) => {
+        const outcome = await tokensUsage(params)
+        return outcome.ok
+          ? { ok: true, result: outcome.result, log: `project=${params.projectId ?? 'all'} projects=${outcome.result.projects.length}` }
+          : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.QueueUpdate && this.deps.updateQueue) {
+      const updateQueue = this.deps.updateQueue
+      this.answerLater(session, id, message.op, () => parseQueueUpdateParams(message.params), async (params) => {
+        const moving = this.movingRefusal(params.projectId)
+        if (moving) return moving
+        const outcome = updateQueue(params)
+        if (!outcome.ok) return outcome
+        return { ok: true, result: outcome.itemId !== undefined ? { itemId: outcome.itemId } : {}, log: `project=${params.projectId} action=${params.action}` }
+      })
+      return
+    }
+    if (message.op === AppOp.QueueRun && this.deps.runQueued) {
+      const runQueued = this.deps.runQueued
+      this.answerLater(session, id, message.op, () => parseQueueRunParams(message.params), async (params) => {
+        const outcome = await runQueued(params)
+        return outcome.ok ? { ok: true, result: { taskId: outcome.taskId }, log: `project=${params.projectId} task=${outcome.taskId}` } : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.ScheduleUpdate && this.deps.updateSchedule) {
+      const updateSchedule = this.deps.updateSchedule
+      this.answerLater(session, id, message.op, () => parseScheduleUpdateParams(message.params), async (params) => {
+        const moving = this.movingRefusal(params.projectId)
+        if (moving) return moving
+        const outcome = updateSchedule(params)
+        if (!outcome.ok) return outcome
+        return { ok: true, result: { scheduleId: outcome.scheduleId }, log: `project=${params.projectId} action=${params.action} schedule=${outcome.scheduleId}` }
+      })
+      return
+    }
+    if (message.op === AppOp.ScheduleRun && this.deps.runSchedule) {
+      const runSchedule = this.deps.runSchedule
+      this.answerLater(session, id, message.op, () => parseScheduleRunParams(message.params), async (params) => {
+        const outcome = await runSchedule(params)
+        return outcome.ok ? { ok: true, result: { taskId: outcome.taskId }, log: `project=${params.projectId} schedule=${params.scheduleId} task=${outcome.taskId}` } : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.PinSet && this.deps.setPin) {
+      let params: PinSetParams
+      try {
+        params = parsePinSetParams(message.params)
+      } catch (err) {
+        if (!(err instanceof ProtocolError)) throw err
+        session.channel.send({ t: 'res', id, ok: false, error: { code: AppErrorCode.BadRequest, message: err.message } })
+        return
+      }
+      const outcome = this.deps.setPin(params)
+      this.log(`pin.set project=${params.projectId}${params.taskId ? ` task=${params.taskId}` : ''} pinned=${params.pinned} phone=${session.phoneId}${outcome.ok ? '' : ` error=${outcome.code}`}`)
       session.channel.send(outcome.ok
-        ? { t: 'res', id, ok: true, result: { tabId: outcome.tabId } }
+        ? { t: 'res', id, ok: true, result: {} }
+        : { t: 'res', id, ok: false, error: { code: outcome.code, message: outcome.message } })
+      return
+    }
+    if (message.op === AppOp.TaskTriage && this.deps.triageTask) {
+      let params: TaskTriageParams
+      try {
+        params = parseTaskTriageParams(message.params)
+      } catch (err) {
+        if (!(err instanceof ProtocolError)) throw err
+        session.channel.send({ t: 'res', id, ok: false, error: { code: AppErrorCode.BadRequest, message: err.message } })
+        return
+      }
+      const outcome = this.deps.triageTask(params)
+      this.log(`task.triage task=${params.taskId} action=${params.action} phone=${session.phoneId}${outcome.ok ? '' : ` error=${outcome.code}`}`)
+      session.channel.send(outcome.ok
+        ? { t: 'res', id, ok: true, result: {} }
         : { t: 'res', id, ok: false, error: { code: outcome.code, message: outcome.message } })
       return
     }
     if (this.deps.chat) {
       let chatParams: ReturnType<typeof parseChatParams>
       try {
-        chatParams = parseChatParams(message.op, message.params)
+        const parse = CHAT_PARAM_PARSERS[message.op]
+        chatParams = parse ? parse(message.params) : parseChatParams(message.op, message.params)
       } catch (err) {
         if (!(err instanceof ProtocolError)) throw err
         session.channel.send({ t: 'res', id, ok: false, error: { code: AppErrorCode.BadRequest, message: err.message } })
@@ -821,8 +1283,18 @@ export class MobileService {
         sinceOf: (tabId) => activity.getSince(tabId)
       },
       { id: this.deps.getDesktopId() ?? '', name: this.desktopName() },
-      this.timers.now()
+      this.timers.now(),
+      this.deps.missingFolders?.peek(),
+      (streamId) => this.deps.streamRuns?.states(streamId) ?? [],
+      (taskId) => this.deps.taskDiffs?.peek().get(taskId),
+      this.deps.planLimits?.peek(),
+      this.deps.projectMoves ? { moving: this.deps.projectMoves.moving(), list: this.deps.projectMoves.list() } : undefined
     )
+  }
+
+  /** Whether a paired phone is connected now: the inbox's git counts are worth running. */
+  hasPairedPhone(): boolean {
+    return this.pairedSessions().length > 0
   }
 
   private pairedSessions(): Session[] {

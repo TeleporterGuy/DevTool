@@ -1,13 +1,12 @@
 import { classifyNotification, nextAiStatus, type AiStatusEvent } from '../shared/ai-status'
-import { reduceAgentActivity, type ActivityUpdate, type AgentActivity } from '../shared/agent-activity'
+import { holdingBackground, reduceAgentActivity, type ActivityUpdate, type AgentActivity } from '../shared/agent-activity'
 import type { TabStatusValue } from '../shared/types'
 
 /**
  * Main's copy of "what is this tab's process doing right now".
  *
  * A window's `TabStatusContext` is per-window by construction, so it is blind to a
- * task running in another window — and idle cleanup deleting a live agent because
- * the sweeping window could not see it is finding #7. Main receives every hook
+ * task running in another window. Main receives every hook
  * event and owns every PTY, so this is the only complete picture there is.
  *
  * The transitions come from `shared/ai-status.ts`, the same state machine
@@ -15,8 +14,7 @@ import type { TabStatusValue } from '../shared/types'
  * Hook and process events feed it directly. The renderer-only heuristics (terminal
  * bell, PTY-quiet) have no equivalent here, so for tabs without hooks the window
  * that mounts them reports its verdict (`reported`) — and a window may not be
- * open, which is why the sweep also treats a live PTY as protection rather than
- * trusting statuses alone.
+ * open.
  */
 export class TabActivityRegistry {
   private readonly statuses = new Map<string, TabStatusValue>()
@@ -52,9 +50,21 @@ export class TabActivityRegistry {
     this.apply(tabId, (current) => nextAiStatus(current, 'hook-working', this.context()))
   }
 
-  /** Claude's Stop hook — authoritative "the agent is done". */
+  /**
+   * Claude's Stop hook — authoritative "the turn is done". The agent is done too
+   * unless it left background tasks running.
+   */
   stopped(tabId: string): void {
-    this.apply(tabId, (current) => nextAiStatus(current, 'hook-stopped', this.context()))
+    const ctx = { ...this.context(), backgroundTasks: this.backgroundTasks(tabId) }
+    this.apply(tabId, (current) => nextAiStatus(current, 'hook-stopped', ctx))
+  }
+
+  /**
+   * Live background tasks that keep the tab working past its turn, 0 when none or
+   * unknown. Shells don't count (`holdingBackground`).
+   */
+  backgroundTasks(tabId: string): number {
+    return holdingBackground(this.activities.get(tabId))
   }
 
   /**
@@ -150,6 +160,8 @@ export class TabActivityRegistry {
       tool: undefined,
       waiting: undefined,
       subagents: 0,
+      background: undefined,
+      backgroundTasks: undefined,
       compacting: false,
       turnStartedAt: undefined,
       updatedAt: this.now()

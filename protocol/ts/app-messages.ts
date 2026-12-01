@@ -1,7 +1,7 @@
 import { b64uDecode, utf8Decode, utf8Encode } from './encoding.ts'
 import { ProtocolError } from './errors.ts'
-import { CHAT_NEW_OP, ChatOp, parseChatViewEvent } from './chat-messages.ts'
-import type { ChatViewEvent } from './chat-messages.ts'
+import { BRANCHES_LIST_OP, CHAT_BASH_OP, CHAT_FORK_OP, CHAT_SEARCH_OP, CHAT_QUEUE_OP, CHAT_BTW_OP, CHAT_COMMANDS_OP, CHAT_IMAGE_OP, CHAT_PERMISSIONS_OP, CHAT_PERMISSIONS_UPDATE_OP, CHAT_PLUGINS_OP, CHAT_PLUGINS_CHANGE_OP, CHAT_SETTINGS_OP, CHAT_TASK_STOP_OP, ChatOp, PIN_SET_OP, QUEUE_RUN_OP, QUEUE_UPDATE_OP, PROJECT_NEW_OP, STREAM_COMMANDS_GET_OP, STREAM_COMMANDS_SET_OP, STREAM_COMMANDS_SUGGEST_OP, STREAM_LOGS_OP, STREAM_NEW_OP, STREAM_PUSH_OP, STREAM_PUSH_STATUS_OP, STREAM_RUN_OP, TAB_CLOSE_OP, TASK_CLOSE_OP, TASK_LAND_OP, TASK_DRAFT_START_OP, TASK_NEW_OP, TASK_TRIAGE_OP, TOKENS_USAGE_OP, parseChatViewEvent, parseLimitWindow, parseModelLimitWindows, parseTaskLanding, SCHEDULE_RUN_OP, SCHEDULE_UPDATE_OP } from './chat-messages.ts'
+import type { ChatViewEvent, ChatViewLimitWindow, ChatViewModelLimitWindow, TaskLanding } from './chat-messages.ts'
 import { PushOp } from './push.ts'
 
 /**
@@ -11,9 +11,14 @@ import { PushOp } from './push.ts'
  * tab types or statuses don't break an older phone.
  */
 
-/** The version this build speaks (N) and the oldest it still accepts (the desktop keeps N−1). */
-export const PROTOCOL_VERSION = 1
-export const MIN_PROTOCOL_VERSION = 1
+/**
+ * The version this build speaks (N) and the oldest it still accepts. Version 2 (streams,
+ * SPEC.md §9) is a hard cutover: neither side accepts 1, so an older peer gets
+ * `incompatible` and is told which side to update. Version 3 (task worktrees, §11)
+ * only adds, so 2 is still accepted: a desktop answers a version 2 phone the old way.
+ */
+export const PROTOCOL_VERSION = 3
+export const MIN_PROTOCOL_VERSION = 2
 
 export type PairKind = 'pair' | 'resume'
 export type HandshakeResult = 'ok' | 'pending' | 'rejected' | 'incompatible' | 'unknown-device'
@@ -37,10 +42,19 @@ export interface PhoneHello extends VersionInfo {
 
 /** Noise message 2 payload (desktop → phone). */
 export interface DesktopHello extends VersionInfo {
+  /** `devtool/<version>` from a desktop, `devtool-server/<version>` from a DevTool server (§4.3). */
   app: string
   features: string[]
   desktopName: string
   result: HandshakeResult
+}
+
+/** The app name a DevTool server puts before `/<version>` in message 2's `app` (SPEC.md §4.3). */
+export const SERVER_APP_NAME = 'devtool-server'
+
+/** Whether message 2's `app` names a DevTool server rather than a desktop (SPEC.md §4.3). */
+export function isServerApp(app: string): boolean {
+  return app === SERVER_APP_NAME || app.startsWith(`${SERVER_APP_NAME}/`)
 }
 
 export type InboxTabStatus = 'working' | 'attention' | 'exited' | 'idle'
@@ -55,28 +69,247 @@ export interface InboxTab {
   status: InboxTabStatus
   since?: number
   activity?: string
+  /** What an agent tab's conversation is about: its session title, else the last prompt. */
+  topic?: string
+  /**
+   * The tab answers `chat.*` (§6.3) although its `type` is a terminal agent's:
+   * a Codex or Pi chat goes out as `codex` / `pi` so an older phone still shows it.
+   */
+  chat?: true
 }
 
 export interface InboxTask {
   id: string
   name: string
+  /** The stream holding the task, and its name, for the `Project · Stream` line (§4.4). */
+  streamId: string
+  streamName: string
+  /** The task's one status: the strongest of its main tab and agent tabs (§4.4). */
+  status: InboxTabStatus
+  /** When `status` began. */
+  since?: number
+  /** Short label of what the agent is doing, from the tab that sets `status`. */
+  activity?: string
   lastInteractedAt?: number
   attentionAt?: number
+  /** The task's last event (a hook notification or stop, a bell, an exit), for "last activity" (§4.4). */
+  eventAt?: number
+  /** Present while the desktop counts the task unread (§4.4). */
+  unread?: true
+  /** Present while a timed snooze hasn't passed at `generatedAt` (§4.4). */
+  snoozedUntil?: number
+  /** Present while the task is snoozed until it needs the user (§4.4). */
+  snoozeUntilAttention?: true
+  /** The task's own worktree branch, once it has one (version 3, §4.4). */
+  branch?: string
+  /** Present while the task is landing into its stream or stopped doing so (version 3, §4.4). */
+  landing?: TaskLanding
+  /** Lines added and removed in the task's directory (§4.4); absent when nothing changed or unknown. */
+  diff?: InboxTaskDiff
+  /** A run of one of the project's schedules (§4.4 `schedules`): that schedule's name. */
+  scheduled?: string
+  /** A desktop that lists `task.children` (§8.26): the open task of this project that started this one. */
+  parentTaskId?: string
+  /** `task.children`: the tasks this one started, closed ones included. */
+  children?: InboxTaskChildren
+  /** `task.children`: its own agent is quiet but tasks it started still work. */
+  waiting?: true
+  /** `task.draft` (§8.31): a draft an agent proposed, its prompt not sent yet. */
+  draft?: InboxTaskDraft
   tabs: InboxTab[]
 }
+
+/** A draft task's first prompt and how it will start (§8.31). */
+export interface InboxTaskDraft {
+  /** The prompt as the agent wrote it, at most 20000 characters. */
+  prompt: string
+  /** The agent: `claude`, `codex` or `pi` (a newer desktop's kept as a string). */
+  agent: string
+  /** The model it starts on; absent: the agent's default. */
+  model?: string
+  /** It starts on Autopilot. */
+  autopilot?: true
+  /** The task whose agent proposed it, as it was named then. */
+  proposedBy?: string
+  /** When it was proposed. */
+  at: number
+}
+
+/** How the tasks a task started stand (§8.26): `done` closed or finished, `working` still at it, `needsYou` waiting on the user. */
+export interface InboxTaskChildren {
+  total: number
+  done: number
+  working: number
+  needsYou: number
+}
+
+/** A task's lines added and removed, as the desktop Inbox shows them (§4.4 `diff`). */
+export interface InboxTaskDiff {
+  added: number
+  deleted: number
+}
+
+/** A line of work in a project (§4.4); archived streams are never sent. */
+export interface InboxStream {
+  id: string
+  name: string
+  /** The project's default stream (project folder, can't be closed). */
+  main?: true
+  /** Present on a worktree stream: the branch its worktree is on. */
+  branch?: string
+  /** `main` only: its new tasks get worktrees of their own, as a worktree stream's do (§4.4). */
+  taskWorktrees?: true
+  /** The stream starts its next queued prompt by itself (§4.4 `queue`). */
+  queueAutoRun?: true
+  /** The task its queue started last, while it still runs: the next prompt waits for it. */
+  queueTaskId?: string
+  /** The command line of the stream's first command (§8.19); absent when it has none. */
+  runCommand?: string
+  /** The first command's run since the desktop started (§8.19); absent when it hasn't run. */
+  run?: InboxStreamRun
+  /** Every command the stream can run, in order (`stream.run.commands`, §8.19); absent when none. */
+  commands?: InboxRunCommand[]
+  /** Each command's run since the desktop started (`stream.run.commands`), in the order they first ran. */
+  runs?: InboxCommandRun[]
+}
+
+/** A named command a stream can run (§8.19). */
+export interface InboxRunCommand {
+  id: string
+  name: string
+  command: string
+}
+
+/** One command's run (§8.19): {@link InboxStreamRun} plus which command, as it started. */
+export interface InboxCommandRun extends InboxStreamRun {
+  commandId: string
+  name: string
+  command: string
+}
+
+/** A stream's app run (§4.4, §8.19). `exitCode` only with `exited`. */
+export interface InboxStreamRun {
+  status: 'running' | 'exited' | 'stopped'
+  /** Unix ms. */
+  startedAt: number
+  endedAt?: number
+  exitCode?: number
+  /** The task whose own worktree it runs in (`stream.run.task`); absent in the stream's folder. */
+  taskId?: string
+}
+
+/** A prompt in a project's queue (§4.4), waiting to become a task in stream `streamId`. */
+export interface InboxQueuedPrompt {
+  id: string
+  text: string
+  streamId: string
+}
+
+/** The latest run of a schedule (§4.4 `schedules`). */
+export interface InboxScheduleRun {
+  /** Unix ms. */
+  at: number
+  outcome: 'running' | 'reported' | 'quiet' | 'failed' | 'skipped'
+  taskId?: string
+  note?: string
+}
+
+/** A prompt the desktop runs again every `every` `unit`s as a new task (§4.4 `schedules`, §8.25). */
+export interface InboxSchedule {
+  id: string
+  name: string
+  prompt: string
+  /** Absent: `main`. */
+  streamId?: string
+  every: number
+  unit: 'hour' | 'day' | 'week'
+  /** Unix ms of the next run (meaningless while `paused`). */
+  nextRunAt: number
+  paused?: true
+  lastRun?: InboxScheduleRun
+}
+
+export const SCHEDULE_UNITS = ['hour', 'day', 'week'] as const
+export const SCHEDULE_RUN_OUTCOMES = ['running', 'reported', 'quiet', 'failed', 'skipped'] as const
 
 export interface InboxProject {
   id: string
   name: string
   emoji?: string
   remote: boolean
+  /** The project's open streams in sidebar order, `main` first, empty ones included. */
+  streams: InboxStream[]
+  /** The stream the project was last used in (the phone's default for New task). */
+  lastStreamId?: string
+  /** Every open task, stream by stream. */
   tasks: InboxTask[]
+  /** Project Home's queued prompts, first to run first; absent when the queue is empty. */
+  queue?: InboxQueuedPrompt[]
+  /** The project's schedules (§8.25), in the order they were made; absent when there are none. */
+  schedules?: InboxSchedule[]
+  /** The project's folder is gone from the desktop (moved, renamed or deleted); New task there fails (§4.4). */
+  missingFolder?: true
+  /** The project is moving away from this host (§8.30): nothing new starts in it until the move ends. */
+  moving?: true
+}
+
+/** A move's states (§8.30), as the desktop's Inbox shows them. A receiver keeps an unknown one as a string. */
+export const INBOX_MOVE_STATES = ['waiting', 'packing', 'sending', 'applying', 'switching', 'paused', 'done', 'failed', 'cancelled'] as const
+export type InboxMoveState = (typeof INBOX_MOVE_STATES)[number]
+
+/** One project move the desktop drives (§8.30 `moves`). */
+export interface InboxMove {
+  /** The move's id. */
+  id: string
+  projectId: string
+  /** The project's name when the move started (it may be on neither inbox now). */
+  projectName: string
+  /** Host names: "This Mac" or a server's name. */
+  from: string
+  to: string
+  /** One of {@link INBOX_MOVE_STATES}, or a newer desktop's state kept as a string. */
+  state: string
+  /** Whole percent of the step it is on (`sending`, `applying`). */
+  percent?: number
+  /** `waiting`: how many tasks are still working. */
+  working?: number
+  /** `paused`: why; `failed`/`cancelled`: what went wrong. One line, at most 1000 characters. */
+  message?: string
+  updatedAt: number
+}
+
+/**
+ * One entry of the desktop's Pinned list (§4.4): a project, a stream when
+ * `streamId` is set, or a task when `taskId` is set (with its `streamId`).
+ */
+export interface InboxPin {
+  projectId: string
+  streamId?: string
+  taskId?: string
 }
 
 export interface Inbox {
   desktop: { id: string; name: string }
   generatedAt: number
   projects: InboxProject[]
+  /** The desktop sidebar's Pinned list, in its order; absent when nothing is pinned (§4.4). */
+  pinned?: InboxPin[]
+  /** Claude plan windows per claude.ai login, sorted by `account`; absent when none is known (§4.4). */
+  limits?: InboxPlanLimit[]
+  /** Project moves the desktop drives, oldest first; absent when there are none (§8.30). */
+  moves?: InboxMove[]
+}
+
+/** One claude.ai login's plan windows, as the desktop's hosts last read them (§4.4 `limits`). */
+export interface InboxPlanLimit {
+  /** The login's email. */
+  account: string
+  /** `max`, `pro`, `team`… as Claude Code reports it. */
+  plan?: string
+  fiveHour?: ChatViewLimitWindow
+  sevenDay?: ChatViewLimitWindow
+  /** Per-model weekly windows (Fable…), in claude.ai's order. */
+  models?: ChatViewModelLimitWindow[]
 }
 
 export interface ReqMessage {
@@ -131,7 +364,41 @@ export const AppOp = {
   ChatAnswer: ChatOp.Answer,
   ChatInterrupt: ChatOp.Interrupt,
   ChatDetail: ChatOp.Detail,
-  ChatNew: CHAT_NEW_OP,
+  TaskNew: TASK_NEW_OP,
+  TaskClose: TASK_CLOSE_OP,
+  TabClose: TAB_CLOSE_OP,
+  PinSet: PIN_SET_OP,
+  QueueUpdate: QUEUE_UPDATE_OP,
+  QueueRun: QUEUE_RUN_OP,
+  ScheduleUpdate: SCHEDULE_UPDATE_OP,
+  ScheduleRun: SCHEDULE_RUN_OP,
+  TaskTriage: TASK_TRIAGE_OP,
+  TaskLand: TASK_LAND_OP,
+  TaskDraftStart: TASK_DRAFT_START_OP,
+  StreamNew: STREAM_NEW_OP,
+  StreamRun: STREAM_RUN_OP,
+  StreamLogs: STREAM_LOGS_OP,
+  StreamPushStatus: STREAM_PUSH_STATUS_OP,
+  StreamPush: STREAM_PUSH_OP,
+  StreamCommandsGet: STREAM_COMMANDS_GET_OP,
+  StreamCommandsSet: STREAM_COMMANDS_SET_OP,
+  StreamCommandsSuggest: STREAM_COMMANDS_SUGGEST_OP,
+  ProjectNew: PROJECT_NEW_OP,
+  BranchesList: BRANCHES_LIST_OP,
+  TokensUsage: TOKENS_USAGE_OP,
+  ChatSettings: CHAT_SETTINGS_OP,
+  ChatImage: CHAT_IMAGE_OP,
+  ChatCommands: CHAT_COMMANDS_OP,
+  ChatBtw: CHAT_BTW_OP,
+  ChatBash: CHAT_BASH_OP,
+  ChatFork: CHAT_FORK_OP,
+  ChatSearch: CHAT_SEARCH_OP,
+  ChatQueue: CHAT_QUEUE_OP,
+  ChatTaskStop: CHAT_TASK_STOP_OP,
+  ChatPermissions: CHAT_PERMISSIONS_OP,
+  ChatPermissionsUpdate: CHAT_PERMISSIONS_UPDATE_OP,
+  ChatPlugins: CHAT_PLUGINS_OP,
+  ChatPluginsChange: CHAT_PLUGINS_CHANGE_OP,
   PushRegister: PushOp.Register,
   PushUnregister: PushOp.Unregister
 } as const
@@ -269,29 +536,165 @@ export function parseDesktopHello(input: string | Uint8Array): DesktopHello {
 
 function parseTab(value: unknown): InboxTab {
   const o = obj(value, 'tab')
-  const status = str(o, 'status')
   const tab: InboxTab = {
     id: str(o, 'id'),
     type: str(o, 'type'),
     title: str(o, 'title'),
-    // A status this build doesn't know is shown as idle rather than dropping the tab.
-    status: STATUSES.includes(status) ? (status as InboxTabStatus) : 'idle'
+    status: parseStatus(o)
   }
   const since = optInt(o, 'since')
   if (since !== undefined) tab.since = since
   const activity = optStr(o, 'activity')
   if (activity !== undefined) tab.activity = activity
+  const topic = optStr(o, 'topic')
+  if (topic !== undefined) tab.topic = topic
+  if (o.chat === true) tab.chat = true
   return tab
+}
+
+function parseStatus(o: Obj): InboxTabStatus {
+  const status = str(o, 'status')
+  // A status this build doesn't know is shown as idle rather than dropping the row.
+  return STATUSES.includes(status) ? (status as InboxTabStatus) : 'idle'
 }
 
 function parseTask(value: unknown): InboxTask {
   const o = obj(value, 'task')
-  const task: InboxTask = { id: str(o, 'id'), name: str(o, 'name'), tabs: arr(o, 'tabs').map(parseTab) }
+  const task: InboxTask = {
+    id: str(o, 'id'),
+    name: str(o, 'name'),
+    streamId: str(o, 'streamId'),
+    streamName: str(o, 'streamName'),
+    status: parseStatus(o),
+    tabs: arr(o, 'tabs').map(parseTab)
+  }
+  const since = optInt(o, 'since')
+  if (since !== undefined) task.since = since
+  const activity = optStr(o, 'activity')
+  if (activity !== undefined) task.activity = activity
   const lastInteractedAt = optInt(o, 'lastInteractedAt')
   if (lastInteractedAt !== undefined) task.lastInteractedAt = lastInteractedAt
   const attentionAt = optInt(o, 'attentionAt')
   if (attentionAt !== undefined) task.attentionAt = attentionAt
+  const eventAt = optInt(o, 'eventAt')
+  if (eventAt !== undefined) task.eventAt = eventAt
+  if (o.unread === true) task.unread = true
+  const snoozedUntil = optInt(o, 'snoozedUntil')
+  if (snoozedUntil !== undefined) task.snoozedUntil = snoozedUntil
+  if (o.snoozeUntilAttention === true) task.snoozeUntilAttention = true
+  const branch = optStr(o, 'branch')
+  if (branch !== undefined) task.branch = branch
+  if (o.landing !== undefined && o.landing !== null) task.landing = parseTaskLanding(o.landing)
+  const scheduled = optStr(o, 'scheduled')
+  if (scheduled !== undefined) task.scheduled = scheduled
+  const parentTaskId = optStr(o, 'parentTaskId')
+  if (parentTaskId !== undefined) task.parentTaskId = parentTaskId
+  if (o.children !== undefined && o.children !== null) {
+    const c = obj(o.children, 'children')
+    task.children = { total: int(c, 'total'), done: int(c, 'done'), working: int(c, 'working'), needsYou: int(c, 'needsYou') }
+  }
+  if (o.waiting === true) task.waiting = true
+  if (o.draft !== undefined && o.draft !== null) {
+    const d = obj(o.draft, 'draft')
+    const draft: InboxTaskDraft = { prompt: str(d, 'prompt'), agent: str(d, 'agent'), at: int(d, 'at') }
+    const model = optStr(d, 'model')
+    if (model !== undefined) draft.model = model
+    if (d.autopilot === true) draft.autopilot = true
+    const proposedBy = optStr(d, 'proposedBy')
+    if (proposedBy !== undefined) draft.proposedBy = proposedBy
+    task.draft = draft
+  }
   return task
+}
+
+function parseStream(value: unknown): InboxStream {
+  const o = obj(value, 'stream')
+  const stream: InboxStream = { id: str(o, 'id'), name: str(o, 'name') }
+  if (o.main === true) stream.main = true
+  const branch = optStr(o, 'branch')
+  if (branch !== undefined) stream.branch = branch
+  if (o.queueAutoRun === true) stream.queueAutoRun = true
+  const queueTaskId = optStr(o, 'queueTaskId')
+  if (queueTaskId !== undefined) stream.queueTaskId = queueTaskId
+  const runCommand = optStr(o, 'runCommand')
+  if (runCommand !== undefined) stream.runCommand = runCommand
+  // A status from a newer desktop: no run to show, rather than no inbox.
+  if (o.run !== undefined && o.run !== null && !unknownRunStatus(o.run)) {
+    stream.run = parseStreamRun(o.run)
+  }
+  if (o.commands !== undefined && o.commands !== null) {
+    stream.commands = arr(o, 'commands').map((value) => {
+      const c = obj(value, 'command')
+      return { id: str(c, 'id'), name: str(c, 'name'), command: str(c, 'command') }
+    })
+  }
+  if (o.runs !== undefined && o.runs !== null) {
+    stream.runs = arr(o, 'runs').filter((value) => !unknownRunStatus(value)).map((value) => {
+      const r = obj(value, 'run')
+      return { ...parseStreamRun(r), commandId: str(r, 'commandId'), name: str(r, 'name'), command: str(r, 'command') }
+    })
+  }
+  return stream
+}
+
+function unknownRunStatus(value: unknown): boolean {
+  return isObj(value) && typeof value.status === 'string' && !RUN_STATUSES.includes(value.status)
+}
+
+const RUN_STATUSES: readonly string[] = ['running', 'exited', 'stopped']
+
+function isObj(value: unknown): value is Obj {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function parseStreamRun(value: unknown): InboxStreamRun {
+  const o = obj(value, 'run')
+  const run: InboxStreamRun = { status: oneOf(o, 'status', RUN_STATUSES), startedAt: int(o, 'startedAt') }
+  const endedAt = optInt(o, 'endedAt')
+  if (endedAt !== undefined) run.endedAt = endedAt
+  const exitCode = o.exitCode
+  if (exitCode !== undefined && exitCode !== null) {
+    if (typeof exitCode !== 'number' || !Number.isSafeInteger(exitCode)) fail('exitCode must be an integer')
+    run.exitCode = exitCode
+  }
+  const taskId = optStr(o, 'taskId')
+  if (taskId) run.taskId = taskId
+  return run
+}
+
+function parseQueuedPrompt(value: unknown): InboxQueuedPrompt {
+  const o = obj(value, 'queued prompt')
+  return { id: str(o, 'id'), text: str(o, 'text'), streamId: str(o, 'streamId') }
+}
+
+function parseSchedule(value: unknown): InboxSchedule | null {
+  const o = obj(value, 'schedule')
+  // A unit from a newer desktop: leave that schedule out rather than the inbox.
+  if (typeof o.unit === 'string' && !(SCHEDULE_UNITS as readonly string[]).includes(o.unit)) return null
+  const schedule: InboxSchedule = {
+    id: str(o, 'id'),
+    name: str(o, 'name'),
+    prompt: str(o, 'prompt'),
+    every: int(o, 'every'),
+    unit: oneOf(o, 'unit', SCHEDULE_UNITS),
+    nextRunAt: int(o, 'nextRunAt')
+  }
+  if (schedule.every < 1) fail('every must be at least 1')
+  const streamId = optStr(o, 'streamId')
+  if (streamId !== undefined) schedule.streamId = streamId
+  if (o.paused === true) schedule.paused = true
+  if (o.lastRun !== undefined && o.lastRun !== null) {
+    const r = obj(o.lastRun, 'lastRun')
+    if (typeof r.outcome !== 'string' || (SCHEDULE_RUN_OUTCOMES as readonly string[]).includes(r.outcome)) {
+      const run: InboxScheduleRun = { at: int(r, 'at'), outcome: oneOf(r, 'outcome', SCHEDULE_RUN_OUTCOMES) }
+      const taskId = optStr(r, 'taskId')
+      if (taskId !== undefined) run.taskId = taskId
+      const note = optStr(r, 'note')
+      if (note !== undefined) run.note = note
+      schedule.lastRun = run
+    }
+  }
+  return schedule
 }
 
 function parseProject(value: unknown): InboxProject {
@@ -300,22 +703,91 @@ function parseProject(value: unknown): InboxProject {
     id: str(o, 'id'),
     name: str(o, 'name'),
     remote: o.remote === true,
+    streams: arr(o, 'streams').map(parseStream),
     tasks: arr(o, 'tasks').map(parseTask)
   }
   const emoji = optStr(o, 'emoji')
   if (emoji !== undefined) project.emoji = emoji
+  const lastStreamId = optStr(o, 'lastStreamId')
+  if (lastStreamId !== undefined) project.lastStreamId = lastStreamId
+  if (o.queue !== undefined && o.queue !== null) {
+    const queue = arr(o, 'queue').map(parseQueuedPrompt)
+    if (queue.length > 0) project.queue = queue
+  }
+  if (o.schedules !== undefined && o.schedules !== null) {
+    const schedules = arr(o, 'schedules').map(parseSchedule).filter((s): s is InboxSchedule => s !== null)
+    if (schedules.length > 0) project.schedules = schedules
+  }
+  if (o.missingFolder === true) project.missingFolder = true
+  if (o.moving === true) project.moving = true
   return project
+}
+
+function parseMove(value: unknown): InboxMove {
+  const o = obj(value, 'move')
+  const move: InboxMove = {
+    id: str(o, 'id'),
+    projectId: str(o, 'projectId'),
+    projectName: str(o, 'projectName'),
+    from: str(o, 'from'),
+    to: str(o, 'to'),
+    state: str(o, 'state'),
+    updatedAt: int(o, 'updatedAt')
+  }
+  const percent = optInt(o, 'percent')
+  if (percent !== undefined) move.percent = Math.min(percent, 100)
+  const working = optInt(o, 'working')
+  if (working !== undefined && working > 0) move.working = working
+  const message = optStr(o, 'message')
+  if (message !== undefined && message !== '') move.message = message
+  return move
+}
+
+function parsePin(value: unknown): InboxPin {
+  const o = obj(value, 'pin')
+  const pin: InboxPin = { projectId: str(o, 'projectId') }
+  const streamId = optStr(o, 'streamId')
+  if (streamId !== undefined) pin.streamId = streamId
+  const taskId = optStr(o, 'taskId')
+  if (taskId !== undefined) pin.taskId = taskId
+  return pin
+}
+
+function parsePlanLimit(value: unknown): InboxPlanLimit {
+  const o = obj(value, 'limit')
+  const account = str(o, 'account')
+  if (account === '') fail('limit.account is empty')
+  const limit: InboxPlanLimit = { account }
+  const plan = optStr(o, 'plan')
+  if (plan !== undefined) limit.plan = plan
+  if (o.fiveHour !== undefined && o.fiveHour !== null) limit.fiveHour = parseLimitWindow(o.fiveHour)
+  if (o.sevenDay !== undefined && o.sevenDay !== null) limit.sevenDay = parseLimitWindow(o.sevenDay)
+  if (o.models !== undefined && o.models !== null) limit.models = parseModelLimitWindows(o.models)
+  return limit
 }
 
 /** Validates an `Inbox` value (already-parsed JSON, e.g. `res.result` or `evt.inbox`). */
 export function parseInbox(value: unknown): Inbox {
   const o = obj(value, 'inbox')
   const desktop = obj(o.desktop, 'desktop')
-  return {
+  const inbox: Inbox = {
     desktop: { id: str(desktop, 'id'), name: str(desktop, 'name') },
     generatedAt: int(o, 'generatedAt'),
     projects: arr(o, 'projects').map(parseProject)
   }
+  if (o.pinned !== undefined && o.pinned !== null) {
+    const pinned = arr(o, 'pinned').map(parsePin)
+    if (pinned.length > 0) inbox.pinned = pinned
+  }
+  if (o.limits !== undefined && o.limits !== null) {
+    const limits = arr(o, 'limits').map(parsePlanLimit)
+    if (limits.length > 0) inbox.limits = limits
+  }
+  if (o.moves !== undefined && o.moves !== null) {
+    const moves = arr(o, 'moves').map(parseMove)
+    if (moves.length > 0) inbox.moves = moves
+  }
+  return inbox
 }
 
 /**

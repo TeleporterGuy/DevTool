@@ -6,7 +6,8 @@ import type {
   WindowViewState,
   WorkspaceCreateRequest,
   WorkspaceDeleteRequest,
-  WorkspaceListBranchesRequest
+  WorkspaceListBranchesRequest,
+  WorkspaceRestoreRequest
 } from '../../shared/types'
 import type { ChatImage, ChatPromptResponse } from '../../shared/claude-chat'
 import type { ChatTabConfig } from '../claude-chat/chat-manager'
@@ -52,9 +53,6 @@ export const tunnelConfig: Validator<TunnelConfig> = v.object({
 const nullableStr = v.nullable(v.string())
 
 const taskViewState = v.object({
-  activeTab: v.object({ left: nullableStr, right: nullableStr }),
-  splitOpen: v.boolean(),
-  splitRatio: v.number(),
   fileBrowserOpen: v.optional(v.boolean()),
   fileBrowserActiveTab: v.optional(v.literal('files', 'git', 'notes'))
 }, 'passthrough')
@@ -62,15 +60,15 @@ const taskViewState = v.object({
 export const windowViewState: Validator<WindowViewState> = v.object({
   selectedProjectId: nullableStr,
   selectedTaskId: nullableStr,
-  selectedTagIds: stringList,
   expandedProjectIds: stringList,
+  streamExpansion: v.optional(v.record(v.boolean())),
   taskStates: v.record(taskViewState),
   fileBrowserOpen: v.boolean(),
   fileBrowserWidth: v.number(),
   fileBrowserActiveTab: v.literal('files', 'git', 'notes'),
   sidebarWidth: v.number(),
-  sidebarProjectsCollapsed: v.boolean(),
-  sidebarTab: v.literal('projects', 'inbox')
+  sidebarTab: v.literal('projects', 'inbox'),
+  desk: v.optional(v.object({}, 'passthrough'))
 }, 'passthrough')
 
 const workspaceConfig = v.object({
@@ -80,19 +78,29 @@ const workspaceConfig = v.object({
   relativeProjectPath: v.optional(v.string())
 }, 'passthrough')
 
+const taskShape = v.object({
+  id: v.string({ nonEmpty: true }),
+  workspace: v.optional(workspaceConfig),
+  sharesStreamWorktree: v.optional(v.literal(true)),
+  landing: v.optional(v.plainObject())
+}, 'passthrough')
+
 /**
  * Structural check only: `Storage.normalizeProjectsData` does the semantic
  * clean-up on commit. The fields checked are the ones main itself reads —
  * in particular directories and worktree paths, which feed the file-browser
- * allow-list.
+ * allow-list. Windows only ever hold the Project › Stream › Task shape (storage
+ * migrates older files on load), so that is the only one a save may carry.
  */
 const projectShape = v.object({
   id: v.string({ nonEmpty: true }),
   directory: v.optional(v.string()),
   ssh: v.optional(v.plainObject()),
-  tasks: v.array(v.object({
+  streams: v.array(v.object({
     id: v.string({ nonEmpty: true }),
-    workspace: v.optional(workspaceConfig)
+    workspace: v.optional(workspaceConfig),
+    taskWorktrees: v.optional(v.literal(true)),
+    tasks: v.array(taskShape)
   }, 'passthrough'))
 }, 'passthrough')
 
@@ -105,6 +113,11 @@ export const projectsData = v.object({
   projectOrder: v.optional(stringList),
   pinnedItems: v.optional(v.array(v.plainObject()))
 }, 'passthrough') as unknown as Validator<ProjectsData>
+
+/** A server's slice as a desktop saves it: its projects only (shared/projects-sources.ts). */
+export const projectsSlice = v.object({
+  projects: v.array(projectShape)
+}, 'passthrough') as unknown as Validator<Pick<ProjectsData, 'projects'>>
 
 export const notesRecord = v.record(v.array(v.object({
   id: v.string(),
@@ -142,7 +155,35 @@ export const workspaceDeleteRequest = v.object({
   keepBranch: v.optional(v.boolean())
 }) as Validator<WorkspaceDeleteRequest>
 
+export const workspaceRestoreRequest = v.object({
+  ...workspaceTarget,
+  worktreePath: v.string({ nonEmpty: true }),
+  branchName: v.string({ nonEmpty: true })
+}) as Validator<WorkspaceRestoreRequest>
+
+/** An archived task or stream, as a window builds it: checked for shape, kept whole. */
+export const archivedTaskEntry = v.object({
+  task: taskShape,
+  streamId: v.string({ nonEmpty: true }),
+  streamName: v.string(),
+  dir: v.string(),
+  archivedAt: v.number()
+}, 'passthrough')
+
+export const archivedStreamEntry = v.object({
+  stream: v.object({
+    id: v.string({ nonEmpty: true }),
+    name: v.string(),
+    workspace: v.optional(workspaceConfig),
+    tasks: v.array(taskShape)
+  }, 'passthrough'),
+  doneTasks: v.array(archivedTaskEntry),
+  dir: v.string(),
+  archivedAt: v.number()
+}, 'passthrough')
+
 export const chatTabConfig = v.object({
+  agent: v.optional(v.literal('claude', 'codex', 'pi')),
   cwd: v.string(),
   sessionId: v.string({ nonEmpty: true }),
   projectId: optSafeId,
@@ -170,6 +211,13 @@ export const chatPromptResponse = v.union(
 ) as Validator<ChatPromptResponse>
 
 /** `chat-stop-task` / `chat-background-task`: the tab, then a task id or tool_use id. */
+export const chatSendMode = v.optional(v.literal('queue', 'steer'))
+
+export const chatQueueOp = v.union(
+  v.object({ op: v.literal('edit'), id: v.string({ nonEmpty: true, max: 256 }), text: v.string({ max: 100_000 }) }),
+  v.object({ op: v.literal('remove', 'send'), id: v.string({ nonEmpty: true, max: 256 }) })
+)
+
 export const chatTaskArgs = [safeId, v.string({ nonEmpty: true, max: 256 })] as const
 
 export const envRecord = v.optional(v.record(v.string()))

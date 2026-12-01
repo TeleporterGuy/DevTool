@@ -4,7 +4,7 @@ import type { editor } from 'monaco-editor'
 import { DEFAULT_CONFIG } from '../../shared/types'
 import { useApp } from '../context/AppContext'
 import { useDirtyBufferStore } from '../context/DirtyBufferContext'
-import { FILE_BROWSER_REFRESH_MS } from '../hooks/fileBrowserRefresh'
+import { pollWhileVisible } from '../hooks/fileBrowserRefresh'
 import { buildMonacoEditorOptions, getLanguageFromPath } from './monacoOptions'
 import { defineMonacoThemes, monacoThemeFor } from './monacoTheme'
 import MarkdownPreview from './MarkdownPreview'
@@ -14,6 +14,7 @@ import { showAgentLinkNotice, useLinkToAgent } from '../agentLink/linkToAgent'
 import { attachAgentLinkHint } from '../agentLink/selectionHint'
 import { isAgentTabType } from '../../shared/types'
 import { paletteEvents } from '../palette/paletteEvents'
+import { findTaskInProject, taskTabs } from '../../shared/streams'
 
 // Monaco KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyL
 export const LINK_SELECTION_KEYBINDING = 2048 | 42
@@ -26,7 +27,6 @@ interface Props {
   projectDir: string
   projectId: string
   taskId: string
-  pane: 'left' | 'right'
   effectiveTheme: 'dark' | 'light'
 }
 
@@ -75,7 +75,7 @@ export default function EditorTab({ tabId, visible, filePath, projectDir, projec
     const requestId = requestIdRef.current + 1
     requestIdRef.current = requestId
 
-    window.api.fbReadFile(projectDir, filePath).then(text => {
+    window.api.fbReadFile(projectDir, filePath, projectId).then(text => {
       if (requestId !== requestIdRef.current) return
       setError(null)
 
@@ -102,7 +102,7 @@ export default function EditorTab({ tabId, visible, filePath, projectDir, projec
       dirtyRef.current = false
       setDirty(false)
     })
-  }, [filePath, projectDir])
+  }, [filePath, projectDir, projectId])
 
   useEffect(() => {
     setContent(null)
@@ -123,9 +123,7 @@ export default function EditorTab({ tabId, visible, filePath, projectDir, projec
 
     refreshContent()
 
-    const intervalId = window.setInterval(() => {
-      refreshContent()
-    }, FILE_BROWSER_REFRESH_MS)
+    const stopPolling = pollWhileVisible(() => refreshContent())
 
     const handleFocus = () => refreshContent()
     const handleReload = (event: Event) => {
@@ -138,7 +136,7 @@ export default function EditorTab({ tabId, visible, filePath, projectDir, projec
     window.addEventListener('reload-file-tab', handleReload)
 
     return () => {
-      window.clearInterval(intervalId)
+      stopPolling()
       window.removeEventListener('focus', handleFocus)
       window.removeEventListener('reload-file-tab', handleReload)
     }
@@ -166,7 +164,7 @@ export default function EditorTab({ tabId, visible, filePath, projectDir, projec
     if (!ed) return Promise.resolve()
     const value = ed.getValue()
     setSaveError(null)
-    return window.api.fbWriteFile(projectDir, filePath, value).then(() => {
+    return window.api.fbWriteFile(projectDir, filePath, value, projectId).then(() => {
       savedContentRef.current = value
       // The buffer may have moved on while the write was in flight; recompute
       // dirtiness against what the editor actually holds now.
@@ -183,7 +181,7 @@ export default function EditorTab({ tabId, visible, filePath, projectDir, projec
       setSaveError(message ? `Save failed: ${message}` : 'Save failed.')
       throw err
     })
-  }, [filePath, projectDir])
+  }, [filePath, projectDir, projectId])
 
   const saveContent = useCallback(() => {
     // A failed write must stay inside this tab: an unhandled rejection is
@@ -222,8 +220,8 @@ export default function EditorTab({ tabId, visible, filePath, projectDir, projec
   const linkToAgent = useLinkToAgent(projectId, taskId)
   // Whether the "Add to agent" chip may show on a selection: only when the task
   // has an agent tab to take the link.
-  const task = projects?.find(p => p.id === projectId)?.tasks.find(t => t.id === taskId)
-  const hasAgentTab = !!task && [...task.tabs.left, ...task.tabs.right].some(t => isAgentTabType(t.type))
+  const task = findTaskInProject(projects?.find(p => p.id === projectId), taskId)
+  const hasAgentTab = !!task && taskTabs(task).some(t => isAgentTabType(t.type))
   const hasAgentTabRef = useRef(hasAgentTab)
   hasAgentTabRef.current = hasAgentTab
   const linkRef = useRef<(kind: 'selection' | 'file') => void>(() => {})

@@ -1,11 +1,13 @@
 import React, { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronRight, CircleSlash, X } from 'lucide-react'
-import type { ChatBashItem, ChatImage, ChatItem, ChatToolItem } from '../../../shared/claude-chat'
+import { Check, ChevronRight, CircleSlash, GitFork, X } from 'lucide-react'
+import type { ChatBashItem, ChatImage, ChatItem, ChatTask, ChatToolItem } from '../../../shared/claude-chat'
 import { firstLine } from '../../../shared/agent-activity'
 import { buildTimeline, summarizeGroup, type TimelineRow } from './timelineRows'
+import { buildConversation, foldedLine, followUpLine, latestTodos, progressSteps, type FollowUp, type Segment, type Turn } from './turns'
 import { renderChatMarkdown } from './markdown'
 import { diffLines, diffStats, editPairs } from './diff'
 import DiffView from './DiffView'
+import type { TimelineReveal } from './useChatFind'
 
 interface Props {
   items: ChatItem[]
@@ -20,6 +22,17 @@ interface Props {
   taskTools?: ReadonlySet<string>
   /** Scroll to this tool call and flash it; a new `seq` asks again. */
   focus?: TimelineFocus | null
+  /** Desk layout: each turn's work folds away, leaving your message and the answer. */
+  folded?: boolean
+  /** Desk layout: background tasks still running; the last turn's card stays open for them. */
+  backgroundTasks?: readonly ChatTask[]
+  onStopTask?: (taskId: string) => void
+  /** Find in the thread: open whatever hides this item. */
+  reveal?: TimelineReveal | null
+  /** Fork the conversation after this agent message (its transcript uuid); absent: no Fork button. */
+  onFork?: (uuid: string) => void
+  /** The message a fork is being made from: its button waits. */
+  forking?: string | null
 }
 
 export interface TimelineFocus {
@@ -32,15 +45,24 @@ interface TimelineContextValue {
   focus: TimelineFocus | null
   /** True the first time a row claims a focus request; rows remounting later don't re-scroll. */
   claim: (focus: TimelineFocus) => boolean
+  reveal: TimelineReveal | null
+  onFork?: (uuid: string) => void
+  forking?: string | null
 }
 
 const NO_TOOLS: ReadonlySet<string> = new Set()
-const TimelineContext = createContext<TimelineContextValue>({ taskTools: NO_TOOLS, focus: null, claim: () => false })
+const NO_TASKS: readonly ChatTask[] = []
+const TimelineContext = createContext<TimelineContextValue>({ taskTools: NO_TOOLS, focus: null, claim: () => false, reveal: null })
 
 const FLASH_MS = 1400
 
-export default function Timeline({ items, busy, compacting, waiting, turnStartedAt, onOpenLink, taskTools = NO_TOOLS, focus = null }: Props): React.ReactElement {
-  const rows = useMemo(() => buildTimeline(items, busy), [items, busy])
+export default function Timeline({
+  items, busy, compacting, waiting, turnStartedAt, onOpenLink, taskTools = NO_TOOLS, focus = null, folded = false,
+  backgroundTasks = NO_TASKS, onStopTask, reveal = null, onFork, forking = null
+}: Props): React.ReactElement {
+  const rows = useMemo(() => folded ? [] : buildTimeline(items, busy), [items, busy, folded])
+  const inBackground = backgroundTasks.length > 0
+  const blocks = useMemo(() => folded ? buildConversation(items, busy, inBackground) : [], [items, busy, folded, inBackground])
   const claimed = useRef(-1)
   const context = useMemo<TimelineContextValue>(() => ({
     taskTools,
@@ -49,8 +71,11 @@ export default function Timeline({ items, busy, compacting, waiting, turnStarted
       if (claimed.current >= request.seq) return false
       claimed.current = request.seq
       return true
-    }
-  }), [taskTools, focus])
+    },
+    reveal,
+    onFork,
+    forking
+  }), [taskTools, focus, reveal, onFork, forking])
   const activeTool = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i--) {
       const item = items[i]
@@ -72,8 +97,12 @@ export default function Timeline({ items, busy, compacting, waiting, turnStarted
           if (/^https?:\/\//i.test(href)) onOpenLink(href)
         }}
       >
-        {rows.map((row) => <Row key={row.key} row={row} />)}
-        {busy && <WorkingLine compacting={compacting} waiting={waiting} since={turnStartedAt} tool={activeTool} />}
+        {folded
+          ? blocks.map((block) => block.type === 'bash'
+            ? <BashRow key={block.key} item={block.item} />
+            : <TurnBlock key={block.key} turnKey={block.key} turn={block.turn} compacting={compacting} waiting={waiting} since={turnStartedAt} backgroundTasks={backgroundTasks} onStopTask={onStopTask} />)
+          : rows.map((row) => <Row key={row.key} row={row} />)}
+        {busy && !folded && <WorkingLine compacting={compacting} waiting={waiting} since={turnStartedAt} tool={activeTool} />}
       </div>
     </TimelineContext.Provider>
   )
@@ -86,21 +115,38 @@ const Row = memo(function Row({ row }: { row: TimelineRow }): React.ReactElement
     case 'user':
       return <UserMessage item={item} />
     case 'text':
-      return <AssistantText text={item.text} streaming={item.streaming} />
+      return <AssistantText id={item.id} text={item.text} streaming={item.streaming} uuid={item.uuid} />
     case 'thinking':
-      return <Thinking text={item.text} streaming={item.streaming} />
+      return <Thinking id={item.id} text={item.text} streaming={item.streaming} />
     case 'tool':
       return <ToolRow tool={item} />
     case 'notice':
-      return <Notice text={item.text} tone={item.tone} />
+      return <Notice id={item.id} text={item.text} tone={item.tone} />
     case 'bash':
       return <BashRow item={item} />
   }
 })
 
+/**
+ * Opens a fold when find in the thread lands on something inside it: once per
+ * request, so you can close it again.
+ */
+function useReveal(contains: (reveal: TimelineReveal) => boolean, open: () => void): void {
+  const { reveal } = useContext(TimelineContext)
+  const handled = useRef(-1)
+  const latest = useRef({ contains, open })
+  latest.current = { contains, open }
+  useEffect(() => {
+    if (!reveal || handled.current >= reveal.seq || !latest.current.contains(reveal)) return
+    handled.current = reveal.seq
+    latest.current.open()
+  }, [reveal])
+}
+
 /** A `!command` you ran: output open by default, since you asked to see it. */
 function BashRow({ item }: { item: ChatBashItem }): React.ReactElement {
   const [open, setOpen] = useState(true)
+  useReveal((reveal) => reveal.item === item.id && reveal.detail, () => setOpen(true))
   const failed = !item.running && item.exitCode !== undefined && item.exitCode !== 0
   const status: ChatToolItem['status'] = item.running ? 'running' : failed ? 'error' : 'done'
   const meta = [
@@ -109,11 +155,11 @@ function BashRow({ item }: { item: ChatBashItem }): React.ReactElement {
   ].filter(Boolean).join(' · ')
   const hasOutput = Boolean(item.stdout || item.stderr)
   return (
-    <div className="text-sm">
+    <div className="text-sm" data-chat-item={item.id}>
       <button type="button" className="chat-row-btn w-full" onClick={() => setOpen(!open)}>
         <StatusIcon status={status} />
         <span className="truncate font-mono text-text"><span className="text-accent">!</span> {firstLine(item.command, 200) ?? ''}</span>
-        {meta && <span className="ml-auto pl-3 shrink-0 text-xs text-text-subtle">{meta}</span>}
+        {meta && <span className="ml-auto pl-3 shrink-0 text-xs text-text-subtle" data-find-skip>{meta}</span>}
       </button>
       {open && (item.command.includes('\n') || hasOutput) && (
         <div className="ml-5 mt-1 mb-1.5 flex flex-col gap-1">
@@ -122,24 +168,29 @@ function BashRow({ item }: { item: ChatBashItem }): React.ReactElement {
           {item.stderr && <Pre tone={failed ? 'error' : undefined}>{item.stderr}</Pre>}
         </div>
       )}
-      {open && !item.running && !hasOutput && <div className="ml-5 text-xs text-text-subtle">No output</div>}
+      {open && !item.running && !hasOutput && <div className="ml-5 text-xs text-text-subtle" data-find-skip>No output</div>}
     </div>
   )
 }
 
 function UserMessage({ item }: { item: Extract<ChatItem, { kind: 'user' }> }): React.ReactElement {
   return (
-    <div className={`mt-3 first:mt-0 flex gap-2 ${item.queued ? 'opacity-60' : ''}`}>
+    <div className={`mt-3 first:mt-0 flex gap-2 ${item.queued ? 'opacity-60' : ''}`} data-chat-item={item.id}>
       <div className="flex-1 min-w-0 rounded-lg bg-surface-2 border-[0.5px] border-border px-3 py-2 text-base text-text whitespace-pre-wrap break-words">
         {item.text || (item.images > 0 ? '' : ' ')}
-        {item.images > 0 && (
-          <span className="inline-block mt-0.5 mr-1 text-xs text-text-muted">
-            {item.images === 1 ? '1 image' : `${item.images} images`}
+        {item.pictures && item.pictures.length > 0 && (
+          <ToolImages images={item.pictures} className={item.text ? 'mt-2' : ''} />
+        )}
+        {item.images > (item.pictures?.length ?? 0) && (
+          <span className="inline-block mt-0.5 mr-1 text-xs text-text-muted" data-find-skip>
+            {item.pictures?.length
+              ? `+${item.images - item.pictures.length} more`
+              : item.images === 1 ? '1 image' : `${item.images} images`}
           </span>
         )}
         {(item.queued || item.failed) && (
-          <div className={`mt-1 text-xs ${item.failed ? 'text-danger' : 'text-text-muted'}`}>
-            {item.failed ? 'Not delivered — Claude stopped before reading it' : 'Queued — Claude reads it at its next step'}
+          <div className={`mt-1 text-xs ${item.failed ? 'text-danger' : 'text-text-muted'}`} data-find-skip>
+            {item.failed ? 'Not delivered — the agent stopped before reading it' : 'Sent — the agent reads it at its next step'}
           </div>
         )}
       </div>
@@ -147,37 +198,67 @@ function UserMessage({ item }: { item: Extract<ChatItem, { kind: 'user' }> }): R
   )
 }
 
-const AssistantText = memo(function AssistantText({ text, streaming }: { text: string; streaming?: boolean }): React.ReactElement {
+const AssistantText = memo(function AssistantText({ id, text, streaming, uuid }: { id: string; text: string; streaming?: boolean; uuid?: string }): React.ReactElement {
   const html = useMemo(() => renderChatMarkdown(text), [text])
-  return (
+  const { onFork, forking } = useContext(TimelineContext)
+  const body = (
     <div className={`note-preview chat-md text-base text-text break-words${streaming ? ' chat-streaming' : ''}`}
+      data-chat-item={id}
+      // Sanitized by DOMPurify in renderChatMarkdown.
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  )
+  // A finished message from the transcript is where a fork can cut the conversation.
+  if (!onFork || !uuid || streaming) return body
+  const busy = forking === uuid
+  return (
+    <div className="group/fork relative">
+      {body}
+      <button
+        type="button"
+        className={`absolute -top-1 -right-1 size-6 inline-flex items-center justify-center rounded-md border-[0.5px] border-border bg-surface-2 text-text-subtle shadow-pop cursor-pointer hover:text-text disabled:cursor-default transition-opacity ${busy ? 'opacity-100 animate-pulse' : 'opacity-0 group-hover/fork:opacity-100 focus-visible:opacity-100'}`}
+        title={busy ? 'Forking…' : 'Fork from here'}
+        aria-label="Fork from here"
+        disabled={forking !== null && forking !== undefined}
+        onClick={() => onFork(uuid)}
+        data-find-skip
+        data-testid="chat-fork"
+      >
+        <GitFork size={13} />
+      </button>
+    </div>
+  )
+})
+
+/** Past this, a note is full summarized thinking rather than a progress update, and starts clamped. */
+const LONG_THINKING = 280
+
+/** Thinking with text: usually a one-line progress update between calls, shown as is. */
+const Thinking = memo(function Thinking({ id, text, streaming }: { id: string; text: string; streaming?: boolean }): React.ReactElement {
+  const [open, setOpen] = useState(false)
+  useReveal((reveal) => reveal.item === id, () => setOpen(true))
+  const html = useMemo(() => renderChatMarkdown(text), [text])
+  const long = text.length > LONG_THINKING
+  return (
+    <div
+      data-chat-item={id}
+      className={`note-preview chat-md text-sm text-text-muted break-words${streaming ? ' chat-streaming' : ''}${long && !open ? ' line-clamp-3 cursor-pointer' : ''}`}
+      title={long && !open ? 'Show all' : undefined}
+      onClick={long && !open ? () => setOpen(true) : undefined}
       // Sanitized by DOMPurify in renderChatMarkdown.
       dangerouslySetInnerHTML={{ __html: html }}
     />
   )
 })
 
-function Thinking({ text, streaming }: { text: string; streaming?: boolean }): React.ReactElement {
-  const [open, setOpen] = useState(false)
-  return (
-    <div className="text-sm text-text-subtle">
-      <button type="button" className="chat-row-btn" onClick={() => setOpen(!open)}>
-        <ChevronRight size={12} className={`shrink-0 transition-transform duration-(--motion-fast) ${open ? 'rotate-90' : ''}`} />
-        <span className="italic">{streaming ? 'Thinking…' : 'Thought'}</span>
-      </button>
-      {open && <div className="ml-5 mt-1 whitespace-pre-wrap text-text-muted">{text}</div>}
-    </div>
-  )
-}
-
-function Notice({ text, tone }: { text: string; tone: 'muted' | 'warning' | 'error' }): React.ReactElement {
+function Notice({ id, text, tone }: { id: string; text: string; tone: 'muted' | 'warning' | 'error' }): React.ReactElement {
   const color = tone === 'error'
     ? 'text-danger border-[color-mix(in_srgb,var(--color-danger)_35%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)]'
     : tone === 'warning'
       ? 'text-warn border-[color-mix(in_srgb,var(--color-warn)_35%,transparent)] bg-[color-mix(in_srgb,var(--color-warn)_8%,transparent)]'
       : 'text-text-muted border-transparent'
   return (
-    <div className={`text-sm whitespace-pre-wrap break-words rounded-md border px-2 py-1 ${color}`}>{text}</div>
+    <div className={`text-sm whitespace-pre-wrap break-words rounded-md border px-2 py-1 ${color}`} data-chat-item={id}>{text}</div>
   )
 }
 
@@ -243,20 +324,22 @@ const ToolRow = memo(function ToolRow({ tool, inGroup }: { tool: ChatToolItem; i
   const [open, setOpen] = useState(false)
   const { taskTools } = useContext(TimelineContext)
   const { ref, flash } = useFocusFlash(tool.id)
+  useReveal((reveal) => reveal.item === tool.id && reveal.detail, () => setOpen(true))
   const background = inBackground(tool, taskTools)
   const meta = useMemo(() => toolMeta(tool), [tool])
-  if (isTodo) return <TodoList tool={tool} />
+  if (isTodo) return <TodoList tool={tool} anchor={tool.id} />
   return (
     <div
       ref={ref}
       data-tool-id={tool.id}
+      data-chat-item={tool.id}
       className={`text-sm rounded-sm transition-colors duration-(--motion-med) ${flash ? 'bg-sel' : ''}`}
     >
       <button type="button" className="chat-row-btn w-full" onClick={() => setOpen(!open)}>
         <StatusIcon status={background ? 'running' : tool.status} />
         <span className={`truncate ${tool.status === 'denied' ? 'text-text-subtle line-through decoration-text-subtle/50' : 'text-text-muted'}`}>{tool.label}</span>
         {(meta || background) && (
-          <span className="ml-auto pl-3 shrink-0 text-xs text-text-subtle tabular-nums">
+          <span className="ml-auto pl-3 shrink-0 text-xs text-text-subtle tabular-nums" data-find-skip>
             {[background ? 'in background' : undefined, meta].filter(Boolean).join(' · ')}
           </span>
         )}
@@ -267,13 +350,13 @@ const ToolRow = memo(function ToolRow({ tool, inGroup }: { tool: ChatToolItem; i
   )
 })
 
-/** Result images in one row of thumbnails; click one to see it full width below. */
-function ToolImages({ images }: { images: ChatImage[] }): React.ReactElement {
+/** Images in one row of thumbnails; click one to see it full width below. */
+function ToolImages({ images, className = 'ml-5 mt-1 mb-1.5' }: { images: ChatImage[]; className?: string }): React.ReactElement {
   const [expanded, setExpanded] = useState<number | null>(null)
   const urls = useMemo(() => images.map((image) => `data:${image.mediaType};base64,${image.data}`), [images])
   const shown = expanded !== null ? urls[expanded] : undefined
   return (
-    <div className="ml-5 mt-1 mb-1.5 flex flex-col gap-1.5">
+    <div className={`${className} flex flex-col gap-1.5 whitespace-normal`}>
       <div className="flex flex-wrap gap-1.5">
         {urls.map((url, index) => (
           <button
@@ -307,6 +390,7 @@ function ToolGroup({ tools }: { tools: ChatToolItem[] }): React.ReactElement {
     openedFor.current = focus.seq
     setOpen(true)
   }, [focus, tools])
+  useReveal((reveal) => tools.some((tool) => tool.id === reveal.item), () => setOpen(true))
   const running = tools.some((tool) => tool.status === 'running' || tool.status === 'pending' || inBackground(tool, taskTools))
   const failed = tools.some((tool) => tool.status === 'error')
   const images = useMemo(() => tools.flatMap((tool) => tool.images ?? []), [tools])
@@ -327,16 +411,17 @@ function ToolGroup({ tools }: { tools: ChatToolItem[] }): React.ReactElement {
   )
 }
 
-function TodoList({ tool }: { tool: ChatToolItem }): React.ReactElement {
+/** `anchor`: find in the thread marks matches in it (not on the live card, which is one anchor). */
+function TodoList({ tool, anchor }: { tool: ChatToolItem; anchor?: string }): React.ReactElement {
   const todos = Array.isArray(tool.input.todos) ? tool.input.todos as Record<string, unknown>[] : []
   return (
-    <div className="text-sm rounded-md border-[0.5px] border-border bg-surface px-2.5 py-1.5 my-0.5">
+    <div className="text-sm rounded-md border-[0.5px] border-border bg-surface px-2.5 py-1.5 my-0.5" data-chat-item={anchor}>
       {todos.map((todo, index) => {
         const status = todo.status
         const text = String((status === 'in_progress' ? todo.activeForm : null) ?? todo.content ?? '')
         return (
           <div key={index} className="flex items-baseline gap-2 py-px">
-            <span className={`w-3 shrink-0 text-center ${status === 'completed' ? 'text-success' : status === 'in_progress' ? 'text-accent' : 'text-text-subtle'}`}>
+            <span data-find-skip className={`w-3 shrink-0 text-center ${status === 'completed' ? 'text-success' : status === 'in_progress' ? 'text-accent' : 'text-text-subtle'}`}>
               {status === 'completed' ? '✓' : status === 'in_progress' ? '▸' : '○'}
             </span>
             <span className={status === 'completed' ? 'text-text-subtle line-through' : status === 'in_progress' ? 'text-text' : 'text-text-muted'}>{text}</span>
@@ -399,6 +484,197 @@ function WorkingLine({ compacting, waiting, since, tool }: { compacting: boolean
       <span className="truncate">{label}</span>
       {elapsed && <span className="text-xs text-text-subtle tabular-nums">{elapsed}</span>}
       {!waiting && <span className="text-xs text-text-subtle">· esc to stop</span>}
+    </div>
+  )
+}
+
+/**
+ * Desk layout: your message, the work (a live card, or one folded line), then the
+ * answer. Follow-ups a hook woke Claude for come after it, each folded to a line,
+ * so the answer to your message stays the one you read.
+ */
+const TurnBlock = memo(function TurnBlock({ turnKey, turn, compacting, waiting, since, backgroundTasks, onStopTask }: {
+  turnKey: string
+  turn: Turn
+  compacting: boolean
+  waiting: boolean
+  since?: number
+  backgroundTasks: readonly ChatTask[]
+  onStopTask?: (taskId: string) => void
+}): React.ReactElement {
+  const card = (key: string, segment: Segment & { background?: boolean }): React.ReactElement => (
+    <ProgressCard
+      turnKey={key}
+      turn={segment}
+      compacting={compacting}
+      waiting={waiting}
+      since={segment.background ? segment.startedAt : since ?? segment.startedAt}
+      backgroundTasks={segment.background ? backgroundTasks : NO_TASKS}
+      onStopTask={onStopTask}
+    />
+  )
+  return (
+    <>
+      {turn.user && <UserMessage item={turn.user} />}
+      {turn.live ? card(turnKey, turn) : turn.work.length > 0 && <FoldedWork turnKey={turnKey} turn={turn} />}
+      {turn.answer.map((item) => <AssistantText key={item.id} id={item.id} text={item.text} streaming={item.streaming} uuid={item.uuid} />)}
+      {turn.tail.map((item) => <Notice key={item.id} id={item.id} text={item.text} tone={item.tone} />)}
+      {turn.followUps.map((followUp) => <FollowUpBlock key={followUp.key} followUp={followUp} card={card} />)}
+    </>
+  )
+})
+
+/**
+ * A follow-up in flight is a live card whose steps include its text so far; done,
+ * it is one line, and its answer opens with its work. Notices it ended on stay out.
+ */
+function FollowUpBlock({ followUp, card }: {
+  followUp: FollowUp
+  card: (key: string, segment: Segment & { background?: boolean }) => React.ReactElement
+}): React.ReactElement {
+  const inFlight = useMemo(() => ({ ...followUp, work: [...followUp.work, ...followUp.answer], answer: [] }), [followUp])
+  return (
+    <>
+      {followUp.live ? card(followUp.key, inFlight) : <FoldedWork turnKey={followUp.key} turn={followUp} line={followUpLine(followUp)} withAnswer />}
+      {followUp.tail.map((item) => <Notice key={item.id} id={item.id} text={item.text} tone={item.tone} />)}
+    </>
+  )
+}
+
+/** A finished turn's work as one line; open, it is the classic timeline of that turn. */
+function FoldedWork({ turnKey, turn, line, withAnswer = false }: {
+  turnKey: string
+  turn: Segment
+  /** The line to show instead of "Worked …". */
+  line?: string
+  /** Open, the answer shows after the work (a follow-up's, which stays folded). */
+  withAnswer?: boolean
+}): React.ReactElement {
+  const [open, setOpen] = useState(false)
+  const { focus } = useContext(TimelineContext)
+  const openedFor = useRef(-1)
+  const inside = useMemo(() => withAnswer ? [...turn.work, ...turn.answer] : turn.work, [withAnswer, turn.work, turn.answer])
+  // Jumping to a call in here opens the fold; the row then scrolls and flashes.
+  useEffect(() => {
+    if (!focus || openedFor.current >= focus.seq || !inside.some((item) => item.id === focus.toolId)) return
+    openedFor.current = focus.seq
+    setOpen(true)
+  }, [focus, inside])
+  useReveal((reveal) => inside.some((item) => item.id === reveal.item), () => setOpen(true))
+  const rows = useMemo(() => open ? buildTimeline(turn.work) : [], [open, turn.work])
+  const failed = turn.work.some((item) => item.kind === 'tool' && item.status === 'error')
+  return (
+    <div className="text-sm">
+      <button type="button" className="chat-row-btn w-full" onClick={() => setOpen(!open)} data-chat-item={`fold:${turnKey}`}>
+        <ChevronRight size={12} className={`shrink-0 text-text-subtle transition-transform duration-(--motion-fast) ${open ? 'rotate-90' : ''}`} />
+        <span className="truncate text-text-muted" title={line}>{line ?? foldedLine(turn)}</span>
+        {failed && <span className="ml-auto pl-3 shrink-0 text-xs text-text-subtle" data-find-skip>some calls failed</span>}
+      </button>
+      {open && (
+        <div className="ml-1.5 mt-1 mb-1 flex flex-col gap-1.5 border-l border-border pl-3">
+          {rows.map((row) => <Row key={row.key} row={row} />)}
+          {withAnswer && turn.answer.map((item) => <AssistantText key={item.id} id={item.id} text={item.text} uuid={item.uuid} />)}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function clock(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
+
+/** Steps kept on the live card; older ones fold into "N earlier steps". */
+const CARD_STEPS = 8
+
+/**
+ * The turn in flight: what Claude is doing, in plain words, until it folds into the
+ * answer. With `backgroundTasks` the turn has ended but work it started still runs:
+ * a steady dot (Claude is idle), what runs and for how long, each with a Stop.
+ */
+function ProgressCard({ turnKey, turn, compacting, waiting, since, backgroundTasks, onStopTask }: {
+  turnKey: string
+  turn: Segment
+  compacting: boolean
+  waiting: boolean
+  since?: number
+  backgroundTasks: readonly ChatTask[]
+  onStopTask?: (taskId: string) => void
+}): React.ReactElement {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const steps = useMemo(() => progressSteps(turn.work), [turn.work])
+  const todos = useMemo(() => latestTodos(turn.work), [turn.work])
+  const [showAll, setShowAll] = useState(false)
+  const hidden = showAll ? 0 : Math.max(0, steps.length - CARD_STEPS)
+  const shown = steps.slice(hidden)
+  const background = backgroundTasks.length > 0
+  // In the background the header times the work still running, not the turn.
+  const starts = backgroundTasks.map((task) => task.startedAt).filter((at): at is number => at !== undefined)
+  const headSince = background && starts.length > 0 ? Math.min(...starts) : since
+  const elapsed = headSince !== undefined ? clock(now - headSince) : undefined
+  // Only hooks left (a Stop hook's security review, say): the answer is in, but the agent isn't done.
+  const onlyHooks = background && backgroundTasks.every((task) => task.kind === 'hook')
+  const label = waiting ? 'Waiting for you' : compacting ? 'Compacting context' : onlyHooks ? 'Waiting for hooks' : background ? 'Background' : 'Working'
+  const hint = waiting
+    ? 'Answer below'
+    : onlyHooks ? 'Claude picks up anything they find'
+    : background ? 'Claude picks it up when it finishes' : "Folds into the answer when it's done · esc to stop"
+  return (
+    <div className="rounded-lg border-[0.5px] border-border bg-surface-2 px-3 py-2.5 text-sm" data-testid="progress-card" data-background={background || undefined} data-chat-item={`card:${turnKey}`}>
+      <div className="flex items-center gap-2" data-find-skip>
+        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${waiting ? 'bg-status-attention' : background ? 'bg-text-muted' : 'bg-text-muted desk-pulse'}`} />
+        <span className="text-text">{label}</span>
+        {elapsed && <span className="text-text-subtle tabular-nums">· {elapsed}</span>}
+        <span className="ml-auto pl-3 text-xs text-text-subtle truncate">{hint}</span>
+      </div>
+      {(shown.length > 0 || hidden > 0) && (
+        <div className="mt-2 flex flex-col gap-1">
+          {hidden > 0 && (
+            <button type="button" className="self-start text-xs text-text-subtle hover:text-text-muted cursor-pointer" onClick={() => setShowAll(true)} data-find-skip>
+              {hidden === 1 ? '1 earlier step' : `${hidden} earlier steps`}
+            </button>
+          )}
+          {shown.map((step, index) => {
+            const last = index === shown.length - 1
+            return (
+              <div key={step.key} className="flex items-baseline gap-3 min-w-0">
+                <span className="w-9 shrink-0 text-right font-mono text-xs text-text-subtle tabular-nums" data-find-skip>
+                  {step.at !== undefined && since !== undefined ? clock(step.at - since) : ''}
+                </span>
+                <span className={`min-w-0 break-words ${last && !waiting ? 'text-text' : step.calls ? 'text-text-subtle' : 'text-text-muted'}`}>{step.text}</span>
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {todos && <div className="mt-2"><TodoList tool={todos} /></div>}
+      {background && (
+        <div className="mt-2 pt-2 border-t-[0.5px] border-border flex flex-col gap-1" data-find-skip>
+          {backgroundTasks.map((task) => (
+            <div key={task.id} className="flex items-center gap-3 min-w-0" title={task.command ?? task.description}>
+              <span className="w-9 shrink-0 text-right font-mono text-xs text-text-subtle tabular-nums">
+                {task.startedAt !== undefined ? clock(now - task.startedAt) : ''}
+              </span>
+              <span className="min-w-0 truncate text-text-muted">{task.description}</span>
+              {onStopTask && task.kind !== 'hook' && (
+                <button
+                  type="button"
+                  className="ml-auto shrink-0 px-1.5 py-px rounded-md border-0 bg-transparent text-xs text-text-subtle hover:text-text hover:bg-surface-3 cursor-pointer"
+                  onClick={() => onStopTask(task.id)}
+                  data-testid="progress-card-stop"
+                >
+                  ■ Stop
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

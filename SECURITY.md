@@ -2,7 +2,7 @@
 
 Snapshot of what this fork actually is, from a security point of view, before putting it on company machines. Dated against **`0.5.0`** (Phase 4 native notebooks). Not a pentest. Not a promise that later phases stay clean.
 
-This repository is a fork of [join3r/claude-project](https://github.com/join3r/claude-project). Work stays on [TeleporterGuy/DevTool](https://github.com/TeleporterGuy/DevTool). Product direction is in [ROADMAP.md](./ROADMAP.md).
+This repository is a fork of [join3r/claude-project](https://github.com/join3r/claude-project). Work stays on [join3r/claude-project](https://github.com/join3r/claude-project). Product direction is in [ROADMAP.md](./ROADMAP.md).
 
 ---
 

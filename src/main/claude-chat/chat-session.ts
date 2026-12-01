@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto'
+import { claudeMcpServers, MCP_ALLOW_RULES, type DevtoolMcpEndpoint } from '../devtool-mcp'
 import type {
   CanUseTool,
   HookCallbackMatcher,
@@ -14,15 +15,20 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk'
 import { loadClaudeSdk } from './sdk'
 import {
+  bypassAllows,
   isChatPermissionMode,
   promptKindFor,
   type ChatEvent,
+  type ChatHook,
   type ChatImage,
   type ChatPrompt,
   type ChatPromptResponse,
   type ChatSideAnswer,
+  type ChatAccount,
+  type ChatCommand,
   type ChatColdCache,
-  type ChatUsage
+  type ChatUsage,
+  type ChatModelLimitWindow
 } from '../../shared/claude-chat'
 
 /**
@@ -36,6 +42,33 @@ export const FORWARDED_HOOK_EVENTS: HookEvent[] = [
   'PreToolUse', 'PostToolUse', 'PostToolUseFailure',
   'SubagentStart', 'SubagentStop', 'PreCompact', 'PostCompact', 'SessionEnd'
 ]
+
+/**
+ * The CLI skips the Stop hook when a turn is interrupted (Esc / Stop), so the tab's
+ * status would stay "working" with nothing left to clear it. The turn's `result`
+ * still arrives: when it does and neither Stop nor StopFailure came for that turn,
+ * the session reports the Stop itself.
+ */
+export class TurnStopTracker {
+  private open = false
+
+  /** A turn started (UserPromptSubmit) and hasn't ended yet. */
+  get turnOpen(): boolean {
+    return this.open
+  }
+
+  hook(event: unknown): void {
+    if (event === 'UserPromptSubmit') this.open = true
+    else if (event === 'Stop' || event === 'StopFailure') this.open = false
+  }
+
+  /** A turn's `result` arrived; true when its Stop is missing and must be sent for it. */
+  result(): boolean {
+    const missed = this.open
+    this.open = false
+    return missed
+  }
+}
 
 /**
  * SessionStart runs before the CLI registers SDK hook callbacks, so a callback never
@@ -110,6 +143,167 @@ function limitWindow(raw: { utilization: number | null; resets_at: string | null
   return { utilization: raw.utilization, ...(raw.resets_at ? { resetsAt: raw.resets_at } : {}) }
 }
 
+type RawWindow = { utilization: number | null; resets_at: string | null } | null | undefined
+
+/** A server usage row (`rate_limits.limits[]`, not in the SDK's types yet). */
+interface RawLimitRow {
+  kind?: string
+  percent?: number | null
+  resets_at?: string | null
+  scope?: { model?: { display_name?: string } | null; surface?: { display_name?: string } | null } | null
+}
+
+/**
+ * The plan's scoped weekly windows (Fable…) from `/usage`'s answer: the server's
+ * `limits[]` rows that name a model or surface, else its `model_scoped` list,
+ * else the older Opus/Sonnet fields. Undefined when none has a number.
+ */
+export function modelLimitWindows(raw: {
+  limits?: unknown
+  model_scoped?: Array<{ display_name: string; utilization: number | null; resets_at: string | null }>
+  seven_day_opus?: RawWindow
+  seven_day_sonnet?: RawWindow
+} | null | undefined): ChatModelLimitWindow[] | undefined {
+  if (!raw) return undefined
+  const scoped = Array.isArray(raw.limits)
+    ? (raw.limits as RawLimitRow[]).flatMap((row): Array<[string, RawWindow]> => {
+        const name = row?.scope?.model?.display_name || row?.scope?.surface?.display_name
+        if (!name || row.kind === 'session' || row.kind === 'weekly_all') return []
+        return [[name, { utilization: typeof row.percent === 'number' ? row.percent : null, resets_at: row.resets_at ?? null }]]
+      })
+    : []
+  const rows: Array<[string, RawWindow]> = scoped.length > 0
+    ? scoped
+    : raw.model_scoped
+      ? raw.model_scoped.map(row => [row.display_name, row])
+      : [['Opus', raw.seven_day_opus], ['Sonnet', raw.seven_day_sonnet]]
+  const out: ChatModelLimitWindow[] = []
+  for (const [name, row] of rows) {
+    const window = limitWindow(row)
+    if (window && name) out.push({ name, ...window })
+  }
+  return out.length > 0 ? out : undefined
+}
+
+/** One live background task from a `background_tasks_changed` level. */
+export interface BackgroundTaskEntry {
+  id: string
+  /** The CLI's task_type: `local_bash`, `local_agent`, `local_workflow`, … */
+  type: string
+  description: string
+}
+
+/**
+ * The live background tasks that hold the agent's turn open, from a
+ * `background_tasks_changed` level, or null for any other message. Every
+ * non-ambient task counts, shells too: a build or a test run in the background is
+ * work. A shell that turns out to be a server (`detectServers`) drops out of the
+ * level later, and the chat still lists it with a Stop. Ambient ones (watchers,
+ * skip-transcript tasks) are not activity.
+ */
+export function backgroundTasksOf(message: unknown): BackgroundTaskEntry[] | null {
+  const m = message as { type?: unknown; subtype?: unknown; tasks?: unknown } | null
+  if (!m || m.type !== 'system' || m.subtype !== 'background_tasks_changed') return null
+  const tasks = Array.isArray(m.tasks) ? m.tasks : []
+  const out: BackgroundTaskEntry[] = []
+  for (const task of tasks) {
+    const t = task as { ambient?: unknown; task_type?: unknown; task_id?: unknown; description?: unknown } | null
+    if (!t || typeof t !== 'object' || t.ambient === true || typeof t.task_id !== 'string') continue
+    out.push({
+      id: t.task_id,
+      type: typeof t.task_type === 'string' ? t.task_type : 'unknown',
+      description: typeof t.description === 'string' ? t.description : ''
+    })
+  }
+  return out
+}
+
+/**
+ * How long a hook may run before it stops counting as background work. Claude
+ * Code kills a command hook after 600 s by default, which ends a rewake hook with
+ * a `hook_response`; a plain async hook that prints nothing never reports at all,
+ * and must not hold the tab "working" for that long.
+ */
+export const HOOK_WAIT_MAX_MS = 5 * 60_000
+
+/** How soon after a background shell starts to look whether it is a server, and how often after. */
+export const SERVER_CHECK_FIRST_MS = 2000
+export const SERVER_CHECK_MS = 5000
+
+/**
+ * Command hooks Claude Code started and has not reported finished
+ * (`includeHookEvents`), as background tasks. The one that matters is an
+ * `asyncRewake` hook such as the security-guidance plugin's review: it runs
+ * after the turn's Stop and, when it finds something, wakes Claude with a new
+ * turn. Until it reports, the agent isn't done, and Autopilot must not land.
+ *
+ * A rewake hook ends with `hook_response`. A plain `async` hook never sends one:
+ * it ends with a `hook_progress` when it printed anything (DevTool's own hooks
+ * print `Success`), else only {@link HOOK_WAIT_MAX_MS} drops it.
+ *
+ * Every hook a turn runs is seen, most of them over in milliseconds. Only those
+ * that can outlive the turn are reported (`entries`): Stop hooks, and once the
+ * turn is over, whatever still runs. SessionStart and UserPromptSubmit hooks
+ * open a session or a turn and never hold one.
+ */
+export class PendingHooks {
+  private readonly hooks = new Map<string, { name: string; event: string; startedAt: number }>()
+
+  constructor(private readonly maxMs = HOOK_WAIT_MAX_MS) {}
+
+  /** Folds one SDK message in; true when the set changed. */
+  apply(message: unknown, now: number): boolean {
+    const m = message as { type?: unknown; subtype?: unknown; hook_id?: unknown; hook_name?: unknown; hook_event?: unknown } | null
+    if (!m || m.type !== 'system' || typeof m.hook_id !== 'string') return false
+    if (m.subtype === 'hook_started') {
+      if (this.hooks.has(m.hook_id)) return false
+      const event = typeof m.hook_event === 'string' ? m.hook_event : ''
+      const name = typeof m.hook_name === 'string' && m.hook_name ? m.hook_name : event || 'hook'
+      this.hooks.set(m.hook_id, { name, event, startedAt: now })
+      return true
+    }
+    if (m.subtype === 'hook_response' || m.subtype === 'hook_progress') return this.hooks.delete(m.hook_id)
+    return false
+  }
+
+  /** Drops hooks that ran past the limit; true when any went. */
+  expire(now: number): boolean {
+    let changed = false
+    for (const [id, hook] of this.hooks) {
+      if (now - hook.startedAt >= this.maxMs) {
+        this.hooks.delete(id)
+        changed = true
+      }
+    }
+    return changed
+  }
+
+  /** When the oldest hook runs out, or null with none running. */
+  nextExpiry(): number | null {
+    let oldest: number | null = null
+    for (const hook of this.hooks.values()) {
+      if (oldest === null || hook.startedAt < oldest) oldest = hook.startedAt
+    }
+    return oldest === null ? null : oldest + this.maxMs
+  }
+
+  /** The hooks that hold the agent: Stop hooks, and with `turnOpen` false any still running. */
+  running(turnOpen: boolean): ChatHook[] {
+    return [...this.hooks]
+      .filter(([, hook]) => hook.event !== 'SessionStart' && hook.event !== 'UserPromptSubmit' && (hook.event === 'Stop' || !turnOpen))
+      .map(([id, hook]) => ({ id: `hook:${id}`, description: `${hook.name} hook`, startedAt: hook.startedAt }))
+  }
+
+  /** {@link running} as the background tasks main counts. */
+  entries(turnOpen: boolean): BackgroundTaskEntry[] {
+    return this.running(turnOpen).map((hook) => ({ id: hook.id, type: 'hook', description: hook.description }))
+  }
+
+  clear(): void {
+    this.hooks.clear()
+  }
+}
+
 /** SDK messages no window draws; dropped before they cost an IPC hop. */
 export function isDisplayRelevant(message: unknown): boolean {
   const m = message as { type?: string; subtype?: string; event?: { type?: string; delta?: { type?: string } } } | null
@@ -178,8 +372,18 @@ export interface ChatSessionOptions {
   model?: string
   permissionMode?: string
   effort?: string
+  /** DevTool's note on where the agent runs (`agent-context.ts`), after Claude Code's own system prompt. */
+  appendSystemPrompt?: string
+  /** DevTool's MCP server for this tab (`devtool-mcp.ts`), its read-only tools allowed without asking; null for none. */
+  mcp?: DevtoolMcpEndpoint | null
   /** Remote projects spawn through ssh; local ones let the SDK spawn. */
   spawn?: (options: SpawnOptions) => SpawnedProcess
+  /**
+   * The background shell tasks that are servers (something under them listens
+   * on a TCP port), by task id; null when it can't be told. Local sessions only:
+   * a server the agent left running is not work that holds the task open.
+   */
+  detectServers?: () => Promise<Set<string> | null>
   onEvent: (event: ChatEvent) => void
   onHook: (body: Record<string, unknown>) => void
   onPromptResolved: (prompt: ChatPrompt, allowed: boolean) => void
@@ -238,11 +442,24 @@ class MessageQueue implements AsyncIterable<SDKUserMessage> {
  * the terminal UI. Permission prompts arrive as `canUseTool` calls and are held
  * open until a window answers them.
  */
+/** The CLI's commands for the `/` menu. Names can repeat (a user skill and a plugin one); the first row is the one /name runs. */
+function menuCommands(commands: { name: string; description: string; argumentHint: string }[]): ChatCommand[] {
+  return commands
+    .filter((c, index) => commands.findIndex((other) => other.name === c.name) === index)
+    .map((c) => ({ name: c.name, description: c.description, argumentHint: c.argumentHint }))
+}
+
 export class ChatSession {
   private readonly input = new MessageQueue()
   private query: Query | null = null
   private readonly held = new Map<string, HeldPrompt>()
   private closedByUs = false
+  /**
+   * The mode the CLI runs in, only as the CLI reported it (init/status) or acknowledged
+   * a switch to it. Never set ahead of the CLI: Bypass here answers asks without a card,
+   * so a CLI that refused Bypass (a managed policy) must not be answered for.
+   */
+  private mode: string | undefined
   private stderrTail = ''
   private ended = false
   private running = false
@@ -252,6 +469,17 @@ export class ChatSession {
   private lastContextRefresh = 0
   /** A turn reported its cost; that running total (it includes a resumed session's past turns) wins over `/usage`'s. */
   private sawResultCost = false
+  private readonly turnStop = new TurnStopTracker()
+  /** The CLI's last `background_tasks_changed` level; reported together with the running hooks. */
+  private sdkBackground: BackgroundTaskEntry[] = []
+  private readonly pendingHooks = new PendingHooks()
+  private hookExpiry: ReturnType<typeof setTimeout> | null = null
+  private reportedBackground = ''
+  private reportedHooks = '[]'
+  /** Background shell tasks found to be servers: they don't count as work. */
+  private serverTasks = new Set<string>()
+  private serverCheck: ReturnType<typeof setTimeout> | null = null
+  private serverChecking = false
 
   constructor(private readonly options: ChatSessionOptions) {}
 
@@ -262,6 +490,9 @@ export class ChatSession {
     for (const event of FORWARDED_HOOK_EVENTS) {
       hooks[event] = [{
         hooks: [async (input) => {
+          this.turnStop.hook(input.hook_event_name)
+          // Hooks still running as the turn ends count before its Stop does.
+          if (input.hook_event_name === 'Stop') this.reportBackground()
           try { o.onHook(input as unknown as Record<string, unknown>) } catch { /* status is best-effort */ }
           return {}
         }]
@@ -278,8 +509,10 @@ export class ChatSession {
       pathToClaudeCodeExecutable: o.executable,
       env: chatEnv(o.env),
       settingSources: ['user', 'project', 'local'],
-      systemPrompt: { type: 'preset', preset: 'claude_code' },
+      systemPrompt: { type: 'preset', preset: 'claude_code', ...(o.appendSystemPrompt ? { append: o.appendSystemPrompt } : {}) },
       includePartialMessages: true,
+      // hook_started/hook_response: a rewake hook still running after Stop is background work.
+      includeHookEvents: true,
       canUseTool: this.canUseTool,
       hooks,
       extraArgs: extra,
@@ -293,6 +526,7 @@ export class ChatSession {
       ...(o.permissionMode ? { permissionMode: o.permissionMode as PermissionMode } : {}),
       ...(o.effort ? { effort: o.effort as Options['effort'] } : {}),
       ...(o.spawn ? { spawnClaudeCodeProcess: o.spawn } : {}),
+      ...(o.mcp ? { mcpServers: claudeMcpServers(o.mcp), allowedTools: MCP_ALLOW_RULES } : {}),
       // A project's own `--settings` would collide with this one; it wins, and the
       // tab loses SessionStart status and the cold-cache warning.
       ...('settings' in extra ? {} : { settings: { hooks: { SessionStart: [{ hooks: [SESSION_START_HOOK] }] } } }),
@@ -333,9 +567,22 @@ export class ChatSession {
         if ((message as { type?: string }).type === 'system' && (message as { subtype?: string }).subtype === 'init') {
           this.markRunning()
         }
+        this.noteMode(message as { type?: string; subtype?: string; permissionMode?: unknown })
         if (isDisplayRelevant(message)) this.options.onEvent({ t: 'sdk', m: message, at: Date.now() })
         const started = sessionStartInput(message)
         if (started) this.onSessionStart(started)
+        const background = backgroundTasksOf(message)
+        if (background !== null) {
+          this.sdkBackground = background
+          this.reportBackground()
+          this.scheduleServerCheck(SERVER_CHECK_FIRST_MS)
+        }
+        if (this.pendingHooks.apply(message, Date.now())) this.reportBackground()
+        if ((message as { type?: string }).type === 'result' && this.turnStop.result()) {
+          this.reportBackground()
+          const sessionId = (message as { session_id?: unknown }).session_id
+          try { this.options.onHook({ hook_event_name: 'Stop', session_id: sessionId }) } catch { /* status is best-effort */ }
+        }
         this.noteForUsage(message as { type?: string; subtype?: string; parent_tool_use_id?: unknown; total_cost_usd?: unknown })
       }
     } catch (err) {
@@ -356,6 +603,82 @@ export class ChatSession {
     if (cache) this.options.onEvent({ t: 'cold-cache', cache })
   }
 
+  /**
+   * The background level main sees: the CLI's tasks and the hooks still running.
+   * Sent only when it changed, and re-armed so a hook that never reports runs out.
+   */
+  private reportBackground(): void {
+    if (this.ended) return
+    if (this.hookExpiry) clearTimeout(this.hookExpiry)
+    this.hookExpiry = null
+    const hooks = this.pendingHooks.running(this.turnStop.turnOpen)
+    const hooksKey = JSON.stringify(hooks.map((hook) => [hook.id, hook.description]))
+    if (hooksKey !== this.reportedHooks) {
+      this.reportedHooks = hooksKey
+      // The open chat lists them, so a turn that looks done says what it still waits on.
+      this.options.onEvent({ t: 'hooks', hooks, at: Date.now() })
+    }
+    const tasks = [...this.sdkBackground.filter(t => !this.serverTasks.has(t.id)), ...this.pendingHooks.entries(this.turnStop.turnOpen)]
+    const key = JSON.stringify(tasks)
+    if (key !== this.reportedBackground) {
+      this.reportedBackground = key
+      try { this.options.onHook({ hook_event_name: 'DevtoolBackgroundTasks', count: tasks.length, tasks }) } catch { /* status is best-effort */ }
+    }
+    const expiry = this.pendingHooks.nextExpiry()
+    if (expiry !== null) {
+      this.hookExpiry = setTimeout(() => {
+        this.hookExpiry = null
+        this.pendingHooks.expire(Date.now())
+        this.reportBackground()
+      }, Math.max(0, expiry - Date.now()))
+    }
+  }
+
+  /**
+   * While background shells run, look now and then which of them are servers.
+   * One that is drops out of the level main sees, so a dev server left running
+   * doesn't hold the task "working"; one that stops listening counts again.
+   */
+  private scheduleServerCheck(delay: number): void {
+    if (this.ended || !this.options.detectServers || this.serverCheck || this.serverChecking) return
+    if (!this.sdkBackground.some(t => t.type === 'local_bash')) {
+      if (this.serverTasks.size > 0) {
+        this.serverTasks = new Set()
+        this.reportBackground()
+      }
+      return
+    }
+    this.serverCheck = setTimeout(() => {
+      this.serverCheck = null
+      void this.checkServers()
+    }, delay)
+  }
+
+  private async checkServers(): Promise<void> {
+    const detect = this.options.detectServers
+    if (this.ended || !detect) return
+    this.serverChecking = true
+    let found: Set<string> | null
+    try {
+      found = await detect()
+    } catch {
+      found = null
+    } finally {
+      this.serverChecking = false
+    }
+    if (this.ended) return
+    const live = new Set(this.sdkBackground.filter(t => t.type === 'local_bash').map(t => t.id))
+    // Can't tell: whatever was known stays known until a look succeeds.
+    const next = found ? new Set([...found].filter(id => live.has(id))) : new Set([...this.serverTasks].filter(id => live.has(id)))
+    const changed = next.size !== this.serverTasks.size || [...next].some(id => !this.serverTasks.has(id))
+    this.serverTasks = next
+    if (changed) {
+      this.options.log(`chatBackgroundServers servers=${[...next].join(',') || '-'}`)
+      this.reportBackground()
+    }
+    this.scheduleServerCheck(SERVER_CHECK_MS)
+  }
+
   private markRunning(): void {
     if (this.running || this.ended) return
     this.running = true
@@ -369,6 +692,11 @@ export class ChatSession {
       held.resolve({ behavior: 'deny', message: 'The session ended.' })
     }
     this.held.clear()
+    this.pendingHooks.clear()
+    if (this.hookExpiry) clearTimeout(this.hookExpiry)
+    this.hookExpiry = null
+    if (this.serverCheck) clearTimeout(this.serverCheck)
+    this.serverCheck = null
     this.input.end()
     this.options.onEvent({ t: 'process', state: 'exited', at: Date.now(), ...(error ? { error } : {}) })
     this.options.onExit(error)
@@ -410,15 +738,24 @@ export class ChatSession {
         usage.contextTokens = context.totalTokens
         usage.contextMax = context.maxTokens
       }
+      let account: ChatAccount | undefined
       if (limits) {
+        // Read with the windows, so they always arrive named; a `/login` can switch it.
+        const info = await query.accountInfo().catch(() => null)
+        if (info?.email) account = { email: info.email, ...(info.subscriptionType ? { plan: info.subscriptionType } : {}) }
         const plan = await query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }).catch(() => null)
         if (plan) {
-          if (!this.sawResultCost && plan.session.total_cost_usd > 0) usage.costUsd = plan.session.total_cost_usd
+          // An experimental answer: one without `session` (an older or newer CLI) is no cost.
+          const cost = (plan.session as { total_cost_usd?: number } | undefined)?.total_cost_usd
+          if (!this.sawResultCost && typeof cost === 'number' && cost > 0) usage.costUsd = cost
           usage.fiveHour = limitWindow(plan.rate_limits?.five_hour)
           usage.sevenDay = limitWindow(plan.rate_limits?.seven_day)
+          usage.models = modelLimitWindows(plan.rate_limits)
         }
       }
-      if (!this.ended && Object.keys(usage).length > 0) this.options.onEvent({ t: 'meta', usage })
+      if (!this.ended && (Object.keys(usage).length > 0 || account)) {
+        this.options.onEvent({ t: 'meta', ...(Object.keys(usage).length > 0 ? { usage } : {}), ...(account ? { info: { account } } : {}) })
+      }
     })().finally(() => {
       this.usageBusy = false
       const again = this.usageAgain
@@ -447,17 +784,23 @@ export class ChatSession {
           description: m.description,
           supportedEffortLevels: m.supportedEffortLevels
         })),
-        // Names can repeat (a user skill and a plugin one); the first row is the one /name runs.
-        commands: commands
-          .filter((c, index) => commands.findIndex((other) => other.name === c.name) === index)
-          .map((c) => ({ name: c.name, description: c.description, argumentHint: c.argumentHint }))
+        commands: menuCommands(commands)
       })
     } catch {
       // Pickers fall back to free text.
     }
   }
 
+  private noteMode(message: { type?: string; subtype?: string; permissionMode?: unknown }): void {
+    if (message.type !== 'system' || (message.subtype !== 'init' && message.subtype !== 'status')) return
+    if (typeof message.permissionMode === 'string') this.mode = message.permissionMode
+  }
+
   private readonly canUseTool: CanUseTool = (toolName, input, options) => {
+    if (bypassAllows(this.mode, toolName)) {
+      this.options.log(`chatBypassAllow tool=${toolName} reason=${JSON.stringify(options.decisionReason ?? options.title ?? '')}`)
+      return Promise.resolve({ behavior: 'allow', updatedInput: input })
+    }
     const prompt: ChatPrompt = {
       id: options.requestId || randomUUID(),
       kind: promptKindFor(toolName),
@@ -540,7 +883,7 @@ export class ChatSession {
           })),
           ...(text ? [{ type: 'text' as const, text }] : [])
         ]
-    this.options.onEvent({ t: 'sent', uuid, text, images: images.length, at: Date.now() })
+    this.options.onEvent({ t: 'sent', uuid, text, images: images.length, ...(images.length > 0 ? { pictures: images } : {}), at: Date.now() })
     this.input.push({
       type: 'user',
       uuid: uuid as SDKUserMessage['uuid'],
@@ -568,6 +911,7 @@ export class ChatSession {
   async stopTask(taskId: string): Promise<boolean> {
     const query = this.query
     if (!query || this.ended) return this.taskFailed('stop', 'Claude is not running.')
+    if (taskId.startsWith('hook:')) return this.taskFailed('stop', 'A hook ends on its own.')
     try {
       await query.stopTask(taskId)
       return true
@@ -623,8 +967,30 @@ export class ChatSession {
   }
 
   async setPermissionMode(mode: string): Promise<void> {
-    await this.query?.setPermissionMode(mode as PermissionMode)
+    if (!this.query) {
+      // Not started yet: the CLI reports the mode it starts in.
+      this.options.onEvent({ t: 'meta', info: { permissionMode: mode } })
+      return
+    }
+    // Throws when the CLI refuses the mode; then nothing below runs.
+    await this.query.setPermissionMode(mode as PermissionMode)
+    this.mode = mode
     this.options.onEvent({ t: 'meta', info: { permissionMode: mode } })
+    // Switching to Bypass while a card is open is asking to go ahead with it too.
+    for (const [id, held] of [...this.held]) {
+      if (bypassAllows(mode, held.prompt.toolName)) this.respond(id, { behavior: 'allow' })
+    }
+  }
+
+  /**
+   * Load the plugins on disk again after `/plugins` changed them, and send the
+   * new `/` menu. False when the CLI is not up: the next start reads them anyway.
+   */
+  async reloadPlugins(): Promise<{ reloaded: boolean; errorCount: number }> {
+    if (!this.query || this.ended) return { reloaded: false, errorCount: 0 }
+    const result = await this.query.reloadPlugins()
+    if (!this.ended) this.options.onEvent({ t: 'meta', commands: menuCommands(result.commands) })
+    return { reloaded: true, errorCount: result.error_count }
   }
 
   async setEffort(effort: string | undefined): Promise<void> {

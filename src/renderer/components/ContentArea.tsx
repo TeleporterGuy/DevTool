@@ -1,24 +1,43 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Folder, GitBranch, StickyNote, PanelRightOpen, PanelRightClose } from 'lucide-react'
+import React, { useCallback, useEffect, useState } from 'react'
+import { Folder, GitBranch, Inbox, Plus, Search, StickyNote } from 'lucide-react'
+import { deskEvents } from './desk/deskEvents'
+import { formatShortcutForApp } from '../../shared/shortcut-label'
 import { useApp } from '../context/AppContext'
-import { useMetaHeld } from '../hooks/useMetaHeld'
-import { useGitStatus } from '../hooks/useGitStatus'
+import { isTabJumpKey, jumpDigit, useMetaHeld } from '../hooks/useMetaHeld'
 import { buildWindowTitle } from '../hooks/useAppState'
 import { isRemoteProject, isRenamableTab, isShellCommandProject, type FileBrowserTab } from '../../shared/types'
+import { featureAvailable, openInIdeAvailable } from '../../shared/project-features'
 import { localProjectFolder } from '../../shared/external-editors'
-import Pane from './Pane'
+import DeskTaskBody from './desk/DeskTaskBody'
+import DeskDraftBody from './desk/DeskDraftBody'
+import DeskProjectMap from './desk/DeskProjectMap'
+import { DeskDoneButton, DeskTaskTools } from './desk/DeskTaskHeader'
+import DeskLoopProgress from './desk/DeskLoopProgress'
+import { getBench, openBench } from './desk/benchState'
+import { browserSideLayout, getBrowserSide, showInSide } from './desk/browserSide'
+import { benchTabClosable, conversationTabId } from './desk/benchLayout'
+import TaskLandingBanner from './TaskLandingBanner'
+import TaskSecretBanner from './TaskSecretBanner'
+import { canLandTask } from '../taskLanding'
+import TaskHeader from './TaskHeader'
+import { ArchivedView } from './ArchivedView'
+import { useArchivedView } from './archivedViewTarget'
 import TunnelPopup from './TunnelPopup'
 import UnsavedChangesModal from './UnsavedChangesModal'
 import StateSyncErrorModal from './StateSyncErrorModal'
 import OpenInIdeButton from './OpenInIdeButton'
-import { getPaneFromValue, resolvePaneForMenuAction, type PaneSide } from './paneFocus'
+import { desktopPlatform } from '../hostPlatform'
+import { focusedPaneOf, paneIndexOfElement, setFocusedPane } from './paneFocus'
 import { zoomTargetForTabType } from './zoom'
-import type { TabDragState, TabDropTarget } from './tabDrag'
 import type { TunnelConfig, TunnelState } from '../../shared/types'
 
-import { joinWorkspaceDir } from '../../shared/workspace-path'
-import { formatShortcutForApp } from '../../shared/shortcut-label'
 import { paletteEvents } from '../palette/paletteEvents'
+import { findStreamOfTask, findTaskInProject, projectTasks, taskDirectory } from '../../shared/streams'
+import { showsTabBars } from '../../shared/panes'
+import type { Task } from '../../shared/types'
+
+const toolBtnCls = 'bg-transparent border-0 cursor-pointer w-[28px] h-[26px] rounded-md leading-none inline-flex items-center justify-center [-webkit-app-region:no-drag] transition-colors duration-(--motion-fast) disabled:opacity-40 disabled:cursor-default disabled:hover:bg-transparent'
+
 
 function FileBrowserTabButton({
   icon,
@@ -38,7 +57,8 @@ function FileBrowserTabButton({
   const active = fileBrowserOpen && fileBrowserActiveTab === tab
   return (
     <button
-      className={`bg-transparent border-0 cursor-pointer w-[30px] h-6 rounded-md leading-none inline-flex items-center justify-center hover:bg-surface-3 [-webkit-app-region:no-drag] transition-colors duration-(--motion-fast) ${active ? 'text-accent' : 'text-text-muted hover:text-text'}`}
+      className={`${toolBtnCls} ${active ? 'bg-sel text-text' : 'text-text-muted hover:text-text hover:bg-surface-3'}`}
+      aria-pressed={active}
       onClick={() => onActivate(tab)}
       title={active ? `Close ${label}` : `Open ${label}`}
     >
@@ -54,9 +74,7 @@ export default function ContentArea(): React.ReactElement {
     selectedTask,
     selectedProjectId,
     selectedTaskId,
-    toggleSplit,
-    setSplitRatio,
-    getProjectDir,
+    splitTabRight,
     setActiveTab,
     addTab,
     removeTab,
@@ -68,21 +86,13 @@ export default function ContentArea(): React.ReactElement {
     zoomTerminal,
     zoomBrowser,
     zoomEditor,
-    getTaskViewState,
     updateProject,
     connectSsh,
     config
   } = useApp()
   useMetaHeld()
-  const panesRef = useRef<HTMLDivElement | null>(null)
-  const focusedPaneRef = useRef<{ projectId: string | null; taskId: string | null; pane: PaneSide }>({
-    projectId: null,
-    taskId: null,
-    pane: 'left'
-  })
-  const [dragRatio, setDragRatio] = useState<number | null>(null)
-  const [tabDragState, setTabDragState] = useState<TabDragState | null>(null)
-  const [tabDropTarget, setTabDropTarget] = useState<TabDropTarget | null>(null)
+  const archivedView = useArchivedView()
+  const showsArchived = !!archivedView && !!selectedProject && !selectedTask && archivedView.projectId === selectedProject.id
   const [sshStatuses, setSshStatuses] = useState<Record<string, string>>({})
   const [tunnelStates, setTunnelStates] = useState<Record<string, TunnelState>>({})
   const [tunnelPopupOpen, setTunnelPopupOpen] = useState(false)
@@ -125,147 +135,150 @@ export default function ContentArea(): React.ReactElement {
       })
     })
   }, [projects])
-  const isDragging = dragRatio !== null
-
   const hasProjectSelection = !!selectedProjectId
 
-  const rememberFocusedPane = useCallback((pane: PaneSide) => {
-    focusedPaneRef.current = {
-      projectId: selectedProjectId,
-      taskId: selectedTaskId,
-      pane
-    }
-  }, [selectedProjectId, selectedTaskId])
+  // The selected task, looked up fresh for keyboard and menu handlers.
+  const currentTask = useCallback((): Task | null => {
+    if (!selectedProjectId || !selectedTaskId) return null
+    return findTaskInProject(projects.find(p => p.id === selectedProjectId), selectedTaskId) ?? null
+  }, [projects, selectedProjectId, selectedTaskId])
 
-  useEffect(() => {
-    setTabDragState(null)
-    setTabDropTarget(null)
-  }, [selectedProjectId, selectedTaskId])
+  /**
+   * The pane keyboard and menu actions address: the one holding DOM focus, else
+   * the one this window last focused in the task.
+   */
+  const actionPane = useCallback((task: Task): number => {
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null
+    const inTask = activeEl instanceof Element && activeEl.closest<HTMLElement>(`[data-task-id="${task.id}"]`)
+    const fromDom = inTask ? paneIndexOfElement(activeEl) : null
+    return fromDom !== null && fromDom < task.panes.length ? fromDom : focusedPaneOf(task)
+  }, [])
+
+  /** Make pane `index` the focused one and put the keyboard in its active tab. */
+  const focusPane = useCallback((task: Task, index: number) => {
+    if (index < 0 || index >= task.panes.length) return
+    setFocusedPane(task.id, index)
+    const body = document.querySelector<HTMLElement>(`[data-tab-body="${task.panes[index].activeTabId}"]`)
+    const target = body?.querySelector<HTMLElement>('.xterm-helper-textarea, textarea, input, [contenteditable="true"], webview, [tabindex]:not([tabindex="-1"])')
+    target?.focus()
+  }, [])
 
   useEffect(() => {
     const isMac = navigator.userAgent.includes('Mac')
     const handler = (e: KeyboardEvent) => {
       // On macOS use Cmd only — Ctrl+D must pass through to terminals (EOF).
       const primary = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
-      if (!primary || e.shiftKey || e.altKey) return
-      if (e.key.toLowerCase() !== 'd') return
-      if (!selectedProjectId || !selectedTaskId) return
+      if (!primary) return
+      const task = currentTask()
+      if (!task || !selectedProjectId) return
       const target = e.target as HTMLElement | null
       // xterm's hidden textarea (class `xterm-helper-textarea`) is where focused
-      // terminals receive keystrokes — exclude it so Cmd+D still toggles split
-      // when a terminal pane (Claude Code, Codex, plain shell) is focused.
+      // terminals receive keystrokes — exclude it so these still work when a
+      // terminal pane (Claude Code, Codex, plain shell) is focused.
       const isEditable = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
       const isXtermHelper = target?.classList.contains('xterm-helper-textarea')
-      if (isEditable && !isXtermHelper) return
-      e.preventDefault()
-      e.stopPropagation()
-      toggleSplit(selectedProjectId, selectedTaskId)
+
+      // Cmd+D: split the focused pane's tab off into a new pane to its right.
+      if (!e.shiftKey && !e.altKey && e.key.toLowerCase() === 'd') {
+        if (isEditable && !isXtermHelper) return
+        e.preventDefault()
+        e.stopPropagation()
+        const pane = task.panes[actionPane(task)]
+        if (pane) splitTabRight(selectedProjectId, task.id, pane.activeTabId)
+        return
+      }
+
+      // Cmd+Alt+Left/Right: focus the previous/next pane.
+      if (e.altKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        if (task.panes.length < 2) return
+        e.preventDefault()
+        e.stopPropagation()
+        const step = e.key === 'ArrowLeft' ? -1 : 1
+        focusPane(task, (actionPane(task) + step + task.panes.length) % task.panes.length)
+      }
     }
     window.addEventListener('keydown', handler, true)
     return () => window.removeEventListener('keydown', handler, true)
-  }, [selectedProjectId, selectedTaskId, toggleSplit])
+  }, [selectedProjectId, currentTask, actionPane, focusPane, splitTabRight])
 
+  // Ctrl+1..9 (Alt off macOS): that tab of the focused pane. Cmd+Shift+1..9: focus pane N.
+  // Cmd+1..9 itself opens a sidebar task (DeskColumn).
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((!e.metaKey && !e.ctrlKey) || !selectedProjectId || !selectedTaskId) return
+      if (!selectedProjectId || !selectedTaskId) return
+      const paneKey = e.shiftKey && (e.metaKey || e.ctrlKey) && !e.altKey
+      if (!paneKey && (e.shiftKey || !isTabJumpKey(e))) return
 
-      const digit = e.code.match(/^Digit([1-9])$/)?.[1]
-      if (!digit) return
+      const index = jumpDigit(e)
+      if (index === null) return
 
-      const project = projects.find(p => p.id === selectedProjectId)
-      const task = project?.tasks.find(t => t.id === selectedTaskId)
+      const task = currentTask()
       if (!task) return
 
-      const index = parseInt(digit, 10) - 1
-      const pane: 'left' | 'right' = e.shiftKey ? 'right' : 'left'
-      const tabs = task.tabs[pane]
-      const tab = tabs[index]
-
+      if (paneKey) {
+        if (index >= task.panes.length) return
+        e.preventDefault()
+        focusPane(task, index)
+        return
+      }
+      const tab = task.panes[actionPane(task)]?.tabs[index]
       if (tab) {
         e.preventDefault()
-        setActiveTab(selectedProjectId, selectedTaskId, pane, tab.id)
-        rememberFocusedPane(pane)
+        setActiveTab(selectedProjectId, selectedTaskId, tab.id)
+        // Every tab but the conversation is in the Bench, or a browser tab in the Side: show the one picked.
+        const chatTabId = conversationTabId(task)
+        if (chatTabId && tab.type === 'browser') showInSide(task.id, tab.id)
+        else if (tab.id !== chatTabId) openBench(task.id, 'panes')
       }
     }
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [projects, selectedProjectId, selectedTaskId, setActiveTab, rememberFocusedPane, getTaskViewState])
+  }, [selectedProjectId, selectedTaskId, currentTask, actionPane, focusPane, setActiveTab])
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.key !== 'F2') return
-      if (!selectedProjectId || !selectedTaskId) return
       const target = e.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
 
-      const project = projects.find(p => p.id === selectedProjectId)
-      const task = project?.tasks.find(t => t.id === selectedTaskId)
+      const task = currentTask()
       if (!task) return
-      const taskView = getTaskViewState(task)
-
-      const activeEl = typeof document !== 'undefined' ? document.activeElement : null
-      const paneFromDom = activeEl instanceof Element
-        ? activeEl.closest<HTMLElement>('[data-pane]')?.dataset.pane
-        : undefined
-      const pane: 'left' | 'right' = paneFromDom === 'right' ? 'right' : 'left'
-
-      const activeTabId = taskView.activeTab[pane]
-      if (!activeTabId) return
-      const activeTab = task.tabs[pane].find(t => t.id === activeTabId)
-      if (!activeTab || !isRenamableTab(activeTab)) return
+      const activeTabId = task.panes[actionPane(task)]?.activeTabId
+      const activeTab = activeTabId ? task.panes.flatMap(pane => pane.tabs).find(t => t.id === activeTabId) : undefined
+      if (!activeTab || !isRenamableTab(activeTab) || !showsTabBars(task)) return
 
       e.preventDefault()
-      window.dispatchEvent(new CustomEvent('request-tab-rename', { detail: { tabId: activeTabId } }))
+      window.dispatchEvent(new CustomEvent('request-tab-rename', { detail: { tabId: activeTab.id } }))
     }
 
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [projects, selectedProjectId, selectedTaskId, getTaskViewState])
+  }, [currentTask, actionPane])
 
   // Menu shortcut handlers (Cmd+W, Cmd+Shift+T, Cmd+R, Cmd+T)
   useEffect(() => {
-    const getActivePaneFromDom = (): PaneSide | null => {
-      const activeElement = typeof document !== 'undefined' ? document.activeElement : null
-      const paneElement = typeof Element !== 'undefined' && activeElement instanceof Element
-        ? activeElement.closest<HTMLElement>('[data-pane]')
-        : null
-      return getPaneFromValue(paneElement?.dataset.pane)
-    }
-
-    const getRememberedPane = (): PaneSide | null => {
-      const fallbackPane = focusedPaneRef.current
-      if (fallbackPane.projectId === selectedProjectId && fallbackPane.taskId === selectedTaskId) {
-        return fallbackPane.pane
-      }
-      return null
-    }
-
     const getActiveTabInfo = () => {
-      if (!selectedProjectId || !selectedTaskId) return null
-      const project = projects.find(p => p.id === selectedProjectId)
-      const task = project?.tasks.find(t => t.id === selectedTaskId)
+      const task = currentTask()
       if (!task) return null
-      const taskView = getTaskViewState(task)
-      const pane = resolvePaneForMenuAction(taskView.splitOpen, getActivePaneFromDom(), getRememberedPane())
-      const activeTabId = taskView.activeTab[pane]
-      const activeTab = activeTabId ? task.tabs[pane].find(t => t.id === activeTabId) : null
-      return { project, task, pane, activeTabId, activeTab }
+      const pane = actionPane(task)
+      const activeTabId = task.panes[pane]?.activeTabId ?? null
+      const activeTab = activeTabId ? task.panes[pane].tabs.find(t => t.id === activeTabId) ?? null : null
+      return { task, pane, activeTabId, activeTab }
     }
 
     const cleanupClose = window.api.onMenuCloseTab(() => {
       const info = getActiveTabInfo()
-      if (selectedProjectId && selectedTaskId && info?.activeTabId && info.activeTab?.type !== 'home') {
+      // The main tab has no close: the task closes from the inbox. Nor does a tab you can't see in the Bench.
+      if (selectedProjectId && info?.activeTabId && info.activeTabId !== info.task.mainTabId
+        && benchTabClosable(info.task, getBench(info.task.id), info.activeTabId, sideShows(info.task, info.activeTabId))) {
         // May park on the unsaved-changes dialog before anything is removed.
-        void removeTab(selectedProjectId, selectedTaskId, info.pane, info.activeTabId)
+        void removeTab(selectedProjectId, info.task.id, info.activeTabId)
       }
     })
 
     const cleanupReopenClosed = window.api.onMenuReopenClosedTab(() => {
-      const restoredPane = reopenClosedTab()
-      if (restoredPane) {
-        rememberFocusedPane(restoredPane)
-      }
+      reopenClosedTab()
     })
 
     const cleanupReload = window.api.onMenuReloadTab(() => {
@@ -281,9 +294,10 @@ export default function ContentArea(): React.ReactElement {
 
     const cleanupNewTerminal = window.api.onMenuNewTerminal(() => {
       if (!selectedProjectId || !selectedTaskId) return
-      const pane = getActiveTabInfo()?.pane ?? 'left'
-      addTab(selectedProjectId, selectedTaskId, pane, 'terminal')
-      rememberFocusedPane(pane)
+      const info = getActiveTabInfo()
+      addTab(selectedProjectId, selectedTaskId, info?.pane ?? 0, 'terminal')
+      // Terminals live in the Bench: show the one just asked for.
+      openBench(selectedTaskId, 'panes')
     })
 
     const handleZoom = (direction: 'in' | 'out' | 'reset') => {
@@ -306,38 +320,7 @@ export default function ContentArea(): React.ReactElement {
       cleanupZoomOut()
       cleanupZoomReset()
     }
-  }, [projects, selectedProjectId, selectedTaskId, addTab, removeTab, reopenClosedTab, zoomTerminal, zoomBrowser, zoomEditor, rememberFocusedPane, getTaskViewState])
-
-  const handleDividerMouseDown = useCallback(
-    (projectId: string, taskId: string) => (e: React.MouseEvent) => {
-      e.preventDefault()
-      const container = panesRef.current
-      if (!container) return
-
-      const computeRatio = (clientX: number): number => {
-        const rect = container.getBoundingClientRect()
-        return Math.min(0.85, Math.max(0.15, (clientX - rect.left) / rect.width))
-      }
-
-      const onMouseMove = (ev: MouseEvent): void => {
-        setDragRatio(computeRatio(ev.clientX))
-      }
-
-      const onMouseUp = (ev: MouseEvent): void => {
-        document.removeEventListener('mousemove', onMouseMove)
-        document.removeEventListener('mouseup', onMouseUp)
-        document.body.style.cursor = ''
-        const finalRatio = computeRatio(ev.clientX)
-        setDragRatio(null)
-        setSplitRatio(projectId, taskId, finalRatio)
-      }
-
-      document.body.style.cursor = 'col-resize'
-      document.addEventListener('mousemove', onMouseMove)
-      document.addEventListener('mouseup', onMouseUp)
-    },
-    [setSplitRatio]
-  )
+  }, [selectedProjectId, selectedTaskId, currentTask, actionPane, addTab, removeTab, reopenClosedTab, zoomTerminal, zoomBrowser, zoomEditor])
 
   const handleTunnelSave = useCallback(async (tunnel: TunnelConfig) => {
     if (!selectedProjectId || !selectedProject?.ssh) return
@@ -360,22 +343,15 @@ export default function ContentArea(): React.ReactElement {
   }, [selectedProject, selectedProjectId, sshStatuses, updateProject])
 
   const selectedTunnelState = selectedProjectId ? tunnelStates[selectedProjectId] : undefined
-  const selectedTaskView = selectedTask ? getTaskViewState(selectedTask) : null
-  const windowBarTitle = buildWindowTitle(
-    selectedProject?.name ?? null,
-    selectedTask?.name ?? null,
-    selectedTask?.system === 'home'
-  )
-  const selectedProjectDir = selectedTask?.workspace
-    ? joinWorkspaceDir(selectedTask.workspace.worktreePath, selectedTask.workspace.relativeProjectPath)
-    : selectedProject?.directory ?? ''
+  const selectedStream = selectedTask ? findStreamOfTask(selectedProject, selectedTask.id) : undefined
+  const windowBarTitle = buildWindowTitle(selectedProject?.name ?? null, selectedTask?.name ?? null, selectedStream)
   const canShowLocalTabs = !!selectedProject
     && !isRemoteProject(selectedProject)
     && !isShellCommandProject(selectedProject)
+    && featureAvailable(selectedProject, 'files')
     && !!selectedProject.directory
   // Notes are always available (including remote / shell-command projects); the
   // Files/Git tabs are local-only.
-  const hasFileBrowserTabs = !!selectedProject
   const handleFileBrowserActivate = useCallback((tab: FileBrowserTab) => {
     if (fileBrowserOpen && fileBrowserActiveTab === tab) {
       setFileBrowserOpen(false)
@@ -384,13 +360,6 @@ export default function ContentArea(): React.ReactElement {
     setFileBrowserActiveTab(tab)
     if (!fileBrowserOpen) setFileBrowserOpen(true)
   }, [fileBrowserOpen, fileBrowserActiveTab, setFileBrowserOpen, setFileBrowserActiveTab])
-  const shouldShowGitSummary = !!selectedProject
-    && !isRemoteProject(selectedProject)
-    && !isShellCommandProject(selectedProject)
-    && !!selectedProjectDir
-  const gitStatus = useGitStatus(selectedProjectDir, shouldShowGitSummary)
-  const gitSummary = gitStatus?.summary ?? null
-  const hasGitSummary = !!gitSummary && (gitSummary.added > 0 || gitSummary.deleted > 0)
   const baseTunnelClasses = 'bg-transparent border-0 text-text-muted cursor-pointer w-[30px] h-6 rounded-md text-md leading-none inline-flex items-center justify-center hover:bg-surface-3 hover:text-text [-webkit-app-region:no-drag] transition-colors duration-(--motion-fast)'
   const tunnelButtonClassName = selectedProject && isRemoteProject(selectedProject)
     ? [
@@ -406,44 +375,42 @@ export default function ContentArea(): React.ReactElement {
   return (
     <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
       {selectedProject && (
-        <div className="content-toolbar flex items-center justify-between gap-1.5 px-2 py-0.5 bg-surface-2 border-b-[0.5px] border-border [-webkit-app-region:drag]">
-          <div className="flex items-center gap-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-sm text-text-muted" title={windowBarTitle}>
-            <span className="text-text font-medium">{selectedProject.name}</span>
-            {selectedTask && selectedTask.system !== 'home' && (
-              <>
-                <span className="text-text-muted"> / </span>
-                <span className="text-text-muted">{selectedTask.name}</span>
-              </>
-            )}
-            {hasGitSummary && gitSummary && (
-              <span
-                className="inline-flex items-center gap-1.5 ml-1.5 [font-variant-numeric:tabular-nums]"
-                title={`${gitSummary.added} added, ${gitSummary.deleted} removed`}
-              >
-                {gitSummary.added > 0 && (
-                  <span className="text-success">+{gitSummary.added}</span>
-                )}
-                {gitSummary.deleted > 0 && (
-                  <span className="text-danger">-{gitSummary.deleted}</span>
-                )}
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-          {isRemoteProject(selectedProject) && (
-            <button
-              className={tunnelButtonClassName}
-              onClick={() => setTunnelPopupOpen(true)}
-              title="Tunnel"
-            >
-              &#8596;
-            </button>
-          )}
-          {hasFileBrowserTabs && (
+        <TaskHeader
+          project={selectedProject}
+          task={selectedTask}
+          stream={selectedStream}
+          title={windowBarTitle}
+          trailing={selectedTask ? <DeskDoneButton project={selectedProject} task={selectedTask} /> : undefined}
+          tools={selectedTask ? (
+            // A task's header: Files, Changes, Notes, terminals and browsers are Bench tabs.
             <>
+              {isRemoteProject(selectedProject) && (
+                <button className={tunnelButtonClassName} onClick={() => setTunnelPopupOpen(true)} title="Tunnel">&#8596;</button>
+              )}
+              {canShowLocalTabs && openInIdeAvailable(selectedProject, desktopPlatform()) && (
+                // A narrow header keeps the task name: Open in IDE gives way first (⌘K has it too).
+                <span className="hidden @[520px]/hdr:contents">
+                  <OpenInIdeButton
+                    editors={config?.externalEditors?.editors ?? []}
+                    defaultId={config?.externalEditors?.defaultId ?? null}
+                    folder={localProjectFolder(selectedProject, selectedTask, desktopPlatform())}
+                    projectId={selectedProject?.id}
+                    serverId={selectedProject?.host}
+                    onError={setOpenInIdeError}
+                  />
+                </span>
+              )}
+              <DeskTaskTools project={selectedProject} task={selectedTask} />
+            </>
+          ) : (
+            // A project's map has no Bench: Files, Git and Notes open in the side panel.
+            <>
+              {isRemoteProject(selectedProject) && (
+                <button className={tunnelButtonClassName} onClick={() => setTunnelPopupOpen(true)} title="Tunnel">&#8596;</button>
+              )}
               {canShowLocalTabs && (
                 <FileBrowserTabButton
-                  icon={<Folder size={14} />}
+                  icon={<Folder size={15} />}
                   tab="files"
                   label="Files"
                   fileBrowserOpen={fileBrowserOpen}
@@ -453,7 +420,7 @@ export default function ContentArea(): React.ReactElement {
               )}
               {canShowLocalTabs && (
                 <FileBrowserTabButton
-                  icon={<GitBranch size={14} />}
+                  icon={<GitBranch size={15} />}
                   tab="git"
                   label="Git"
                   fileBrowserOpen={fileBrowserOpen}
@@ -462,38 +429,26 @@ export default function ContentArea(): React.ReactElement {
                 />
               )}
               <FileBrowserTabButton
-                icon={<StickyNote size={14} />}
+                icon={<StickyNote size={15} />}
                 tab="notes"
                 label="Notes"
                 fileBrowserOpen={fileBrowserOpen}
                 fileBrowserActiveTab={fileBrowserActiveTab}
                 onActivate={handleFileBrowserActivate}
               />
+              {canShowLocalTabs && openInIdeAvailable(selectedProject, desktopPlatform()) && (
+                <OpenInIdeButton
+                  editors={config?.externalEditors?.editors ?? []}
+                  defaultId={config?.externalEditors?.defaultId ?? null}
+                  folder={localProjectFolder(selectedProject, selectedTask, desktopPlatform())}
+                  projectId={selectedProject?.id}
+                  serverId={selectedProject?.host}
+                  onError={setOpenInIdeError}
+                />
+              )}
             </>
           )}
-          {canShowLocalTabs && (
-            <OpenInIdeButton
-              editors={config?.externalEditors?.editors ?? []}
-              defaultId={config?.externalEditors?.defaultId ?? null}
-              folder={localProjectFolder(selectedProject, selectedTask)}
-              onError={setOpenInIdeError}
-            />
-          )}
-          {selectedTask && (
-            <button
-              className={`bg-transparent border-0 cursor-pointer w-[30px] h-6 rounded-md leading-none inline-flex items-center justify-center hover:bg-surface-3 [-webkit-app-region:no-drag] transition-colors duration-(--motion-fast) ${selectedTaskView?.splitOpen ? 'text-accent' : 'text-text-muted hover:text-text'}`}
-              onClick={() => toggleSplit(selectedProject.id, selectedTask.id)}
-              title={selectedTaskView?.splitOpen
-                ? `Close right pane (${formatShortcutForApp('CmdOrCtrl+D')})`
-                : `Open right pane (${formatShortcutForApp('CmdOrCtrl+D')})`}
-            >
-              {selectedTaskView?.splitOpen
-                ? <PanelRightClose size={15} />
-                : <PanelRightOpen size={15} />}
-            </button>
-          )}
-          </div>
-        </div>
+        />
       )}
       {openInIdeError && (
         <div role="alert" className="px-2 py-1 text-sm text-danger bg-surface-2 border-b-[0.5px] border-border">
@@ -507,90 +462,52 @@ export default function ContentArea(): React.ReactElement {
       )}
 
       {!hasProjectSelection && (
-        <div className="flex-1 flex items-center justify-center text-text-muted text-md">Select or create a task to get started</div>
+        <NothingOpen />
+      )}
+      {/* A project with no task selected shows its Project map (the scope menu, ⌘K or a row's tile lands here). */}
+      {/* An archived task or stream opened from a Done row shows read-only in Home's place. */}
+      {showsArchived && archivedView && <ArchivedView key={`${archivedView.kind}:${archivedView.id}`} target={archivedView} />}
+      {selectedProject && !selectedTask && !showsArchived && (
+        <div className="flex-1 min-h-0 flex overflow-hidden" data-testid="project-home">
+          <DeskProjectMap projectId={selectedProject.id} />
+        </div>
       )}
       {projects.flatMap((project) =>
-        project.tasks.map((task) => {
+        projectTasks(project).map((task) => {
           const isVisible = project.id === selectedProjectId && task.id === selectedTaskId
-          const taskView = getTaskViewState(task)
-          const isSplitOpen = taskView.splitOpen
-          const ratio = dragRatio ?? taskView.splitRatio ?? 0.5
-          const effectiveDir = task.workspace
-            ? joinWorkspaceDir(task.workspace.worktreePath, task.workspace.relativeProjectPath)
-            : getProjectDir(project)
+          const effectiveDir = taskDirectory(project, task)
           return (
             <div
               key={`${project.id}-${task.id}`}
-              className="flex-1 flex-col overflow-hidden relative"
+              className="flex-1 min-h-0 flex-col overflow-hidden relative"
               style={{ display: isVisible ? 'flex' : 'none' }}
             >
-              <div className="flex-1 flex overflow-hidden relative" ref={isVisible ? panesRef : undefined}>
-                {isDragging && <div className="absolute inset-0 z-10 cursor-col-resize" />}
-                {isRemoteProject(project) && sshStatuses[project.id] !== 'connected' && (
-                  <div className="absolute inset-0 bg-black/60 flex items-center justify-center z-(--z-overlay)">
-                    <div className="flex flex-col items-center gap-3 text-text text-md">
-                      <span className="text-[32px] text-danger">&#9888;</span>
-                      <span>SSH connection lost</span>
-                      <button
-                        className="inline-flex items-center justify-center h-(--ctl-h) px-4 rounded-md border-0 cursor-pointer text-base font-medium text-accent-ink shadow-btn bg-gradient-to-b from-[color-mix(in_srgb,var(--color-accent)_86%,white)] to-accent hover:brightness-105 disabled:opacity-50"
-                        onClick={() => {
-                          if (project.ssh) {
-                            connectSsh(project.id, project.ssh).catch(() => {})
-                          }
-                        }}
-                      >
-                        {sshStatuses[project.id] === 'connecting' ? 'Connecting...' : 'Reconnect'}
-                      </button>
-                    </div>
+              {isRemoteProject(project) && sshStatuses[project.id] !== 'connected' && (
+                <div className="absolute inset-0 bg-black/60 flex items-center justify-center z-(--z-overlay)">
+                  <div className="flex flex-col items-center gap-3 text-text text-md">
+                    <span className="text-[32px] text-danger">&#9888;</span>
+                    <span>SSH connection lost</span>
+                    <button
+                      className="inline-flex items-center justify-center h-(--ctl-h) px-4 rounded-md border-0 cursor-pointer text-base font-medium text-accent-ink shadow-btn bg-gradient-to-b from-[color-mix(in_srgb,var(--color-accent)_86%,white)] to-accent hover:brightness-105 disabled:opacity-50"
+                      onClick={() => {
+                        if (project.ssh) {
+                          connectSsh(project.id, project.ssh).catch(() => {})
+                        }
+                      }}
+                    >
+                      {sshStatuses[project.id] === 'connecting' ? 'Connecting...' : 'Reconnect'}
+                    </button>
                   </div>
-                )}
-                <Pane
-                  tabs={task.tabs.left}
-                  activeTabId={taskView.activeTab.left}
-                  taskVisible={isVisible}
-                  pane="left"
-                  projectId={project.id}
-                  taskId={task.id}
-                  projectDir={effectiveDir}
-                  sshConfig={project.ssh}
-                  shellCommand={project.shellCommand}
-                  aiToolArgs={project.aiToolArgs}
-                  style={isSplitOpen ? { flex: 'none', width: `calc(${ratio * 100}% - 1.5px)` } : undefined}
-                  onPaneFocus={rememberFocusedPane}
-                  tabDragState={tabDragState}
-                  tabDropTarget={tabDropTarget}
-                  onTabDragStateChange={setTabDragState}
-                  onTabDropTargetChange={setTabDropTarget}
-                  onTabDragComplete={rememberFocusedPane}
-                />
-                {isSplitOpen && (
-                  <>
-                    <div
-                      className="w-[3px] shrink-0 bg-border cursor-col-resize hover:bg-accent active:bg-accent transition-colors duration-(--motion-fast)"
-                      onMouseDown={handleDividerMouseDown(project.id, task.id)}
-                    />
-                    <Pane
-                      tabs={task.tabs.right}
-                      activeTabId={taskView.activeTab.right}
-                      taskVisible={isVisible}
-                      pane="right"
-                      projectId={project.id}
-                      taskId={task.id}
-                      projectDir={effectiveDir}
-                      sshConfig={project.ssh}
-                      shellCommand={project.shellCommand}
-                      aiToolArgs={project.aiToolArgs}
-                      style={{ flex: 'none', width: `calc(${(1 - ratio) * 100}% - 1.5px)` }}
-                      onPaneFocus={rememberFocusedPane}
-                      tabDragState={tabDragState}
-                      tabDropTarget={tabDropTarget}
-                      onTabDragStateChange={setTabDragState}
-                      onTabDropTargetChange={setTabDropTarget}
-                      onTabDragComplete={rememberFocusedPane}
-                    />
-                  </>
-                )}
-              </div>
+                </div>
+              )}
+              {canLandTask(project, task) && (
+                <TaskLandingBanner project={project} stream={findStreamOfTask(project, task.id)!} task={task} />
+              )}
+              <TaskSecretBanner taskId={task.id} />
+              <DeskLoopProgress project={project} task={task} />
+              {task.draft
+                ? <DeskDraftBody project={project} task={task} />
+                : <DeskTaskBody project={project} task={task} visible={isVisible} projectDir={effectiveDir} />}
             </div>
           )
         })
@@ -610,4 +527,61 @@ export default function ContentArea(): React.ReactElement {
       <StateSyncErrorModal />
     </div>
   )
+}
+
+/** The content area with no project or task open: what to do next, and the keys for it. */
+function NothingOpen(): React.ReactElement {
+  const keys: Array<[string, string]> = [
+    [formatShortcutForApp('CmdOrCtrl+N'), 'New task'],
+    [formatShortcutForApp('CmdOrCtrl+K'), 'Jump to a task, project or command'],
+    [`${formatShortcutForApp('CmdOrCtrl+1')}–9`, 'Open an Inbox row'],
+    [formatShortcutForApp('CmdOrCtrl+E'), 'Done: land the work and close']
+  ]
+  return (
+    <div className="flex-1 min-h-0 flex flex-col" data-testid="content-empty">
+      {/* The window has no header here: keep a strip to drag it by. */}
+      <div className="h-11 shrink-0 [-webkit-app-region:drag]" />
+      <div className="flex-1 min-h-0 overflow-y-auto flex items-center justify-center px-8 pb-11">
+        <div className="ui-rise-in w-full max-w-[380px] flex flex-col items-center text-center">
+          <span className="size-12 rounded-2xl flex items-center justify-center bg-surface-2 border border-border text-text-muted shadow-(--shadow-raise)" aria-hidden="true">
+            <Inbox size={22} strokeWidth={1.75} />
+          </span>
+          <h2 className="mt-5 text-lg font-semibold text-text tracking-[-0.01em]">Nothing open</h2>
+          <p className="mt-1.5 text-base text-text-muted text-balance">Pick a task from the Inbox, or give an agent something new to do.</p>
+          <div className="mt-5 flex items-center gap-2">
+            <button
+              type="button"
+              className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg border-0 bg-accent text-accent-ink text-sm font-semibold cursor-pointer shadow-(--shadow-raise) hover:brightness-110 transition-[filter] duration-(--motion-fast)"
+              onClick={() => deskEvents.focusCompose()}
+              data-testid="content-empty-new"
+            >
+              <Plus size={14} strokeWidth={2.5} /> New task
+            </button>
+            <button
+              type="button"
+              className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg border border-border bg-field text-sm font-medium text-text cursor-pointer shadow-(--shadow-raise) hover:border-border-strong hover:bg-row-hover transition-colors duration-(--motion-fast)"
+              onClick={() => paletteEvents.emit('palette-prefix-set', '')}
+            >
+              <Search size={14} /> Jump to…
+            </button>
+          </div>
+          <div className="mt-8 w-full h-px bg-hair" />
+          <dl className="mt-5 mx-auto grid grid-cols-[auto_auto] gap-x-3 gap-y-2 text-sm text-left">
+            {keys.map(([key, label]) => (
+              <React.Fragment key={label}>
+                <dt className="justify-self-end"><kbd className="font-mono text-xs text-text-muted bg-surface-2 border border-border rounded-md px-1.5 py-px">{key}</kbd></dt>
+                <dd className="text-text-muted">{label}</dd>
+              </React.Fragment>
+            ))}
+          </dl>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** Whether the task's browser Side (or Focus) is on screen showing `tabId`. */
+function sideShows(task: Task, tabId: string): boolean {
+  const side = browserSideLayout(task, conversationTabId(task), getBrowserSide(task.id))
+  return side.open && side.tabId === tabId
 }

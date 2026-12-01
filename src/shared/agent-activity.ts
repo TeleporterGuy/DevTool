@@ -1,4 +1,5 @@
 import type { AiStatusEvent } from './ai-status'
+import { classifyCommand } from './command-kind'
 
 /**
  * What a Claude tab is doing right now, in words — the sidebar's "Bash · npm test"
@@ -21,20 +22,40 @@ export interface AgentActivity {
   lastPrompt?: string
   /** First line of Claude's final reply for the last finished turn. */
   lastMessage?: string
+  /** The start of that reply as one paragraph: the desk inbox's two-line preview. */
+  lastAnswer?: string
   /** The main-thread tool call in flight. Subagent tools are only counted. */
   tool?: { id?: string; name: string; label: string; startedAt: number }
   /** Why the agent is blocked on you, when it is. */
   waiting?: {
-    kind: 'permission' | 'question' | 'plan' | 'error'
+    /** `secret`: a `request_secret` prompt; `label` is the secret's name. */
+    kind: 'permission' | 'question' | 'plan' | 'error' | 'secret'
     label: string
     toolUseId?: string
     since: number
   }
   subagents: number
+  /**
+   * Live background tasks (agents, workflows, shells) — the chat tab's
+   * `background_tasks_changed` level. Outlives Stop: they keep running after the
+   * turn. Terminal tabs never set it.
+   */
+  background?: number
+  /** Those tasks, oldest first; `startedAt` is when this activity first saw each. */
+  backgroundTasks?: BackgroundTask[]
   compacting: boolean
   /** When the current turn started; undefined between turns. */
   turnStartedAt?: number
   updatedAt: number
+}
+
+export interface BackgroundTask {
+  id: string
+  /** The CLI's task_type: `local_bash`, `local_agent`, `local_workflow`, … */
+  type: string
+  /** One short line: the task's description, or what kind of task it is. */
+  label: string
+  startedAt: number
 }
 
 export interface ActivityUpdate {
@@ -52,12 +73,54 @@ function str(value: unknown): string | undefined {
 }
 
 /** First non-empty line, collapsed and truncated — sidebar rows are one line tall. */
+const ANSWER_LIMIT = 320
+
+/**
+ * The opening of a reply flattened to one paragraph: Markdown marks, headings and
+ * list bullets stripped, whitespace collapsed. Code fences are dropped whole.
+ */
+export function answerPreview(text: string | undefined, limit = ANSWER_LIMIT): string | undefined {
+  if (!text) return undefined
+  const prose = text
+    .replace(/```[\s\S]*?(```|$)/g, ' ')
+    .split('\n')
+    .map((l) => l.trim().replace(/^#+\s*/, '').replace(/^([-*+]|\d+\.)\s+/, '').replace(/^>\s?/, ''))
+    .filter((l) => l.length > 0 && !/^\|?[\s:|-]+\|?$/.test(l))
+    .join(' ')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!prose) return undefined
+  return prose.length > limit ? `${prose.slice(0, limit - 1)}…` : prose
+}
+
 export function firstLine(text: string | undefined, limit = TEXT_LIMIT): string | undefined {
   if (!text) return undefined
   const line = text.split('\n').map((l) => l.trim()).find((l) => l.length > 0)
   if (!line) return undefined
   const clean = line.replace(/\s+/g, ' ').replace(/^#+\s*/, '').replace(/\*\*|`/g, '')
   return clean.length > limit ? `${clean.slice(0, limit - 1)}…` : clean
+}
+
+/**
+ * Claude Code wraps harness-injected turns (background task notifications, slash
+ * command echoes, system reminders, messages from other agents) in hyphenated
+ * pseudo-tags, some with attributes (`<agent-message from="…">`). Those are not
+ * something you said: a slash command reads as `/name args`, anything else keeps
+ * the previous prompt.
+ */
+function promptLine(prompt: string | undefined): string | undefined {
+  const trimmed = prompt?.trim()
+  if (!trimmed?.startsWith('<')) return firstLine(trimmed)
+  const command = /<command-name>([^<]*)<\/command-name>/.exec(trimmed)
+  if (command) {
+    const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(trimmed)?.[1]?.trim()
+    const name = command[1].trim()
+    return firstLine(args ? `${name} ${args}` : name)
+  }
+  if (/^<[a-z]+(?:-[a-z]+)+(?:\s[^>]*)?>/.test(trimmed)) return undefined
+  return firstLine(trimmed)
 }
 
 function basename(filePath: string | undefined): string | undefined {
@@ -125,10 +188,118 @@ export function summarizeTool(name: string, input: unknown): string {
   return name
 }
 
+/**
+ * The label a tool call in flight gets on the sidebar row: a shell command that
+ * runs tests, a build, a type-check… reads as what it is for ("Running tests ·
+ * npm test"); anything else as {@link summarizeTool}. Permission prompts keep
+ * summarizeTool's raw command — there you need to see exactly what would run.
+ */
+export function activityToolLabel(name: string, input: unknown): string {
+  if (name === 'Bash' || name === 'PowerShell') {
+    const command = (input && typeof input === 'object' ? (input as Record<string, unknown>).command : undefined)
+    const found = classifyCommand(typeof command === 'string' ? command : undefined)
+    if (found) return `${found.label} · ${firstLine(found.detail, 60) ?? ''}`.replace(/ · $/, '')
+  }
+  return summarizeTool(name, input)
+}
+
 /** Tools whose call *is* a question to you — PreToolUse fires as the dialog opens. */
 const BLOCKING_TOOLS: Record<string, 'question' | 'plan'> = {
   AskUserQuestion: 'question',
   ExitPlanMode: 'plan'
+}
+
+const BACKGROUND_KIND_LABELS: Record<string, string> = {
+  local_bash: 'shell',
+  local_agent: 'agent',
+  remote_agent: 'agent',
+  in_process_teammate: 'agent',
+  local_workflow: 'workflow'
+}
+
+/** The level's tasks with their first-seen time kept across levels. Bad entries are skipped. */
+function foldBackgroundTasks(prev: BackgroundTask[] | undefined, raw: unknown, now: number): BackgroundTask[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Map((prev ?? []).map((task) => [task.id, task]))
+  const out: BackgroundTask[] = []
+  for (const entry of raw) {
+    const e = entry as { id?: unknown; type?: unknown; description?: unknown } | null
+    const id = str(e?.id)
+    if (!id) continue
+    const type = str(e?.type) ?? 'unknown'
+    const label = firstLine(str(e?.description), 60) ?? BACKGROUND_KIND_LABELS[type] ?? 'task'
+    out.push({ id, type, label, startedAt: seen.get(id)?.startedAt ?? now })
+  }
+  return out.sort((a, b) => a.startedAt - b.startedAt)
+}
+
+function sameBackgroundTasks(a: BackgroundTask[] | undefined, b: BackgroundTask[]): boolean {
+  const left = a ?? []
+  return left.length === b.length && left.every((task, i) => task.id === b[i].id && task.label === b[i].label)
+}
+
+/**
+ * The Background state (redesign decision 6): the turn has ended but work it
+ * started still runs — a build, a test run, a subagent, a dev server that never
+ * ends. Not "working" in the sense of a turn in flight, and not idle either.
+ * Null when there is a turn in flight, a wait on you, or nothing in the background.
+ */
+export interface BackgroundWork {
+  tasks: BackgroundTask[]
+  /** "xcodebuild", or "xcodebuild +2" with more than one. */
+  label: string
+  /** When the oldest of them started. */
+  since: number
+  /**
+   * All of it is command hooks (a Stop hook's security review, say): the answer
+   * is in, and the agent waits for what they find. A hook can't be stopped.
+   */
+  hooksOnly: boolean
+}
+
+/** The row's line for it: "Waiting for Stop hook", "Waiting for Phone side of schedules +1". */
+export function backgroundLine(work: BackgroundWork): string {
+  return `Waiting for ${work.label}`
+}
+
+export function backgroundWork(activity: AgentActivity | undefined): BackgroundWork | null {
+  if (!activity || activity.turnStartedAt !== undefined || activity.waiting) return null
+  const count = activity.background ?? 0
+  if (count === 0) return null
+  // What holds the task (agents, workflows, hooks) names it before any shell.
+  const all = activity.backgroundTasks ?? []
+  const tasks = [...all.filter((task) => !isShellTask(task)), ...all.filter(isShellTask)]
+  const first = tasks[0]
+  const label = first
+    ? (count > 1 ? `${first.label} +${count - 1}` : first.label)
+    : (count === 1 ? '1 task' : `${count} tasks`)
+  const hooksOnly = tasks.length === count && tasks.every((task) => task.type === 'hook')
+  const since = all.length > 0 ? Math.min(...all.map((task) => task.startedAt)) : activity.updatedAt
+  return { tasks, label, since, hooksOnly }
+}
+
+/**
+ * Background shells (`local_bash`) don't hold a task in Working once its turn is
+ * over: as often as not one is a watcher or a command that never exits, and the
+ * answer is in. Agents, workflows and hooks do: Claude picks the turn back up
+ * when they finish. Autopilot still waits for the shells (`shellsRunning`), since
+ * landing ends the tab and everything running in it.
+ */
+export function isShellTask(task: Pick<BackgroundTask, 'type'>): boolean {
+  return task.type === 'local_bash'
+}
+
+/** Live background work that keeps the task working past its turn. A count with no list counts in full. */
+export function holdingBackground(activity: AgentActivity | undefined): number {
+  const count = activity?.background ?? 0
+  if (count === 0) return 0
+  const shells = (activity?.backgroundTasks ?? []).filter(isShellTask).length
+  return Math.max(0, count - shells)
+}
+
+/** Background shells still running, held or not. */
+export function shellsRunning(activity: AgentActivity | undefined | null): number {
+  return (activity?.backgroundTasks ?? []).filter(isShellTask).length
 }
 
 export function emptyActivity(now: number): AgentActivity {
@@ -161,6 +332,7 @@ export function reduceAgentActivity(
       if (source === 'clear' || source === 'startup') {
         next.lastPrompt = undefined
         next.lastMessage = undefined
+        next.lastAnswer = undefined
       }
       next.tool = undefined
       next.waiting = undefined
@@ -171,8 +343,9 @@ export function reduceAgentActivity(
     }
 
     case 'UserPromptSubmit':
-      next.lastPrompt = firstLine(str(body.prompt)) ?? next.lastPrompt
+      next.lastPrompt = promptLine(str(body.prompt)) ?? next.lastPrompt
       next.lastMessage = undefined
+      next.lastAnswer = undefined
       next.tool = undefined
       next.waiting = undefined
       next.subagents = 0
@@ -183,7 +356,7 @@ export function reduceAgentActivity(
       if (fromSubagent) break
       const name = str(body.tool_name) ?? 'tool'
       const id = str(body.tool_use_id)
-      const label = summarizeTool(name, body.tool_input)
+      const label = activityToolLabel(name, body.tool_input)
       next.tool = { id, name, label, startedAt: now }
       const blocking = BLOCKING_TOOLS[name]
       if (blocking) {
@@ -195,8 +368,9 @@ export function reduceAgentActivity(
 
     case 'PermissionRequest': {
       const name = str(body.tool_name) ?? 'tool'
-      // Keep a question/plan wait: its PreToolUse label is the more useful one.
-      if (next.waiting?.kind === 'question' || next.waiting?.kind === 'plan') break
+      // Keep a question/plan wait: its PreToolUse label is the more useful one. A
+      // secret prompt stays the one shown until it is answered.
+      if (next.waiting?.kind === 'question' || next.waiting?.kind === 'plan' || next.waiting?.kind === 'secret') break
       next.waiting = {
         kind: 'permission',
         label: summarizeTool(name, body.tool_input),
@@ -239,6 +413,15 @@ export function reduceAgentActivity(
       break
     }
 
+    // DevTool's own event: the agent asked for a secret (`request_secret`). Lifted by
+    // DevtoolPromptResolved with the same id.
+    case 'DevtoolSecretRequested': {
+      const name = str(body.name) ?? 'secret'
+      next.waiting = { kind: 'secret', label: name, toolUseId: str(body.tool_use_id), since: now }
+      statusEvent = 'hook-needs-input'
+      break
+    }
+
     case 'Notification': {
       const type = str(body.notification_type)
       if (type === 'permission_prompt' && !next.waiting) {
@@ -247,6 +430,26 @@ export function reduceAgentActivity(
           label: firstLine(str(body.message), 100) ?? 'Permission needed',
           since: now
         }
+      }
+      break
+    }
+
+    // DevTool's own event: the chat tab's set of live background tasks changed.
+    // Going live or going quiet between turns is a status change of its own; inside
+    // a turn the turn's own hooks decide.
+    case 'DevtoolBackgroundTasks': {
+      const count = typeof body.count === 'number' && body.count > 0 ? Math.floor(body.count) : 0
+      const before = base.background ?? 0
+      const tasks = foldBackgroundTasks(base.backgroundTasks, body.tasks, now)
+      if (count === before && sameBackgroundTasks(base.backgroundTasks, tasks)) return { activity: base, statusEvent: null, changed: false }
+      next.background = count > 0 ? count : undefined
+      next.backgroundTasks = count > 0 && tasks.length > 0 ? tasks : undefined
+      // Only work that holds the task counts (shells don't, see holdingBackground).
+      const heldBefore = holdingBackground(base)
+      const held = holdingBackground(next)
+      if (next.turnStartedAt === undefined) {
+        if (heldBefore === 0 && held > 0) statusEvent = 'background-started'
+        else if (held === 0 && heldBefore > 0) statusEvent = 'background-done'
       }
       break
     }
@@ -269,6 +472,7 @@ export function reduceAgentActivity(
 
     case 'Stop':
       next.lastMessage = firstLine(str(body.last_assistant_message)) ?? next.lastMessage
+      next.lastAnswer = answerPreview(str(body.last_assistant_message)) ?? next.lastAnswer
       next.tool = undefined
       next.waiting = undefined
       next.subagents = 0
@@ -279,11 +483,14 @@ export function reduceAgentActivity(
     case 'StopFailure': {
       const error = str(body.error) ?? 'unknown'
       next.lastMessage = firstLine(str(body.last_assistant_message)) ?? next.lastMessage
+      next.lastAnswer = answerPreview(str(body.last_assistant_message)) ?? next.lastAnswer
       next.tool = undefined
       next.subagents = 0
       next.compacting = false
       next.turnStartedAt = undefined
-      next.waiting = { kind: 'error', label: describeStopFailure(error), since: now }
+      // DevTool's Codex and Pi sessions pass the error's own text; Claude's hook only a code.
+      const message = firstLine(str(body.error_message), 160)
+      next.waiting = { kind: 'error', label: message ?? describeStopFailure(error), since: now }
       statusEvent = 'hook-needs-input'
       break
     }
@@ -331,6 +538,7 @@ export function describeActivity(
     const { kind, label } = activity.waiting
     if (kind === 'permission') return `Permission: ${label}`
     if (kind === 'plan') return 'Plan ready for review'
+    if (kind === 'secret') return `Needs secret ${label}`
     return label
   }
   if (status === 'working') {
@@ -338,6 +546,8 @@ export function describeActivity(
     const parts: string[] = []
     if (activity.tool) parts.push(activity.tool.label)
     if (activity.subagents > 0) parts.push(activity.subagents === 1 ? '1 agent' : `${activity.subagents} agents`)
+    const background = backgroundWork(activity)
+    if (background) parts.push(backgroundLine(background))
     if (parts.length > 0) return parts.join(' · ')
     return activity.lastPrompt ? `Thinking · ${activity.lastPrompt}` : 'Thinking'
   }

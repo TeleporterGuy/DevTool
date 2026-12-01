@@ -5,10 +5,11 @@ import { buildTimeline, summarizeGroup } from '../src/renderer/components/claude
 import { contextTone, formatCost, formatResetAt, formatResetIn, formatTokens, limitTone } from '../src/renderer/components/claude-chat/UsageMeter'
 import { diffLines, diffStats, editPairs } from '../src/renderer/components/claude-chat/diff'
 import { JsonLineGate, sdkAddedEnv } from '../src/main/claude-chat/remote-spawn'
-import { coldCacheFrom, extraArgsRecord, isDisplayRelevant, sessionStartInput } from '../src/main/claude-chat/chat-session'
+import { backgroundTasksOf, coldCacheFrom, extraArgsRecord, isDisplayRelevant, PendingHooks, sessionStartInput, TurnStopTracker } from '../src/main/claude-chat/chat-session'
+import { TabActivityRegistry } from '../src/main/tab-activity-registry'
 import { coldCacheText, formatIdle } from '../src/renderer/components/claude-chat/ColdCacheNotice'
 import { parseTranscriptLines, remoteTranscriptScript } from '../src/main/claude-chat/transcript'
-import { claudeTabType, createTab, newTaskInitialTabs } from '../src/renderer/components/newTaskTabs'
+import { agentTabType, createTab } from '../src/renderer/components/newTaskTabs'
 
 const MSG = 'msg_1'
 
@@ -113,6 +114,23 @@ describe('reduceChat', () => {
     expect(state.items[3]).toMatchObject({ kind: 'tool', status: 'done' })
   })
 
+  it("drops hooks' success lines from slash command output, keeping failures", () => {
+    const hook = 'PostCompact [if [ -z "${HOME-}" ]; then printf \'{}\\n\'; fi] completed successfully: {}'
+    const stdout = `Compacted PreCompact [callback] completed successfully\n${hook}\nPostCompact [callback] completed successfully`
+    const state = reduceChat(emptyChatState(), {
+      t: 'history',
+      messages: [
+        { type: 'user', uuid: 'h1', message: { role: 'user', content: `<local-command-stdout>${stdout}</local-command-stdout>` }, parent_tool_use_id: null }
+      ]
+    })
+    expect(state.items).toEqual([expect.objectContaining({ kind: 'notice', text: 'Compacted' })])
+
+    const live = fold([
+      sdk({ type: 'system', subtype: 'local_command_output', uuid: 'o1', content: `${stdout}\nPostCompact [./check.sh] failed with exit code 2` })
+    ])
+    expect(live.items).toEqual([expect.objectContaining({ kind: 'notice', text: 'Compacted\nPostCompact [./check.sh] failed with exit code 2' })])
+  })
+
   it('counts a subagent\'s calls on its Agent row instead of listing them', () => {
     const state = fold([
       sdk({ type: 'assistant', message: { id: 'm', content: [{ type: 'tool_use', id: 'a1', name: 'Agent', input: { description: 'Find callers' } }] }, parent_tool_use_id: null }),
@@ -148,7 +166,7 @@ describe('buildTimeline', () => {
   it('folds runs of reads and searches and hides empty blocks', () => {
     const state = fold([
       sdk({ type: 'assistant', message: { id: 'm', content: [{ type: 'tool_use', id: 'a', name: 'Read', input: { file_path: '/a.ts' } }] }, parent_tool_use_id: null }),
-      sdk({ type: 'assistant', message: { id: 'm', content: [{ type: 'thinking', thinking: 'hmm' }] }, parent_tool_use_id: null }),
+      sdk({ type: 'assistant', message: { id: 'm', content: [{ type: 'thinking', thinking: '' }] }, parent_tool_use_id: null }),
       sdk({ type: 'assistant', message: { id: 'm', content: [{ type: 'tool_use', id: 'b', name: 'Grep', input: { pattern: 'x' } }] }, parent_tool_use_id: null }),
       sdk({ type: 'assistant', message: { id: 'm', content: [{ type: 'tool_use', id: 'c', name: 'Read', input: { file_path: '/c.ts' } }] }, parent_tool_use_id: null }),
       sdk({ type: 'assistant', message: { id: 'm', content: [{ type: 'tool_use', id: 'd', name: 'Edit', input: { file_path: '/c.ts', old_string: 'a', new_string: 'b' } }] }, parent_tool_use_id: null })
@@ -199,6 +217,13 @@ describe('buildTimeline folding', () => {
     expect(rows[0].type === 'group' && summarizeGroup(rows[0].tools)).toBe('Read 1 file · edited 1 file · ran 1 command')
     // The turn ended with no reply after the calls: folded too.
     expect(buildTimeline(fold(events).items, false).map((row) => row.type)).toEqual(['group'])
+  })
+
+  it('shows a progress update between calls instead of folding it away', () => {
+    const update = sdk({ type: 'assistant', message: { id: 'u', content: [{ type: 'thinking', thinking: 'Found it; now checking the tests.' }] }, parent_tool_use_id: null })
+    const state = fold([call('a', 'Read'), call('b', 'Grep'), done('a'), done('b'), update, call('c', 'Read'), done('c'), reply])
+    const rows = buildTimeline(state.items, false)
+    expect(rows.map((row) => row.type === 'item' ? row.item.kind : row.type)).toEqual(['group', 'thinking', 'tool', 'text'])
   })
 
   it('leaves a run with a call still going unfolded, and todos standing alone', () => {
@@ -392,10 +417,146 @@ describe('chat tabs', () => {
   })
 
   it('opens Claude as the configured view', () => {
-    expect(claudeTabType('claude', 'chat')).toBe('claude-chat')
-    expect(claudeTabType('claude', 'terminal')).toBe('claude')
-    expect(claudeTabType('pi', 'chat')).toBe('pi')
-    const enabled = { enableClaude: true, enableCodex: false, enablePi: false }
-    expect(newTaskInitialTabs('claude', enabled, 'chat')[0].type).toBe('claude-chat')
+    expect(agentTabType('claude', 'chat')).toBe('claude-chat')
+    expect(agentTabType('claude', 'terminal')).toBe('claude')
+    expect(agentTabType('pi', 'chat')).toBe('pi-chat')
+    expect(agentTabType('codex', 'terminal')).toBe('codex')
+    expect(agentTabType('browser', 'chat')).toBe('browser')
+  })
+})
+
+describe('backgroundTasksOf', () => {
+  it('lists every live non-ambient task in a background_tasks_changed level, shells included', () => {
+    expect(backgroundTasksOf({
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: [
+        { task_id: 'b1', task_type: 'local_bash', description: 'xcodebuild' },
+        { task_id: 'w1', task_type: 'monitor', description: 'watch', ambient: true },
+        { task_id: 'a1', task_type: 'local_agent', description: 'review' },
+        { task_id: 'f1', task_type: 'local_workflow', description: 'audit' }
+      ]
+    })).toEqual([
+      { id: 'b1', type: 'local_bash', description: 'xcodebuild' },
+      { id: 'a1', type: 'local_agent', description: 'review' },
+      { id: 'f1', type: 'local_workflow', description: 'audit' }
+    ])
+    expect(backgroundTasksOf({ type: 'system', subtype: 'background_tasks_changed', tasks: [] })).toEqual([])
+  })
+
+  it('skips entries without an id', () => {
+    expect(backgroundTasksOf({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_type: 'local_bash' }, null] })).toEqual([])
+  })
+
+  it('ignores every other message', () => {
+    expect(backgroundTasksOf({ type: 'system', subtype: 'task_started', task_id: 'b1' })).toBeNull()
+    expect(backgroundTasksOf({ type: 'result' })).toBeNull()
+    expect(backgroundTasksOf(null)).toBeNull()
+  })
+})
+
+describe('TurnStopTracker', () => {
+  it('owes a Stop for an interrupted turn, which the CLI ends without one', () => {
+    const tracker = new TurnStopTracker()
+    tracker.hook('UserPromptSubmit')
+    tracker.hook('PreToolUse')
+    expect(tracker.result()).toBe(true)
+    // Only once per turn.
+    expect(tracker.result()).toBe(false)
+  })
+
+  it('owes nothing when Stop or StopFailure came', () => {
+    const tracker = new TurnStopTracker()
+    tracker.hook('UserPromptSubmit')
+    tracker.hook('Stop')
+    expect(tracker.result()).toBe(false)
+    tracker.hook('UserPromptSubmit')
+    tracker.hook('StopFailure')
+    expect(tracker.result()).toBe(false)
+  })
+
+  it('owes nothing for a result with no turn behind it', () => {
+    expect(new TurnStopTracker().result()).toBe(false)
+  })
+})
+
+describe('PendingHooks', () => {
+  const started = (id: string, name = 'Stop') => ({ type: 'system', subtype: 'hook_started', hook_id: id, hook_name: name, hook_event: 'Stop' })
+  const response = (id: string) => ({ type: 'system', subtype: 'hook_response', hook_id: id, hook_name: 'Stop', hook_event: 'Stop', outcome: 'error', exit_code: 2 })
+
+  it('holds a hook from hook_started until its hook_response', () => {
+    const hooks = new PendingHooks()
+    expect(hooks.apply(started('h1'), 0)).toBe(true)
+    expect(hooks.apply(started('h1'), 0)).toBe(false)
+    expect(hooks.entries(false)).toEqual([{ id: 'hook:h1', type: 'hook', description: 'Stop hook' }])
+    expect(hooks.apply(response('h1'), 8000)).toBe(true)
+    expect(hooks.entries(false)).toEqual([])
+  })
+
+  it('names the running hooks with when they started, for the open chat', () => {
+    const hooks = new PendingHooks()
+    hooks.apply(started('h1'), 1200)
+    hooks.apply({ type: 'system', subtype: 'hook_started', hook_id: 'h2', hook_name: 'PostToolUse:Bash', hook_event: 'PostToolUse' }, 1300)
+    // A turn in flight is held only by its Stop hooks; once it ended, by any still running.
+    expect(hooks.running(true)).toEqual([{ id: 'hook:h1', description: 'Stop hook', startedAt: 1200 }])
+    expect(hooks.running(false).map((hook) => hook.id)).toEqual(['hook:h1', 'hook:h2'])
+  })
+
+  it('lets a plain async hook go on the hook_progress it sends instead of a response', () => {
+    const hooks = new PendingHooks()
+    hooks.apply(started('h1', 'PostToolUse:Bash'), 0)
+    expect(hooks.apply({ type: 'system', subtype: 'hook_progress', hook_id: 'h1' }, 3000)).toBe(true)
+    expect(hooks.entries(false)).toEqual([])
+  })
+
+  it('drops a hook that never reports once it runs past the limit', () => {
+    const hooks = new PendingHooks(1000)
+    hooks.apply(started('h1'), 0)
+    hooks.apply(started('h2'), 500)
+    expect(hooks.nextExpiry()).toBe(1000)
+    expect(hooks.expire(999)).toBe(false)
+    expect(hooks.expire(1000)).toBe(true)
+    expect(hooks.entries(false).map((entry) => entry.id)).toEqual(['hook:h2'])
+    expect(hooks.nextExpiry()).toBe(1500)
+  })
+
+  it('reports only hooks that can outlive the turn', () => {
+    const hooks = new PendingHooks()
+    hooks.apply({ type: 'system', subtype: 'hook_started', hook_id: 's', hook_name: 'SessionStart:startup', hook_event: 'SessionStart' }, 0)
+    hooks.apply({ type: 'system', subtype: 'hook_started', hook_id: 'u', hook_name: 'UserPromptSubmit', hook_event: 'UserPromptSubmit' }, 0)
+    hooks.apply({ type: 'system', subtype: 'hook_started', hook_id: 'p', hook_name: 'PostToolUse:Bash', hook_event: 'PostToolUse' }, 0)
+    hooks.apply(started('stop'), 0)
+    // Mid-turn a tool's hook is the turn's own business; a Stop hook is about to outlive it.
+    expect(hooks.entries(true).map((entry) => entry.id)).toEqual(['hook:stop'])
+    expect(hooks.entries(false).map((entry) => entry.id)).toEqual(['hook:p', 'hook:stop'])
+  })
+
+  it('ignores other messages', () => {
+    const hooks = new PendingHooks()
+    expect(hooks.apply({ type: 'system', subtype: 'init' }, 0)).toBe(false)
+    expect(hooks.apply({ type: 'result' }, 0)).toBe(false)
+    expect(hooks.nextExpiry()).toBeNull()
+  })
+
+  it('keeps the tab working past Stop until a rewake hook reports, then the rewake turn takes over', () => {
+    const registry = new TabActivityRegistry(() => 0)
+    const level = (tasks: unknown[]) => {
+      const update = registry.applyHook('t', { hook_event_name: 'DevtoolBackgroundTasks', count: tasks.length, tasks })
+      if (update?.statusEvent) registry.statusEvent('t', update.statusEvent)
+    }
+    registry.applyHook('t', { hook_event_name: 'UserPromptSubmit', prompt: 'go' })
+    registry.working('t')
+    const hooks = new PendingHooks()
+    hooks.apply(started('review'), 0)
+    level(hooks.entries(false))
+    registry.applyHook('t', { hook_event_name: 'Stop' })
+    registry.stopped('t')
+    expect(registry.getStatus('t')).toBe('working')
+    hooks.apply(response('review'), 20_000)
+    level(hooks.entries(false))
+    expect(registry.getStatus('t')).toBeNull()
+    // The findings wake Claude: a new turn.
+    registry.working('t')
+    expect(registry.getStatus('t')).toBe('working')
   })
 })

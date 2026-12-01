@@ -1,7 +1,27 @@
 // src/renderer/palette/paletteEvents.ts
+import type { Attachment } from '../components/claude-chat/imageAttachments'
+
 type EventMap = {
   'open-settings': void
+  /** Settings on one of its pages, by id ('servers', 'mobile'…): the desk's status bar. */
+  'open-settings-tab': string
+  /** Token usage of every project (⌘K, the Inbox footer, a Project page's Tokens card). */
+  'open-token-usage': void
+  /** Add server: the install command for a new DevTool server. */
+  'open-add-server': void
   'open-project-settings': void
+  /** The New Task composer, on the current project and stream (what ⌘N opens). */
+  'open-new-task': void
+  /** The New Task composer on a given project, and stream when named (Project Home's buttons). */
+  'open-new-task-in': { projectId: string; streamId?: string }
+  /** The full New task form (model, mode, images, terminal, any folder), on a project, stream and prompt when given. */
+  'open-new-task-form': NewTaskFormRequest
+  /** The New stream dialog for a project (Project Home's button). */
+  'open-new-stream': string
+  /** The same, from a new task's same-folder warning: once made, the compose box aims at the new stream. */
+  'open-new-stream-for-task': string
+  /** The New project dialog (the palette's New Project…). */
+  'open-new-project': void
   'toggle-sidebar': void
   'toggle-file-browser': void
   'reload-window': void
@@ -17,6 +37,14 @@ type EventMap = {
   'link-to-agent': LinkToAgentRequest
   /** Short message for the agent-link banner (no agent tab, save failed). */
   'agent-link-notice': string
+}
+
+/** What the full New task form opens on: compose's aim, text and images, or nothing (the selection). */
+export interface NewTaskFormRequest {
+  projectId?: string
+  streamId?: string
+  prompt?: string
+  images?: Attachment[]
 }
 
 export interface LinkToAgentRequest {

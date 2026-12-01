@@ -6,12 +6,13 @@ import { render, fireEvent, screen, act, cleanup, waitFor } from '@testing-libra
 // React import is required by the JSX runtime under vitest's default transform.
 void React
 
-import NewTaskModal from '../src/renderer/components/NewTaskModal'
-import type { NewTaskTarget } from '../src/renderer/components/newTask'
-import type { Project, WorkspaceConfig } from '../src/shared/types'
+import NewTaskModal, { resetUnsentPromptForTests } from '../src/renderer/components/NewTaskModal'
+import { TabStatusProvider } from '../src/renderer/context/TabStatusContext'
+import type { NewTaskSubmission, NewTaskTarget } from '../src/renderer/components/newTask'
+import { createMainStream, type AppConfig, type Project } from '../src/shared/types'
 
 function project(id: string, name: string, extra: Partial<Project> = {}): Project {
-  return { id, name, directory: `/repos/${id}`, tasks: [], ...extra }
+  return { id, name, directory: `/repos/${id}`, streams: [createMainStream(id)], ...extra }
 }
 
 const PROJECTS: Project[] = [
@@ -20,12 +21,14 @@ const PROJECTS: Project[] = [
   project('p3', 'scripts', { shellCommand: { command: 'htop' } })
 ]
 
+type ComposerConfig = Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'promptBoxAgent' | 'promptBoxMode'>
+const CONFIG: ComposerConfig = { enableClaude: true, enableCodex: true, enablePi: false, promptBoxAgent: 'claude-chat', promptBoxMode: '' }
+
 /** The target shorthand the assertions read best in. */
 const inProject = (projectId: string): NewTaskTarget => ({ kind: 'project', projectId })
 const inDir = (directory: string): NewTaskTarget => ({ kind: 'dir', directory })
 
-let onCreate: Mock<(target: NewTaskTarget, name: string) => void>
-let onCreateWorkspace: Mock<(target: NewTaskTarget, name: string, workspace: WorkspaceConfig) => void>
+let onCreate: Mock<(submission: NewTaskSubmission) => void>
 let onAddProject: Mock<(name: string, directory: string, tagIds?: string[]) => Project>
 let onClose: Mock<() => void>
 
@@ -45,19 +48,11 @@ function api(): {
   return (window as unknown as { api: ReturnType<typeof api> }).api
 }
 
-/** A promise the test settles by hand, to hold a creation open across a cancel. */
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (err: unknown) => void } {
-  let resolve!: (value: T) => void
-  let reject!: (err: unknown) => void
-  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
-  return { promise, resolve, reject }
-}
-
 beforeEach(() => {
+  resetUnsentPromptForTests()
   // jsdom has no layout, so keeping the cursor row visible is a no-op here.
   Element.prototype.scrollIntoView = vi.fn()
   onCreate = vi.fn()
-  onCreateWorkspace = vi.fn()
   onAddProject = vi.fn((name: string, directory: string) => project('p9', name, { directory }))
   onClose = vi.fn()
   ;(window as unknown as { api: unknown }).api = {
@@ -76,24 +71,51 @@ afterEach(() => {
   cleanup()
 })
 
-function renderModal(defaultProjectId: string | null = 'p1', projects: Project[] = PROJECTS) {
-  return render(
-    <NewTaskModal
-      projects={projects}
-      defaultProjectId={defaultProjectId}
-      getProjectDir={(p) => p.directory}
-      allTags={[]}
-      onEnsureTag={() => 't1'}
-      onAddProject={onAddProject}
-      onCreate={onCreate}
-      onCreateWorkspace={onCreateWorkspace}
-      onClose={onClose}
-    />
+function modal(defaultProjectId: string | null, projects: Project[], config: ComposerConfig = CONFIG, pickProjectFirst = false): React.ReactElement {
+  return (
+    <TabStatusProvider>
+      <NewTaskModal
+        projects={projects}
+        defaultProjectId={defaultProjectId}
+        pickProjectFirst={pickProjectFirst}
+        getProjectDir={(p) => p.directory}
+        config={config}
+        allTags={[]}
+        onEnsureTag={() => 't1'}
+        onAddProject={onAddProject}
+        onCreate={onCreate}
+        onClose={onClose}
+      />
+    </TabStatusProvider>
   )
 }
 
-function nameInput(): HTMLInputElement {
-  return screen.getByPlaceholderText('What needs doing?') as HTMLInputElement
+function renderModal(defaultProjectId: string | null = 'p1', projects: Project[] = PROJECTS, config?: ComposerConfig) {
+  return render(modal(defaultProjectId, projects, config))
+}
+
+function promptInput(): HTMLTextAreaElement {
+  return screen.getByLabelText('First prompt') as HTMLTextAreaElement
+}
+
+async function typePrompt(text: string): Promise<void> {
+  await act(async () => { fireEvent.change(promptInput(), { target: { value: text } }) })
+}
+
+async function submit(): Promise<void> {
+  await act(async () => { fireEvent.click(screen.getByLabelText('Create task')) })
+}
+
+function createButton(): HTMLButtonElement {
+  return screen.getByLabelText('Create task') as HTMLButtonElement
+}
+
+function pickerButton(): HTMLButtonElement {
+  return screen.getByLabelText('Project') as HTMLButtonElement
+}
+
+async function openPicker(): Promise<void> {
+  await act(async () => { fireEvent.click(pickerButton()) })
 }
 
 function projectFilter(): HTMLInputElement {
@@ -111,236 +133,496 @@ function projectNames(): string[] {
   return projectRows().map(b => b.querySelector('span')?.textContent ?? '')
 }
 
-/** Open the "+" menu next to the filter and click one of its two items. */
-async function chooseFromAddMenu(label: string): Promise<void> {
-  await act(async () => { fireEvent.click(screen.getByLabelText('Add a destination')) })
-  await act(async () => { fireEvent.click(screen.getByText(label)) })
-}
-
-/** The row drawn as selected — same `bg-sel` idiom as the base-branch list. */
+/** The row drawn as selected. */
 function selectedProject(): string | undefined {
   const row = projectRows().find(b => b.className.includes('bg-sel'))
   return row?.querySelector('span')?.textContent ?? undefined
 }
 
-describe('NewTaskModal', () => {
-  it('creates a plain task in the pre-selected project', async () => {
-    renderModal()
-    await act(async () => { fireEvent.change(nameInput(), { target: { value: '  Fix the badge  ' } }) })
-    await act(async () => { fireEvent.click(screen.getByText('Create')) })
+/** What the picker button says the task goes into. */
+function destination(): string {
+  return pickerButton().querySelector('span')?.textContent ?? ''
+}
 
-    expect(onCreate).toHaveBeenCalledWith(inProject('p1'), 'Fix the badge')
-    expect(onCreateWorkspace).not.toHaveBeenCalled()
+async function chooseFromPicker(label: string): Promise<void> {
+  await openPicker()
+  await act(async () => { fireEvent.click(screen.getByText(label)) })
+}
+
+describe('NewTaskModal', () => {
+  it('keeps a prompt closed without starting, and gives it back next time with a way to clear it', async () => {
+    const first = renderModal()
+    await typePrompt('A long brief I do not want to lose')
+    await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
+    expect(onClose).toHaveBeenCalled()
+    first.unmount()
+
+    renderModal()
+    expect(promptInput().value).toBe('A long brief I do not want to lose')
+    expect(screen.getByTestId('new-task-restored')).toBeTruthy()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Clear' })) })
+    expect(promptInput().value).toBe('')
+  })
+
+  it('never sends a kept prompt to another project: it comes back only where it was written', async () => {
+    // Written for p2 ("notes"), closed with Escape.
+    const inB = renderModal('p2')
+    await typePrompt('Only for the notes project')
+    await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
+    inB.unmount()
+
+    // Opened from p1: empty, and nothing restored; sending creates the empty task in p1.
+    const inA = renderModal('p1')
+    expect(promptInput().value).toBe('')
+    expect(screen.queryByTestId('new-task-restored')).toBeNull()
+    await submit()
+    expect(onCreate).toHaveBeenLastCalledWith(expect.objectContaining({ target: inProject('p1') }))
+    expect(JSON.stringify(onCreate.mock.calls.at(-1))).not.toContain('Only for the notes project')
+    inA.unmount()
+
+    // Back in p2 the prompt is still there, and goes to p2.
+    onCreate.mockClear()
+    renderModal('p2')
+    expect(promptInput().value).toBe('Only for the notes project')
+    await submit()
+    expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({
+      target: inProject('p2'),
+      start: expect.objectContaining({ prompt: { text: 'Only for the notes project' } })
+    }))
+  })
+
+  it('moves a kept draft with the destination picked in the dialog', async () => {
+    const first = renderModal('p1')
+    await typePrompt('Meant for notes after all')
+    await chooseFromPicker('notes')
+    expect(destination()).toBe('notes')
+    await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
+    first.unmount()
+
+    const fromP1 = renderModal('p1')
+    expect(promptInput().value).toBe('')
+    fromP1.unmount()
+    renderModal('p2')
+    expect(promptInput().value).toBe('Meant for notes after all')
+  })
+
+  it('keeps the whole draft: terminal versus agent, and attached pictures', async () => {
+    const first = renderModal('p1')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Terminal' })) })
+    await act(async () => { fireEvent.change(screen.getByLabelText('Start-up command'), { target: { value: 'npm run dev' } }) })
+    await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
+    first.unmount()
+
+    const again = renderModal('p1')
+    expect((screen.getByLabelText('Start-up command') as HTMLTextAreaElement).value).toBe('npm run dev')
+    expect(screen.getByTestId('new-task-restored').textContent).toContain('command')
+    again.unmount()
+
+    resetUnsentPromptForTests()
+    const image = { id: 'img1', preview: 'data:image/png;base64,AAAA', mediaType: 'image/png', data: 'AAAA' } as unknown as NonNullable<React.ComponentProps<typeof NewTaskModal>['initialImages']>[number]
+    const withImage = render(
+      <TabStatusProvider>
+        <NewTaskModal projects={PROJECTS} defaultProjectId="p1" getProjectDir={(p) => p.directory} config={CONFIG} allTags={[]}
+          onEnsureTag={() => 't1'} onAddProject={onAddProject} onCreate={onCreate} onClose={onClose}
+          initialPrompt="Look at this" initialImages={[image]} />
+      </TabStatusProvider>
+    )
+    const imgCount = document.querySelectorAll('[role=dialog] img').length
+    await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
+    withImage.unmount()
+    renderModal('p1')
+    expect(promptInput().value).toBe('Look at this')
+    expect(document.querySelectorAll('[role=dialog] img').length).toBe(imgCount)
+  })
+
+  it('forgets the kept prompt once a task is started from it', async () => {
+    const first = renderModal()
+    await typePrompt('Ship it')
+    await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
+    first.unmount()
+    const second = renderModal()
+    await submit()
+    expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ start: expect.objectContaining({ prompt: { text: 'Ship it' } }) }))
+    second.unmount()
+    renderModal()
+    expect(promptInput().value).toBe('')
+  })
+
+  it('starts the remembered agent on the first prompt, in the pre-selected project', async () => {
+    renderModal()
+    expect(document.activeElement).toBe(promptInput())
+    await typePrompt('  Fix the badge  ')
+    await submit()
+
+    expect(onCreate).toHaveBeenCalledWith({
+      target: inProject('p1'),
+      streamId: 'main-p1',
+      start: { agent: 'claude-chat', prompt: { text: 'Fix the badge' } }
+    })
     expect(api().workspaceCreate).not.toHaveBeenCalled()
+  })
+
+  it('submits on Enter and keeps Shift+Enter for a new line', async () => {
+    renderModal()
+    await typePrompt('Quick one')
+    await act(async () => { fireEvent.keyDown(promptInput(), { key: 'Enter', shiftKey: true }) })
+    expect(onCreate).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.keyDown(promptInput(), { key: 'Enter' }) })
+    expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ start: expect.objectContaining({ prompt: { text: 'Quick one' } }) }))
+  })
+
+  it('creates an empty task when sent without a prompt', async () => {
+    renderModal()
+    expect(createButton().disabled).toBe(false)
+    await submit()
+    expect(onCreate).toHaveBeenCalledWith({ target: inProject('p1'), streamId: 'main-p1', start: undefined })
   })
 
   it('falls back to the first project when nothing is selected', async () => {
     renderModal(null)
-    await act(async () => { fireEvent.change(nameInput(), { target: { value: 'Anything' } }) })
-    await act(async () => { fireEvent.click(screen.getByText('Create')) })
-    expect(onCreate).toHaveBeenCalledWith(inProject('p1'), 'Anything')
+    expect(destination()).toBe('devtool')
+    await submit()
+    expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ target: inProject('p1') }))
   })
 
-  it('submits on Enter from the name field', async () => {
+  it('hands the chosen agent, model and mode on with the prompt', async () => {
     renderModal()
-    await act(async () => { fireEvent.change(nameInput(), { target: { value: 'Quick one' } }) })
-    await act(async () => { fireEvent.keyDown(nameInput(), { key: 'Enter' }) })
-    expect(onCreate).toHaveBeenCalledWith(inProject('p1'), 'Quick one')
-  })
-
-  it('refuses to create without a name', async () => {
-    renderModal()
-    const create = screen.getByText('Create') as HTMLButtonElement
-    expect(create.disabled).toBe(true)
-    await act(async () => { fireEvent.click(create) })
-    expect(onCreate).not.toHaveBeenCalled()
-  })
-
-  it('creates the worktree before the task when a workspace is requested', async () => {
-    renderModal()
-    await act(async () => { fireEvent.change(nameInput(), { target: { value: 'Fix the badge' } }) })
-    await act(async () => { fireEvent.click(screen.getByRole('switch')) })
-
-    await waitFor(() => expect(api().workspaceListBranches).toHaveBeenCalled())
-
-    // The branch is derived from the task name and the base defaults to master.
-    const branch = screen.getByPlaceholderText('feature-name') as HTMLInputElement
-    expect(branch.value).toBe('fix-the-badge')
-
-    await act(async () => { fireEvent.click(screen.getByText('Create')) })
-
-    expect(api().workspaceCreate).toHaveBeenCalledWith(expect.objectContaining({
-      projectDir: '/repos/p1',
-      name: 'fix-the-badge',
-      baseBranch: 'master'
+    await act(async () => { fireEvent.click(screen.getByTitle('Model')) })
+    await act(async () => { fireEvent.click(screen.getByText('Opus')) })
+    // Shift+Tab cycles the permission mode, as in the prompt box.
+    await act(async () => { fireEvent.keyDown(promptInput(), { key: 'Tab', shiftKey: true }) })
+    await typePrompt('Plan it')
+    await submit()
+    expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({
+      start: { agent: 'claude-chat', prompt: { text: 'Plan it', model: 'opus', mode: 'default' } }
     }))
-    expect(onCreateWorkspace).toHaveBeenCalledWith(inProject('p1'), 'Fix the badge', {
-      worktreePath: '/repos/p1/.worktrees/fix-the-badge',
-      branchName: 'fix-the-badge',
-      baseBranch: 'master',
-      relativeProjectPath: ''
+  })
+
+  it('drops the Claude-only options for another agent', async () => {
+    renderModal()
+    await act(async () => { fireEvent.click(screen.getByTitle('Agent')) })
+    await act(async () => { fireEvent.click(screen.getByText('Codex (terminal)')) })
+    expect(screen.queryByTitle('Model')).toBeNull()
+    await typePrompt('Port it')
+    await submit()
+    expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({
+      start: { agent: 'codex', prompt: { text: 'Port it' } }
+    }))
+  })
+
+  describe('images', () => {
+    // "PNG" in base64, small enough to read back as-is.
+    const png = (): File => new File(['PNG'], 'shot.png', { type: 'image/png' })
+
+    async function pasteImage(): Promise<void> {
+      await act(async () => { fireEvent.paste(promptInput(), { clipboardData: { files: [png()] } }) })
+      await waitFor(() => expect(screen.getAllByLabelText('Remove image')).toHaveLength(1))
+    }
+
+    it('sends a pasted image to Claude with the first prompt', async () => {
+      renderModal()
+      await pasteImage()
+      await typePrompt('What is wrong here?')
+      await submit()
+      expect(onCreate).toHaveBeenCalledWith({
+        target: inProject('p1'),
+        streamId: 'main-p1',
+        start: { agent: 'claude-chat', prompt: { text: 'What is wrong here?', images: [{ mediaType: 'image/png', data: 'UE5H' }] } }
+      })
     })
-    expect(onCreate).not.toHaveBeenCalled()
+
+    it('takes dropped images too, and lets one be removed', async () => {
+      renderModal()
+      const box = promptInput().parentElement as HTMLElement
+      await act(async () => { fireEvent.drop(box, { dataTransfer: { files: [png(), png()], types: ['Files'] } }) })
+      await waitFor(() => expect(screen.getAllByLabelText('Remove image')).toHaveLength(2))
+      await act(async () => { fireEvent.click(screen.getAllByLabelText('Remove image')[0]) })
+      expect(screen.getAllByLabelText('Remove image')).toHaveLength(1)
+    })
+
+    it('will not start on images alone', async () => {
+      renderModal()
+      await pasteImage()
+      expect(createButton().disabled).toBe(true)
+      expect(screen.getByText('Add a prompt to send the images with.')).toBeTruthy()
+      await typePrompt('Look')
+      expect(createButton().disabled).toBe(false)
+    })
+
+    it('sends images to a Codex chat too', async () => {
+      renderModal()
+      await act(async () => { fireEvent.click(screen.getByTitle('Agent')) })
+      await act(async () => { fireEvent.click(screen.getByText('Codex')) })
+      await pasteImage()
+      await typePrompt('Port it')
+      await submit()
+      expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({
+        start: { agent: 'codex-chat', prompt: { text: 'Port it', images: [{ mediaType: 'image/png', data: 'UE5H' }] } }
+      }))
+    })
+
+    it('ignores images for an agent that cannot take them', async () => {
+      renderModal()
+      await act(async () => { fireEvent.click(screen.getByTitle('Agent')) })
+      await act(async () => { fireEvent.click(screen.getByText('Codex (terminal)')) })
+      await act(async () => { fireEvent.paste(promptInput(), { clipboardData: { files: [png()] } }) })
+      expect(screen.queryByLabelText('Remove image')).toBeNull()
+      await typePrompt('Port it')
+      await submit()
+      expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({
+        start: { agent: 'codex', prompt: { text: 'Port it' } }
+      }))
+    })
   })
 
-  it('keeps a hand-edited branch name instead of re-deriving it', async () => {
+  it('closes a chip menu on Escape without closing the dialog', async () => {
     renderModal()
-    await act(async () => { fireEvent.change(nameInput(), { target: { value: 'Fix the badge' } }) })
-    await act(async () => { fireEvent.click(screen.getByRole('switch')) })
-    await waitFor(() => expect(api().workspaceListBranches).toHaveBeenCalled())
-
-    const branch = screen.getByPlaceholderText('feature-name') as HTMLInputElement
-    await act(async () => { fireEvent.change(branch, { target: { value: 'jr/badge' } }) })
-    await act(async () => { fireEvent.change(nameInput(), { target: { value: 'Fix the badge again' } }) })
-
-    expect((screen.getByPlaceholderText('feature-name') as HTMLInputElement).value).toBe('jr/badge')
+    await act(async () => { fireEvent.click(screen.getByTitle('Agent')) })
+    expect(screen.getByText('Codex')).toBeTruthy()
+    await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
+    expect(screen.queryByText('Codex')).toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
   })
 
-  it('keeps the task when the worktree fails, and shows why', async () => {
-    ;api().workspaceCreate.mockRejectedValueOnce(new Error('Branch "x" already exists'))
+  it('files the task in the current stream, and lets you pick another', async () => {
+    const withStreams = [project('p1', 'devtool', {
+      streams: [
+        createMainStream('p1', [{ id: 'm', name: 'm', panes: [] }]),
+        { id: 's-rel', name: '0.5.0', tasks: [{ id: 'r', name: 'r', panes: [] }] },
+        { id: 's-bug', name: 'bugfixes', tasks: [] }
+      ]
+    }), ...PROJECTS.slice(1)]
+    render(
+      <NewTaskModal
+        projects={withStreams}
+        defaultProjectId="p1"
+        selectedTaskId="r"
+        getProjectDir={(p) => p.directory}
+        config={CONFIG}
+        allTags={[]}
+        onEnsureTag={() => 't1'}
+        onAddProject={onAddProject}
+        onCreate={onCreate}
+        onClose={onClose}
+      />
+    , { wrapper: TabStatusProvider })
+    // The selected task's stream is the default.
+    expect(screen.getByTitle('Stream').textContent).toContain('0.5.0')
+    await act(async () => { fireEvent.click(screen.getByTitle('Stream')) })
+    await act(async () => { fireEvent.click(screen.getByText('bugfixes')) })
+    await submit()
+    expect(onCreate).toHaveBeenCalledWith({ target: inProject('p1'), streamId: 's-bug', start: undefined })
+  })
+
+  describe('Folder chip', () => {
+    const withTaskWorktrees = (): Project[] => [project('p1', 'devtool', {
+      streams: [{ ...createMainStream('p1'), taskWorktrees: true }]
+    }), ...PROJECTS.slice(1)]
+
+    it('is offered only where the task would get a worktree of its own', () => {
+      renderModal()
+      expect(screen.queryByTitle('Folder')).toBeNull()
+      cleanup()
+      renderModal('p1', withTaskWorktrees())
+      expect(screen.getByTitle('Folder').textContent).toContain('Own worktree')
+    })
+
+    it('starts the task in the stream folder, with no worktree, when picked', async () => {
+      renderModal('p1', withTaskWorktrees())
+      await act(async () => { fireEvent.click(screen.getByTitle('Folder')) })
+      await act(async () => { fireEvent.click(screen.getByText('Project folder')) })
+      expect(screen.getByTitle('Folder').textContent).toContain('Project folder')
+      await typePrompt('deploy the relay')
+      await submit()
+      expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ streamId: 'main-p1', inStreamFolder: true }))
+    })
+
+    it('starts a terminal in the stream folder too', async () => {
+      renderModal('p1', withTaskWorktrees())
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Terminal' })) })
+      await act(async () => { fireEvent.click(screen.getByTitle('Folder')) })
+      await act(async () => { fireEvent.click(screen.getByText('Project folder')) })
+      await submit()
+      expect(onCreate).toHaveBeenCalledWith({ target: inProject('p1'), streamId: 'main-p1', inStreamFolder: true, terminal: {} })
+    })
+
+    it('keeps the own worktree by default', async () => {
+      renderModal('p1', withTaskWorktrees())
+      await typePrompt('fix the badge')
+      await submit()
+      expect(onCreate.mock.calls[0][0]).not.toHaveProperty('inStreamFolder')
+    })
+  })
+
+  it('starts a terminal task, with an optional start-up command', async () => {
     renderModal()
-    await act(async () => { fireEvent.change(nameInput(), { target: { value: 'Fix the badge' } }) })
-    await act(async () => { fireEvent.click(screen.getByRole('switch')) })
-    await waitFor(() => expect(api().workspaceListBranches).toHaveBeenCalled())
-    await act(async () => { fireEvent.click(screen.getByText('Create')) })
-
-    expect(onCreateWorkspace).not.toHaveBeenCalled()
-    expect(onCreate).not.toHaveBeenCalled()
-    expect(screen.getByText('Branch "x" already exists')).toBeTruthy()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Terminal' })) })
+    const command = screen.getByLabelText('Start-up command') as HTMLTextAreaElement
+    expect(screen.queryByTitle('Agent')).toBeNull()
+    await act(async () => { fireEvent.change(command, { target: { value: ' npm run dev ' } }) })
+    await act(async () => { fireEvent.keyDown(command, { key: 'Enter' }) })
+    expect(onCreate).toHaveBeenCalledWith({ target: inProject('p1'), streamId: 'main-p1', terminal: { command: 'npm run dev' } })
   })
 
-  it('disables the workspace toggle for custom shell projects', async () => {
+  it('opens a plain terminal when sent without a command', async () => {
+    renderModal()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Terminal' })) })
+    await submit()
+    expect(onCreate).toHaveBeenCalledWith({ target: inProject('p1'), streamId: 'main-p1', terminal: {} })
+  })
+
+  it('takes no prompt for a custom shell project', async () => {
     renderModal('p3')
-    const toggle = screen.getByRole('switch') as HTMLButtonElement
-    expect(toggle.disabled).toBe(true)
-    expect(screen.getByText('Not available for custom shell projects.')).toBeTruthy()
+    expect(promptInput().disabled).toBe(true)
+    expect(screen.queryByTitle('Agent')).toBeNull()
+    await submit()
+    expect(onCreate).toHaveBeenCalledWith({ target: inProject('p3'), streamId: 'main-p3', start: undefined })
     expect(api().workspaceListBranches).not.toHaveBeenCalled()
   })
 
-  it('shows the whole project list with the current one marked', async () => {
-    renderModal('p2')
-    expect(projectNames()).toEqual(['devtool', 'notes', 'scripts'])
-    expect(selectedProject()).toBe('notes')
-    // The name field is the one worth typing into first.
-    expect(document.activeElement).toBe(nameInput())
+  it('opens a blank task when no agent is switched on', async () => {
+    renderModal('p1', PROJECTS, { ...CONFIG, enableClaude: false, enableCodex: false })
+    expect(promptInput().disabled).toBe(true)
+    await submit()
+    expect(onCreate).toHaveBeenCalledWith({ target: inProject('p1'), streamId: 'main-p1', start: undefined })
   })
 
-  // Tailwind emits `bg-transparent` after `bg-sel` in the utility layer, so a row
-  // carrying both draws unselected — the picker looked inert even though clicking
-  // and filtering worked. The background has to come from one branch only.
-  it('does not let a transparent background out-rank the selected row', async () => {
-    renderModal('p2')
-    const selected = projectRows().find(b => b.className.includes('bg-sel'))
-    expect(selected?.className).not.toContain('bg-transparent')
-  })
-
-  it('narrows the project list as you filter it', async () => {
-    renderModal()
-    await act(async () => { fireEvent.change(projectFilter(), { target: { value: 'nte' } }) })
-    expect(projectNames()).toEqual(['notes'])
-  })
-
-  // The bug this replaced: filtering hid the pre-selected project, the highlight
-  // moved to the only visible row, and Create still filed the task in the hidden
-  // one. Submitting from anywhere must agree with what is highlighted.
-  it('creates in the highlighted project after the filter hides the default one', async () => {
-    renderModal('p1')
-    await act(async () => { fireEvent.change(projectFilter(), { target: { value: 'not' } }) })
-
-    expect(projectNames()).toEqual(['notes'])
-    expect(selectedProject()).toBe('notes')
-
-    await act(async () => { fireEvent.change(nameInput(), { target: { value: 'Write it up' } }) })
-    await act(async () => { fireEvent.click(screen.getByText('Create')) })
-    expect(onCreate).toHaveBeenCalledWith(inProject('p2'), 'Write it up')
-  })
-
-  it('agrees with the highlight when submitting from the name field too', async () => {
-    renderModal('p1')
-    await act(async () => { fireEvent.change(projectFilter(), { target: { value: 'not' } }) })
-    await act(async () => { fireEvent.change(nameInput(), { target: { value: 'Write it up' } }) })
-    await act(async () => { fireEvent.keyDown(nameInput(), { key: 'Enter' }) })
-    expect(onCreate).toHaveBeenCalledWith(inProject('p2'), 'Write it up')
-  })
-
-  it('names the destination in the label, so it is readable when nothing matches', async () => {
-    renderModal('p1')
-    expect(screen.getByText('— devtool')).toBeTruthy()
-    await act(async () => { fireEvent.change(projectFilter(), { target: { value: 'zzz' } }) })
-    // The list is empty but the destination is still stated rather than implied.
-    expect(projectRows()).toEqual([])
-    expect(screen.getByText('— devtool')).toBeTruthy()
-  })
-
-  it('hands Enter in the filter on to the name field rather than creating', async () => {
-    renderModal()
-    await act(async () => { fireEvent.change(projectFilter(), { target: { value: 'not' } }) })
-    await act(async () => { fireEvent.keyDown(projectFilter(), { key: 'Enter' }) })
-
-    expect(onCreate).not.toHaveBeenCalled()
-    expect(selectedProject()).toBe('notes')
-    expect(document.activeElement).toBe(nameInput())
-  })
-
-  it('walks the list with the arrow keys, committing as it goes', async () => {
-    renderModal()
-    await act(async () => { fireEvent.keyDown(projectFilter(), { key: 'ArrowDown' }) })
-    await act(async () => { fireEvent.keyDown(projectFilter(), { key: 'ArrowDown' }) })
-    await act(async () => { fireEvent.keyDown(projectFilter(), { key: 'ArrowUp' }) })
-    expect(selectedProject()).toBe('notes')
-
-    // And it stops at the ends rather than wrapping.
-    await act(async () => { fireEvent.keyDown(projectFilter(), { key: 'ArrowUp' }) })
-    await act(async () => { fireEvent.keyDown(projectFilter(), { key: 'ArrowUp' }) })
-    expect(selectedProject()).toBe('devtool')
-
-    await act(async () => { fireEvent.change(nameInput(), { target: { value: 'Anything' } }) })
-    await act(async () => { fireEvent.click(screen.getByText('Create')) })
-    expect(onCreate).toHaveBeenCalledWith(inProject('p1'), 'Anything')
-  })
-
-  it('keeps the project filter clear of the branch filter', async () => {
-    renderModal()
-    await act(async () => { fireEvent.change(nameInput(), { target: { value: 'Fix the badge' } }) })
-    await act(async () => { fireEvent.click(screen.getByRole('switch')) })
-    await waitFor(() => expect(api().workspaceListBranches).toHaveBeenCalled())
-
-    const branchFilter = screen.getByPlaceholderText('Filter branches…') as HTMLInputElement
-    await act(async () => { fireEvent.change(branchFilter, { target: { value: 'feature' } }) })
-
-    // A project filter that leaves the selection alone leaves the branches alone.
-    await act(async () => { fireEvent.change(projectFilter(), { target: { value: 'dev' } }) })
-    expect(selectedProject()).toBe('devtool')
-    expect((screen.getByPlaceholderText('Filter branches…') as HTMLInputElement).value).toBe('feature')
-
-    // Landing on another project drops the old repo's branches, filter included.
-    await act(async () => { fireEvent.change(projectFilter(), { target: { value: 'not' } }) })
-    expect(selectedProject()).toBe('notes')
-    expect(projectFilter().value).toBe('not')
-    await waitFor(() => {
-      expect((screen.getByPlaceholderText('Filter branches…') as HTMLInputElement).value).toBe('')
+  describe('the project picker', () => {
+    it('lists every project with the current one marked', async () => {
+      renderModal('p2')
+      expect(destination()).toBe('notes')
+      await openPicker()
+      expect(projectNames()).toEqual(['devtool', 'notes', 'scripts'])
+      expect(selectedProject()).toBe('notes')
     })
-  })
 
-  it('drops the filter input when there is only one project to pick', async () => {
-    renderModal('p1', [PROJECTS[0]])
-    expect(screen.queryByPlaceholderText('Filter projects…')).toBeNull()
-    expect(screen.getByRole('button', { name: 'devtool' })).toBeTruthy()
-  })
+    // Tailwind emits `bg-transparent` after `bg-sel` in the utility layer, so a row
+    // carrying both draws unselected. The background has to come from one branch only.
+    it('does not let a transparent background out-rank the selected row', async () => {
+      renderModal('p2')
+      await openPicker()
+      const selected = projectRows().find(b => b.className.includes('bg-sel'))
+      expect(selected?.className).not.toContain('bg-transparent')
+    })
 
-  it('offers a way out when there are no projects at all', async () => {
-    renderModal(null, [])
-    expect(screen.getByText('Tasks live in a project — add one, or point this task at a directory.')).toBeTruthy()
-    expect(screen.queryByPlaceholderText('Filter projects…')).toBeNull()
-    // The dead end was the bug: the "+" is reachable with an empty list.
-    expect(screen.getByLabelText('Add a destination')).toBeTruthy()
-    expect((screen.getByText('Create') as HTMLButtonElement).disabled).toBe(true)
+    it('switches the destination on click and closes', async () => {
+      renderModal()
+      await openPicker()
+      await act(async () => { fireEvent.click(screen.getByText('notes')) })
+      expect(screen.queryByRole('group', { name: 'Destination' })).toBeNull()
+      expect(destination()).toBe('notes')
+      await submit()
+      expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ target: inProject('p2') }))
+    })
+
+    it('narrows the list as you filter it', async () => {
+      renderModal()
+      await openPicker()
+      await act(async () => { fireEvent.change(projectFilter(), { target: { value: 'nte' } }) })
+      expect(projectNames()).toEqual(['notes'])
+    })
+
+    // Filtering hid the pre-selected project and the highlight moved to the only
+    // visible row; creating must agree with what is highlighted.
+    it('creates in the highlighted project after the filter hides the default one', async () => {
+      renderModal('p1')
+      await openPicker()
+      await act(async () => { fireEvent.change(projectFilter(), { target: { value: 'not' } }) })
+      expect(selectedProject()).toBe('notes')
+      expect(destination()).toBe('notes')
+      await submit()
+      expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ target: inProject('p2') }))
+    })
+
+    it('hands Enter in the filter back to the prompt rather than creating', async () => {
+      renderModal()
+      await openPicker()
+      await act(async () => { fireEvent.change(projectFilter(), { target: { value: 'not' } }) })
+      await act(async () => { fireEvent.keyDown(projectFilter(), { key: 'Enter' }) })
+      expect(onCreate).not.toHaveBeenCalled()
+      expect(screen.queryByRole('group', { name: 'Destination' })).toBeNull()
+      expect(destination()).toBe('notes')
+    })
+
+    it('walks the list with the arrow keys, stopping at the ends', async () => {
+      renderModal()
+      await openPicker()
+      await act(async () => { fireEvent.keyDown(projectFilter(), { key: 'ArrowDown' }) })
+      await act(async () => { fireEvent.keyDown(projectFilter(), { key: 'ArrowDown' }) })
+      await act(async () => { fireEvent.keyDown(projectFilter(), { key: 'ArrowUp' }) })
+      expect(selectedProject()).toBe('notes')
+      await act(async () => { fireEvent.keyDown(projectFilter(), { key: 'ArrowUp' }) })
+      await act(async () => { fireEvent.keyDown(projectFilter(), { key: 'ArrowUp' }) })
+      expect(selectedProject()).toBe('devtool')
+    })
+
+    it('closes on Escape before the dialog does', async () => {
+      renderModal()
+      await openPicker()
+      await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
+      expect(screen.queryByRole('group', { name: 'Destination' })).toBeNull()
+      expect(onClose).not.toHaveBeenCalled()
+      await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
+      expect(onClose).toHaveBeenCalled()
+    })
+
+    describe('opened to pick the project first', () => {
+      function renderPickFirst(projects: Project[] = PROJECTS) {
+        return render(modal('p1', projects, CONFIG, true))
+      }
+
+      it('opens on the focused filter with the current project highlighted', () => {
+        renderPickFirst()
+        expect(document.activeElement).toBe(projectFilter())
+        expect(selectedProject()).toBe('devtool')
+      })
+
+      it('types a project, then moves on to the prompt with Enter', async () => {
+        renderPickFirst()
+        await act(async () => { fireEvent.change(projectFilter(), { target: { value: 'not' } }) })
+        await act(async () => { fireEvent.keyDown(projectFilter(), { key: 'Enter' }) })
+        expect(screen.queryByRole('group', { name: 'Destination' })).toBeNull()
+        expect(destination()).toBe('notes')
+        await typePrompt('Fix the badge')
+        await submit()
+        expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ target: inProject('p2') }))
+      })
+
+      it('moves on to the prompt with Tab too', async () => {
+        renderPickFirst()
+        await act(async () => { fireEvent.keyDown(projectFilter(), { key: 'Tab' }) })
+        expect(screen.queryByRole('group', { name: 'Destination' })).toBeNull()
+        expect(destination()).toBe('devtool')
+      })
+
+      it('goes straight to the prompt when there is only one project', () => {
+        renderPickFirst([PROJECTS[0]])
+        expect(screen.queryByRole('group', { name: 'Destination' })).toBeNull()
+        expect(document.activeElement).toBe(promptInput())
+      })
+    })
+
+    it('drops the filter input when there is only one project to pick', async () => {
+      renderModal('p1', [PROJECTS[0]])
+      await openPicker()
+      expect(screen.queryByPlaceholderText('Filter projects…')).toBeNull()
+      expect(projectNames()).toEqual(['devtool'])
+    })
+
+    it('offers a way out when there are no projects at all', async () => {
+      renderModal(null, [])
+      expect(screen.getByText('Tasks live in a project — add one, or point this task at a directory.')).toBeTruthy()
+      expect(createButton().disabled).toBe(true)
+      await openPicker()
+      expect(screen.getByText('New project…')).toBeTruthy()
+      expect(screen.getByText('Use a directory…')).toBeTruthy()
+    })
   })
 
   describe('adding a destination', () => {
     it('creates a project and selects it', async () => {
       const { rerender } = renderModal()
-      await chooseFromAddMenu('New project…')
+      await chooseFromPicker('New project…')
 
       const dirField = screen.getByPlaceholderText('/path/to/project') as HTMLInputElement
       await act(async () => { fireEvent.change(dirField, { target: { value: '/repos/p9' } }) })
@@ -353,95 +635,62 @@ describe('NewTaskModal', () => {
 
       // The parent hands the new project back down on its next render; until it
       // does, the selection must survive rather than snapping to the top match.
-      expect(selectedProject()).toBeUndefined()
       await act(async () => {
-        rerender(
-          <NewTaskModal
-            projects={[...PROJECTS, project('p9', 'new-thing', { directory: '/repos/p9' })]}
-            defaultProjectId="p1"
-            getProjectDir={(p) => p.directory}
-            allTags={[]}
-            onEnsureTag={() => 't1'}
-            onAddProject={onAddProject}
-            onCreate={onCreate}
-            onCreateWorkspace={onCreateWorkspace}
-            onClose={onClose}
-          />
-        )
+        rerender(modal('p1', [...PROJECTS, project('p9', 'new-thing', { directory: '/repos/p9' })]))
       })
-      expect(selectedProject()).toBe('new-thing')
-      expect(screen.getByText('— new-thing')).toBeTruthy()
+      expect(destination()).toBe('new-thing')
 
-      await act(async () => { fireEvent.change(nameInput(), { target: { value: 'Kick off' } }) })
-      await act(async () => { fireEvent.click(screen.getByText('Create')) })
-      expect(onCreate).toHaveBeenCalledWith(inProject('p9'), 'Kick off')
+      await typePrompt('Kick off')
+      await submit()
+      expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ target: inProject('p9') }))
     })
 
     it('peels off the nested dialog on Escape before the composer', async () => {
       renderModal()
-      await chooseFromAddMenu('New project…')
+      await chooseFromPicker('New project…')
 
       await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
       expect(screen.queryByPlaceholderText('/path/to/project')).toBeNull()
       expect(onClose).not.toHaveBeenCalled()
 
-      // The composer itself only goes on the next press.
       await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
       expect(onClose).toHaveBeenCalled()
     })
 
     it('files the task against a picked directory without creating a project', async () => {
       renderModal()
-      await chooseFromAddMenu('Use a directory…')
+      await chooseFromPicker('Use a directory…')
 
       expect(api().pickDirectory).toHaveBeenCalled()
-      // Pinned at the top, selected, and marked as not-a-project.
+      expect(destination()).toBe('scratch')
+      expect(onAddProject).not.toHaveBeenCalled()
+      // Pinned at the top of the list and marked as not-a-project.
+      await openPicker()
       expect(projectNames()).toEqual(['scratch', 'devtool', 'notes', 'scripts'])
       expect(selectedProject()).toBe('scratch')
-      expect(screen.getByText('dir')).toBeTruthy()
-      expect(onAddProject).not.toHaveBeenCalled()
 
-      await act(async () => { fireEvent.change(nameInput(), { target: { value: 'Poke at it' } }) })
-      await act(async () => { fireEvent.click(screen.getByText('Create')) })
-      expect(onCreate).toHaveBeenCalledWith(inDir('/tmp/scratch'), 'Poke at it')
+      await typePrompt('Poke at it')
+      await submit()
+      expect(onCreate).toHaveBeenCalledWith({
+        target: inDir('/tmp/scratch'),
+        start: { agent: 'claude-chat', prompt: { text: 'Poke at it' } }
+      })
     })
 
     it('keeps the picked directory visible through a filter that excludes everything', async () => {
       renderModal()
-      await chooseFromAddMenu('Use a directory…')
+      await chooseFromPicker('Use a directory…')
+      await openPicker()
       await act(async () => { fireEvent.change(projectFilter(), { target: { value: 'zzz' } }) })
-
       expect(projectNames()).toEqual(['scratch'])
       expect(selectedProject()).toBe('scratch')
-    })
-
-    it('cuts a worktree in the picked directory when a workspace is asked for', async () => {
-      renderModal()
-      await chooseFromAddMenu('Use a directory…')
-      await act(async () => { fireEvent.change(nameInput(), { target: { value: 'Fix the badge' } }) })
-      await act(async () => { fireEvent.click(screen.getByRole('switch')) })
-      await waitFor(() => expect(api().workspaceListBranches).toHaveBeenCalledWith(
-        expect.objectContaining({ projectDir: '/tmp/scratch' })
-      ))
-
-      await act(async () => { fireEvent.click(screen.getByText('Create')) })
-      expect(api().workspaceCreate).toHaveBeenCalledWith(expect.objectContaining({
-        projectDir: '/tmp/scratch',
-        name: 'fix-the-badge'
-      }))
-      expect(onCreateWorkspace).toHaveBeenCalledWith(
-        inDir('/tmp/scratch'),
-        'Fix the badge',
-        expect.objectContaining({ branchName: 'fix-the-badge' })
-      )
     })
 
     it('stays put when the directory picker is cancelled', async () => {
       renderModal()
       api().pickDirectory.mockResolvedValueOnce(null)
-      await chooseFromAddMenu('Use a directory…')
-      expect(projectNames()).toEqual(['devtool', 'notes', 'scripts'])
-      expect(selectedProject()).toBe('devtool')
+      await chooseFromPicker('Use a directory…')
+      expect(destination()).toBe('devtool')
     })
   })
 
@@ -449,169 +698,5 @@ describe('NewTaskModal', () => {
     renderModal()
     await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
     expect(onClose).toHaveBeenCalled()
-  })
-
-  describe('cancelling an in-flight workspace creation', () => {
-    /** Get the modal as far as "Creating…", with workspaceCreate still outstanding. */
-    async function startCreating(): Promise<void> {
-      renderModal()
-      await act(async () => { fireEvent.change(nameInput(), { target: { value: 'Fix the badge' } }) })
-      await act(async () => { fireEvent.click(screen.getByRole('switch')) })
-      await waitFor(() => expect(api().workspaceListBranches).toHaveBeenCalled())
-      await act(async () => { fireEvent.click(screen.getByText('Create')) })
-      expect(screen.getByText('Creating…')).toBeTruthy()
-    }
-
-    const escape = async (): Promise<void> => {
-      await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
-    }
-
-    it('never creates the task when the creation lands after Escape', async () => {
-      const pending = deferred<CreateResult>()
-      api().workspaceCreate.mockReturnValueOnce(pending.promise)
-      await startCreating()
-
-      await escape()
-      // The dialog stays up saying what it is doing rather than vanishing.
-      expect(onClose).not.toHaveBeenCalled()
-      expect(screen.getByText('Cancelling…')).toBeTruthy()
-
-      await act(async () => {
-        pending.resolve({
-          worktreePath: '/repos/p1/.worktrees/fix-the-badge',
-          branchName: 'fix-the-badge',
-          relativeProjectPath: ''
-        })
-        await pending.promise
-      })
-
-      // onCreateWorkspace is the only thing that adds and selects the task
-      // (Sidebar's addWorkspaceTask hangs off it), so never calling it is the fix.
-      await waitFor(() => expect(onClose).toHaveBeenCalled())
-      expect(onCreateWorkspace).not.toHaveBeenCalled()
-      expect(onCreate).not.toHaveBeenCalled()
-    })
-
-    it('removes the worktree that was cut after the cancel', async () => {
-      const pending = deferred<CreateResult>()
-      api().workspaceCreate.mockReturnValueOnce(pending.promise)
-      await startCreating()
-      await escape()
-
-      await act(async () => {
-        pending.resolve({
-          worktreePath: '/repos/p1/.worktrees/fix-the-badge',
-          branchName: 'fix-the-badge',
-          relativeProjectPath: ''
-        })
-        await pending.promise
-      })
-
-      await waitFor(() => expect(api().workspaceDelete).toHaveBeenCalledWith(expect.objectContaining({
-        projectDir: '/repos/p1',
-        worktreePath: '/repos/p1/.worktrees/fix-the-badge',
-        branchName: 'fix-the-badge',
-        baseBranch: 'master',
-        force: true
-      })))
-      expect(onCreateWorkspace).not.toHaveBeenCalled()
-    })
-
-    it('names the orphan when it cannot be removed instead of dropping it', async () => {
-      const pending = deferred<CreateResult>()
-      api().workspaceCreate.mockReturnValueOnce(pending.promise)
-      api().workspaceDelete.mockRejectedValueOnce(new Error('worktree is locked'))
-      await startCreating()
-      await escape()
-
-      await act(async () => {
-        pending.resolve({
-          worktreePath: '/repos/p1/.worktrees/fix-the-badge',
-          branchName: 'fix-the-badge',
-          relativeProjectPath: ''
-        })
-        await pending.promise
-      })
-
-      await waitFor(() => expect(screen.getByText(/could not be removed/)).toBeTruthy())
-      expect(screen.getByText(/\/repos\/p1\/\.worktrees\/fix-the-badge/)).toBeTruthy()
-      expect(screen.getByText(/worktree is locked/)).toBeTruthy()
-      // Still no task, and the dialog stays up so the message is readable.
-      expect(onCreateWorkspace).not.toHaveBeenCalled()
-      expect(onClose).not.toHaveBeenCalled()
-    })
-
-    it('swallows a rejected creation after Escape, with nothing to unwind', async () => {
-      const unhandled: unknown[] = []
-      const record = (reason: unknown): void => { unhandled.push(reason) }
-      process.on('unhandledRejection', record)
-      try {
-        const pending = deferred<CreateResult>()
-        api().workspaceCreate.mockReturnValueOnce(pending.promise)
-        await startCreating()
-        await escape()
-
-        await act(async () => {
-          pending.reject(new Error('fatal: branch already exists'))
-          await pending.promise.catch(() => undefined)
-        })
-
-        await waitFor(() => expect(onClose).toHaveBeenCalled())
-        expect(onCreateWorkspace).not.toHaveBeenCalled()
-        expect(onCreate).not.toHaveBeenCalled()
-        // Nothing was cut, so there is nothing to delete — and the failure is not
-        // reported, since the user is the one who called it off.
-        expect(api().workspaceDelete).not.toHaveBeenCalled()
-        expect(screen.queryByText('fatal: branch already exists')).toBeNull()
-
-        await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
-        expect(unhandled).toEqual([])
-      } finally {
-        process.off('unhandledRejection', record)
-      }
-    })
-
-    it('lets a second Escape leave immediately, still without a task', async () => {
-      const pending = deferred<CreateResult>()
-      api().workspaceCreate.mockReturnValueOnce(pending.promise)
-      await startCreating()
-
-      await escape()
-      await escape()
-      expect(onClose).toHaveBeenCalledTimes(1)
-
-      await act(async () => {
-        pending.resolve({
-          worktreePath: '/repos/p1/.worktrees/fix-the-badge',
-          branchName: 'fix-the-badge',
-          relativeProjectPath: ''
-        })
-        await pending.promise
-      })
-      expect(onCreateWorkspace).not.toHaveBeenCalled()
-    })
-
-    it('still creates the task when nobody cancels', async () => {
-      const pending = deferred<CreateResult>()
-      api().workspaceCreate.mockReturnValueOnce(pending.promise)
-      await startCreating()
-
-      await act(async () => {
-        pending.resolve({
-          worktreePath: '/repos/p1/.worktrees/fix-the-badge',
-          branchName: 'fix-the-badge',
-          relativeProjectPath: ''
-        })
-        await pending.promise
-      })
-
-      expect(onCreateWorkspace).toHaveBeenCalledWith(inProject('p1'), 'Fix the badge', {
-        worktreePath: '/repos/p1/.worktrees/fix-the-badge',
-        branchName: 'fix-the-badge',
-        baseBranch: 'master',
-        relativeProjectPath: ''
-      })
-      expect(api().workspaceDelete).not.toHaveBeenCalled()
-    })
   })
 })

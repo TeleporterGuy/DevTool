@@ -1,0 +1,313 @@
+import React, { useEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight, MoreHorizontal, Play } from 'lucide-react'
+import { useApp } from '../context/AppContext'
+import { agentOfTab, AI_TAB_META, chatTabTypeFor, isChatTabType, pinnedItemKey } from '../../shared/types'
+import type { PinnedItem, Project, Stream, Task } from '../../shared/types'
+import { ContextMenu, type ContextMenuItem } from './ui'
+import type { MenuAnchor } from '../hooks/useMenuPosition'
+import ProjectTileBadge from './ProjectTileBadge'
+import { isSnoozed, snoozePresets } from './inbox'
+import { taskAgentTab } from './taskHeaderState'
+import { useCloseTask } from './sidebar/useCloseTask'
+import { landingActionBlocker } from './sidebar/closeRules'
+import { useTaskLandingActions } from './useTaskLandingActions'
+import { canLandTask, useLandingOp, useStreamAhead } from '../taskLanding'
+import { useTabStatusStore } from '../context/TabStatusContext'
+import { featureUnavailableReason } from '../../shared/project-features'
+import { isEphemeralProject, isShellCommandProject } from '../../shared/types'
+import { taskMoveBlocker } from '../../shared/streams'
+import { EntityMenuPopup, type EntityMenuTarget } from './menus/EntityMenus'
+import { SidebarStreamRunBadge, taskHeaderRunMenu, taskRunMenuEntry } from './StreamRunControls'
+import { useStreamRuns } from '../streamRuns'
+import { useMoveTask } from '../hooks/useTaskMenuActions'
+
+const iconBtnCls = 'bg-transparent border-0 cursor-pointer size-[26px] rounded-[7px] leading-none inline-flex items-center justify-center text-text-muted hover:text-text hover:bg-sel [-webkit-app-region:no-drag] transition-colors duration-(--motion-fast)'
+
+const crumbMenuBtnCls = 'bg-transparent border-0 cursor-pointer size-5 -ml-1 rounded-sm shrink-0 inline-flex items-center justify-center text-text-subtle hover:text-text hover:bg-sel [-webkit-app-region:no-drag] transition-colors duration-(--motion-fast)'
+
+/** Where a breadcrumb's dropdown opens: under it, at its left edge. */
+function belowAnchor(e: React.MouseEvent): MenuAnchor {
+  const rect = e.currentTarget.getBoundingClientRect()
+  return { x: rect.left, y: rect.bottom + 4 }
+}
+
+/**
+ * The bar above a task, on one line: **project** › stream › task (the stream is
+ * left out when it is `main`). Right side: the caller's tools (new terminal /
+ * browser, Files / Git / Notes, IDE) and the task menu, which also closes the
+ * task. Status and lines changed stay off this bar: the sidebar row shows them. The project name opens the project's
+ * Home; its chevron (or a right-click) opens the project menu, which for a task
+ * in `main` also leads to main's stream menu. The stream name opens the stream
+ * menu, and its app's ▶ badge shows beside it while the app runs or after it
+ * failed. On a project's Home it is just the project, with its menu.
+ */
+export default function TaskHeader({
+  project,
+  task,
+  stream,
+  title,
+  tools,
+  trailing
+}: {
+  project: Project
+  task: Task | null
+  stream: Stream | undefined
+  /** Full text for the hover, the same as the window title. */
+  title: string
+  tools: React.ReactNode
+  /** After the task menu: the desk's ✓ Done. */
+  trailing?: React.ReactNode
+}): React.ReactElement {
+  const {
+    config, effectiveTheme, renameTask, convertClaudeTab, pinnedItems, togglePinnedItem,
+    snoozeTask, unsnoozeTask, setSelectedTaskId
+  } = useApp()
+  const closeTaskFlow = useCloseTask()
+  const landingActions = useTaskLandingActions()
+  const tabStatusStore = useTabStatusStore()
+  const landingOp = useLandingOp(task?.id ?? '')
+  const streamAhead = useStreamAhead(task?.id ?? '')
+  const streamRuns = useStreamRuns(project.id, stream?.id ?? '')
+  const mainStreamId = project.streams.find(s => s.isMain)?.id
+  const mainRuns = useStreamRuns(project.id, stream && !stream.isMain ? mainStreamId ?? '' : '')
+  const [runMenu, setRunMenu] = useState<MenuAnchor | null>(null)
+  const [menu, setMenu] = useState<(MenuAnchor & { page: 'main' | 'snooze' | 'move' }) | null>(null)
+  const [entityMenu, setEntityMenu] = useState<EntityMenuTarget | null>(null)
+  const closeEntityMenu = React.useCallback(() => setEntityMenu(null), [])
+  const moveTask = useMoveTask()
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const renameRef = useRef<HTMLInputElement>(null)
+  useEffect(() => { setRenaming(null) }, [task?.id])
+  useEffect(() => {
+    if (renaming !== null) renameRef.current?.select()
+  }, [renaming !== null]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const showStream = !!task && !!stream && !stream.isMain
+  // A "task in a directory" has no project you chose to have, so no project or stream menu.
+  const menusOn = !isEphemeralProject(project)
+  const openProjectMenu = (at: MenuAnchor): void => setEntityMenu({
+    ...at,
+    kind: 'project',
+    projectId: project.id,
+    // main has no name of its own in the breadcrumb: its menu is a page of the project's.
+    ...(task && stream?.isMain ? { withStreamId: stream.id } : {})
+  })
+  const showIcon = config?.showProjectIcons ?? false
+
+  const agentTab = task ? taskAgentTab(task) : undefined
+
+  const commitRename = () => {
+    if (!task || renaming === null) return
+    const name = renaming.trim()
+    if (name && name !== task.name) renameTask(project.id, task.id, name)
+    setRenaming(null)
+  }
+
+  const menuItems = (): ContextMenuItem[] => {
+    if (!task || !menu) return []
+    if (menu.page === 'snooze') {
+      return snoozePresets(Date.now()).map(preset => ({
+        label: preset.hint ? `${preset.label} (${preset.hint})` : preset.label,
+        onSelect: () => snoozeTask(project.id, task.id, { until: preset.until, untilAttention: preset.untilAttention })
+      }))
+    }
+    if (menu.page === 'move') {
+      return project.streams.filter(other => other.id !== stream?.id).map(other => {
+        const blocked = stream ? taskMoveBlocker(task, stream, other) : null
+        return {
+          label: other.name,
+          disabled: !!blocked,
+          hint: blocked ? 'has its own worktree' : other.workspace ? `⎇ ${other.workspace.branchName}` : undefined,
+          onSelect: () => moveTask(project.id, task.id, other.id)
+        }
+      })
+    }
+    const items: ContextMenuItem[] = []
+    // Same session, other face: an agent tab flips between terminal and chat.
+    const agent = agentTab ? agentOfTab(agentTab.type) : null
+    if (agentTab && agent) {
+      const toChat = !isChatTabType(agentTab.type)
+      const to = toChat ? chatTabTypeFor(agent) : agent
+      const blocked = toChat
+        ? featureUnavailableReason(project, 'chat') ?? (agent !== 'claude' && project.ssh ? `${AI_TAB_META[agent].label} chat doesn't run over SSH yet` : null)
+        : null
+      items.push({
+        label: toChat ? 'Switch to chat' : 'Switch to terminal',
+        disabled: !!blocked,
+        hint: blocked ?? undefined,
+        onSelect: () => convertClaudeTab(project.id, task.id, agentTab.id, to)
+      })
+    }
+    // A task with a worktree of its own lands into its stream; not while its agent works.
+    if (stream && canLandTask(project, task)) {
+      const blocked = landingActionBlocker(task, (tabId) => tabStatusStore.getStatus(tabId), !!landingOp)
+      items.push({
+        label: `Land into ${stream.name}`,
+        dividerBefore: items.length > 0,
+        disabled: !!blocked,
+        hint: blocked ?? undefined,
+        onSelect: () => { void landingActions.land(project, task) }
+      })
+      items.push({
+        label: `Update from ${stream.name}`,
+        disabled: !!blocked,
+        hint: blocked ?? undefined,
+        onSelect: () => { void landingActions.update(project, task) }
+      })
+    }
+    // The stream's app, run in this task's own worktree.
+    const runEntry = taskRunMenuEntry(project, stream, task, streamRuns, { x: menu.x, y: menu.y })
+    if (runEntry) items.push({ label: runEntry.label, hint: runEntry.hint, dividerBefore: items.length > 0, onSelect: runEntry.onSelect })
+    items.push({ label: 'Rename', dividerBefore: items.length > 0, onSelect: () => setRenaming(task.name) })
+    const pin: PinnedItem = { type: 'task', projectId: project.id, streamId: stream?.id ?? '', taskId: task.id }
+    const pinned = (pinnedItems ?? []).some(item => pinnedItemKey(item) === pinnedItemKey(pin))
+    items.push({ label: pinned ? 'Unpin' : 'Pin', onSelect: () => togglePinnedItem(pin) })
+    if (project.streams.length > 1 && !isEphemeralProject(project)) {
+      items.push({ label: 'Move to stream…', onSelect: () => setMenu({ ...menu, page: 'move' }) })
+    }
+    if (isSnoozed(task, Date.now())) {
+      items.push({ label: 'Wake now', dividerBefore: true, onSelect: () => unsnoozeTask(project.id, task.id) })
+    } else {
+      items.push({ label: 'Snooze…', dividerBefore: true, onSelect: () => setMenu({ ...menu, page: 'snooze' }) })
+    }
+    items.push({
+      label: 'Close task',
+      danger: true,
+      dividerBefore: true,
+      onSelect: () => { void closeTaskFlow.closeTask(project.id, task.id) }
+    })
+    return items
+  }
+
+  return (
+    <>
+      <div className="content-toolbar @container/hdr flex items-center gap-2 h-11 shrink-0 pl-4 pr-2 border-b border-hair bg-bg [-webkit-app-region:drag]">
+        {showIcon && <ProjectTileBadge project={project} theme={effectiveTheme} size={16} />}
+        <div className="flex-1 min-w-0 flex items-center gap-1.5 whitespace-nowrap text-sm text-text-muted" title={title}>
+          {task ? (
+            <button
+              type="button"
+              className="bg-transparent border-0 px-1 -mx-1 rounded-md font-medium text-sm text-text-muted truncate shrink-[6] min-w-6 max-w-[40%] cursor-pointer hover:text-text hover:bg-sel transition-colors duration-(--motion-fast) [-webkit-app-region:no-drag]"
+              title={`Open ${project.name} home`}
+              onClick={() => setSelectedTaskId(null)}
+              onContextMenu={menusOn ? (e) => { e.preventDefault(); openProjectMenu({ x: e.clientX, y: e.clientY }) } : undefined}
+              data-testid="task-header-project"
+            >
+              {project.name}
+            </button>
+          ) : (
+            <span
+              className="font-semibold text-text truncate shrink-0 max-w-[40%]"
+              onContextMenu={menusOn ? (e) => { e.preventDefault(); openProjectMenu({ x: e.clientX, y: e.clientY }) } : undefined}
+            >{project.name}</span>
+          )}
+          {menusOn && (
+            <button
+              type="button"
+              className={crumbMenuBtnCls}
+              aria-haspopup="menu"
+              aria-expanded={entityMenu?.kind === 'project'}
+              title={`${project.name} actions`}
+              onClick={(e) => openProjectMenu(belowAnchor(e))}
+              data-testid="task-header-project-menu"
+            >
+              <ChevronDown size={12} />
+            </button>
+          )}
+          {task && stream?.isMain && (
+            <SidebarStreamRunBadge projectId={project.id} streamId={stream.id} />
+          )}
+          {showStream && (
+            <>
+              <ChevronRight size={13} className="text-text-subtle shrink-0" aria-hidden="true" />
+              <button
+                type="button"
+                className="bg-transparent border-0 px-1 -mx-1 rounded-md font-mono text-sm text-text-muted truncate shrink-0 max-w-[30%] cursor-pointer hover:text-text hover:bg-sel transition-colors duration-(--motion-fast) [-webkit-app-region:no-drag]"
+                aria-haspopup="menu"
+                aria-expanded={entityMenu?.kind === 'stream'}
+                title={`${stream.name}: stream actions`}
+                onClick={(e) => setEntityMenu({ ...belowAnchor(e), kind: 'stream', projectId: project.id, streamId: stream.id })}
+                onContextMenu={(e) => { e.preventDefault(); setEntityMenu({ x: e.clientX, y: e.clientY, kind: 'stream', projectId: project.id, streamId: stream.id }) }}
+                data-testid="task-header-stream"
+              >
+                {stream.name}
+              </button>
+              <span className="shrink-0 flex items-center [-webkit-app-region:no-drag]">
+                <SidebarStreamRunBadge projectId={project.id} streamId={stream.id} />
+              </span>
+              {!!streamAhead && task.workspace && (
+                <span
+                  className="font-mono text-xs text-text-subtle shrink-0"
+                  title={`${stream.name} has ${streamAhead === 1 ? '1 commit' : `${streamAhead} commits`} this task doesn't. Update from ${stream.name} in the task menu.`}
+                  data-testid="task-header-stream-ahead"
+                >
+                  +{streamAhead}
+                </span>
+              )}
+            </>
+          )}
+          {task && <ChevronRight size={13} className="text-text-subtle shrink-0" aria-hidden="true" />}
+          {task && (renaming !== null ? (
+            <input
+              ref={renameRef}
+              aria-label="Task name"
+              className="flex-1 min-w-0 bg-field border border-border-focus text-text text-sm px-1 py-0 rounded-sm outline-none [-webkit-app-region:no-drag]"
+              value={renaming}
+              onChange={(e) => setRenaming(e.target.value)}
+              onBlur={commitRename}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') commitRename()
+                else if (e.key === 'Escape') setRenaming(null)
+              }}
+            />
+          ) : (
+            <span className="text-text text-md font-semibold tracking-[-0.005em] truncate min-w-0" data-testid="task-header-name">{task.name}</span>
+          ))}
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          {tools}
+          {task && stream && menusOn && !isShellCommandProject(project) && (
+            <button
+              type="button"
+              className={iconBtnCls}
+              aria-haspopup="menu"
+              aria-expanded={runMenu !== null}
+              title="Run, install or deploy: in this task or its stream"
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect()
+                setRunMenu(runMenu ? null : { x: rect.left, y: rect.bottom + 4 })
+              }}
+              data-testid="task-header-run"
+            >
+              <Play size={14} />
+            </button>
+          )}
+          {task && (
+            <button
+              type="button"
+              className={iconBtnCls}
+              aria-haspopup="menu"
+              aria-expanded={menu !== null}
+              title="Task actions"
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect()
+                setMenu(menu ? null : { x: rect.left, y: rect.bottom + 4, page: 'main' })
+              }}
+            >
+              <MoreHorizontal size={15} />
+            </button>
+          )}
+          {trailing}
+        </div>
+      </div>
+      <ContextMenu menu={menu} items={menuItems()} onClose={() => setMenu(null)} />
+      <ContextMenu
+        menu={runMenu}
+        items={runMenu && task && stream ? taskHeaderRunMenu(project, stream, task, streamRuns, mainRuns) : []}
+        onClose={() => setRunMenu(null)}
+      />
+      <EntityMenuPopup menu={entityMenu} onClose={closeEntityMenu} />
+      {closeTaskFlow.dialog}
+    </>
+  )
+}

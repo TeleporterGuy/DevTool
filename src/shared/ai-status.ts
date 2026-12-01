@@ -22,6 +22,10 @@ export type AiStatusEvent =
   | 'hook-working'
   /** Claude's Stop hook. */
   | 'hook-stopped'
+  /** A background agent or workflow went live while no turn was running. */
+  | 'background-started'
+  /** The last background task ended and no turn picked up after it. */
+  | 'background-done'
   /** Claude's Notification hook / pi's agent_end. */
   | 'hook-notification'
   /**
@@ -53,6 +57,8 @@ export interface AiStatusCtx {
   visible: boolean
   windowFocused: boolean
   notificationKind?: AiNotificationKind
+  /** Live background agents and workflows the agent left running past its turn. */
+  backgroundTasks?: number
 }
 
 /** 'keep' means "leave the status alone" — distinct from setting it to null. */
@@ -143,7 +149,16 @@ export function nextAiStatus(
     case 'hook-stopped':
       // The Stop hook is the authoritative "the agent is done"; it must be able to
       // clear an 'attention' a heuristic guessed while the agent was still running.
-      return null
+      // A turn that ends with background agents or workflows still running isn't done:
+      // Claude picks the turn back up when they finish.
+      return (ctx.backgroundTasks ?? 0) > 0 ? 'working' : null
+
+    case 'background-started':
+      return current === null ? 'working' : 'keep'
+
+    case 'background-done':
+      // Only what the background work held up: an attention or exit stays.
+      return current === 'working' ? null : 'keep'
 
     case 'hook-notification':
       switch (ctx.notificationKind) {
@@ -166,9 +181,12 @@ export function nextAiStatus(
       return 'attention'
 
     case 'hook-input-resolved':
-      // You answered, so the agent is running again. Only lifts an 'attention' —
-      // it must not resurrect "working" after the turn ended.
-      return current === 'attention' ? 'working' : 'keep'
+      // You answered, so the agent is running again. Opening the task may already
+      // have cleared the 'attention' ('visit'), so a cleared status is lifted too:
+      // otherwise the agent works on while the task reads as waiting on you. This
+      // can't restart a finished turn: the event only comes for a wait that is
+      // still open, and Stop clears every wait.
+      return current === 'attention' || current === null ? 'working' : 'keep'
 
     case 'bell':
       return 'attention'

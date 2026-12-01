@@ -7,7 +7,7 @@ import {
 } from './relay-messages.ts'
 import { decodePairingUri, encodePairingUri, isPairingExpired, PAIRING_URI_PREFIX } from './pairing-uri.ts'
 import type { PairingPayload } from './pairing-uri.ts'
-import { encodeJson, negotiateVersion, parseAppMessage, parseHelloVersion, parseInbox, parsePhoneHello } from './app-messages.ts'
+import { encodeJson, isServerApp, negotiateVersion, parseAppMessage, parseHelloVersion, parseInbox, parsePhoneHello } from './app-messages.ts'
 
 const ID = 'a'.repeat(32)
 const K32 = b64uEncode(new Uint8Array(32).fill(1))
@@ -144,6 +144,14 @@ describe('app messages', () => {
     expect(parsePhoneHello(encodeJson({ ...base, features: [], kind: 'pair', proof: K32 })).proof).toBe(K32)
   })
 
+  it('tells a server from a desktop by message 2\'s app (§4.3)', () => {
+    expect(isServerApp('devtool-server/0.3.2')).toBe(true)
+    expect(isServerApp('devtool-server')).toBe(true)
+    expect(isServerApp('devtool/0.3.2')).toBe(false)
+    expect(isServerApp('devtool-serverx/1')).toBe(false)
+    expect(isServerApp('')).toBe(false)
+  })
+
   it('reads the version before anything else', () => {
     expect(parseHelloVersion(utf8Encode('{"v":7,"min":6,"shape":"future"}'))).toEqual({ v: 7, min: 6 })
     expect(() => parseHelloVersion('{"v":1,"min":2}')).toThrow(ProtocolError)
@@ -165,11 +173,36 @@ describe('app messages', () => {
     })
   })
 
+  it("reads the inbox's plan limits (§4.4 `limits`)", () => {
+    const inbox = { desktop: { id: ID, name: 'd' }, generatedAt: 1, projects: [] }
+    const limits = [{ account: 'me@example.com', plan: 'max', fiveHour: { used: 42, resetsAt: 5 }, sevenDay: { used: 7 }, models: [{ name: 'Fable', used: 22, resetsAt: 9 }] }]
+    expect(parseInbox({ ...inbox, limits }).limits).toEqual(limits)
+    expect(() => parseInbox({ ...inbox, limits: [{ account: 'a', models: [{ name: '', used: 1 }] }] })).toThrow(ProtocolError)
+    expect(() => parseInbox({ ...inbox, limits: [{ account: 'a', models: {} }] })).toThrow(ProtocolError)
+    expect(parseInbox({ ...inbox, limits: [] })).not.toHaveProperty('limits')
+    expect(() => parseInbox({ ...inbox, limits: [{ account: '' }] })).toThrow(ProtocolError)
+    expect(() => parseInbox({ ...inbox, limits: [{ account: 'a', fiveHour: { used: 'x' } }] })).toThrow(ProtocolError)
+  })
+
   it('validates inbox structure', () => {
     const inbox = { desktop: { id: ID, name: 'd' }, generatedAt: 1, projects: [] }
     expect(parseInbox(inbox)).toEqual(inbox)
     expect(() => parseInbox({ ...inbox, projects: [{ id: 'p', name: 'n', tasks: [{ id: 't', name: 'n' }] }] })).toThrow(ProtocolError)
     expect(() => parseInbox({ ...inbox, generatedAt: 'now' })).toThrow(ProtocolError)
-    expect(parseInbox({ ...inbox, projects: [{ id: 'p', name: 'n', tasks: [] }] }).projects[0].remote).toBe(false)
+    expect(parseInbox({ ...inbox, projects: [{ id: 'p', name: 'n', streams: [], tasks: [] }] }).projects[0].remote).toBe(false)
+    // A version 1 project has no streams.
+    expect(() => parseInbox({ ...inbox, projects: [{ id: 'p', name: 'n', tasks: [] }] })).toThrow(ProtocolError)
+  })
+
+  it('parses a stream\'s runCommand and run (§4.4, §8.19)', () => {
+    const inbox = { desktop: { id: ID, name: 'd' }, generatedAt: 1, projects: [] }
+    const withStream = (stream: unknown) => parseInbox({ ...inbox, projects: [{ id: 'p', name: 'n', streams: [stream], tasks: [] }] }).projects[0].streams[0]
+    expect(withStream({ id: 's', name: 'main', runCommand: 'npm run dev', run: { status: 'running', startedAt: 10 } }))
+      .toEqual({ id: 's', name: 'main', runCommand: 'npm run dev', run: { status: 'running', startedAt: 10 } })
+    expect(withStream({ id: 's', name: 'main', run: { status: 'exited', startedAt: 10, endedAt: 20, exitCode: -9, pid: 1 } }))
+      .toEqual({ id: 's', name: 'main', run: { status: 'exited', startedAt: 10, endedAt: 20, exitCode: -9 } })
+    expect(withStream({ id: 's', name: 'main', runCommand: null, run: null })).toEqual({ id: 's', name: 'main' })
+    expect(() => withStream({ id: 's', name: 'main', run: { status: 'running' } })).toThrow(ProtocolError)
+    expect(() => withStream({ id: 's', name: 'main', run: { status: 'exited', startedAt: 1, exitCode: 1.5 } })).toThrow(ProtocolError)
   })
 })

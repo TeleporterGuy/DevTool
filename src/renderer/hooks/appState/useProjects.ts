@@ -1,6 +1,7 @@
 import { useCallback, useRef } from 'react'
 import { v4 as uuid } from 'uuid'
-import { createHomeTask } from '../../../shared/types'
+import { createMainStream } from '../../../shared/types'
+import { canHaveMainTaskWorktrees, projectTasks, setMainTaskWorktrees, taskTabs } from '../../../shared/streams'
 import type {
   AiTabType,
   PinnedItem,
@@ -25,8 +26,13 @@ import {
   togglePinnedItemInData
 } from './projectsData'
 import { removeProjectView } from './viewState'
+import { ipcErrorMessage } from '../../utils/ipcErrorMessage'
+import { applyPromptQueueOp, type PromptQueueOp } from '../../../shared/prompt-queue'
 
-export type ProjectUpdate = Partial<Pick<Project, 'directory' | 'aiToolArgs' | 'condaEnvName' | 'condaEnvPrefix' | 'tunnel' | 'emoji' | 'icon' | 'tagIds' | 'ephemeral' | 'hideFromMobile'>>
+export type ProjectUpdate = Partial<Pick<Project, 'directory' | 'aiToolArgs' | 'condaEnvName' | 'condaEnvPrefix' | 'tunnel' | 'emoji' | 'icon' | 'tagIds' | 'ephemeral' | 'hideFromMobile' | 'runCommand' | 'runCommands' | 'shellCommand'>> & {
+  /** New tasks in `main` get worktrees of their own (`setMainTaskWorktrees`). */
+  mainTaskWorktrees?: boolean
+}
 
 export interface ProjectsActions {
   addProject: (name: string, directory: string, tagIds?: string[]) => Project
@@ -37,11 +43,19 @@ export interface ProjectsActions {
     tagIds?: string[]
   ) => Project
   addShellCommandProject: (name: string, command: string, tagIds?: string[]) => Project
+  /**
+   * Projects on a DevTool server (`host`): one write, saved to that server and
+   * listed in this desktop's order. The first one is selected.
+   */
+  addServerProjects: (serverId: string, items: Array<{ name: string; directory: string }>) => Project[]
   connectSsh: ConnectSsh
   getProjectDir: (project: Project) => string
-  removeProject: (id: string) => Promise<void>
+  /** `trashDirectory`: also move a local project's folder to the Trash, after its worktrees are gone. */
+  removeProject: (id: string, options?: { trashDirectory?: boolean }) => Promise<void>
   renameProject: (id: string, name: string) => void
   updateProject: (id: string, updates: ProjectUpdate) => void
+  /** Project Home's queue: add, edit, remove or reorder a prompt, or switch auto-run. */
+  updatePromptQueue: (projectId: string, op: PromptQueueOp) => void
   reorderProjects: (fromIndex: number, toIndex: number) => void
   /** Returns the id of the tag named `name`, minting a pending one when it is new ('' for a blank name). */
   addTag: (name: string) => string
@@ -50,6 +64,8 @@ export interface ProjectsActions {
   findOrCreateTagId: (data: ProjectsData, name: string) => { data: ProjectsData; tagId: string }
   togglePinnedItem: (item: PinnedItem) => void
   setPinnedOrder: (items: PinnedItem[]) => void
+  /** Settings' Worktrees on main: every project's main at once (`setMainTaskWorktrees`). */
+  setMainTaskWorktreesEverywhere: (on: boolean) => void
 }
 
 /**
@@ -74,6 +90,10 @@ export function useProjects(
   const { mutateProjects, projectsRef, projectsDataRef, updateWindowViewState } = core
   const { connectSsh, confirmDiscardDirty, selectProject } = deps
   const pendingTagsRef = useRef<Map<string, Tag>>(new Map())
+  // Settings' default for new projects, read when one is made.
+  const mainWorktreesRef = useRef(false)
+  mainWorktreesRef.current = !!core.config?.mainTaskWorktrees
+  const born = useCallback((project: Project): Project => setMainTaskWorktrees(project, mainWorktreesRef.current), [])
 
   const includePendingTags = useCallback((data: ProjectsData, tagIds?: readonly string[]): ProjectsData => {
     return includePendingTagsIn(data, tagIds, pendingTagsRef.current)
@@ -81,18 +101,17 @@ export function useProjects(
 
   const addProject = useCallback((name: string, directory: string, tagIds?: string[]) => {
     const id = uuid()
-    const { task: homeTask } = createHomeTask(id)
     const project: Project = {
       id,
       name,
       directory,
-      tasks: [homeTask],
+      streams: [createMainStream(id)],
       ...(tagIds && tagIds.length > 0 ? { tagIds } : {})
     }
-    mutateProjects(prev => appendProject(includePendingTags(prev, tagIds), project))
+    mutateProjects(prev => appendProject(includePendingTags(prev, tagIds), born(project)))
     selectProject(project.id)
     return project
-  }, [includePendingTags, mutateProjects, selectProject])
+  }, [born, includePendingTags, mutateProjects, selectProject])
 
   const addRemoteProject = useCallback((
     name: string,
@@ -101,13 +120,12 @@ export function useProjects(
     tagIds?: string[]
   ) => {
     const id = uuid()
-    const { task: homeTask } = createHomeTask(id)
     const project: Project = {
       id,
       name,
       directory: '',
       ssh: sshConfig,
-      tasks: [homeTask],
+      streams: [createMainStream(id)],
       ...(aiToolArgs ? { aiToolArgs } : {}),
       ...(tagIds && tagIds.length > 0 ? { tagIds } : {})
     }
@@ -117,15 +135,25 @@ export function useProjects(
     return project
   }, [connectSsh, includePendingTags, mutateProjects, selectProject])
 
+  const addServerProjects = useCallback((serverId: string, items: Array<{ name: string; directory: string }>) => {
+    const created: Project[] = items.map(({ name, directory }) => {
+      const id = uuid()
+      return { id, name, directory, host: serverId, streams: [createMainStream(id)] }
+    })
+    if (created.length === 0) return created
+    mutateProjects(prev => created.reduce((data, project) => appendProject(data, born(project)), prev))
+    selectProject(created[0].id)
+    return created
+  }, [born, mutateProjects, selectProject])
+
   const addShellCommandProject = useCallback((name: string, command: string, tagIds?: string[]) => {
     const id = uuid()
-    const { task: homeTask } = createHomeTask(id)
     const project: Project = {
       id,
       name,
       directory: '',
       shellCommand: { command },
-      tasks: [homeTask],
+      streams: [createMainStream(id)],
       ...(tagIds && tagIds.length > 0 ? { tagIds } : {})
     }
     mutateProjects(prev => appendProject(includePendingTags(prev, tagIds), project))
@@ -133,30 +161,42 @@ export function useProjects(
     return project
   }, [includePendingTags, mutateProjects, selectProject])
 
-  const removeProject = useCallback(async (id: string) => {
+  const removeProject = useCallback(async (id: string, options?: { trashDirectory?: boolean }) => {
+    const trashDirectory = !!options?.trashDirectory
+    if (trashDirectory) {
+      // A folder main won't trash (shared with another project, your home folder, …) stops the delete here, with nothing torn down yet.
+      try {
+        await window.api.trashProjectDir(id, true)
+      } catch (err) {
+        window.alert(`Nothing was deleted. ${ipcErrorMessage(err)}`)
+        return
+      }
+    }
     const doomed = projectsRef.current.find(p => p.id === id)
     // One dialog for the whole project, asked before anything is torn down.
     if (doomed) {
-      const tabIds = doomed.tasks.flatMap(tabIdsOfTask)
+      const tabIds = projectTasks(doomed).flatMap(tabIdsOfTask)
       if (await confirmDiscardDirty(tabIds) === 'cancel') return
     }
 
     const project = projectsRef.current.find(p => p.id === id)
     if (project) {
-      for (const task of project.tasks) {
-        for (const tab of [...task.tabs.left, ...task.tabs.right]) {
+      for (const task of projectTasks(project)) {
+        for (const tab of taskTabs(task)) {
           window.dispatchEvent(new CustomEvent('tab-removed', { detail: { tabId: tab.id } }))
           void window.api.scrollbackDelete(tab.id)
         }
-        if (task.workspace) {
+      }
+      for (const { workspace } of project.streams) {
+        if (workspace) {
           await window.api.workspaceDelete(
             {
               projectDir: getProjectDir(project),
-              projectId: project.ssh ? id : undefined,
+              projectId: id,
               sshConfig: project.ssh,
-              worktreePath: task.workspace.worktreePath,
-              branchName: task.workspace.branchName,
-              baseBranch: task.workspace.baseBranch,
+              worktreePath: workspace.worktreePath,
+              branchName: workspace.branchName,
+              baseBranch: workspace.baseBranch,
               force: true
             }
           ).then(reportRefusedWorkspaceDelete).catch(() => {})
@@ -164,6 +204,12 @@ export function useProjects(
       }
       if (project.ssh) {
         await window.api.sshDisconnect(id, project.ssh).catch(() => {})
+      }
+      // Last, while main still has the project: its worktrees above needed the repo.
+      if (trashDirectory) {
+        await window.api.trashProjectDir(id).catch((err: unknown) => {
+          window.alert(`The project is deleted, but its folder couldn't be moved to the Trash. ${ipcErrorMessage(err)}`)
+        })
       }
     }
 
@@ -176,8 +222,16 @@ export function useProjects(
   }, [mutateProjects])
 
   const updateProject = useCallback((id: string, updates: ProjectUpdate) => {
-    mutateProjects(prev => mapProject(includePendingTags(prev, updates.tagIds), id, project => ({ ...project, ...updates })))
+    const { mainTaskWorktrees, ...fields } = updates
+    mutateProjects(prev => mapProject(includePendingTags(prev, updates.tagIds), id, project => {
+      const next = { ...project, ...fields }
+      return mainTaskWorktrees === undefined ? next : setMainTaskWorktrees(next, mainTaskWorktrees)
+    }))
   }, [includePendingTags, mutateProjects])
+
+  const updatePromptQueue = useCallback((projectId: string, op: PromptQueueOp) => {
+    mutateProjects(prev => mapProject(prev, projectId, project => applyPromptQueueOp(project, op)))
+  }, [mutateProjects])
 
   const addTag = useCallback((name: string): string => {
     const trimmed = name.trim()
@@ -213,15 +267,31 @@ export function useProjects(
     mutateProjects(prev => ({ ...prev, pinnedItems: [...items] }))
   }, [mutateProjects])
 
+  const setMainTaskWorktreesEverywhere = useCallback((on: boolean) => {
+    mutateProjects(prev => {
+      let changed = false
+      const projects = prev.projects.map(project => {
+        // Only where Project Settings offers it; ad-hoc folders behind "Use a directory…" stay as they are.
+        const next = canHaveMainTaskWorktrees(project) && !project.ephemeral ? setMainTaskWorktrees(project, on) : project
+        if (next !== project) changed = true
+        return next
+      })
+      return changed ? { ...prev, projects } : prev
+    })
+  }, [mutateProjects])
+
   return {
+    setMainTaskWorktreesEverywhere,
     addProject,
     addRemoteProject,
     addShellCommandProject,
+    addServerProjects,
     connectSsh,
     getProjectDir,
     removeProject,
     renameProject,
     updateProject,
+    updatePromptQueue,
     reorderProjects,
     addTag,
     renameTag,

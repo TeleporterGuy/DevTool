@@ -9,20 +9,13 @@ import { CONFIG_DIR } from './config-dir'
 import { acquireInstanceLock } from './instance-lock'
 import type { WindowGeometry, WindowViewState } from '../shared/types'
 import { isMenuZoomInKey } from '../shared/shortcut-label'
+import { installArtifactSession, registerArtifactScheme } from './artifact-preview'
 
 // Closed-pipe EIO/EPIPE after helper teardown must not show Electron's
 // "Uncaught Exception" modal. Other errors still go to Electron's handler
 // (do not rethrow — that aborts instead of the recoverable dialog).
 installBrokenPipeUncaughtHandler()
 
-// Name the app DevTool, not the package's lowercase `devtool` (menu bar, About,
-// notifications). Renaming also moves Electron's default userData, which would
-// put dev runs (`<appData>/devtool`) on the packaged app's `<appData>/DevTool` —
-// the same folder on case-insensitive macOS/Windows disks. Pin the old path so
-// dev and prod Chromium storage stay apart, like the config dirs do.
-const userDataPath = app.getPath('userData')
-app.setName('DevTool')
-app.setPath('userData', userDataPath)
 if (process.platform === 'win32') {
   // Matches build.appId, which NSIS stamps on the Start Menu shortcut, so the
   // taskbar groups installed windows under that shortcut. Dev runs get their own id.
@@ -51,6 +44,8 @@ app.on('web-contents-created', (_event, contents) => {
     delete (webPreferences as { preloadURL?: string }).preloadURL
   })
 })
+
+registerArtifactScheme()
 
 let appRuntime: AppRuntime | null = null
 let releaseInstanceLock: (() => void) | null = null
@@ -208,6 +203,11 @@ function buildAppMenu(): void {
           click: () => sendToRenderer('menu-new-task')
         },
         {
+          label: 'New Stream…',
+          accelerator: 'CmdOrCtrl+Alt+N',
+          click: () => sendToRenderer('menu-new-stream')
+        },
+        {
           label: 'New Terminal Tab',
           accelerator: 'CmdOrCtrl+T',
           click: () => sendToRenderer('menu-new-terminal')
@@ -223,7 +223,8 @@ function buildAppMenu(): void {
           click: () => sendToRenderer('menu-reopen-closed-tab')
         },
         {
-          label: 'Project Switcher',
+          // Opens the ⌘K bar, which replaced the project switcher.
+          label: 'Go to…',
           accelerator: 'CmdOrCtrl+P',
           click: () => sendToRenderer('menu-project-switcher')
         },
@@ -247,7 +248,7 @@ function buildAppMenu(): void {
       label: 'View',
       submenu: [
         {
-          label: 'Toggle Sidebar',
+          label: 'Toggle Inbox Column',
           accelerator: 'CmdOrCtrl+B',
           click: () => sendToRenderer('menu-toggle-sidebar')
         },
@@ -255,6 +256,13 @@ function buildAppMenu(): void {
           label: 'Toggle File Browser',
           accelerator: 'CmdOrCtrl+Shift+E',
           click: () => sendToRenderer('menu-toggle-file-browser')
+        },
+        {
+          // The drawer under a task's conversation. Ctrl, not Cmd, on macOS too:
+          // the system keeps Cmd+` for cycling an app's windows.
+          label: 'Toggle Bench',
+          accelerator: 'Ctrl+`',
+          click: () => sendToRenderer('menu-toggle-bench')
         },
         { type: 'separator' },
         {
@@ -350,6 +358,18 @@ function createWindow(initialViewState?: WindowViewState | null, geometry?: Wind
     console.error(`[preload-error] path=${preloadPath}`, error)
   })
 
+  // Ctrl+` (Toggle Bench) is caught before the page sees it: a focused xterm
+  // would otherwise take it as a key for the shell and the menu never fires.
+  // Linux handles it in the fallback below.
+  if (process.platform !== 'linux') {
+    mainWindow.webContents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown' || !input.control || input.meta || input.alt || input.shift) return
+      if (input.code !== 'Backquote' && input.key !== '`') return
+      event.preventDefault()
+      mainWindow.webContents.send('menu-toggle-bench')
+    })
+  }
+
   // On Linux, menu accelerators may not fire when titleBarStyle hides the menu bar.
   // Manually dispatch shortcuts via before-input-event as a reliable fallback.
   if (process.platform === 'linux') {
@@ -377,7 +397,8 @@ function createWindow(initialViewState?: WindowViewState | null, geometry?: Wind
         else if (key === 'v') { mainWindow.webContents.paste(); event.preventDefault() }
         else if (key === 'c') { mainWindow.webContents.copy(); event.preventDefault() }
       } else if (input.alt) {
-        if (key === 'i') { mainWindow.webContents.toggleDevTools(); event.preventDefault() }
+        if (key === 'n') send('menu-new-stream')
+        else if (key === 'i') { mainWindow.webContents.toggleDevTools(); event.preventDefault() }
       } else {
         if (key === 'n') send('menu-new-task')
         else if (key === 't') send('menu-new-terminal')
@@ -385,6 +406,7 @@ function createWindow(initialViewState?: WindowViewState | null, geometry?: Wind
         else if (key === 'p') send('menu-project-switcher')
         else if (key === 'b') send('menu-toggle-sidebar')
         else if (key === 'r') send('menu-reload-tab')
+        else if (key === '`') send('menu-toggle-bench')
         else if (key === '-') send('menu-zoom-out')
         else if (key === '0') send('menu-zoom-reset')
         else if (key === 'q') { app.quit() }
@@ -402,6 +424,14 @@ function createWindow(initialViewState?: WindowViewState | null, geometry?: Wind
 }
 
 app.whenReady().then(async () => {
+  // DevTool, not the package's lowercase `devtool`, in About and the app menu.
+  // Only once ready: Electron names the safeStorage key (the macOS Keychain's
+  // `<name> Safe Storage`, the Linux keyring entry) after the name it has during
+  // startup, and existing installs keep theirs under `devtool`. Renaming earlier
+  // orphans that key: the mobile identity no longer decrypts (paired phones must
+  // pair again) and Chromium's encrypted cookies (browser-tab logins) are lost.
+  // userData is resolved by now too, so it stays `<appData>/devtool`.
+  app.setName('DevTool')
   // Before anything reads or writes the config dir: a second instance on the same
   // dir would clobber the first one's saves.
   const lock = await acquireInstanceLock(CONFIG_DIR, () => {
@@ -429,6 +459,7 @@ app.whenReady().then(async () => {
     // responsibility chain and get denied silently, with no dialog.
     void systemPreferences.askForMediaAccess('microphone').catch(() => {})
   }
+  installArtifactSession()
   appRuntime = new AppRuntime((initialViewState, geometry) => createWindow(initialViewState, geometry))
   await appRuntime.start()
   buildAppMenu()

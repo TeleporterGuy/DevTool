@@ -7,8 +7,8 @@
  */
 
 import { v4 as uuid } from 'uuid'
-import { AI_TAB_META, AI_TAB_TYPES, CLAUDE_CHAT_LABEL } from '../../shared/types'
-import type { AiTabType, ClaudeView, NewTaskAutoOpen, Tab, TabType } from '../../shared/types'
+import { AI_TAB_META, AI_TAB_TYPES, CHAT_TAB_LABEL, chatTabTypeFor, isChatTabType } from '../../shared/types'
+import type { AiTabType, AppConfig, ChatTabType, ClaudeView, Tab, TabType } from '../../shared/types'
 
 export type CreateTabOptions = {
   filePath?: string
@@ -16,13 +16,18 @@ export type CreateTabOptions = {
   noteId?: string
   noteName?: string
   cwd?: string
+  /** The tab's title, instead of the one its type and options give. */
+  title?: string
+  artifact?: Tab['artifact']
 }
 
 export function createTab(type: TabType, options: CreateTabOptions = {}): Tab {
-  const { filePath, url, noteId, noteName, cwd } = options
+  const { filePath, url, noteId, noteName, cwd, artifact } = options
   const isAi = (AI_TAB_TYPES as readonly string[]).includes(type)
   let title: string
-  if (noteId) {
+  if (options.title?.trim()) {
+    title = options.title.trim()
+  } else if (noteId) {
     title = noteName ?? 'Note'
   } else if (filePath) {
     const fileName = filePath.split('/').pop() ?? filePath
@@ -30,8 +35,8 @@ export function createTab(type: TabType, options: CreateTabOptions = {}): Tab {
   } else if (cwd && type === 'terminal') {
     const folder = cwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? 'Terminal'
     title = folder
-  } else if (type === 'claude-chat') {
-    title = CLAUDE_CHAT_LABEL
+  } else if (isChatTabType(type)) {
+    title = CHAT_TAB_LABEL[type]
   } else {
     title = isAi
       ? AI_TAB_META[type as AiTabType].label
@@ -41,46 +46,25 @@ export function createTab(type: TabType, options: CreateTabOptions = {}): Tab {
     id: uuid(),
     type,
     title,
-    // pi resumes via `--session-id <uuid>`, and a chat tab creates its Claude session
-    // with the id it is given; pre-generate a stable id at creation so the same
-    // session is reloaded across app restarts.
-    ...(type === 'pi' || type === 'claude-chat' ? { sessionId: uuid() } : {}),
+    // pi resumes via `--session-id <uuid>`, and a chat tab creates its session with
+    // the id it is given (a Codex chat swaps it for its new thread's id); pre-generate
+    // a stable id at creation so the same session is reloaded across app restarts.
+    ...(type === 'pi' || isChatTabType(type) ? { sessionId: uuid() } : {}),
     ...(filePath ? { filePath } : {}),
     ...(url ? { url } : {}),
     ...(noteId ? { noteId } : {}),
-    ...(cwd ? { cwd } : {})
+    ...(cwd ? { cwd } : {}),
+    ...(artifact ? { artifact } : {})
   }
 }
 
-/** The enable flags an auto-open choice depends on — the AI tools can be turned off. */
-export type EnabledTools = { enableClaude: boolean; enableCodex: boolean; enablePi: boolean }
-
-/** Which enable flag gates a choice, if any. */
-export function autoOpenRequires(value: NewTaskAutoOpen): keyof EnabledTools | null {
-  if (value === 'claude') return 'enableClaude'
-  if (value === 'codex') return 'enableCodex'
-  if (value === 'pi') return 'enablePi'
-  return null
+/** An agent choice opens as whichever view Settings picks for that agent; anything else is itself. */
+export function agentTabType<T extends TabType>(type: T, view: ClaudeView): T | ChatTabType {
+  return view === 'chat' && (AI_TAB_TYPES as readonly string[]).includes(type) ? chatTabTypeFor(type as AiTabType) : type
 }
 
-/** False when the choice names an AI tool the app is configured to hide. */
-export function isAutoOpenAvailable(value: NewTaskAutoOpen, enabled: EnabledTools): boolean {
-  const flag = autoOpenRequires(value)
-  return flag === null || enabled[flag]
-}
-
-/**
- * Tabs a freshly composed task starts with. Opening a tab for a disabled tool
- * would put a tab in the task the rest of the app refuses to offer, so that case
- * opens nothing — the Settings row says as much rather than failing silently.
- */
-export function newTaskInitialTabs(value: NewTaskAutoOpen, enabled: EnabledTools, claudeView: ClaudeView = 'terminal'): Tab[] {
-  if (value === 'none') return []
-  if (!isAutoOpenAvailable(value, enabled)) return []
-  return [createTab(claudeTabType(value, claudeView))]
-}
-
-/** A Claude choice opens as whichever view Settings picks; anything else is itself. */
-export function claudeTabType<T extends TabType>(type: T, claudeView: ClaudeView): T | 'claude-chat' {
-  return type === 'claude' && claudeView === 'chat' ? 'claude-chat' : type
+/** Settings' default view for an agent's new tabs. */
+export function defaultAgentView(config: Pick<AppConfig, 'claudeDefaultView' | 'codexDefaultView' | 'piDefaultView'> | null | undefined, agent: AiTabType): ClaudeView {
+  if (!config) return 'chat'
+  return agent === 'claude' ? config.claudeDefaultView : agent === 'codex' ? config.codexDefaultView : config.piDefaultView
 }

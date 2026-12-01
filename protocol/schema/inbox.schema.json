@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://devtool.awantech.sk/schema/mobile/v1/inbox.schema.json",
+  "$id": "https://devtool.awantech.sk/schema/mobile/v2/inbox.schema.json",
   "title": "Inbox",
   "description": "Full inbox snapshot, desktop → phone (SPEC.md §4.4). Describes what a sender must produce. Receivers also ignore unknown fields, treat null optional fields as absent, and show an unknown tab status as idle.",
   "type": "object",
@@ -15,31 +15,243 @@
       }
     },
     "generatedAt": { "$ref": "#/$defs/unixMs" },
-    "projects": { "type": "array", "items": { "$ref": "#/$defs/project" } }
+    "projects": { "type": "array", "items": { "$ref": "#/$defs/project" } },
+    "pinned": { "type": "array", "items": { "$ref": "#/$defs/pin" }, "description": "The desktop sidebar's Pinned list, in its order (SPEC.md §4.4). Absent when nothing is pinned." },
+    "limits": { "type": "array", "items": { "$ref": "#/$defs/planLimit" }, "description": "Claude plan windows per claude.ai login, sorted by account (SPEC.md §4.4). Absent when none is known." },
+    "moves": { "type": "array", "items": { "$ref": "#/$defs/move" }, "description": "Project moves the desktop drives, oldest first (SPEC.md §8.30). Absent when there are none." }
   },
   "$defs": {
+    "move": {
+      "type": "object",
+      "required": ["id", "projectId", "projectName", "from", "to", "state", "updatedAt"],
+      "properties": {
+        "id": { "type": "string" },
+        "projectId": { "type": "string" },
+        "projectName": { "type": "string", "description": "The project's name when the move started." },
+        "from": { "type": "string", "description": "The source host's name (This Mac or a server's)." },
+        "to": { "type": "string", "description": "The target host's name." },
+        "state": { "type": "string", "description": "Desktops send waiting, packing, sending, applying, switching, paused, done, failed or cancelled; receivers accept any string." },
+        "percent": { "type": "integer", "minimum": 0, "description": "Whole percent of the step it is on (sending, applying), at most 100." },
+        "working": { "type": "integer", "minimum": 1, "description": "waiting: the tasks still working." },
+        "message": { "type": "string", "maxLength": 1000, "description": "paused: why; failed or cancelled: what went wrong." },
+        "updatedAt": { "$ref": "#/$defs/unixMs" }
+      }
+    },
+    "limitWindow": {
+      "type": "object",
+      "required": ["used"],
+      "properties": {
+        "used": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Percent used." },
+        "resetsAt": { "$ref": "#/$defs/unixMs" }
+      }
+    },
+    "planLimit": {
+      "type": "object",
+      "required": ["account"],
+      "properties": {
+        "account": { "type": "string", "minLength": 1, "description": "The login's email." },
+        "plan": { "type": "string", "description": "max, pro, team… as Claude Code reports it." },
+        "fiveHour": { "$ref": "#/$defs/limitWindow" },
+        "sevenDay": { "$ref": "#/$defs/limitWindow" },
+        "models": {
+          "type": "array",
+          "description": "Per-model weekly windows (Fable…), in claude.ai's order.",
+          "items": {
+            "type": "object",
+            "required": ["name", "used"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1, "description": "The model as claude.ai labels it (Fable…)." },
+              "used": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Percent used." },
+              "resetsAt": { "$ref": "#/$defs/unixMs" }
+            }
+          }
+        }
+      }
+    },
     "deviceId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
     "unixMs": { "type": "integer", "minimum": 0 },
+    "pin": {
+      "type": "object",
+      "required": ["projectId"],
+      "properties": {
+        "projectId": { "type": "string" },
+        "streamId": { "type": "string", "description": "Set when the pin is a stream of the project, and on a task pin (the task's stream)." },
+        "taskId": { "type": "string", "description": "Set when the pin is a task of the project rather than the project or a stream." }
+      }
+    },
+    "stream": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "main": { "const": true, "description": "The project's default stream (its folder); exactly one per project." },
+        "branch": { "type": "string", "description": "Present on a worktree stream: the git branch of its worktree (SPEC.md §4.4)." },
+        "queueAutoRun": { "const": true, "description": "The stream starts its next queued prompt by itself (SPEC.md §4.4, §8.16)." },
+        "queueTaskId": { "type": "string", "description": "The task the stream's queue started last, while it still runs." },
+        "runCommand": { "type": "string", "description": "The command the stream's app run starts; absent when it has none (SPEC.md §8.19)." },
+        "run": { "$ref": "#/$defs/streamRun" },
+        "commands": {
+          "type": "array",
+          "description": "Every command the stream can run, in order (stream.run.commands, SPEC.md §8.19).",
+          "items": {
+            "type": "object",
+            "required": ["id", "name", "command"],
+            "properties": { "id": { "type": "string" }, "name": { "type": "string" }, "command": { "type": "string" } }
+          }
+        },
+        "runs": {
+          "type": "array",
+          "description": "Each command's run since the desktop started (stream.run.commands, SPEC.md §8.19).",
+          "items": {
+            "type": "object",
+            "required": ["commandId", "name", "command", "status", "startedAt"],
+            "properties": {
+              "commandId": { "type": "string" },
+              "name": { "type": "string" },
+              "command": { "type": "string" },
+              "status": { "enum": ["running", "exited", "stopped"] },
+              "startedAt": { "type": "integer", "minimum": 0 },
+              "endedAt": { "type": "integer", "minimum": 0 },
+              "exitCode": { "type": "integer" },
+              "taskId": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "streamRun": {
+      "type": "object",
+      "required": ["status", "startedAt"],
+      "description": "The stream's app run since the desktop started (SPEC.md §8.19).",
+      "properties": {
+        "status": { "enum": ["running", "exited", "stopped"] },
+        "startedAt": { "type": "integer", "minimum": 0 },
+        "endedAt": { "type": "integer", "minimum": 0 },
+        "exitCode": { "type": "integer", "description": "Only with `exited`." },
+        "taskId": { "type": "string", "description": "The task whose own worktree it runs in (stream.run.task); absent in the stream's folder." }
+      }
+    },
+    "queuedPrompt": {
+      "type": "object",
+      "required": ["id", "text", "streamId"],
+      "properties": {
+        "id": { "type": "string" },
+        "text": { "type": "string" },
+        "streamId": { "type": "string", "description": "The open stream its task goes to." }
+      }
+    },
+    "schedule": {
+      "type": "object",
+      "required": ["id", "name", "prompt", "every", "unit", "nextRunAt"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "prompt": { "type": "string" },
+        "streamId": { "type": "string", "description": "The stream its runs go to; absent: main." },
+        "every": { "type": "integer", "minimum": 1 },
+        "unit": { "enum": ["hour", "day", "week"] },
+        "nextRunAt": { "$ref": "#/$defs/unixMs" },
+        "paused": { "const": true },
+        "lastRun": {
+          "type": "object",
+          "required": ["at", "outcome"],
+          "properties": {
+            "at": { "$ref": "#/$defs/unixMs" },
+            "outcome": { "enum": ["running", "reported", "quiet", "failed", "skipped"] },
+            "taskId": { "type": "string" },
+            "note": { "type": "string" }
+          }
+        }
+      }
+    },
+    "status": { "enum": ["working", "attention", "exited", "idle"] },
     "project": {
       "type": "object",
-      "required": ["id", "name", "remote", "tasks"],
+      "required": ["id", "name", "remote", "streams", "tasks"],
       "properties": {
         "id": { "type": "string" },
         "name": { "type": "string" },
         "emoji": { "type": "string" },
         "remote": { "type": "boolean" },
-        "tasks": { "type": "array", "items": { "$ref": "#/$defs/task" } }
+        "streams": { "type": "array", "items": { "$ref": "#/$defs/stream" }, "description": "Open streams in sidebar order, main first." },
+        "lastStreamId": { "type": "string", "description": "The stream the project was last used in." },
+        "tasks": { "type": "array", "items": { "$ref": "#/$defs/task" }, "description": "Open tasks, stream by stream." },
+        "queue": { "type": "array", "items": { "$ref": "#/$defs/queuedPrompt" }, "description": "Project Home's queued prompts, first to run first (SPEC.md §4.4). Absent when empty." },
+        "schedules": { "type": "array", "items": { "$ref": "#/$defs/schedule" }, "description": "The project's schedules (SPEC.md §4.4, §8.23). Absent when none." },
+        "missingFolder": { "const": true, "description": "The project's folder is gone from the desktop (SPEC.md §4.4). Absent otherwise." },
+        "moving": { "const": true, "description": "The project is moving away from this host; nothing new starts in it (SPEC.md §8.30). Absent otherwise." }
       }
     },
     "task": {
       "type": "object",
-      "required": ["id", "name", "tabs"],
+      "required": ["id", "name", "streamId", "streamName", "status", "tabs"],
       "properties": {
         "id": { "type": "string" },
         "name": { "type": "string" },
+        "streamId": { "type": "string" },
+        "streamName": { "type": "string" },
+        "status": { "$ref": "#/$defs/status", "description": "The task's one status: the strongest of its main tab's and agent tabs' (SPEC.md §4.4)." },
+        "since": { "$ref": "#/$defs/unixMs" },
+        "activity": { "type": "string" },
         "lastInteractedAt": { "$ref": "#/$defs/unixMs" },
         "attentionAt": { "$ref": "#/$defs/unixMs" },
+        "eventAt": { "$ref": "#/$defs/unixMs", "description": "The task's last event: a hook notification or stop, a terminal bell, a process exit (SPEC.md §4.4)." },
+        "unread": { "const": true, "description": "Present while the desktop counts the task unread (SPEC.md §4.4)." },
+        "snoozedUntil": { "$ref": "#/$defs/unixMs", "description": "Present while a timed snooze hasn't passed at generatedAt (SPEC.md §4.4)." },
+        "snoozeUntilAttention": { "const": true, "description": "Present while the task is snoozed until it needs the user (SPEC.md §4.4)." },
+        "scheduled": { "type": "string", "description": "A run of one of the project's schedules: that schedule's name (SPEC.md §4.4, §8.23)." },
+        "branch": { "type": "string", "description": "Version 3: the task's own worktree branch, once it has one (SPEC.md §4.4)." },
+        "landing": { "$ref": "#/$defs/landing", "description": "Version 3: present while the task is landing into its stream or stopped doing so (SPEC.md §4.4)." },
+        "diff": {
+          "description": "Lines added and removed in the task's directory (SPEC.md §4.4); absent when nothing changed or unknown.",
+          "type": "object",
+          "required": ["added", "deleted"],
+          "properties": {
+            "added": { "type": "integer", "minimum": 0 },
+            "deleted": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "parentTaskId": { "type": "string", "description": "task.children: the open task of this project that started this one (SPEC.md §8.26)." },
+        "children": {
+          "description": "task.children: the tasks this one started, closed ones included (SPEC.md §8.26).",
+          "type": "object",
+          "required": ["total", "done", "working", "needsYou"],
+          "properties": {
+            "total": { "type": "integer", "minimum": 0 },
+            "done": { "type": "integer", "minimum": 0 },
+            "working": { "type": "integer", "minimum": 0 },
+            "needsYou": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "waiting": { "const": true, "description": "task.children: its own agent is quiet but tasks it started still work (SPEC.md §8.26)." },
+        "draft": {
+          "description": "task.draft: a draft an agent proposed, its first prompt not sent yet (SPEC.md §8.31).",
+          "type": "object",
+          "required": ["prompt", "agent", "at"],
+          "properties": {
+            "prompt": { "type": "string", "maxLength": 20000 },
+            "agent": { "type": "string", "description": "claude, codex or pi; receivers keep a newer desktop's value as a string." },
+            "model": { "type": "string" },
+            "autopilot": { "const": true },
+            "proposedBy": { "type": "string", "description": "The task whose agent proposed it, as it was named then." },
+            "at": { "$ref": "#/$defs/unixMs" }
+          }
+        },
         "tabs": { "type": "array", "items": { "$ref": "#/$defs/tab" } }
+      }
+    },
+    "landing": {
+      "description": "A task's landing into its stream (SPEC.md §4.4, version 3). Receivers keep an unknown state as a string and drop an unknown intent.",
+      "type": "object",
+      "required": ["state"],
+      "properties": {
+        "state": { "type": "string", "description": "Desktops send landing, conflict, blocked or fixing; receivers accept any string." },
+        "intent": { "enum": ["close", "land", "update"], "description": "What was asked for; absent = close." },
+        "files": { "type": "array", "items": { "type": "string" }, "description": "The conflicted files, or the stream's files in the way (blocked): the first 20." },
+        "fileCount": { "type": "integer", "minimum": 1, "description": "How many files in all; present with files." },
+        "message": { "type": "string", "maxLength": 1000, "description": "Git's reason (blocked)." },
+        "untracked": { "type": "integer", "minimum": 1, "description": "blocked: how many files in the way are untracked in the stream's worktree; task.land set-aside moves them (SPEC.md §8.15)." }
       }
     },
     "tab": {
@@ -52,9 +264,11 @@
           "type": "string"
         },
         "title": { "type": "string" },
-        "status": { "enum": ["working", "attention", "exited", "idle"] },
+        "status": { "$ref": "#/$defs/status" },
         "since": { "$ref": "#/$defs/unixMs" },
-        "activity": { "type": "string", "description": "Short label derived from AgentActivity, e.g. \"Running Bash\"." }
+        "activity": { "type": "string", "description": "Short label derived from AgentActivity, e.g. \"Running Bash\"." },
+        "topic": { "type": "string", "description": "What an agent tab's conversation is about: Claude's session title, else the last prompt." },
+        "chat": { "const": true, "description": "A Codex or Pi chat: type stays codex/pi for older phones; it answers chat.* (§6.3)." }
       }
     }
   }

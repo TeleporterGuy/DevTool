@@ -20,6 +20,10 @@ public struct DesktopRecord: Codable, Sendable, Equatable, Identifiable {
     /// The `features` of the desktop's last hello (§8.1), kept so an offline
     /// desktop still shows what it can do. nil until the first session.
     public var features: [String]?
+    /// Desktop or DevTool server, from the last hello's `app` (§4.3), kept so
+    /// an offline server still shows as one. nil (a record from before servers,
+    /// or no session yet) reads as a desktop.
+    public var hostKind: HostKind?
 
     public init(
         id: String,
@@ -30,7 +34,8 @@ public struct DesktopRecord: Codable, Sendable, Equatable, Identifiable {
         keysReference: String,
         pairedAt: Date = Date(),
         lastSeen: Date? = nil,
-        features: [String]? = nil
+        features: [String]? = nil,
+        hostKind: HostKind? = nil
     ) {
         self.id = id
         self.name = name
@@ -41,7 +46,11 @@ public struct DesktopRecord: Codable, Sendable, Equatable, Identifiable {
         self.pairedAt = pairedAt
         self.lastSeen = lastSeen
         self.features = features
+        self.hostKind = hostKind
     }
+
+    /// The peer is a headless DevTool server rather than the desktop app.
+    public var isServer: Bool { hostKind == .server }
 
     /// Whether the desktop's last hello listed `feature` (`DesktopFeature`).
     public func supports(_ feature: String) -> Bool {
@@ -104,6 +113,9 @@ public enum DesktopConnectionEvent: Sendable, Equatable {
     /// The `features` of the desktop's hello (§8.1), sent just before each
     /// `.online`.
     case features(Set<String>)
+    /// Desktop or DevTool server, from the hello's `app` (§4.3), sent with
+    /// `.features` just before each `.online`.
+    case hostKind(HostKind)
 }
 
 /// A live link to one desktop through the relay.
@@ -192,12 +204,15 @@ extension DesktopConnection {
         return try decode(result, ChatEarlierResult.parse)
     }
 
-    /// `chat.send`: `text` is at most 32000 chars.
-    public func sendChat(tabId: String, text: String) async throws {
+    /// `chat.send`: `text` is at most 32000 chars. `images` go only to a
+    /// desktop that lists `send.images`, `mode` only to one that lists `chat.queue`.
+    public func sendChat(tabId: String, text: String, images: [SentImage] = [], mode: ChatSendMode? = nil) async throws {
         guard text.count <= ChatOp.maxSendLength else {
             throw DesktopConnectionError.remote(code: AppErrorCode.badRequest, message: "Messages are limited to \(ChatOp.maxSendLength) characters.")
         }
-        _ = try await request(ChatOp.send, params: .object(["tabId": .string(tabId), "text": .string(text)]))
+        let params = ChatParams.send(tabId: tabId, text: text, images: images, mode: mode)
+        // Pictures take a while to go through the relay.
+        _ = try await request(ChatOp.send, params: params.json, timeout: images.isEmpty ? Self.defaultRequestTimeout : .seconds(60))
     }
 
     /// `chat.answer`. An already-answered prompt throws `.remote(code: "gone")`.
@@ -211,11 +226,299 @@ extension DesktopConnection {
         _ = try await request(ChatOp.interrupt, params: .object(["tabId": .string(tabId)]))
     }
 
-    /// `chat.new` (§8.2): adds a claude-chat tab to the task and returns its
-    /// ID. The tab shows up in the next inbox; `chat.open` starts it.
-    public func newChat(taskId: String) async throws -> String {
-        let result = try await request(ChatOp.new, params: ChatNewParams(taskId: taskId).json)
-        return try decode(result, ChatNewResult.parse).tabId
+    /// `task.new` (§8.4): a new task in the project's stream `streamId` (nil:
+    /// the stream the project was last used in), named after `prompt`, whose
+    /// Claude chat starts on it. The desktop answers once the prompt is sent,
+    /// which includes starting Claude, so this waits longer than other ops; a
+    /// retry after a timeout could make a second task.
+    /// `images` go only to a desktop that lists `task.images`, `start` only
+    /// to one that lists `task.busy`, `streamFolder` only to one that lists
+    /// `task.folder`; a queued task answers once it is added.
+    public func newTask(projectId: String, streamId: String? = nil, prompt: String, mode: String? = nil, images: [SentImage] = [], start: TaskNewParams.Start? = nil, streamFolder: Bool = false) async throws -> TaskNewResult {
+        guard prompt.utf16.count <= ChatOp.maxSendLength else {
+            throw DesktopConnectionError.remote(code: AppErrorCode.badRequest, message: "Prompts are limited to \(ChatOp.maxSendLength) characters.")
+        }
+        let params = TaskNewParams(projectId: projectId, streamId: streamId, prompt: prompt, mode: mode, images: images, start: start, streamFolder: streamFolder)
+        let result = try await request(TaskOp.new, params: params.json, timeout: .seconds(60))
+        return try decode(result, TaskNewResult.parse)
+    }
+
+    /// `task.close` (§8.7): archive the task. A working agent or unsaved edits
+    /// come back as `.blocked` until the phone confirms with the matching flag.
+    /// A task with a worktree of its own lands first; one that doesn't land
+    /// comes back as `.landing` and stays open.
+    /// Stopping the task's tabs can take a moment, so this waits longer than
+    /// other ops.
+    public func closeTask(_ params: TaskCloseParams) async throws -> TaskCloseResult {
+        let result = try await request(TaskOp.close, params: params.json, timeout: .seconds(60))
+        return try decode(result, TaskCloseResult.parse)
+    }
+
+    /// `task.land` (§8.15): Ask agent to fix, Abort or Retry on a task whose
+    /// landing stopped. A retry can land (and so close) the task, which takes
+    /// git a while, so this waits as long as `closeTask`.
+    public func landTask(_ params: TaskLandParams) async throws -> TaskLandResult {
+        let result = try await request(TaskOp.land, params: params.json, timeout: .seconds(60))
+        return try decode(result, TaskLandResult.parse)
+    }
+
+    /// `task.draft.start` (§8.31): start a draft task with `prompt`. Making its
+    /// worktree can take git a while, so this waits as long as `closeTask`.
+    public func startDraft(taskId: String, prompt: String) async throws {
+        _ = try await request(TaskOp.startDraft, params: .object(["taskId": .string(taskId), "prompt": .string(prompt)]), timeout: .seconds(60))
+    }
+
+    /// `tab.close` (§8.8): close one agent or terminal tab; the task stays.
+    public func closeTab(tabId: String) async throws {
+        _ = try await request(TaskOp.closeTab, params: .object(["tabId": .string(tabId)]))
+    }
+
+    /// `pin.set` (§8.10): pin or unpin a project, a stream or a task. The new
+    /// list comes back in the next inbox.
+    public func setPin(_ pin: InboxPin, pinned: Bool) async throws {
+        _ = try await request(TaskOp.setPin, params: PinSetParams(pin: pin, pinned: pinned).json)
+    }
+
+    /// `task.triage` (§8.11): mark a task read or unread, snooze or unsnooze
+    /// it. The new state comes back in the next inbox.
+    public func triage(taskId: String, _ action: TaskTriageParams.Action) async throws {
+        _ = try await request(TaskOp.triage, params: TaskTriageParams(taskId: taskId, action: action).json)
+    }
+
+    /// `queue.update` (§8.16): one edit to the project's queue. Returns the new
+    /// prompt's id for `add`; the queue comes back in the next inbox.
+    @discardableResult
+    public func updateQueue(projectId: String, _ action: QueueUpdateParams.Action) async throws -> String? {
+        let result = try await request(TaskOp.updateQueue, params: QueueUpdateParams(projectId: projectId, action: action).json)
+        return try decode(result, QueueUpdateResult.parse).itemId
+    }
+
+    /// `queue.run` (§8.16): start a queued prompt now as a new task in its
+    /// stream. Returns the task's ID. A worktree stream makes the task's
+    /// worktree first, so this waits as long as `newTask`.
+    @discardableResult
+    public func runQueued(projectId: String, itemId: String) async throws -> String {
+        let result = try await request(TaskOp.runQueued, params: QueueRunParams(projectId: projectId, itemId: itemId).json, timeout: .seconds(60))
+        return try decode(result, QueueRunResult.parse).taskId
+    }
+
+    /// `schedule.update` (§8.25): one edit to the project's schedules. Returns
+    /// the schedule's id; the schedules come back in the next inbox.
+    @discardableResult
+    public func updateSchedule(projectId: String, _ action: ScheduleUpdateParams.Action) async throws -> String {
+        let result = try await request(TaskOp.updateSchedule, params: ScheduleUpdateParams(projectId: projectId, action: action).json)
+        return try decode(result) { (v) throws(ProtocolError) in try Fields(v, "result").str("scheduleId") }
+    }
+
+    /// `schedule.run` (§8.25): start a run of the schedule now. Returns the task's ID.
+    @discardableResult
+    public func runSchedule(projectId: String, scheduleId: String) async throws -> String {
+        let result = try await request(TaskOp.runSchedule, params: ScheduleRunParams(projectId: projectId, scheduleId: scheduleId).json, timeout: .seconds(60))
+        return try decode(result, QueueRunResult.parse).taskId
+    }
+
+    /// `stream.new` (§8.12): a new stream at the end of the project's list,
+    /// on a new worktree (`branch` nil: made from the name; `baseBranch` nil:
+    /// the desktop's default base) or in the project folder. Returns its ID;
+    /// the stream shows up in the next inbox. A worktree means git (over SSH
+    /// for a remote project), so this waits longer than other ops.
+    public func newStream(projectId: String, name: String, worktree: Bool, branch: String? = nil, baseBranch: String? = nil) async throws -> String {
+        let params = StreamNewParams(projectId: projectId, name: name, worktree: worktree, branch: branch, baseBranch: baseBranch)
+        let result = try await request(TaskOp.newStream, params: params.json, timeout: .seconds(60))
+        return try decode(result, StreamNewResult.parse).streamId
+    }
+
+    /// `stream.run` (§8.19): start, stop or restart the stream's app run.
+    /// Answers once the process started (or ended, for `stop`); the new `run`
+    /// arrives in the next inbox. Stop waits up to the desktop's grace period
+    /// and a remote project may have to connect over SSH first, so this waits
+    /// longer than other ops.
+    /// `commandId` picks one of the stream's commands (`stream.run.commands`;
+    /// nil or empty means its first); `taskId` runs it in that task's own
+    /// worktree (`stream.run.task`).
+    public func controlRun(projectId: String, streamId: String, action: StreamRunParams.Action, commandId: String? = nil, taskId: String? = nil) async throws {
+        let params = StreamRunParams(projectId: projectId, streamId: streamId, action: action,
+                                     commandId: commandId?.isEmpty == false ? commandId : nil, taskId: taskId)
+        _ = try await request(TaskOp.streamRun, params: params.json, timeout: .seconds(60))
+    }
+
+    /// `stream.logs` (§8.19): the end of the stream's app run output, as plain text.
+    public func runLogs(projectId: String, streamId: String, commandId: String? = nil) async throws -> StreamLogsResult {
+        let params = StreamLogsParams(projectId: projectId, streamId: streamId, commandId: commandId?.isEmpty == false ? commandId : nil)
+        let result = try await request(TaskOp.streamLogs, params: params.json, timeout: .seconds(20))
+        return try decode(result, StreamLogsResult.parse)
+    }
+
+    /// `stream.push.status` (§8.29): where the stream's branch stands against
+    /// its remote, as last fetched. Nothing is fetched, so it is quick.
+    public func streamPushStatus(projectId: String, streamId: String) async throws -> StreamPushStatus {
+        let result = try await request(TaskOp.streamPushStatus, params: StreamPushParams(projectId: projectId, streamId: streamId).json)
+        return try decode(result, StreamPushStatus.parse)
+    }
+
+    /// `stream.push` (§8.29): push the stream's branch. The desktop answers once
+    /// git has finished, at most two minutes; a failed push is still a result.
+    public func streamPush(projectId: String, streamId: String) async throws -> StreamPushResult {
+        let result = try await request(TaskOp.streamPush, params: StreamPushParams(projectId: projectId, streamId: streamId).json,
+                                       timeout: .seconds(150))
+        return try decode(result, StreamPushResult.parse)
+    }
+
+    /// `stream.commands.get` (§8.21): the project's own commands (`streamId`
+    /// nil) or a stream's own, with the project's as `inherited`.
+    public func streamCommands(projectId: String, streamId: String? = nil) async throws -> StreamCommandsResult {
+        let result = try await request(TaskOp.streamCommandsGet, params: StreamCommandsParams(projectId: projectId, streamId: streamId).json)
+        return try decode(result, StreamCommandsResult.parse)
+    }
+
+    /// `stream.commands.set` (§8.21): replace that list. The streams' merged
+    /// `commands` come back in the next inbox.
+    public func setStreamCommands(projectId: String, streamId: String? = nil, commands: [StreamCommandEntry]) async throws {
+        let params = StreamCommandsSetParams(projectId: projectId, streamId: streamId, commands: commands)
+        _ = try await request(TaskOp.streamCommandsSet, params: params.json)
+    }
+
+    /// How long Suggest with Claude may take: the desktop gives Claude 3
+    /// minutes, plus the relay round trip.
+    public static var suggestCommandsTimeout: Duration { .seconds(210) }
+
+    /// `stream.commands.suggest` (§8.21): what Claude suggests for that list,
+    /// told what is saved there now. Nothing is saved. Claude reads the
+    /// project first, so this waits up to `suggestCommandsTimeout`.
+    public func suggestStreamCommands(projectId: String, streamId: String? = nil) async throws -> [SuggestedCommand] {
+        let result = try await request(TaskOp.streamCommandsSuggest, params: StreamCommandsParams(projectId: projectId, streamId: streamId).json,
+                                       timeout: Self.suggestCommandsTimeout)
+        return try decode(result, StreamCommandsSuggestResult.parse).commands
+    }
+
+    /// `project.new` (§8.18): a folder `name` in the desktop's projects folder,
+    /// `git init` in it, and a project for it. Returns its ID; the project
+    /// shows up in the next inbox. Throws `.remote(code: "unsupported")` when
+    /// the desktop has no projects folder set, `bad-request` for a name that
+    /// can't be a new folder there (the message says why).
+    public func newProject(name: String) async throws -> String {
+        let result = try await request(TaskOp.newProject, params: ProjectNewParams(name: name).json, timeout: .seconds(30))
+        return try decode(result, ProjectNewResult.parse).projectId
+    }
+
+    /// `tokens.usage` (§8.22): the agents' tokens by day, agent and model,
+    /// for one project or (nil) every project the desktop shows this phone.
+    /// The desktop may read new session files first, so this waits longer
+    /// than other ops.
+    public func tokensUsage(projectId: String? = nil) async throws -> TokensUsageResult {
+        let result = try await request(TaskOp.tokensUsage, params: TokensUsageParams(projectId: projectId).json, timeout: .seconds(60))
+        return try decode(result, TokensUsageResult.parse)
+    }
+
+    /// `branches.list` (§8.13): the project's local branches for the From
+    /// picker, and the one to pick first. Throws `.remote(code: "unsupported")`
+    /// for a project that can't have worktrees (a shell-command project).
+    public func listBranches(projectId: String) async throws -> BranchesListResult {
+        let result = try await request(TaskOp.listBranches, params: .object(["projectId": .string(projectId)]), timeout: .seconds(30))
+        return try decode(result, BranchesListResult.parse)
+    }
+
+    /// `chat.settings` (§8.5): change the chat's permission mode, model or
+    /// effort as the desktop's pickers do. Nil leaves a field as it is; ""
+    /// for `model` or `effort` goes back to the default. The new values come
+    /// back in the next `evt chat`.
+    public func updateChatSettings(tabId: String, mode: String? = nil, model: String? = nil, effort: String? = nil) async throws {
+        let params = ChatSettingsParams(tabId: tabId, mode: mode, model: model, effort: effort)
+        _ = try await request(ChatOp.settings, params: params.json)
+    }
+
+    /// `chat.image` (§8.9): one image a tool result carried, its longest side
+    /// at most `maxSide` pixels. Full-size images can take a while to encode
+    /// and arrive in several fragments, so this waits longer than other ops.
+    public func chatImage(tabId: String, itemId: String, index: Int, maxSide: Int) async throws -> ChatImageResult {
+        let params = ChatImageParams(tabId: tabId, itemId: itemId, index: index, maxSide: maxSide)
+        let result = try await request(ChatOp.image, params: params.json, timeout: .seconds(60))
+        return try decode(result, ChatImageResult.parse)
+    }
+
+    /// `chat.commands` (§8.14): the composer's `/` menu. Empty until Claude has
+    /// reported its commands.
+    public func chatCommands(tabId: String) async throws -> [ChatCommand] {
+        let result = try await request(ChatOp.commands, params: ChatTabParams(tabId: tabId).json)
+        return try decode(result, ChatCommandsResult.parse).commands
+    }
+
+    /// `chat.btw` (§8.14): a side question, answered from the conversation
+    /// without joining it. Claude may have to start first, so this waits long.
+    public func askSideQuestion(tabId: String, question: String) async throws -> ChatBtwResult {
+        guard question.utf16.count <= ChatOp.maxBtwLength else {
+            throw DesktopConnectionError.remote(code: AppErrorCode.badRequest, message: "Questions are limited to \(ChatOp.maxBtwLength) characters.")
+        }
+        let params = ChatBtwParams(tabId: tabId, question: question)
+        let result = try await request(ChatOp.btw, params: params.json, timeout: .seconds(180))
+        return try decode(result, ChatBtwResult.parse)
+    }
+
+    /// `chat.bash` (§8.17): runs `command` in the chat's shell. Answers once it
+    /// started; the command and its output arrive as a chat item.
+    public func runBash(tabId: String, command: String) async throws {
+        guard command.utf16.count <= ChatOp.maxBashLength else {
+            throw DesktopConnectionError.remote(code: AppErrorCode.badRequest, message: "Commands are limited to \(ChatOp.maxBashLength) characters.")
+        }
+        _ = try await request(ChatOp.bash, params: ChatBashParams(tabId: tabId, command: command).json)
+    }
+
+    /// `chat.fork` (§8.27): a sibling task whose conversation stops after the
+    /// agent reply `itemId`, idle. Making its worktree takes git a while.
+    public func forkChat(tabId: String, itemId: String) async throws -> ChatForkResult {
+        let result = try await request(ChatOp.fork, params: ChatForkParams(tabId: tabId, itemId: itemId).json, timeout: .seconds(120))
+        return try decode(result, ChatForkResult.parse)
+    }
+
+    /// `chat.queue` (§8.24): edits, removes or sends now one queued message. One
+    /// that already went out (or was removed) throws `.remote(code: "gone")`.
+    public func queueChat(tabId: String, id: String, action: ChatQueueParams.Action, text: String? = nil) async throws {
+        if let text, text.utf16.count > ChatOp.maxSendLength {
+            throw DesktopConnectionError.remote(code: AppErrorCode.badRequest, message: "Messages are limited to \(ChatOp.maxSendLength) characters.")
+        }
+        _ = try await request(ChatOp.queue, params: ChatQueueParams(tabId: tabId, id: id, action: action, text: text).json)
+    }
+
+    /// `chat.task.stop` (§8.20): stops one of the chat's tasks. Its new status
+    /// arrives with a later chat event.
+    public func stopChatTask(tabId: String, taskId: String) async throws {
+        _ = try await request(ChatOp.stopTask, params: ChatTaskStopParams(tabId: tabId, taskId: taskId).json)
+    }
+
+    /// `chat.search` (§8.23): which items of the whole chat match `query`, and how often.
+    public func searchChat(tabId: String, query: String) async throws -> ChatSearchResult {
+        let result = try await request(ChatOp.search, params: ChatSearchParams(tabId: tabId, query: String(query.prefix(ChatOp.maxSearchLength))).json)
+        return try decode(result, ChatSearchResult.parse)
+    }
+
+    /// `chat.permissions` (§8.14): the allow, ask and deny rules of the chat's
+    /// settings files. A remote project answers `.remote(code: "unsupported")`.
+    public func chatPermissions(tabId: String) async throws -> [ChatPermissionSource] {
+        let result = try await request(ChatOp.permissions, params: ChatTabParams(tabId: tabId).json)
+        return try decode(result, ChatPermissionsResult.parse).sources
+    }
+
+    /// `chat.permissions.update` (§8.14): add or remove one rule; returns the
+    /// sources read again.
+    public func updateChatPermission(_ params: ChatPermissionsUpdateParams) async throws -> [ChatPermissionSource] {
+        let result = try await request(ChatOp.permissionsUpdate, params: params.json)
+        return try decode(result, ChatPermissionsResult.parse).sources
+    }
+
+    /// `chat.plugins` (§8.28): the plugins installed for the chat's folder and the
+    /// marketplace plugins matching `query`. A remote project answers `.remote(code: "unsupported")`.
+    public func chatPlugins(tabId: String, query: String? = nil) async throws -> ChatPluginsResult {
+        let trimmed = query?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let search = trimmed.flatMap { $0.isEmpty ? nil : String($0.prefix(ChatOp.maxPluginQueryLength)) }
+        let result = try await request(ChatOp.plugins, params: ChatPluginsParams(tabId: tabId, query: search).json, timeout: .seconds(60))
+        return try decode(result, ChatPluginsResult.parse)
+    }
+
+    /// `chat.plugins.change` (§8.28): install, remove, enable or disable one plugin,
+    /// then the desktop reloads the chat's plugins. An install can clone a repository.
+    public func changeChatPlugin(_ params: ChatPluginsChangeParams) async throws -> ChatPluginsChangeResult {
+        let result = try await request(ChatOp.pluginsChange, params: params.json, timeout: .seconds(200))
+        return try decode(result, ChatPluginsChangeResult.parse)
     }
 
     /// `chat.detail`: a tool's full input/result, or a truncated item's full text.

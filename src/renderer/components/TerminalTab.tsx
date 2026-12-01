@@ -23,7 +23,9 @@ import { sanitizeRestoredScrollback } from './scrollbackReplay'
 import { disarmXtermDocMouseListeners } from './xtermDisposal'
 import { buildXtermTheme } from './terminalThemes'
 import { useTabStatusStore } from '../context/TabStatusContext'
-import { hasBell, terminalStatusFromOutput } from './terminalStatus'
+import { hasBell, terminalStatusFromOutput } from '../../shared/terminal-status'
+import { peekPendingRun, takePendingCommand, takePendingRun } from './terminalStartup'
+import ServerOfflineOverlay, { useServerOnline } from './ServerOfflineOverlay'
 
 const ENABLE_XTERM_WEBGL = false
 
@@ -32,11 +34,18 @@ interface Props {
   visible: boolean
   projectId: string
   taskId: string
-  pane: 'left' | 'right'
   projectDir: string
   sshConfig?: SshConfig
+  /** The DevTool server the project is on (`Project.host`): the PTY runs there. */
+  serverId?: string
   shellCommand?: ShellCommandConfig
   cwd?: string
+  /**
+   * The task's main terminal (a terminal task): its bell and exit are the
+   * task's events. An extra terminal beside an agent only lights its own tab,
+   * as its status doesn't count for the task either (`statusTabs`).
+   */
+  isMainTab?: boolean
 }
 
 interface TerminalEntry {
@@ -50,6 +59,18 @@ interface TerminalEntry {
   restoring: boolean
   pendingData: string[]
   suppressResizeEvents: number
+  /** Where its process runs (a server id, or `local`). */
+  host: string
+}
+
+/**
+ * The tab's xterm, unless it belongs to another host: a project moved to this Mac
+ * mounts its tab body anew while the old host's copy is still mounted for a
+ * moment, and that copy must not take the new xterm into its own (dying) element.
+ */
+function hostEntry(tabId: string, host: string): TerminalEntry | undefined {
+  const entry = terminals.get(tabId)
+  return entry && entry.host === host ? entry : undefined
 }
 
 const terminals = new Map<string, TerminalEntry>()
@@ -135,7 +156,7 @@ function attachWebgl(tabId: string, term: Terminal): WebglAddon | null {
   }
 }
 
-export default function TerminalTab({ tabId, visible, projectId, taskId, pane, projectDir, sshConfig, shellCommand, cwd }: Props): React.ReactElement {
+export default function TerminalTab({ tabId, visible, projectId, taskId, projectDir, sshConfig, serverId, shellCommand, cwd, isMainTab = false }: Props): React.ReactElement {
   const containerRef = useRef<HTMLDivElement>(null)
   const hostRef = useRef<HTMLDivElement>(null)
   const { addTab, config, effectiveTerminalTheme, terminalZoomDelta, markTaskInteracted, markTaskEvent } = useApp()
@@ -148,13 +169,26 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, pane, p
   const prevSshReadyRef = useRef(sshReady)
   const [searchOpen, setSearchOpen] = useState(false)
   const [linkMenu, setLinkMenu] = useState<LinkMenuState | null>(null)
+  // A server tab waits for its server, and attaches again (a new xterm, fed the
+  // scrollback) each time the server comes back.
+  const serverOnline = useServerOnline(serverId)
+  const host = serverId ?? 'local'
+  const prevServerOnlineRef = useRef(serverOnline)
+  const [attachEpoch, setAttachEpoch] = useState(0)
 
   const statusStore = useTabStatusStore()
+  // A ref, so a tab that becomes (or stops being) the main tab doesn't re-register its listeners.
+  const isMainTabRef = useRef(isMainTab)
+  isMainTabRef.current = isMainTab
   const lastStatusWriteRef = useRef(0)
   const decayTimerRef = useRef<number | null>(null)
 
-  // No hooks here: this window's heuristics are the only status there is.
-  useEffect(() => statusStore.mirrorToMain(tabId), [statusStore, tabId])
+  // No hooks here: this window's heuristics are the only status there is. A
+  // server tab's status is the server's own (it runs the same heuristics).
+  useEffect(() => {
+    if (serverId) return
+    return statusStore.mirrorToMain(tabId)
+  }, [statusStore, tabId, serverId])
 
   const handleOutputForStatus = useCallback((chunk: string) => {
     const now = Date.now()
@@ -168,7 +202,7 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, pane, p
       statusStore.setStatus(tabId, next, 'terminal-output')
       // Only the transition into attention is inbox-worthy; ordinary output would
       // otherwise keep every task with a dev server permanently unread.
-      if (next === 'attention') markTaskEvent(projectId, taskId, 'attention')
+      if (next === 'attention' && isMainTabRef.current) markTaskEvent(projectId, taskId, 'attention')
     }
 
     if (decayTimerRef.current) window.clearTimeout(decayTimerRef.current)
@@ -183,11 +217,11 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, pane, p
   useEffect(() => {
     if (visible) return
     focusClaimRef.current = false
-    if (!terminals.has(tabId)) return
+    if (!hostEntry(tabId, host)) return
     disposeTerminal(tabId, { killRuntime: false, persistScrollback: false })
     initializedRef.current = false
     spawnedRef.current = false
-  }, [visible, tabId])
+  }, [visible, tabId, host])
 
   // Poll SSH status (tracks both connection and disconnection for remote tabs)
   useEffect(() => {
@@ -202,6 +236,20 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, pane, p
     const interval = setInterval(check, 500)
     return () => { cancelled = true; clearInterval(interval) }
   }, [sshConfig, projectId])
+
+  // Back online: the server let go of this window when the link dropped, so attach
+  // again. A hidden tab has no xterm and attaches when it is shown.
+  useEffect(() => {
+    const wasOnline = prevServerOnlineRef.current
+    prevServerOnlineRef.current = serverOnline
+    if (!serverId || !serverOnline || wasOnline) return
+    if (!hostEntry(tabId, host)) return
+    disposeTerminal(tabId, { killRuntime: false, persistScrollback: false })
+    initializedRef.current = false
+    spawnedRef.current = false
+    statusStore.setStatus(tabId, null, 'server-reattach')
+    setAttachEpoch(n => n + 1)
+  }, [serverOnline, serverId, tabId, statusStore, host])
 
   // Respawn PTY after SSH reconnection (detect false→true transition)
   useEffect(() => {
@@ -229,6 +277,7 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, pane, p
     if (!hostRef.current || !config || !visible) return
 
     const existingEntry = terminals.get(tabId)
+    if (existingEntry && existingEntry.host !== host) return
     if (existingEntry) {
       const terminalElement = existingEntry.term.element
       if (terminalElement && terminalElement.parentElement !== hostRef.current) {
@@ -246,6 +295,8 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, pane, p
     const termTheme = buildXtermTheme(effectiveTerminalTheme, config.terminalColorScheme)
 
     const term = new Terminal({
+      // Programs pick their own colours (a prompt in dark blue on the dark theme): xterm lifts any below WCAG AA.
+      minimumContrastRatio: 4.5,
       fontFamily: config.fontFamily,
       fontSize: config.fontSize + terminalZoomDelta,
       theme: termTheme,
@@ -280,7 +331,7 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, pane, p
       if (event.button !== 0) return
       event.preventDefault()
       event.stopPropagation()
-      addTab(projectId, taskId, pane, 'browser', { url: normalizeBrowserUrl(uri) })
+      addTab(projectId, taskId, { withTab: tabId }, 'browser', { url: normalizeBrowserUrl(uri) })
     }, { urlRegex: WEB_LINK_REGEX })
     const unicode11Addon = new Unicode11Addon()
     const imageAddon = new ImageAddon()
@@ -314,6 +365,7 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, pane, p
       scrollbarBinding: null,
       linkContextMenuBinding,
       restoring: false,
+      host,
       pendingData: [],
       suppressResizeEvents: 0
     })
@@ -354,7 +406,7 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, pane, p
     ensurePtyExitListener()
     ensurePtySizeListener()
     ensureBeforeUnloadHandler()
-  }, [tabId, config, effectiveTerminalTheme, terminalZoomDelta, addTab, pane, projectId, taskId, visible, markTaskInteracted])
+  }, [tabId, config, effectiveTerminalTheme, terminalZoomDelta, addTab, projectId, taskId, visible, markTaskInteracted, attachEpoch, host])
 
   // Manage WebGL addon lifecycle based on visibility
   useEffect(() => {
@@ -391,20 +443,24 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, pane, p
     const container = containerRef.current
     const ro = new ResizeObserver(() => {
       if (container.clientWidth === 0 || container.clientHeight === 0) return
-      const entry = terminals.get(tabId)
+      const entry = hostEntry(tabId, host)
       if (entry) {
         if (!spawnedRef.current || (visible && document.hasFocus() && focusClaimRef.current)) {
           entry.fitAddon.fit()
         }
         if (!spawnedRef.current && entry.term.cols > 1 && entry.term.rows > 1) {
           if (sshConfig && !sshReady) return // wait for SSH connection
+          if (!serverOnline) return // wait for the DevTool server
           spawnedRef.current = true
           entry.restoring = true
           entry.pendingData = []
 
+          const run = shellCommand ? undefined : peekPendingRun(tabId)
           const attachPromise = shellCommand
             ? window.api.ptySpawn(tabId, '/bin/sh', '/', entry.term.cols, entry.term.rows, ['-c', shellCommand.command], undefined, projectId)
-            : window.api.ptySpawn(
+            : run
+              ? window.api.ptySpawn(tabId, '/bin/sh', projectDirRef.current, entry.term.cols, entry.term.rows, ['-c', run], undefined, projectId, sshConfig)
+              : window.api.ptySpawn(
                 tabId,
                 sshConfig ? '$SHELL' : '',
                 projectDirRef.current,
@@ -417,17 +473,26 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, pane, p
               )
 
           void attachPromise.then(({ cols, rows, scrollback }) => {
+            if (run) takePendingRun(tabId)
+            // The tab may have been disposed (closed, remounted) while attaching.
+            if (terminals.get(tabId) !== entry) return
             resizeTerminal(entry, cols, rows)
             const restoredScrollback = sanitizeRestoredScrollback(scrollback)
 
             const flushPending = () => {
               entry.restoring = false
+              // Write callbacks still fire after term.dispose(), whose renderer is gone.
+              if (terminals.get(tabId) !== entry) return
               if (entry.pendingData.length > 0) {
                 entry.term.write(entry.pendingData.join(''))
                 entry.pendingData = []
               }
               entry.term.scrollToBottom()
             }
+
+            // A terminal task's start-up command, typed once into its brand-new shell.
+            const startup = shellCommand || run ? undefined : takePendingCommand(tabId)
+            if (startup) window.api.ptyWrite(tabId, `${startup}\r`)
 
             if (!restoredScrollback) {
               flushPending()
@@ -445,7 +510,7 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, pane, p
     })
     ro.observe(container)
     return () => ro.disconnect()
-  }, [tabId, config, sshReady, sshConfig, shellCommand, projectId, visible])
+  }, [tabId, config, sshReady, sshConfig, shellCommand, projectId, visible, serverOnline, attachEpoch, host])
 
   // Focus terminal on visibility change
   useEffect(() => {
@@ -490,12 +555,18 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, pane, p
   // Listen for tab removal to dispose
   useEffect(() => {
     const handler = (e: Event) => {
-      const { tabId: removedId } = (e as CustomEvent).detail
-      if (removedId === tabId) disposeTerminal(tabId)
+      const { tabId: removedId, keepRuntime } = (e as CustomEvent<{ tabId: string; keepRuntime?: boolean }>).detail
+      if (removedId !== tabId) return
+      // `keepRuntime`: main already ended the process (the project moved to a server); only this copy goes.
+      disposeTerminal(tabId, keepRuntime ? { killRuntime: false, persistScrollback: false } : undefined)
+      // Its status goes too: a moved tab mounts again elsewhere with a fresh shell, and
+      // this copy's decay timer dies on unmount, which would leave it "working" for good.
+      if (decayTimerRef.current) window.clearTimeout(decayTimerRef.current)
+      statusStore.removeTab(tabId)
     }
     window.addEventListener('tab-removed', handler)
     return () => window.removeEventListener('tab-removed', handler)
-  }, [tabId])
+  }, [tabId, statusStore])
 
   // Cmd+F to open search
   useEffect(() => {
@@ -520,7 +591,7 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, pane, p
       // was snoozed until something needed you. It stays 'exited' rather than
       // 'attention' though: the tier is for agents blocked on you, and a dead shell
       // isn't blocked, it's over.
-      markTaskEvent(projectId, taskId, exitCode !== 0 ? 'attention' : 'event')
+      if (isMainTabRef.current) markTaskEvent(projectId, taskId, exitCode !== 0 ? 'attention' : 'event')
     })
     ensurePtyListener()
     ensurePtyExitListener()
@@ -546,6 +617,7 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, pane, p
       style={{ display: visible ? 'block' : 'none', position: 'relative' }}
     >
       <div ref={hostRef} className="w-full h-full" />
+      {serverId && <ServerOfflineOverlay serverId={serverId} />}
       {entry && (
         <TerminalSearchBar
           searchAddon={entry.searchAddon}
@@ -557,7 +629,7 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, pane, p
       <LinkContextMenu
         menu={linkMenu}
         onClose={() => setLinkMenu(null)}
-        onOpenInApp={(targetUrl) => addTab(projectId, taskId, pane, 'browser', { url: targetUrl })}
+        onOpenInApp={(targetUrl) => addTab(projectId, taskId, { withTab: tabId }, 'browser', { url: targetUrl })}
       />
     </div>
   )

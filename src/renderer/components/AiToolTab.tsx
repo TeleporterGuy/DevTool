@@ -16,7 +16,7 @@ import { useApp } from '../context/AppContext'
 import { useTabStatusStore } from '../context/TabStatusContext'
 import { AI_TAB_META } from '../../shared/types'
 import type { AiTabType, SshConfig } from '../../shared/types'
-import { buildAiToolArgs, parseExtraArgs } from './aiToolTabUtils'
+import { buildAiToolArgs, parseExtraArgs, pastesFirstPrompt } from './aiToolTabUtils'
 import { classifyNotification, nextAiStatus, type AiNotificationKind, type AiStatusDecision, type AiStatusEvent } from '../../shared/ai-status'
 import { ensureHookListeners, hookStatusCallbacks } from './hookStatusListeners'
 import { takeClaudeHandoff } from './claudeTabHandoff'
@@ -31,6 +31,11 @@ import '@xterm/xterm/css/xterm.css'
 import { buildXtermTheme } from './terminalThemes'
 import { noteAgentTabTyped } from '../agentLink/agentTabRecency'
 import { agentTerminalReady, onAgentInsert, showAgentLinkNotice } from '../agentLink/linkToAgent'
+import { initialPromptArgs, takePendingPrompt } from './promptBox'
+import ServerOfflineOverlay, { useServerOnline } from './ServerOfflineOverlay'
+import AgentCliMissing from './AgentCliMissing'
+import { useAgentCliGate } from '../agentClis'
+import { useHostPlatform } from '../hostPlatform'
 
 const ENABLE_XTERM_WEBGL = false
 
@@ -48,11 +53,12 @@ interface Props {
   toolType: AiTabType
   visible: boolean
   sessionId?: string
-  pane: 'left' | 'right'
   projectId: string
   taskId: string
   projectDir: string
   sshConfig?: SshConfig
+  /** The DevTool server the project is on (`Project.host`): the agent runs there. */
+  serverId?: string
   extraArgs?: string
 }
 
@@ -142,16 +148,19 @@ function ensureBeforeUnloadHandler(): void {
   })
 }
 
-export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, projectId, taskId, projectDir, sshConfig, extraArgs }: Props): React.ReactElement {
+export default function AiToolTab({ tabId, toolType, visible, sessionId, projectId, taskId, projectDir, sshConfig, serverId, extraArgs }: Props): React.ReactElement {
   const containerRef = useRef<HTMLDivElement>(null)
   const hostRef = useRef<HTMLDivElement>(null)
-  const { addTab, config, effectiveTerminalTheme, updateTabSessionId, terminalZoomDelta, markTaskInteracted, markTaskEvent } = useApp()
+  const { addTab, config, effectiveTerminalTheme, updateTabSessionId, terminalZoomDelta, markTaskInteracted, markTaskEvent, leaveAfterSend } = useApp()
   const statusStore = useTabStatusStore()
   const initializedRef = useRef(false)
   const spawnedRef = useRef(false)
   // Agent links (Ctrl+L) that arrived before the PTY was spawned or while its
   // scrollback was replaying; pasted once input would reach the process.
   const pendingInsertsRef = useRef<string[]>([])
+  // The prompt box's first prompt, when it has to be pasted rather than passed as an
+  // argument: once pasted, Enter submits it.
+  const submitAfterInsertRef = useRef(false)
   // When this xterm got attached to its running PTY (spawn resolved and scrollback
   // replayed); null while detached. `spawnedRef` flips earlier, before the async
   // spawn, so it cannot tell whether a write would reach the process yet.
@@ -167,6 +176,18 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
   const prevSshReadyRef = useRef(sshReady)
   const [searchOpen, setSearchOpen] = useState(false)
   const [linkMenu, setLinkMenu] = useState<LinkMenuState | null>(null)
+  // A server tab waits for its server, and attaches again (a new xterm, fed the
+  // scrollback) each time the server comes back.
+  const serverOnline = useServerOnline(serverId)
+  const prevServerOnlineRef = useRef(serverOnline)
+  const [attachEpoch, setAttachEpoch] = useState(0)
+  // A server that doesn't have this agent's CLI gets "isn't installed · Install"
+  // instead of a spawn that fails; the tab starts once the server has it.
+  const { gate: cliGate, entry: cliEntry } = useAgentCliGate(serverId, toolType)
+  const cliReady = cliGate.state === 'ready'
+  const platform = useHostPlatform(serverId)
+  const platformRef = useRef(platform)
+  platformRef.current = platform
   const isClaudeTab = toolType === 'claude'
   const isCodexTab = toolType === 'codex'
   const isPiTab = toolType === 'pi'
@@ -193,10 +214,10 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
   }, [statusStore, tabId, isHookTab])
 
   // Hook tabs reach main on their own; for the rest (Codex) this window's
-  // heuristics are the only status there is.
+  // heuristics are the only status there is. A server runs those heuristics itself.
   useEffect(() => {
-    if (!isHookTab) return statusStore.mirrorToMain(tabId)
-  }, [statusStore, tabId, isHookTab])
+    if (!isHookTab && !serverId) return statusStore.mirrorToMain(tabId)
+  }, [statusStore, tabId, isHookTab, serverId])
 
   // Restarted by anything that proves the agent is still alive (output, a hook).
   const restartStaleTimer = useCallback(() => {
@@ -282,14 +303,14 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
       const { sessionId: latestSessionId } = await window.api.codexReadSession(
         cwd,
         codexSpawnTsRef.current,
-        sshConfig ? projectId : undefined,
+        projectId,
         sshConfig
       )
 
       if (!latestSessionId || latestSessionId === latestSessionIdRef.current) return
 
       latestSessionIdRef.current = latestSessionId
-      updateTabSessionId(projectId, taskId, pane, tabId, latestSessionId)
+      updateTabSessionId(projectId, taskId, tabId, latestSessionId)
       stopCodexSessionPolling()
     } catch {
       // sqlite3 not available or remote host reconnecting — skip this cycle.
@@ -310,6 +331,22 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
     const interval = setInterval(check, 500)
     return () => { cancelled = true; clearInterval(interval) }
   }, [sshConfig, projectId])
+
+  // Back online: the server let go of this window when the link dropped, so attach
+  // again. A hidden tab has no xterm and attaches when it is shown.
+  useEffect(() => {
+    const wasOnline = prevServerOnlineRef.current
+    prevServerOnlineRef.current = serverOnline
+    if (!serverId || !serverOnline || wasOnline) return
+    if (!terminals.has(tabId)) return
+    disposeAiToolTerminal(tabId, { killRuntime: false, persistScrollback: false })
+    initializedRef.current = false
+    spawnedRef.current = false
+    attachedAtRef.current = null
+    scrollbackPreloadedRef.current = false
+    statusStore.setStatus(tabId, null, 'server-reattach')
+    setAttachEpoch(n => n + 1)
+  }, [serverOnline, serverId, tabId, statusStore])
 
   // Respawn PTY after SSH reconnection (detect false→true transition)
   useEffect(() => {
@@ -359,6 +396,8 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
     const termTheme = buildXtermTheme(effectiveTerminalTheme, config.terminalColorScheme)
 
     const term = new Terminal({
+      // Programs pick their own colours (a prompt in dark blue on the dark theme): xterm lifts any below WCAG AA.
+      minimumContrastRatio: 4.5,
       fontFamily: config.fontFamily,
       fontSize: config.fontSize + terminalZoomDelta,
       theme: termTheme,
@@ -393,7 +432,7 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
       if (event.button !== 0) return
       event.preventDefault()
       event.stopPropagation()
-      addTab(projectId, taskId, pane, 'browser', { url: normalizeBrowserUrl(uri) })
+      addTab(projectId, taskId, { withTab: tabId }, 'browser', { url: normalizeBrowserUrl(uri) })
     }, { urlRegex: WEB_LINK_REGEX })
     const unicode11Addon = new Unicode11Addon()
     const imageAddon = new ImageAddon()
@@ -501,7 +540,7 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
         onSessionStart: (body: Record<string, unknown>) => {
           const newSessionId = body.session_id as string | undefined
           if (newSessionId) {
-            updateTabSessionId(projectId, taskId, pane, tabId, newSessionId)
+            updateTabSessionId(projectId, taskId, tabId, newSessionId)
           }
         }
       })
@@ -545,7 +584,7 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
     ensurePtySizeListener()
     ensureExitListener()
     ensureBeforeUnloadHandler()
-  }, [tabId, toolType, config, addTab, pane, projectId, taskId, visible, markTaskInteracted, markTaskEvent, applyStatus, restartStaleTimer])
+  }, [tabId, toolType, config, addTab, projectId, taskId, visible, markTaskInteracted, markTaskEvent, applyStatus, restartStaleTimer, attachEpoch])
 
   // Show stored scrollback in the xterm before the user clicks Resume so they
   // can see what the session was about. Skipped if the tab will auto-spawn
@@ -560,7 +599,7 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
       const sanitized = sanitizeRestoredScrollback(data ?? '')
       if (sanitized) {
         entry.term.write(sanitized, () => {
-          entry.term.scrollToBottom()
+          if (terminals.get(tabId) === entry) entry.term.scrollToBottom()
         })
       }
       scrollbackPreloadedRef.current = true
@@ -621,6 +660,8 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
         }
         if (!spawnedRef.current && entry.term.cols > 1 && entry.term.rows > 1) {
           if (sshConfig && !sshReady) return // wait for SSH connection
+          if (!serverOnline) return // wait for the DevTool server
+          if (!cliReady) return // wait for the server's CLI (checked, or installed)
           if (activationDecisionPending) return // wait until we've checked disk for prior scrollback
           if (requiresActivation && !userActivatedRef.current) return // wait for explicit user activation
           spawnedRef.current = true
@@ -636,7 +677,7 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
                 const exists = await window.api.claudeSessionExists(
                   projectDir,
                   resumeSessionId,
-                  sshConfig ? projectId : undefined,
+                  projectId,
                   sshConfig
                 )
                 if (!exists) {
@@ -650,7 +691,20 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
 
             const command = AI_TAB_META[toolType].command
             const parsedExtra = parseExtraArgs(extraArgs)
-            const args = buildAiToolArgs(toolType, parsedExtra, resumeSessionId)
+            // Opened from an empty task's prompt box: start on its prompt. It goes in
+            // as an argument, except locally on Windows, where a `.cmd` shim runs under
+            // cmd.exe and would reinterpret it; there it is pasted once the TUI is up.
+            const first = takePendingPrompt(tabId)
+            // The agent's host decides: a DevTool server's platform, not this desktop's.
+            const pasteFirst = !!first && pastesFirstPrompt(platformRef.current, sshConfig)
+            const args = [
+              ...buildAiToolArgs(toolType, parsedExtra, resumeSessionId),
+              ...(first ? initialPromptArgs(toolType, first, parsedExtra, !pasteFirst) : [])
+            ]
+            if (first && pasteFirst) {
+              pendingInsertsRef.current.push(first.text.trim())
+              submitAfterInsertRef.current = true
+            }
 
             let extraEnv: Record<string, string> | undefined
             if (isHookTab) {
@@ -679,10 +733,14 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
               sshConfig
             )
 
+            // The tab may have been disposed (closed, remounted) while attaching.
+            if (terminals.get(tabId) !== entry) return
             resizeTerminal(entry, attachResult.cols, attachResult.rows)
 
             const flushPending = () => {
               entry.restoring = false
+              // Write callbacks still fire after term.dispose(), whose renderer is gone.
+              if (terminals.get(tabId) !== entry) return
               if (entry.pendingData.length > 0) {
                 entry.term.write(entry.pendingData.join(''))
                 entry.pendingData = []
@@ -711,6 +769,9 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
               exitCallbacks.get(tabId)?.(attachResult.exitCode)
             }
 
+            // The first prompt is on its way (an argument, or pasted once the TUI is up).
+            if (first && attachResult.exitCode === null) leaveAfterSend(projectId, taskId)
+
             if (isCodexTab) {
               startCodexSessionPolling()
             }
@@ -726,7 +787,7 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
     })
     ro.observe(container)
     return () => ro.disconnect()
-  }, [tabId, toolType, config, sessionId, projectDir, sshReady, userActivated, activationDecisionPending, visible])
+  }, [tabId, toolType, config, sessionId, projectDir, sshReady, userActivated, activationDecisionPending, visible, serverOnline, attachEpoch, cliReady])
 
   // Agent links (Ctrl+L from an editor/notebook): paste into the TUI's input as a
   // bracketed paste, never with a newline, and focus. Held until the PTY is
@@ -752,6 +813,10 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
       return
     }
     for (const text of pendingInsertsRef.current.splice(0)) pasteIntoTerminal(entry.term, text)
+    if (submitAfterInsertRef.current) {
+      submitAfterInsertRef.current = false
+      setTimeout(() => window.api.ptyWrite(tabId, '\r'), 150)
+    }
     entry.term.focus()
   }, [tabId])
 
@@ -759,7 +824,7 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
     const off = onAgentInsert(tabId, (text) => {
       pendingInsertsRef.current.push(text)
       if (requiresActivation && !userActivatedRef.current) {
-        showAgentLinkNotice('Link queued. Resume the agent tab to send it.')
+        showAgentLinkNotice('Link queued. Resume the task to send it.')
       }
       flushAgentInserts()
     })
@@ -819,9 +884,10 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
   // Cleanup on tab removal
   useEffect(() => {
     const handler = (e: Event) => {
-      const { tabId: removedId } = (e as CustomEvent).detail
+      const { tabId: removedId, keepRuntime } = (e as CustomEvent<{ tabId: string; keepRuntime?: boolean }>).detail
       if (removedId === tabId) {
-        disposeAiToolTerminal(tabId)
+        // `keepRuntime`: main already ended the process and released its hooks (the project moved to a server).
+        disposeAiToolTerminal(tabId, keepRuntime ? { killRuntime: false, persistScrollback: false } : undefined)
         exitCallbacks.delete(tabId)
         activityCallbacks.delete(tabId)
         hookStatusCallbacks.delete(tabId)
@@ -831,11 +897,11 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
 
         // Release this tab's hook injection. Main tracks owners per directory, so
         // this is a no-op for a lazy tab that never spawned and never injected.
-        if (isClaudeTab) {
+        if (isClaudeTab && !keepRuntime) {
           if (sshConfig) {
             window.api.hooksCleanupRemote(projectId, sshConfig, projectDir, tabId)
           } else {
-            window.api.hooksCleanup(projectDir, tabId)
+            window.api.hooksCleanup(projectDir, tabId, projectId)
           }
         }
       }
@@ -874,7 +940,11 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
       style={{ display: visible ? 'block' : 'none', position: 'relative' }}
     >
       <div ref={hostRef} className="w-full h-full" />
-      {requiresActivation && !userActivated && visible && (
+      {serverId && <ServerOfflineOverlay serverId={serverId} />}
+      {serverId && cliEntry && cliGate.state === 'missing' && (
+        <AgentCliMissing serverId={serverId} agent={toolType} entry={cliEntry} projectId={projectId} taskId={taskId} tabId={tabId} />
+      )}
+      {requiresActivation && !userActivated && visible && cliReady && (
         <div
           className="absolute inset-x-0 bottom-0 flex items-center justify-center cursor-pointer z-10 py-3 bg-gradient-to-t from-bg/95 via-bg/70 to-transparent"
           onMouseDown={() => setUserActivated(true)}
@@ -895,7 +965,7 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, pane, p
       <LinkContextMenu
         menu={linkMenu}
         onClose={() => setLinkMenu(null)}
-        onOpenInApp={(targetUrl) => addTab(projectId, taskId, pane, 'browser', { url: targetUrl })}
+        onOpenInApp={(targetUrl) => addTab(projectId, taskId, { withTab: tabId }, 'browser', { url: targetUrl })}
       />
     </div>
   )
