@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Concepts · DevTool handbook</title>
+<meta name="description" content="Project, stream, task, tabs. Four levels, and one rule about where files live.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top"><a class="brand" href="index.html">DevTool handbook</a><span class="sub">How to work with it day to day</span></header>
+<details class="mnav"><summary>Pages</summary><ol><li><a href="index.html">Start here</a></li><li><a href="concepts.html" aria-current="page">Concepts</a></li><li><a href="landing.html">Landing and closing</a></li><li><a href="desk.html">The desk</a></li><li><a href="tasks.html">Starting tasks</a></li><li><a href="autopilot.html">Autopilot</a></li><li><a href="automation.html">Queue, schedules, run commands</a></li><li><a href="agents.html">Agent tabs</a></li><li><a href="tabs.html">Other tabs</a></li><li><a href="projects.html">Projects and hosts</a></li><li><a href="settings.html">Settings tour</a></li><li><a href="recipes.html">Recipes</a></li><li><a href="troubleshooting.html">Troubleshooting and FAQ</a></li><li><a href="shortcuts.html">Shortcuts</a></li></ol></details>
+<div class="shell">
+<nav class="side" aria-label="Pages"><ol><li><a href="index.html">Start here</a></li></ol><div class="grp">Understand</div><ol><li><a href="concepts.html" aria-current="page">Concepts</a></li><li><a href="landing.html">Landing and closing</a></li></ol><div class="grp">Work day to day</div><ol><li><a href="desk.html">The desk</a></li><li><a href="tasks.html">Starting tasks</a></li><li><a href="autopilot.html">Autopilot</a></li><li><a href="automation.html">Queue, schedules, run commands</a></li></ol><div class="grp">Tools</div><ol><li><a href="agents.html">Agent tabs</a></li><li><a href="tabs.html">Other tabs</a></li><li><a href="projects.html">Projects and hosts</a></li><li><a href="settings.html">Settings tour</a></li></ol><div class="grp">Look up</div><ol><li><a href="recipes.html">Recipes</a></li><li><a href="troubleshooting.html">Troubleshooting and FAQ</a></li><li><a href="shortcuts.html">Shortcuts</a></li></ol></nav>
+<main id="main">
+<h1>Concepts</h1>
+<p class="lead">Project, stream, task, tabs. Four levels, and one rule about where files live.</p>
+<p>Most confusion about DevTool comes from skipping this page. Read it once and the rest follows.</p>
+
+<figure>
+<svg class="dg" viewBox="0 0 760 412" role="img" aria-label="A project holds streams. A stream holds tasks. A task holds tabs.">
+  <rect class="box2" x="8" y="8" width="744" height="396" rx="12"/>
+  <text class="b" x="24" y="30">Project  <tspan class="m" font-weight="400">my-app (a folder, a git repo)</tspan></text>
+
+  <!-- stream main -->
+  <rect class="box" x="24" y="44" width="712" height="106" rx="9"/>
+  <text class="b" x="38" y="68">Stream: main</text>
+  <text class="m" x="38" y="88">the project folder</text>
+  <text class="m" x="38" y="106">every project has one</text>
+  <rect class="acc" x="200" y="56" width="248" height="82" rx="8"/>
+  <text class="b" x="212" y="76">Task: fix typo</text>
+  <text class="mono m" x="212" y="94">project folder</text>
+  <rect class="box2" x="212" y="104" width="64" height="24" rx="6"/><text x="222" y="121">Claude</text>
+  <rect class="box2" x="284" y="104" width="76" height="24" rx="6"/><text x="294" y="121">Terminal</text>
+  <rect class="acc" x="464" y="56" width="260" height="82" rx="8"/>
+  <text class="b" x="476" y="76">Task: add tests</text>
+  <text class="mono m" x="476" y="94">project folder</text>
+  <rect class="box2" x="476" y="104" width="64" height="24" rx="6"/><text x="486" y="121">Claude</text>
+
+  <!-- stream 0.7.0 -->
+  <rect class="box" x="24" y="162" width="712" height="106" rx="9"/>
+  <text class="b" x="38" y="186">Stream: 0.7.0</text>
+  <text class="m" x="38" y="206">a worktree stream</text>
+  <text class="mono m" x="38" y="224">branch 0.7.0</text>
+  <rect class="acc" x="200" y="174" width="248" height="82" rx="8"/>
+  <text class="b" x="212" y="194">Task: login bug</text>
+  <text class="mono m" x="212" y="212">own worktree · 0.7.0--login-bug</text>
+  <rect class="box2" x="212" y="222" width="64" height="24" rx="6"/><text x="222" y="239">Claude</text>
+  <rect class="box2" x="284" y="222" width="76" height="24" rx="6"/><text x="294" y="239">Browser</text>
+  <rect class="acc" x="464" y="174" width="260" height="82" rx="8"/>
+  <text class="b" x="476" y="194">Task: export csv</text>
+  <text class="mono m" x="476" y="212">own worktree · 0.7.0--export-csv</text>
+  <rect class="box2" x="476" y="222" width="64" height="24" rx="6"/><text x="486" y="239">Codex</text>
+  <rect class="box2" x="548" y="222" width="76" height="24" rx="6"/><text x="558" y="239">Terminal</text>
+
+  <!-- stream docs -->
+  <rect class="box" x="24" y="280" width="712" height="106" rx="9"/>
+  <text class="b" x="38" y="304">Stream: docs</text>
+  <text class="m" x="38" y="324">project-folder stream</text>
+  <text class="m" x="38" y="342">uses the folder</text>
+  <rect class="acc" x="200" y="292" width="248" height="82" rx="8"/>
+  <text class="b" x="212" y="312">Task: update readme</text>
+  <text class="mono m" x="212" y="330">project folder</text>
+  <rect class="box2" x="212" y="340" width="64" height="24" rx="6"/><text x="222" y="357">Claude</text>
+</svg>
+<figcaption>Three streams in one project. Task boxes are tinted; the small chips inside them are tabs.</figcaption>
+</figure>
+
+<h2>The four levels</h2>
+<dl class="terms">
+<dt>Project</dt>
+<dd>A place where code lives: a folder on this computer, a folder on a DevTool server, an SSH box, or a custom shell command. You add projects once. See <a href="projects.html">Projects</a>.</dd>
+<dt>Stream</dt>
+<dd>A line of work inside a project. Think "a branch you plan to merge later": a release (<code>0.7.0</code>), a big feature, a bugfix batch. A stream has a name you choose, and it usually has a git branch and a worktree of its own. It is not a chat, and it does not run anything by itself.</dd>
+<dt>Task</dt>
+<dd>One job for one agent. "Fix the login bug." "Add CSV export." A task has one agent tab, plus whatever other tabs you add. Tasks are the rows you see in the Inbox. A task is the thing you start, answer, snooze and finish.</dd>
+<dt>Tab</dt>
+<dd>A view inside a task: the agent (Claude Code, Claude chat, Codex or Pi), a terminal, a browser, an editor, a diff, a notebook, a note. A task holds one agent, so a second agent is a new task. See <a href="agents.html">Agent tabs</a> and <a href="tabs.html">Other tabs</a>.</dd>
+</dl>
+
+<h2>Streams: three kinds</h2>
+<p>This is the part that is easy to miss, so here it is as a table.</p>
+<div class="tw"><table>
+<tr><th>Kind</th><th>How you get it</th><th>Where its tasks work</th></tr>
+<tr><td><b>main</b></td><td>Every project has exactly one. You cannot close it, only empty it.</td><td>In the <b>project folder</b>, on whatever branch is checked out there. If <span class="ui">Worktrees on main</span> is on, each new task in main gets its own worktree, cut from that branch.</td></tr>
+<tr><td><b>Worktree stream</b></td><td><span class="ui">New stream</span> with <span class="ui">New worktree</span> picked (the default). Shortcut <span class="k"><kbd>⌘⌥N</kbd><span class="sep">/</span><kbd>Ctrl+Alt+N</kbd></span>.</td><td>The stream gets a new worktree on a new branch, cut from a base branch you choose. Every task in it gets its <b>own</b> worktree, cut from the stream's branch.</td></tr>
+<tr><td><b>Project-folder stream</b></td><td><span class="ui">New stream</span> with <span class="ui">Project folder</span> picked.</td><td>In the project folder, like main. It is a label for a group of tasks, not a branch.</td></tr>
+</table></div>
+<p>A new worktree stream needs a git repository and a branch to cut from. Custom shell projects cannot make worktrees at all.</p>
+
+<h2>Task worktrees</h2>
+<p>A <b>git worktree</b> is a second checked-out folder of the same repository, on its own branch. DevTool uses them so two agents never write into the same files.</p>
+<ul>
+<li>A task in a worktree stream gets a worktree <b>the first time something is about to start in it</b>. Until then the task shows <i>Preparing worktree…</i>.</li>
+<li>The task's branch is named <code>&lt;stream-branch&gt;--&lt;task-slug&gt;</code>. For stream branch <code>0.7.0</code> and a task called "Login bug" that is <code>0.7.0--login-bug</code>. The slug is the task name lowercased, with unusual characters turned into dashes, cut to 40 characters. An unnamed task gets <code>task</code>. If the name is taken, DevTool appends <code>-2</code>, <code>-3</code> and so on.</li>
+<li>The double dash is deliberate: git cannot hold both a branch <code>x</code> and a branch <code>x/y</code>.</li>
+<li>The folder is <code>&lt;repository root&gt;/.worktrees/&lt;branch&gt;</code>. For example <code>my-app/.worktrees/0.7.0--login-bug</code>. When DevTool sets up worktrees it lists <code>.worktrees/</code> in the repository's local git exclude file.</li>
+<li>If your repository has a <code>.devtool/worktree.json</code>, DevTool runs its setup in every new worktree. The file can list <code>setup</code> commands, <code>symlink</code> paths (for example <code>node_modules</code>) and <code>copy</code> paths (for example <code>.env</code>). The first time, DevTool asks <i>Run the worktree setup?</i> with <span class="ui">Run setup</span> and <span class="ui">Skip this time</span>, unless Settings has <span class="ui">Set up worktrees without asking</span> on.</li>
+</ul>
+
+<figure>
+<svg class="dg" viewBox="0 0 760 270" role="img" aria-label="Branches: main, a stream branch cut from it, and two task branches that each land back into the stream as one commit.">
+  <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="arrow"/></marker></defs>
+  <text class="mono m" x="12" y="44">main</text>
+  <text class="mono m" x="12" y="104">0.7.0</text>
+  <text class="mono m" x="12" y="164">0.7.0--login-bug</text>
+  <text class="mono m" x="12" y="224">0.7.0--export-csv</text>
+
+  <path class="ln" d="M160 40 H740"/>
+  <circle class="dot" cx="190" cy="40" r="5"/><circle class="dot" cx="260" cy="40" r="5"/>
+  <path class="ln" d="M260 40 C 290 40 290 100 320 100 H740"/>
+  <circle class="dot" cx="320" cy="100" r="5"/>
+
+  <!-- task A -->
+  <path class="ln dash" d="M330 100 C 350 100 350 160 380 160 H520"/>
+  <circle class="dot" cx="410" cy="160" r="4"/><circle class="dot" cx="460" cy="160" r="4"/><circle class="dot" cx="505" cy="160" r="4"/>
+  <path class="lna" d="M520 160 C 550 160 550 100 580 100" marker-end="url(#ah)"/>
+  <circle class="dota" cx="590" cy="100" r="6"/>
+
+  <!-- task B -->
+  <path class="ln dash" d="M330 100 C 350 100 350 220 390 220 H600"/>
+  <circle class="dot" cx="440" cy="220" r="4"/><circle class="dot" cx="520" cy="220" r="4"/>
+  <path class="lna" d="M610 220 C 650 220 650 100 680 100" marker-end="url(#ah)"/>
+  <circle class="dota" cx="690" cy="100" r="6"/>
+
+  <text class="m" x="480" y="143">several commits</text>
+  <text x="520" y="86" class="b">one commit</text>
+  <text x="620" y="86" class="b">one commit</text>
+  <text class="m" x="470" y="257">Done squashes each task into one commit and fast-forwards the stream to it</text>
+</svg>
+<figcaption>Task branches fork off the stream's branch. Landing puts each one back as a single squashed commit.</figcaption>
+</figure>
+
+<h2>Where does my task work?</h2>
+<div class="tw"><table>
+<tr><th>The task is in…</th><th>It works in…</th><th>It lands into…</th></tr>
+<tr><td>A worktree stream</td><td>Its own worktree, on <code>&lt;stream&gt;--&lt;slug&gt;</code></td><td>The stream's worktree</td></tr>
+<tr><td>main, with <span class="ui">Worktrees on main</span> on</td><td>Its own worktree, cut from the branch the project folder is on</td><td>The project folder</td></tr>
+<tr><td>main, with that setting off</td><td>The project folder, shared with other tasks in main. If another agent is already working there, you get the <a href="tasks.html#samefolder">same-folder warning</a>.</td><td>Nothing to land: <span class="ui">Done</span> just closes it</td></tr>
+<tr><td>A project-folder stream</td><td>The project folder, shared</td><td>Nothing to land</td></tr>
+<tr><td>Any stream of an SSH project</td><td>The stream's folder on the remote machine. SSH tasks share it. No worktree per task.</td><td>Nothing to land</td></tr>
+</table></div>
+<p>You can tell where a task works from the small mark on its Inbox row. Its tooltip says <i>Own git worktree · &lt;branch&gt;</i>, <i>Stream's git worktree · &lt;branch&gt;</i> or <i>Project folder, no worktree</i>. On the project page, every stream row shows <code>⎇ branch</code> and either <i>own worktree</i> or <i>project folder</i>.</p>
+<p>In a worktree stream the New task form has a <span class="ui">Folder</span> chip. It lets one task skip its own worktree and work in the stream's worktree directly, for things like deploys. That task then has nothing to land.</p>
+
+<h2>Things that surprise people</h2>
+<ul>
+<li><b>Streams do not move your files.</b> A new stream makes a worktree. It does not touch the project folder.</li>
+<li><b>A task with its own worktree cannot move to another stream.</b> Its branch was cut from one stream and lands back into it. The task menu's <span class="ui">Move to stream…</span> greys such streams out.</li>
+<li><b>Closing a task is not the same as finishing it.</b> Done lands the work. Closing without landing is a separate choice, and DevTool asks. See <a href="landing.html">Landing and closing</a>.</li>
+<li><b>One agent per task.</b> The tab "+" menu offers Terminal, Browser and Note, not another agent. For a second agent, start a second task.</li>
+</ul>
+
+<div class="pager"><a href="index.html">← Start here</a><a href="landing.html">Landing and closing →</a></div>
+
+</main>
+</div>
+</body>
+</html>

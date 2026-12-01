@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>The desk · DevTool handbook</title>
+<meta name="description" content="The main screen: a column with a compose box and your Inbox on the left, the open task or project page on the right.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top"><a class="brand" href="index.html">DevTool handbook</a><span class="sub">How to work with it day to day</span></header>
+<details class="mnav"><summary>Pages</summary><ol><li><a href="index.html">Start here</a></li><li><a href="concepts.html">Concepts</a></li><li><a href="landing.html">Landing and closing</a></li><li><a href="desk.html" aria-current="page">The desk</a></li><li><a href="tasks.html">Starting tasks</a></li><li><a href="autopilot.html">Autopilot</a></li><li><a href="automation.html">Queue, schedules, run commands</a></li><li><a href="agents.html">Agent tabs</a></li><li><a href="tabs.html">Other tabs</a></li><li><a href="projects.html">Projects and hosts</a></li><li><a href="settings.html">Settings tour</a></li><li><a href="recipes.html">Recipes</a></li><li><a href="troubleshooting.html">Troubleshooting and FAQ</a></li><li><a href="shortcuts.html">Shortcuts</a></li></ol></details>
+<div class="shell">
+<nav class="side" aria-label="Pages"><ol><li><a href="index.html">Start here</a></li></ol><div class="grp">Understand</div><ol><li><a href="concepts.html">Concepts</a></li><li><a href="landing.html">Landing and closing</a></li></ol><div class="grp">Work day to day</div><ol><li><a href="desk.html" aria-current="page">The desk</a></li><li><a href="tasks.html">Starting tasks</a></li><li><a href="autopilot.html">Autopilot</a></li><li><a href="automation.html">Queue, schedules, run commands</a></li></ol><div class="grp">Tools</div><ol><li><a href="agents.html">Agent tabs</a></li><li><a href="tabs.html">Other tabs</a></li><li><a href="projects.html">Projects and hosts</a></li><li><a href="settings.html">Settings tour</a></li></ol><div class="grp">Look up</div><ol><li><a href="recipes.html">Recipes</a></li><li><a href="troubleshooting.html">Troubleshooting and FAQ</a></li><li><a href="shortcuts.html">Shortcuts</a></li></ol></nav>
+<main id="main">
+<h1>The desk</h1>
+<p class="lead">The main screen: a column with a compose box and your Inbox on the left, the open task or project page on the right.</p>
+<p>The code calls this screen the <b>desk</b>. You do not click anything called "desk"; it is just how the window is laid out.</p>
+
+<figure>
+<svg class="dg" viewBox="0 0 760 360" role="img" aria-label="Window layout: left column with scope and search, compose box, tabs and rows; right area with task header, conversation and bench; status bar at the bottom.">
+  <rect class="box2" x="6" y="6" width="748" height="348" rx="10"/>
+  <!-- left column -->
+  <rect class="box" x="16" y="16" width="250" height="298" rx="8"/>
+  <rect class="box2" x="26" y="26" width="120" height="22" rx="6"/><text x="34" y="42">All projects ▾</text>
+  <rect class="box2" x="204" y="26" width="52" height="22" rx="6"/><text class="mono" x="214" y="42">⌘K</text>
+  <rect class="acc" x="26" y="58" width="230" height="58" rx="8"/>
+  <text class="m" x="36" y="78">Ask or give a task…</text>
+  <text class="mono m" x="36" y="106">my-app › 0.7.0        ↵ fire</text>
+  <text class="b" x="30" y="140">Inbox</text><text class="m" x="76" y="140">Working  Snoozed  Done</text>
+  <text class="b" x="30" y="166" style="fill:var(--accent)">NEEDS YOU</text>
+  <rect class="box2" x="26" y="174" width="230" height="30" rx="6"/><text x="36" y="193">Fix login bug</text>
+  <text class="b m" x="30" y="226">ANSWERED</text>
+  <rect class="box2" x="26" y="234" width="230" height="30" rx="6"/><text x="36" y="253">Add CSV export</text>
+  <rect class="box2" x="26" y="270" width="230" height="30" rx="6"/><text x="36" y="289">● dev server  running</text>
+  <text class="m" x="28" y="310" style="font-size:11px">run dock</text>
+  <!-- right area -->
+  <rect class="box" x="276" y="16" width="468" height="298" rx="8"/>
+  <text class="mono m" x="288" y="38">my-app › 0.7.0 +1 › Fix login bug</text>
+  <rect class="acc" x="636" y="24" width="98" height="22" rx="6"/><text class="b" x="652" y="40">✓ Done ▾</text>
+  <rect class="box2" x="288" y="56" width="444" height="170" rx="6"/>
+  <text class="b" x="300" y="78">The conversation</text>
+  <text class="m" x="300" y="98">The task's agent, full width.</text>
+  <rect class="box2" x="288" y="236" width="444" height="68" rx="6"/>
+  <text class="m" x="300" y="258">▴  Terminal   Browser   Files   Changes   Notes</text>
+  <text class="m" x="300" y="280">The Bench: a drawer, closed until you open it.</text>
+  <!-- status -->
+  <rect class="box" x="16" y="322" width="728" height="24" rx="6"/>
+  <text class="m" x="26" y="338" style="font-size:12px">machines</text>
+  <text class="m" x="560" y="338" style="font-size:12px">Claude limits   phone</text>
+</svg>
+<figcaption>The window, simplified. Toggle the left column with <span class="k"><kbd>⌘B</kbd><span class="sep">/</span><kbd>Ctrl+B</kbd></span>.</figcaption>
+</figure>
+
+<h2>The compose box</h2>
+<p>The box at the top of the left column says <i>Ask or give a task… @ picks the project</i>. This is the fast way to start work. Type, press <kbd>Enter</kbd>, and a new task starts. You stay where you are.</p>
+<div class="tw"><table>
+<tr><th>Key</th><th>Does</th></tr>
+<tr><td><kbd>Enter</kbd></td><td>Starts the task in the stream shown on the chip under the box.</td></tr>
+<tr><td><span class="k"><kbd>⌘↵</kbd><span class="sep">/</span><kbd>Ctrl+Enter</kbd></span></td><td>Starts it on <a href="autopilot.html">Autopilot</a>, with a Codex review if Settings says so. Only works when the agent is a chat agent and the project is on this computer.</td></tr>
+<tr><td><kbd>Shift+Enter</kbd></td><td>New line.</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Leaves the box.</td></tr>
+<tr><td><span class="k"><kbd>⌘N</kbd><span class="sep">/</span><kbd>Ctrl+N</kbd></span></td><td>Puts the cursor back in this box (from anywhere).</td></tr>
+</table></div>
+<p>The box's own hint says <code>⌘↵ autopilot</code> even on Windows and Linux. There it is <kbd>Ctrl+Enter</kbd>; the code accepts either key.</p>
+
+<h3>The where chip and the <kbd>@</kbd> picker</h3>
+<p>Under the box a chip names where the task goes: <code>my-app</code> or <code>my-app › 0.7.0</code> (the stream name is left out for <code>main</code>). By default the box aims at:</p>
+<ul>
+<li>the scope you picked in the column's top-left menu (a project, or a project and stream), else</li>
+<li>the project and stream you last started a task in, else</li>
+<li>the first project.</li>
+</ul>
+<p>To aim somewhere else, type <kbd>@</kbd> at the start of the text or after a space (or click the chip, which types the <kbd>@</kbd> for you). A list opens under the box:</p>
+<ul>
+<li>Projects, most recently worked-in first. Each shows <code>› stream</code> on the right: the stream a plain project pick will use (the one you last fired into there).</li>
+<li>Under each project, its other streams. Once you type, matches show as <code>project › stream</code>.</li>
+<li><kbd>↑</kbd> <kbd>↓</kbd> move, <kbd>Enter</kbd> or <kbd>Tab</kbd> picks, <kbd>Esc</kbd> closes. The <code>@word</code> disappears from your text.</li>
+</ul>
+<p>The picked aim lasts until you fire the task or change scope.</p>
+<p><b>Which agent?</b> The one chosen in Settings, <span class="ui">AI Tools</span>, <span class="ui">Quick task</span>. It is <b>Claude chat</b> unless you change it. The box names the agent only when a project cannot run it. For anything else (another agent, a model, a permission mode, a terminal task, any folder) press <span class="ui">Options…</span> on the right of the chip row. The full form opens with your text and pasted images carried over. See <a href="tasks.html">Starting tasks</a>.</p>
+<p>With a Claude chat agent you can paste or drop images into the box; they go with the prompt. If another agent is already busy in the folder the task would use, a yellow warning appears under the box. That is the <a href="tasks.html#samefolder">same-folder warning</a>.</p>
+
+<h2>The Inbox</h2>
+<p>The Inbox is a to-do list for agents. A task is a row. Rows are sorted into tabs, and the Inbox tab is split into groups.</p>
+<h3>Four tabs</h3>
+<div class="tw"><table>
+<tr><th>Tab</th><th>Holds</th></tr>
+<tr><td><span class="ui">Inbox</span></td><td>Everything that is yours to act on. The badge counts unread rows and rows that need you.</td></tr>
+<tr><td><span class="ui">Working</span></td><td>Tasks whose agent is running. Also tasks where DevTool itself is busy for them (a Codex review, a loop judge, a landing), and tasks waiting for tasks they started.</td></tr>
+<tr><td><span class="ui">Snoozed</span></td><td>Tasks you put away, and tasks waiting in the queue for a free folder.</td></tr>
+<tr><td><span class="ui">Done</span></td><td>Closed tasks from the last 30 days; <span class="ui">Show older</span> reaches further back. Open one read-only, or press <span class="ui">Reopen</span>. Settings, <span class="ui">Inbox</span>, <span class="ui">Keep done tasks</span> decides when old ones are deleted for good.</td></tr>
+</table></div>
+<h3>Groups inside the Inbox tab</h3>
+<p>Top to bottom:</p>
+<dl class="terms">
+<dt>Needs you</dt>
+<dd>The task cannot go on without you: a question, a permission prompt, a terminal bell, a turn that failed. It also holds tasks whose landing stopped (conflict or blocked) and Autopilot runs handed back to you. The longest wait is first. See <a href="troubleshooting.html#needsyou">Why is my task in Needs you?</a></dd>
+<dt>Pinned · working</dt>
+<dd>Pinned tasks whose agent is working. They stay in the Inbox instead of moving to Working.</dd>
+<dt>Answered</dt>
+<dd>The agent stopped and the last thing that happened was the agent's doing (it finished, asked, or exited). Looking at the reply does not clear it. Typing into the task, or snoozing it, does.</dd>
+<dt>Waiting on you</dt>
+<dd>Idle tasks where you had the last word, or where nothing has happened yet.</dd>
+<dt>Drafts</dt>
+<dd>Tasks another agent proposed with its prompt written but not sent. Open one, edit the prompt if you like, and start it. Nothing runs until you do.</dd>
+</dl>
+<p>A live agent wins over snooze: a snoozed task that starts working or asks something shows in Working or Needs you, then drops back to Snoozed when it goes quiet.</p>
+<p>The button next to the tabs switches between <i>Group by status</i> and <i>Group by project</i>. You can also set it in Settings, <span class="ui">Inbox</span>, <span class="ui">Group the list</span>.</p>
+
+<h3>Reading a row</h3>
+<ul>
+<li>A small dot: a pulsing one means the agent is working; a second dot marks the task unread.</li>
+<li>The task name, with the project (when the list shows several) and the stream.</li>
+<li>A small mark for where it works: a branch icon for a worktree, a folder icon for the project folder.</li>
+<li><code>autopilot</code> if Autopilot is running it.</li>
+<li><code>+N −M</code>: lines added and removed in the task's files.</li>
+<li>A line of what the agent is doing ("Bash · npm test", "Permission: Edit a.ts") or its last reply.</li>
+<li>How long it has been waiting (<code>4m</code>, <code>2h</code>).</li>
+<li>Tasks an agent started for another task are nested under their parent. The parent's header shows how many of them are done.</li>
+</ul>
+
+<h3>Row actions and keys</h3>
+<p>Hover a row for <span class="ui">✓ Done</span>, <span class="ui">Snooze</span> (or <span class="ui">Wake</span>, or <span class="ui">Start now</span> for a queued task), a pin, and <span class="ui">⋯</span>. The same keys work on the row under the pointer, or else on the open task. They are bare letters, so they only work when you are not typing:</p>
+<div class="tw"><table>
+<tr><th>Key</th><th>Does</th><th>From anywhere, even the compose box</th></tr>
+<tr><td><kbd>E</kbd></td><td>Done: land and close</td><td><span class="k"><kbd>⌘E</kbd><span class="sep">/</span><kbd>Ctrl+E</kbd></span></td></tr>
+<tr><td><kbd>S</kbd></td><td>Snooze</td><td><span class="k"><kbd>⌘⇧S</kbd><span class="sep">/</span><kbd>Ctrl+Shift+S</kbd></span></td></tr>
+<tr><td><kbd>W</kbd></td><td>Wake a snoozed task</td><td><span class="k"><kbd>⌘⇧W</kbd><span class="sep">/</span><kbd>Ctrl+Shift+W</kbd></span></td></tr>
+<tr><td><kbd>U</kbd></td><td>Mark unread (or read)</td><td><span class="k"><kbd>⌘⇧U</kbd><span class="sep">/</span><kbd>Ctrl+Shift+U</kbd></span></td></tr>
+<tr><td><kbd>⌫</kbd> / <kbd>Delete</kbd></td><td>Remove without landing, on the row under the pointer only</td><td></td></tr>
+<tr><td><kbd>⌥↓</kbd> / <kbd>⌥↑</kbd> <span class="k"><span class="sep">·</span> <kbd>Alt+↓</kbd> / <kbd>Alt+↑</kbd></span></td><td>Next / previous row in this tab</td><td></td></tr>
+<tr><td><span class="k"><kbd>⌘J</kbd><span class="sep">/</span><kbd>Ctrl+J</kbd></span></td><td>Jump to the next task that needs you</td><td></td></tr>
+<tr><td><span class="k"><kbd>⌘1</kbd><span class="sep">/</span><kbd>Ctrl+1</kbd></span> to 9</td><td>Open the row with that number (numbers show while you hold the key)</td><td></td></tr>
+</table></div>
+<p><b>Bulk actions.</b> Press <kbd>X</kbd> to tick the row under the pointer, or click rows with <kbd>⌘</kbd> / <kbd>Ctrl</kbd> or <kbd>Shift</kbd> held. <span class="k"><kbd>⌘A</kbd><span class="sep">/</span><kbd>Ctrl+A</kbd></span> ticks all once one is ticked. The tabs are replaced by a bar with <span class="ui">✓ Done</span>, <span class="ui">Snooze</span>, <span class="ui">Wake</span>, <span class="ui">Read</span> / <span class="ui">Unread</span> and <span class="ui">Remove</span>. <kbd>Esc</kbd> clears the ticks. A bulk Done lands one task at a time.</p>
+
+<h3>Snooze</h3>
+<p>Snooze hides a task until it is worth looking at again. The menu offers <span class="ui">Until it needs me</span>, <span class="ui">1 hour</span>, <span class="ui">This evening</span> (18:00, only before then), <span class="ui">Tomorrow</span> (09:00), <span class="ui">Monday</span> (09:00) and <span class="ui">Pick a date…</span>.</p>
+<ul>
+<li>A question or permission prompt wakes any snooze, timed or not.</li>
+<li>A plain "agent finished" does not.</li>
+<li><span class="ui">Wake</span> (<span class="k"><kbd>⌘⇧W</kbd><span class="sep">/</span><kbd>Ctrl+Shift+W</kbd></span>) brings it back now.</li>
+</ul>
+
+<h3>Pinned items</h3>
+<p>You can pin a task, a stream or a project, from its row, its header or its menu.</p>
+<ul>
+<li><b>Pinned task:</b> stays in the Inbox while its agent works (<i>Pinned · working</i>) and sits first in its group. Handy for a conversation you keep going back to.</li>
+<li><b>Pinned stream:</b> listed first in the scope menu, as <code>project › stream</code>.</li>
+<li><b>Pinned project:</b> listed first in the scope menu, and first when the list is grouped by project.</li>
+</ul>
+
+<h2>The scope menu</h2>
+<p>The button at the top left of the column (it starts as <span class="ui">All projects</span>) narrows the Inbox and aims the compose box. Pick a project, or one of its streams. Picking a project also opens its project page. The bottom of the menu has <span class="ui">+ New project…</span>, <span class="ui">Token usage…</span>, <span class="ui">Hosts…</span> and <span class="ui">Settings</span>.</p>
+
+<h2>The command bar</h2>
+<p><span class="k"><kbd>⌘K</kbd><span class="sep">/</span><kbd>Ctrl+K</kbd></span> opens one input that does the work of a switcher, a command palette and a new-task box. (<span class="k"><kbd>⌘P</kbd><span class="sep">/</span><kbd>Ctrl+P</kbd></span> opens the same bar.)</p>
+<div class="tw"><table>
+<tr><th>You type</th><th>Result</th></tr>
+<tr><td>Plain words</td><td>Matching tasks, projects, streams and running apps to jump to. The first row is <i>Start task in …</i>, which starts a task with your words as the prompt.</td></tr>
+<tr><td><code>@project</code> and <code>#stream</code></td><td>Pick where the task goes and narrow matches. <kbd>Tab</kbd> completes. A token that names nothing stays in the prompt ("fix #123").</td></tr>
+<tr><td><code>&gt;</code> first</td><td>Commands (open Settings, New Stream…, Switch Theme, pin, and so on).</td></tr>
+<tr><td><code>/</code> first</td><td>Files of the target folder, and notes.</td></tr>
+<tr><td><code>*</code></td><td>Search every project.</td></tr>
+<tr><td><kbd>Enter</kbd></td><td>Run the selected row.</td></tr>
+<tr><td><span class="k"><kbd>⌘↵</kbd><span class="sep">/</span><kbd>Ctrl+Enter</kbd></span></td><td>When other agents work in the target folder: queue the new task behind them.</td></tr>
+</table></div>
+<p>The bar has the same agent chip and Autopilot chips as the full New task form. It also lists running apps (<i>Open … logs</i>).</p>
+
+<h2>The project page</h2>
+<p>Pick a project in the scope menu, click the project name in a task header, or run <span class="ui">Open Project Map</span> from the command bar. You get:</p>
+<ul>
+<li><b>A header</b> with the project name, its host and folder, counts of streams, open tasks and apps running, and the buttons <span class="ui">Settings</span>, <span class="ui">Move to…</span> (where offered), <span class="ui">New stream</span> and <span class="ui">New task</span>.</li>
+<li><b>Streams.</b> One row per stream: a colour, the name, a <span class="ui">⋯</span> menu (also on right-click), the branch and whether it has its own worktree, a state line (dirty files, "2 ahead of main", "up to date with main", how long it has been quiet), the stream's commands with <span class="ui">Run</span> and <span class="ui">Logs</span>, and a dashed <span class="ui">+ Task</span> chip. That chip puts the compose box on this stream.</li>
+<li><b>Branches · newest first.</b> A git graph of the project's branches with open tasks drawn dashed at the tip of their branch, and finished tasks as ticked commits (<span class="ui">Show done tasks · N</span>). Hover for a card; click a task to open it. Without a git graph (SSH and shell projects) the heading reads <i>Open tasks</i>.</li>
+<li><b>Activity.</b> A 16-week commit heatmap, the last commit, and counts of tasks created and notes written. <span class="ui">History</span> opens a year view.</li>
+<li><b>Token cards and Schedules.</b> A card of token use where available, and the <a href="automation.html">Schedules</a> card.</li>
+<li><b><i>N archived streams</i></b> under the stream list: closed streams, readable but not live.</li>
+</ul>
+
+<h2>The run dock and status bar</h2>
+<ul>
+<li><b>Run dock</b>, over the bottom of the Inbox column: appears only while a stream command runs or has crashed, or an Autopilot loop is under way. A command row opens its log and has <span class="ui">Restart</span> and <span class="ui">Stop</span>; a crashed one offers to run again or dismiss. More than three fold into one header.</li>
+<li><b>Status bar</b> along the bottom: a chip for your machines (this Mac, servers, SSH boxes) that turns loud only when one is in trouble; chips for your Claude plan limits; and a phone icon that speaks up only when it wants you, for example a pairing to accept.</li>
+</ul>
+
+<h2>Inside a task</h2>
+<p>Opening a row fills the right side. The header reads <code>project › stream +N › task name</code>. On the right of it sit the Autopilot pill (when on), the pin, <span class="ui">Snooze</span>, <span class="ui">✓ Done ▾</span>, a run button for the stream's commands, and the task menu (<span class="ui">…</span>). The agent conversation takes the full width. Everything else lives in the <b>Bench</b> drawer under it. See <a href="tabs.html">Other tabs</a>.</p>
+<p>With <span class="ui">Leave the task after sending</span> on (it is by default), sending a prompt empties the window so you can pick the next task. The reply comes back unread in the Inbox. Pinned tasks stay open.</p>
+
+<div class="pager"><a href="landing.html">← Landing and closing</a><a href="tasks.html">Starting tasks →</a></div>
+
+</main>
+</div>
+</body>
+</html>

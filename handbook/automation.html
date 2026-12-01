@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Queue, schedules, run commands · DevTool handbook</title>
+<meta name="description" content="Work that waits for a free folder, work that repeats, and the commands that run your app.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top"><a class="brand" href="index.html">DevTool handbook</a><span class="sub">How to work with it day to day</span></header>
+<details class="mnav"><summary>Pages</summary><ol><li><a href="index.html">Start here</a></li><li><a href="concepts.html">Concepts</a></li><li><a href="landing.html">Landing and closing</a></li><li><a href="desk.html">The desk</a></li><li><a href="tasks.html">Starting tasks</a></li><li><a href="autopilot.html">Autopilot</a></li><li><a href="automation.html" aria-current="page">Queue, schedules, run commands</a></li><li><a href="agents.html">Agent tabs</a></li><li><a href="tabs.html">Other tabs</a></li><li><a href="projects.html">Projects and hosts</a></li><li><a href="settings.html">Settings tour</a></li><li><a href="recipes.html">Recipes</a></li><li><a href="troubleshooting.html">Troubleshooting and FAQ</a></li><li><a href="shortcuts.html">Shortcuts</a></li></ol></details>
+<div class="shell">
+<nav class="side" aria-label="Pages"><ol><li><a href="index.html">Start here</a></li></ol><div class="grp">Understand</div><ol><li><a href="concepts.html">Concepts</a></li><li><a href="landing.html">Landing and closing</a></li></ol><div class="grp">Work day to day</div><ol><li><a href="desk.html">The desk</a></li><li><a href="tasks.html">Starting tasks</a></li><li><a href="autopilot.html">Autopilot</a></li><li><a href="automation.html" aria-current="page">Queue, schedules, run commands</a></li></ol><div class="grp">Tools</div><ol><li><a href="agents.html">Agent tabs</a></li><li><a href="tabs.html">Other tabs</a></li><li><a href="projects.html">Projects and hosts</a></li><li><a href="settings.html">Settings tour</a></li></ol><div class="grp">Look up</div><ol><li><a href="recipes.html">Recipes</a></li><li><a href="troubleshooting.html">Troubleshooting and FAQ</a></li><li><a href="shortcuts.html">Shortcuts</a></li></ol></nav>
+<main id="main">
+<h1>Queue, schedules, run commands</h1>
+<p class="lead">Work that waits for a free folder, work that repeats, and the commands that run your app.</p>
+<p>These are three separate features. They share one idea: DevTool's background process does the work, so no window has to be open for most of it.</p>
+
+<h2>Waiting for a free folder: the queue choice</h2>
+<p>When you start a task in a folder another agent is using, the <a href="tasks.html#samefolder">same-folder warning</a> offers <span class="ui">Queue</span>. A queued task:</p>
+<ul>
+<li>is filed as a normal task, but listed under <span class="ui">Snoozed</span>;</li>
+<li>keeps its prompt until no other agent works in its folder, then DevTool sends it that first prompt by itself (the oldest queued task in a folder goes first);</li>
+<li>can be started early with <span class="ui">Start now</span> (the row's button, or <kbd>W</kbd>);</li>
+<li>has to be a chat start without images. A terminal task cannot wait.</li>
+</ul>
+
+<h2>The prompt queue</h2>
+<p>This is a second, separate feature: a list of prompts you plan ahead. Each becomes a new Claude chat task in its stream when it runs. Every stream runs its own prompts <b>one at a time</b>, so streams (each on its own branch) move in parallel.</p>
+<ul>
+<li>Each stream has a <span class="ui">Run next automatically</span> switch. With it on, the stream starts its next prompt whenever nothing it started earlier is still running: the task it started went from working to idle, or was closed. A task that is waiting for your answer counts as not finished.</li>
+<li>An agent that dies, or a start that fails, switches the stream's auto-run off.</li>
+<li><span class="ui">Run now</span> starts one prompt right away, whether or not auto-run is on.</li>
+<li>The running is done by DevTool's main process, so the queue keeps going with no window open.</li>
+</ul>
+<div class="warn">
+<p><b>Where to edit it.</b> In the desktop code I read, nothing lets you add, edit or reorder queued prompts. The <b>phone app</b> does: a project's screen has a <span class="ui">Queue</span> section with <span class="ui">Add to queue</span>, <span class="ui">Run next automatically</span>, <span class="ui">Run now</span>, edit, move and remove. This handbook therefore treats the prompt queue as a phone feature. See <a href="projects.html#phone">Phone pairing</a>.</p>
+</div>
+
+<h2>Schedules</h2>
+<p>A schedule is a prompt that a project runs again and again: "every week, check whether bug #123 is fixed." Each run is a <b>new Claude chat task</b> in the schedule's stream, started by DevTool with no window needed.</p>
+<h3>Where they live</h3>
+<p>On the <a href="desk.html">project page</a>, in the <span class="ui">Schedules</span> card near the bottom. Schedules run only for projects on this computer; SSH, DevTool-server and custom shell projects are left out.</p>
+<h3>Making one</h3>
+<ol class="steps">
+<li>Open the project page and press <span class="ui">New schedule</span>.</li>
+<li><b>Name</b>: short title (up to 120 characters). Every run's task carries a clock mark with this name.</li>
+<li><b>Prompt for each run</b>: write a complete brief. Each run starts a fresh agent that knows nothing of earlier runs. Say what counts as worth reporting.</li>
+<li><b>Every</b> N <i>hours</i>, <i>days</i> or <i>weeks</i> (whole numbers; at most 720 hours, 365 days or 52 weeks).</li>
+<li><b>First run</b>: a date and time. Later runs keep that time of day, so "Monday 9:00" stays Monday 9:00 across daylight saving time.</li>
+<li><b>Stream</b>: only asked when the project has more than one. The default is <code>main</code>.</li>
+<li>Press <span class="ui">Create</span>.</li>
+</ol>
+<h3>What a run does</h3>
+<ul>
+<li>It starts a Claude task with your prompt.</li>
+<li><b>Nothing new:</b> the agent can say so through DevTool's <code>nothing_new</code> tool. When its turn ends, DevTool closes the task quietly.</li>
+<li><b>Something to report:</b> the task stays in your Inbox like any other.</li>
+<li>If the previous run is still working, the next one is skipped.</li>
+<li><b>DevTool has to be running.</b> Runs missed while it was closed collapse into <b>one</b> catch-up run at the next launch.</li>
+</ul>
+<h3>Managing them</h3>
+<p>Each schedule line shows its name, cadence (<i>every week</i>, <i>every 2 days</i>), its next run or <i>Paused</i>, and its latest run's outcome. Its buttons are <span class="ui">Run now</span>, <span class="ui">Pause</span> / <span class="ui">Resume</span> and <span class="ui">Edit</span>. Editing offers <span class="ui">Delete schedule</span>. A task that is a run shows the clock chip in its header; clicking it opens the schedule.</p>
+<p>An agent can also make schedules for you with its <code>schedule_task</code> tool; those are marked <i>Made by task "…"</i>.</p>
+
+<h2>Stream run commands</h2>
+<p>A <b>command</b> is a named shell line like <code>run</code> = <code>npm run dev</code> or <code>install</code> = <code>npm ci</code>. DevTool runs it in a terminal of its own that <b>no task owns</b>, in the stream's folder or in one task's worktree. Output is a log you open when you want it.</p>
+<h3>Setting commands up</h3>
+<ul>
+<li><b>For the whole project:</b> Project Settings, <span class="ui">Commands</span>. One row per command: a name and a command line (<i>e.g. npm run dev</i>). Rows have move up, move down and remove.</li>
+<li><b>For one stream:</b> the stream's menu, <span class="ui">Commands…</span>. A stream can add commands, or replace one by using the same name. On a stream row, commands that only repeat the project's fold into <i>Inherits dev, test from main</i>.</li>
+<li><span class="ui">Suggest with Claude</span> sits under the rows: <i>Claude reads the project and fills in its install and run commands for you to check.</i> While it works the button says <i>Claude is reading the project…</i>. It is not available for SSH projects. Check what it fills in before you save.</li>
+<li>An agent can also add them with its <code>set_command</code> tool.</li>
+</ul>
+<h3>Running them</h3>
+<table>
+<tr><th>Where</th><th>What you see</th></tr>
+<tr><td>Project page, stream row</td><td>Each command with a state dot, name, <span class="ui">Run</span> (or <span class="ui">Restart</span> and <span class="ui">Stop</span> while it runs) and <span class="ui">Logs</span>.</td></tr>
+<tr><td>Stream menu</td><td><span class="ui">Run &lt;name&gt;</span>, <span class="ui">Restart &lt;name&gt;</span>, <span class="ui">Stop &lt;name&gt;</span>, <span class="ui">&lt;name&gt; logs</span>.</td></tr>
+<tr><td>Task menu</td><td>The same commands, run in <b>this task's own worktree</b>; <span class="ui">Run here…</span> opens a picker (only for a task that has its own worktree). Running it again elsewhere moves it.</td></tr>
+<tr><td>Task header</td><td>A small play mark beside the stream name while a command runs, red after a failure. Clicking opens its log.</td></tr>
+<tr><td>Run dock</td><td>Running and crashed commands over the Inbox column, with a log, Restart, Stop.</td></tr>
+</table>
+<p>States read <i>Running</i>, <i>Stopped</i> (you stopped it), <i>Exited</i> and <i>Exited (1)</i> (ended by itself, with its exit code). A non-zero exit counts as a crash. Each command has its own run, so <code>install</code> can run while nothing else does, or <code>run</code> and <code>run (staging)</code> side by side. Logs open in the Bench of the task you are on, if it is in the same project, otherwise in a logs window.</p>
+<p>The stream menu also offers <span class="ui">Push to &lt;remote&gt;</span> when the repository has one, with the count of commits the remote lacks.</p>
+
+<div class="pager"><a href="autopilot.html">← Autopilot</a><a href="agents.html">Agent tabs →</a></div>
+
+</main>
+</div>
+</body>
+</html>

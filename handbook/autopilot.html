@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Autopilot · DevTool handbook</title>
+<meta name="description" content="Hand a task over from its first prompt to Done. It comes back to you only when something needs a person.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top"><a class="brand" href="index.html">DevTool handbook</a><span class="sub">How to work with it day to day</span></header>
+<details class="mnav"><summary>Pages</summary><ol><li><a href="index.html">Start here</a></li><li><a href="concepts.html">Concepts</a></li><li><a href="landing.html">Landing and closing</a></li><li><a href="desk.html">The desk</a></li><li><a href="tasks.html">Starting tasks</a></li><li><a href="autopilot.html" aria-current="page">Autopilot</a></li><li><a href="automation.html">Queue, schedules, run commands</a></li><li><a href="agents.html">Agent tabs</a></li><li><a href="tabs.html">Other tabs</a></li><li><a href="projects.html">Projects and hosts</a></li><li><a href="settings.html">Settings tour</a></li><li><a href="recipes.html">Recipes</a></li><li><a href="troubleshooting.html">Troubleshooting and FAQ</a></li><li><a href="shortcuts.html">Shortcuts</a></li></ol></details>
+<div class="shell">
+<nav class="side" aria-label="Pages"><ol><li><a href="index.html">Start here</a></li></ol><div class="grp">Understand</div><ol><li><a href="concepts.html">Concepts</a></li><li><a href="landing.html">Landing and closing</a></li></ol><div class="grp">Work day to day</div><ol><li><a href="desk.html">The desk</a></li><li><a href="tasks.html">Starting tasks</a></li><li><a href="autopilot.html" aria-current="page">Autopilot</a></li><li><a href="automation.html">Queue, schedules, run commands</a></li></ol><div class="grp">Tools</div><ol><li><a href="agents.html">Agent tabs</a></li><li><a href="tabs.html">Other tabs</a></li><li><a href="projects.html">Projects and hosts</a></li><li><a href="settings.html">Settings tour</a></li></ol><div class="grp">Look up</div><ol><li><a href="recipes.html">Recipes</a></li><li><a href="troubleshooting.html">Troubleshooting and FAQ</a></li><li><a href="shortcuts.html">Shortcuts</a></li></ol></nav>
+<main id="main">
+<h1>Autopilot</h1>
+<p class="lead">Hand a task over from its first prompt to Done. It comes back to you only when something needs a person.</p>
+<p>With Autopilot on, you do not watch the task. The agent works in auto mode. When its turn ends, DevTool checks that files changed, optionally gets a second opinion from Codex, then lands the task and moves it to the Done tab. Anything that needs a human stops the run and puts the task in <b>Needs you</b>.</p>
+
+<h2>Turning it on</h2>
+<div class="tw"><table>
+<tr><th>Where</th><th>How</th></tr>
+<tr><td>Compose box</td><td><span class="k"><kbd>⌘↵</kbd><span class="sep">/</span><kbd>Ctrl+Enter</kbd></span> instead of <kbd>Enter</kbd>. A Codex review is added if Settings, <span class="ui">AI Tools</span>, <span class="ui">Codex reviews Autopilot tasks</span> is on. That switch only shows when Codex is switched on.</td></tr>
+<tr><td>Full New task form, or the command bar</td><td>The <span class="ui">Autopilot</span> chip. It is <b>off by default, every time</b>. Once on, two more chips appear: <span class="ui">+ Codex review</span> (when Codex is on) and <span class="ui">Loop</span> (when the task can have its own worktree).</td></tr>
+</table></div>
+<p>Autopilot needs a project on <b>this computer</b> and a <b>chat</b> agent. It is not offered for SSH projects, DevTool-server projects or custom shell projects, and not for terminal agents.</p>
+
+<h2>Plain Autopilot</h2>
+<ol class="steps">
+<li>The agent works on your prompt in Auto mode (Codex in its Auto preset, because a question would hand the task straight back).</li>
+<li>When its turn ends, DevTool waits a moment to make sure it stayed ended. It also waits for background work the turn started, and for tasks the agent started.</li>
+<li>DevTool checks that <b>files changed</b>. In a task with its own worktree that means everything since it left the stream, committed or not. If nothing changed the run stops with <i>No files changed</i>.</li>
+<li>It lands the task exactly as <span class="ui">✓ Done</span> does (see <a href="landing.html">Landing and closing</a>). A conflict goes to the agent first. A task without a worktree of its own just closes.</li>
+<li>The row moves to the Done tab with a small <code>autopilot</code> mark.</li>
+</ol>
+<p>While it runs, the row says <code>autopilot</code>, and the task header shows a pill with a <b>×</b>. <span class="ui">Turn Autopilot off</span> leaves the task as it is and makes it yours. Pressing Done yourself also takes it off Autopilot first.</p>
+
+<h2>+ Codex review</h2>
+<p>After the agent's turn, a headless Codex reads the task's diff and reports. The row says <code>Autopilot · Codex reviewing</code>.</p>
+<ul>
+<li><b>No findings:</b> the task lands.</li>
+<li><b>Findings:</b> they go back to the agent once (<code>Autopilot · fixing Codex's findings</code>). When its fix turn ends, Codex reviews again.</li>
+<li><b>Still findings after the second review:</b> the run stops with <i>Codex still has findings: …</i>. At most two reviews happen.</li>
+</ul>
+
+<h2>Loop</h2>
+<p>A loop is for work you can score, like "make this page look right" or "make the benchmark faster". Instead of one review, independent judges score each round and the agent improves until every judge gives the target score or the rounds run out. A loop needs a task with its own worktree, because it makes commits and, when a round gets worse, puts the folder back. On main it asks for its own worktree.</p>
+<div class="tw"><table>
+<tr><th>Setting</th><th>Default</th><th>Meaning</th></tr>
+<tr><td><span class="ui">to N/10</span> (target)</td><td>8</td><td>The score every judge must give. 1 to 10.</td></tr>
+<tr><td><span class="ui">rounds</span></td><td>5</td><td>The most rounds the agent gets. At most 20.</td></tr>
+<tr><td>Judges: <span class="ui">Codex</span>, <span class="ui">Claude</span></td><td>both</td><td>Which judges are on, always in that order. With Codex off in Settings only Claude is offered.</td></tr>
+</table></div>
+<p>The settings you last used are remembered for the next loop.</p>
+<h3>How a loop runs</h3>
+<ol class="steps">
+<li><b>Round 0.</b> The first judge writes a rubric and scores the original state.</li>
+<li><b>Each round.</b> The agent improves the task. DevTool commits a <b>checkpoint</b> (<code>loop: round N</code>). The judges score it in order. A judge is asked only after the one before it gave the target.</li>
+<li><b>Success.</b> Every judge gave the target: the task lands.</li>
+<li><b>A worse round.</b> If the first judge's score is below the best round so far and under the target, the folder is <b>reset to the best round's checkpoint</b>, and the agent gets the findings and tries again.</li>
+<li><b>Out of rounds.</b> The folder goes back to the best round and the task is handed back to you.</li>
+</ol>
+<p>Judges are tasks of their own, working in the agent's folder while it waits. They build and run what the agent built, and they must not change files. You can open one from the <span class="ui">Watch Codex</span> or <span class="ui">Watch Claude</span> button. A strip above the task, <span class="ui">Loop</span>, shows one segment per round, the scores, and (when the agent showed them) screenshots, numbers and findings. Running loops also show in the run dock.</p>
+<p>If a loop stops while the agent had the turn (an API error, a question, Stop, a restart), writing to the task again resumes it from that round. One that stopped while judging, or out of rounds, stays yours.</p>
+
+<h2>What sends a task back to Needs you</h2>
+<p>When Autopilot stops, the task row reads <code>Autopilot stopped: &lt;reason&gt;</code>. It stays in <b>Needs you</b> until you write to it. Autopilot does not pick it up again (apart from the loop case above).</p>
+<div class="tw"><table>
+<tr><th>Reason on the row</th><th>What happened</th></tr>
+<tr><td><i>The agent asked you something</i></td><td>A question or plan approval.</td></tr>
+<tr><td><i>Wants a permission: …</i></td><td>A permission prompt the mode did not cover.</td></tr>
+<tr><td><i>The turn failed: …</i></td><td>An API error ended the turn.</td></tr>
+<tr><td><i>The agent exited</i></td><td>The agent's process ended.</td></tr>
+<tr><td><i>You stopped it</i></td><td>You pressed Stop.</td></tr>
+<tr><td><i>DevTool restarted before Autopilot finished</i></td><td>A restart ends the agent's turn, so a run still going at startup is handed back.</td></tr>
+<tr><td><i>No files changed</i></td><td>The agent finished without touching a file.</td></tr>
+<tr><td><i>Couldn't read what the task changed</i></td><td>Git could not tell (not a repository).</td></tr>
+<tr><td><i>Codex couldn't review: …</i>, <i>Codex still has findings: …</i></td><td>See above.</td></tr>
+<tr><td><i>Conflicts with &lt;stream&gt; the agent couldn't resolve</i></td><td>Landing conflicted and the agent's fix did not settle it. The banner is on the task; see <a href="landing.html">Landing and closing</a>.</td></tr>
+<tr><td><i>&lt;stream&gt; has local changes in the way</i></td><td>The landing was blocked.</td></tr>
+<tr><td><i>Couldn't land: …</i></td><td>Git refused for another reason.</td></tr>
+</table></div>
+
+<div class="tip">
+<p><b>Good prompts for Autopilot</b> say what "done" means and avoid questions. A prompt that makes the agent ask you something will stop the run at the first question.</p>
+</div>
+
+<div class="pager"><a href="tasks.html">← Starting tasks</a><a href="automation.html">Queue, schedules, run commands →</a></div>
+
+</main>
+</div>
+</body>
+</html>

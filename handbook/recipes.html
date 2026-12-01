@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Recipes · DevTool handbook</title>
+<meta name="description" content="Four things you will actually do, step by step.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top"><a class="brand" href="index.html">DevTool handbook</a><span class="sub">How to work with it day to day</span></header>
+<details class="mnav"><summary>Pages</summary><ol><li><a href="index.html">Start here</a></li><li><a href="concepts.html">Concepts</a></li><li><a href="landing.html">Landing and closing</a></li><li><a href="desk.html">The desk</a></li><li><a href="tasks.html">Starting tasks</a></li><li><a href="autopilot.html">Autopilot</a></li><li><a href="automation.html">Queue, schedules, run commands</a></li><li><a href="agents.html">Agent tabs</a></li><li><a href="tabs.html">Other tabs</a></li><li><a href="projects.html">Projects and hosts</a></li><li><a href="settings.html">Settings tour</a></li><li><a href="recipes.html" aria-current="page">Recipes</a></li><li><a href="troubleshooting.html">Troubleshooting and FAQ</a></li><li><a href="shortcuts.html">Shortcuts</a></li></ol></details>
+<div class="shell">
+<nav class="side" aria-label="Pages"><ol><li><a href="index.html">Start here</a></li></ol><div class="grp">Understand</div><ol><li><a href="concepts.html">Concepts</a></li><li><a href="landing.html">Landing and closing</a></li></ol><div class="grp">Work day to day</div><ol><li><a href="desk.html">The desk</a></li><li><a href="tasks.html">Starting tasks</a></li><li><a href="autopilot.html">Autopilot</a></li><li><a href="automation.html">Queue, schedules, run commands</a></li></ol><div class="grp">Tools</div><ol><li><a href="agents.html">Agent tabs</a></li><li><a href="tabs.html">Other tabs</a></li><li><a href="projects.html">Projects and hosts</a></li><li><a href="settings.html">Settings tour</a></li></ol><div class="grp">Look up</div><ol><li><a href="recipes.html" aria-current="page">Recipes</a></li><li><a href="troubleshooting.html">Troubleshooting and FAQ</a></li><li><a href="shortcuts.html">Shortcuts</a></li></ol></nav>
+<main id="main">
+<h1>Recipes</h1>
+<p class="lead">Four things you will actually do, step by step.</p>
+<p>Each recipe says what it assumes. The words in <span class="ui">bold</span> are labels on screen.</p>
+
+<h2>1. Fix a bug in parallel with another agent</h2>
+<p><b>Situation.</b> An agent is already working on a feature in your project's <code>main</code> stream. You want a second agent on a bug, without the two touching the same files.</p>
+
+<h3>If <span class="ui">Worktrees on main</span> is on</h3>
+<ol class="steps">
+<li>Click the compose box. Type <kbd>@</kbd> and pick the project (or leave the chip as it is if it is already right).</li>
+<li>Write the bug as a complete prompt: where it happens, what you expect, how to check it. Press <kbd>Enter</kbd>.</li>
+<li>The new task shows <i>Preparing worktree…</i> for a moment. It gets its own worktree, cut from the branch the project folder is on. No warning appears.</li>
+<li>Watch the Inbox. Open the task when it needs you or finishes. Review the changes in the Bench's <span class="ui">Changes</span> panel.</li>
+<li>Press <span class="ui">✓ Done</span> (<span class="k"><kbd>⌘E</kbd><span class="sep">/</span><kbd>Ctrl+E</kbd></span>). It lands into the project folder as one commit and the task moves to Done.</li>
+</ol>
+
+<h3>If it is off</h3>
+<ol class="steps">
+<li>Type the bug in the compose box. A yellow warning appears: <i>"…" is already working in the project folder. Two agents there edit the same files.</i></li>
+<li>Choose <span class="ui">Own worktree</span>. (It is offered only for <code>main</code>.) Press <kbd>Enter</kbd>.</li>
+<li>The bug fix starts now, in a worktree cut from the project folder's <b>last commit</b>. Uncommitted changes in the folder are not in it.</li>
+<li>Finish with <span class="ui">✓ Done</span>.</li>
+</ol>
+<div class="warn">
+<p><b>When Done is blocked.</b> Landing needs the project folder to be on its branch and free of uncommitted changes in files the landing touches. If the other agent has edited the same files in the folder, the banner says <i>&lt;stream&gt; has local changes in N files this landing touches</i>. Commit or stash them there, then press <span class="ui">Retry</span>. See <a href="landing.html">Landing and closing</a>.</p>
+</div>
+<p><b>The other route.</b> If the second job is big, make a worktree stream for it instead (recipe 2) so both lines have their own branch from the start.</p>
+
+<h2>2. Start a release stream and land three tasks into it</h2>
+<p><b>Assumes.</b> A git project on this computer with at least one branch to cut from.</p>
+<ol class="steps">
+<li>Press <span class="k"><kbd>⌘⌥N</kbd><span class="sep">/</span><kbd>Ctrl+Alt+N</kbd></span> (or <span class="ui">New stream</span> on the project page). Name it <code>0.7.0</code>. If your last stream was a version, DevTool offers the next minor.</li>
+<li>Leave <span class="ui">Works in</span> on <span class="ui">New worktree</span>. The <span class="ui">Branch</span> follows the name. <span class="ui">From</span> is the base branch (<code>main</code> if there is one). Press <span class="ui">Create stream</span>.</li>
+<li>In the compose box type <kbd>@</kbd>, pick <code>my-app › 0.7.0</code>, and give task one. <kbd>Enter</kbd>. Repeat for tasks two and three. Each gets its own worktree on <code>0.7.0--&lt;its-name&gt;</code>. They run side by side.</li>
+<li>As each finishes, review it, then press <span class="ui">✓ Done</span>. Each task is squashed into one commit and fast-forwarded onto <code>0.7.0</code>. Landings into one stream run one at a time, so press them in any order.</li>
+<li>If task three began before task one landed, its header shows <code>+1</code> next to the stream name. A conflict at its landing goes straight to the task's agent. You can also run <span class="ui">Update from stream</span> first to take in what landed.</li>
+<li>Open the project page. The <code>0.7.0</code> row shows how far ahead of <code>main</code> it is, and the graph shows your three ticked commits.</li>
+<li>To publish the branch: the stream's <span class="ui">⋯</span> menu, <span class="ui">Push to origin</span>.</li>
+<li>When the release is done, <span class="ui">⋯</span> then <span class="ui">Close stream</span>. In the dialog choose <span class="ui">Merge into main</span>, leave <span class="ui">Delete 0.7.0 after merging</span> ticked, and confirm. A merge commit joins the three commits to <code>main</code>. On a conflict nothing is merged and the stream stays open; <span class="ui">Resolve with AI</span> starts a task that merges <code>main</code> into the stream.</li>
+</ol>
+
+<h2>3. Fire and forget with Autopilot and a Codex review</h2>
+<p><b>Assumes.</b> A project on this computer; Claude Code and Codex installed.</p>
+<ol class="steps">
+<li>Settings, <span class="ui">AI Tools</span>: switch on <span class="ui">Claude Code</span> and <span class="ui">Codex</span>. Switch on <span class="ui">Codex reviews Autopilot tasks</span>.</li>
+<li>Write a prompt that says what "done" means and that the agent should not ask questions. For example: "Add rate limiting to the login route. Tests must pass with <code>npm test</code>. Do not ask me anything; choose sensible defaults."</li>
+<li>Press <span class="k"><kbd>⌘↵</kbd><span class="sep">/</span><kbd>Ctrl+Enter</kbd></span> in the compose box. (Or press <span class="ui">Options…</span>, switch <span class="ui">Autopilot</span> on, then <span class="ui">+ Codex review</span>, and press <kbd>Enter</kbd>.)</li>
+<li>Leave. The row says <code>autopilot</code> and sits in the Working tab. It goes through <i>Codex reviewing</i> and, if Codex had findings, <i>fixing Codex's findings</i>, then <i>landing</i>.</li>
+<li>Come back to one of two outcomes:
+  <ul>
+  <li>The row is in the <span class="ui">Done</span> tab with an <code>autopilot</code> mark: it landed.</li>
+  <li>The row is in <b>Needs you</b> saying <code>Autopilot stopped: …</code>. Open it. The reason says what happened (a question, no files changed, Codex still unhappy, a conflict). Write to the task to carry on by hand and press Done when satisfied.</li>
+  </ul>
+</li>
+</ol>
+<p>For work you can score, use <span class="ui">Loop</span> instead of a single review. See <a href="autopilot.html">Autopilot</a>.</p>
+
+<h2>4. Run a check every night</h2>
+<p><b>Assumes.</b> A project on this computer, DevTool left running overnight.</p>
+<ol class="steps">
+<li>Open the project page (pick the project in the scope menu). Find the <span class="ui">Schedules</span> card near the bottom and press <span class="ui">New schedule</span>.</li>
+<li><span class="ui">Name</span>: <i>Nightly dependency check</i>.</li>
+<li><span class="ui">Prompt for each run</span>: a complete brief. Each run is a fresh agent that remembers nothing. For example: "Run <code>npm outdated</code>. Report only packages with a new major version, with the changelog link. If there are none, say there is nothing new."</li>
+<li><span class="ui">Every</span> <code>1</code> <span class="ui">days</span>. <span class="ui">First run</span>: tomorrow at 02:00. Later runs keep that time of day.</li>
+<li>Press <span class="ui">Create</span>. Then press <span class="ui">Run now</span> on the schedule's line to test the prompt. The line shows the latest run's outcome.</li>
+<li>Each morning: runs that found nothing have closed themselves. A run with something to report is in your Inbox with a clock chip carrying the schedule's name.</li>
+</ol>
+<div class="warn">
+<p><b>Limits.</b> Runs happen only while DevTool is running. If it was closed at 02:00, missed runs become <b>one</b> catch-up run at the next launch. If last night's run is still working, the next one is skipped.</p>
+</div>
+
+<div class="pager"><a href="settings.html">← Settings tour</a><a href="troubleshooting.html">Troubleshooting →</a></div>
+
+</main>
+</div>
+</body>
+</html>
