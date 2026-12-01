@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starting tasks · DevTool handbook</title>
+<!-- Path from this page to the repo root, so code refs open the local file; the SHA shows in their tooltip -->
+<meta name="docs-repo-root" content="../">
+<meta name="docs-repo-sha" content="0857055">
+<!-- Hosted site: permalinks instead of local files (line numbers work only with this) -->
+<!-- <meta name="docs-repo-url" content="https://git.example.org/owner/repo/blob/main/">: code links when the pages are served over HTTP; opened as local files they use docs-repo-root -->
+<link rel="stylesheet" href="docs.css?v=9a2b40c2">
+</head>
+<body>
+<!-- Site navigation, breadcrumbs, the previous / next footer and the asset stamps are generated from site.json:
+     python3 <skill-dir>/scripts/build_nav.py <docs-folder>. Edit site.json, not these blocks. -->
+<!-- nav:site -->
+<nav class="site" aria-label="Pages"><ol>
+  <li><a href="index.html">Overview</a></li>
+  <li><a href="background.html">1 Concepts</a></li>
+  <li><a href="using.html" aria-current="true">2 Using</a></li>
+  <li><a href="recipes.html">3 Recipes</a></li>
+  <li><a href="troubleshooting.html">4 Troubleshooting</a></li>
+  <li><a href="glossary.html">Glossary</a></li>
+  <li><a href="reference.html">Reference</a></li>
+</ol>
+<ol class="sub" aria-label="Sub-pages of 2 Using">
+  <li><a href="using.html">2 Using</a></li>
+  <li><a href="using-tasks.html" aria-current="page">Starting tasks</a></li>
+  <li><a href="using-landing.html">Landing</a></li>
+  <li><a href="using-autopilot.html">Autopilot</a></li>
+  <li><a href="using-automation.html">Queue and schedules</a></li>
+  <li><a href="using-agents.html">Agents</a></li>
+  <li><a href="using-tabs.html">Other tabs</a></li>
+  <li><a href="using-remote.html">Projects and hosts</a></li>
+  <li><a href="using-settings.html">Settings and keys</a></li>
+  <li><a href="using-files.html">Files</a></li>
+</ol></nav>
+<!-- /nav:site -->
+
+<div class="layout">
+  <nav class="toc" aria-label="On this page"><ol id="toc"></ol></nav>
+
+  <main>
+    <header class="hero">
+      <!-- nav:crumbs -->
+<div class="crumbs"><a href="index.html">Handbook</a> › <a href="using.html">Using DevTool</a> › Starting tasks</div>
+<!-- /nav:crumbs -->
+      <span class="audience">For users</span>
+      <h1>Starting tasks</h1>
+      <p class="lede">Every way to start a task, the full New task form, the permission modes and the same-folder warning. After this page you know which button does what.</p>
+      <p class="read-first">Read first: <a href="using.html">Using DevTool</a> (the compose box and the Inbox).</p>
+      <div class="meta"><button class="theme-toggle" type="button" id="themeToggle">◐ Theme</button></div>
+    </header>
+
+<!-- page:content -->
+    <section id="ways">
+      <h2>Ways to start a task</h2>
+      <p class="lead">Several controls carry the words "New task", and they do different things. Most cases of "I clicked New task and nothing happened" come from mixing them up.</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>You use</th><th>You get</th></tr>
+        <tr><td>The compose box and <kbd>Enter</kbd></td><td>A task that starts at once, with your text as its first prompt. Claude, or the agent of <strong>Quick task</strong>, starts to work. See <a href="using.html#compose">The compose box</a>.</td></tr>
+        <tr><td><kbd>⌘N</kbd> / <kbd>Ctrl+N</kbd>, or <strong>New task</strong> or <strong>+ Task</strong> on the project page, or <strong>New task in …</strong> in the "+" menu of a tab bar</td><td>Your cursor moves into the compose box, aimed at that project or stream. Nothing is created yet. Type and press <kbd>Enter</kbd>.</td></tr>
+        <tr><td><strong>Options…</strong> in the compose box, or <strong>New Task with Options…</strong> in <kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd> (type <code>&gt;</code> first)</td><td>The full New task form. Your compose text goes with you.</td></tr>
+        <tr><td><strong>New task</strong> in a stream menu or a project menu (the <strong>⋯</strong> menus)</td><td>An empty task named <strong>New Task</strong>. It has no tab and no agent runs. It opens on a prompt box. See <a href="#empty-tasks">Empty tasks</a>.</td></tr>
+        <tr><td><strong>Start task in …</strong> in <kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd></td><td>A task that starts from the words that you typed, like the compose box.</td></tr>
+        <tr><td>Your phone, the agent of another task, a schedule</td><td>Tasks that DevTool starts for you. See <a href="using-agents.html#mcp">Agent tabs</a> and <a href="using-automation.html#schedules">Schedules</a>.</td></tr>
+      </table></div>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/Sidebar.tsx:160" data-ref-contains="deskEvents.focusCompose(where)" href="#">Sidebar.tsx</a> <a class="ref" data-ref="src/renderer/components/menus/EntityMenus.tsx:280" data-ref-contains="addEmptyTask(project.id)" href="#">EntityMenus.tsx</a> <a class="ref" data-ref="src/shared/types.ts:60" data-ref-contains="export const NEW_TASK_NAME" href="#">types.ts</a></p>
+    </section>
+
+    <section id="form">
+      <h2>The full New task form</h2>
+      <p class="lead">The form opens as a window titled <strong>New task in &lt;project&gt;</strong>. It offers every choice that the compose box hides. This section lists the parts of the form from top to bottom.</p>
+      <p>The first part is the project picker. Type to filter it. <strong>New project…</strong> and <strong>Use a directory…</strong> are at the bottom of the picker. A bare directory gives a task in a hidden project that DevTool makes for it. When the project has more than one stream, a stream chip follows (<strong>›</strong> and then the stream name).</p>
+      <ul>
+        <li><strong>Agent / Terminal.</strong> The switch at the top right. See <a href="#terminal-tasks">Agent task or terminal task</a>.</li>
+        <li><strong>The prompt box.</strong> <kbd>Enter</kbd> starts the task. <kbd>⌘↵</kbd> / <kbd>Ctrl+Enter</kbd> starts it on Autopilot. <kbd>Shift+Enter</kbd> adds a line. If you press <strong>Create task</strong> with an empty box, you get an empty task that opens without an agent.</li>
+        <li><strong>Agent chip.</strong> Choose Claude, Claude (terminal), Codex, Codex (terminal), Pi or Pi (terminal). The chip lists only the agents that you switched on in Settings. Codex chats and Pi chats are not offered for SSH projects.</li>
+        <li><strong>Model chip.</strong> Claude chat only. Before any chat has run, the list is Opus, Sonnet and Haiku.</li>
+        <li><strong>Mode chip.</strong> The permission mode, for Claude (chat or terminal). <kbd>Shift+Tab</kbd> cycles it.</li>
+        <li><strong>Effort chip.</strong> Claude chat only: Default, low, medium, high, xhigh and max.</li>
+        <li><strong>Folder chip.</strong> It shows only when the task would otherwise get its own worktree. The choice is <strong>Own worktree</strong> or <strong>&lt;stream&gt; worktree</strong> (or <strong>Project folder</strong>). The second choice makes the task work in the stream's folder, with nothing to land.</li>
+        <li><strong>Autopilot</strong>, <strong>+ Codex review</strong> and <strong>Loop.</strong> See <a href="using-autopilot.html">Autopilot</a>.</li>
+        <li><strong>Images.</strong> Paste or drop images into the box when the agent is a chat. An image needs a prompt to travel with.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/NewTaskModal.tsx:609" data-ref-contains="label={`Folder: ${inFolder ? folderLabel : &#x27;Own worktree&#x27;}`}" href="#">NewTaskModal.tsx</a> <a class="ref" data-ref="src/renderer/components/promptChips.tsx:16" data-ref-contains="const ALIAS_MODELS" href="#">promptChips.tsx</a></p>
+
+      <h3 class="chapter" id="terminal-tasks">Agent task or terminal task</h3>
+      <p>An agent task starts an agent with your prompt. A terminal task opens a terminal instead. In the form, the prompt box then becomes an optional start-up command (for example <code>npm run dev</code>). DevTool names the task after the command, or <strong>Terminal</strong> when the box is empty. In a custom shell project, the terminal runs the command of the project and takes no prompt.</p>
+      <p>The status of a terminal task comes from the terminal. The task lands in Needs you only when the program rings a real terminal bell.</p>
+    </section>
+
+    <section id="modes">
+      <h2>Permission modes</h2>
+      <p class="lead">A mode says how much Claude may do without a question. Pick it in the form, in the chip under the prompt box of an empty task, or later in the chat composer.</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Mode</th><th>Meaning</th></tr>
+        <tr><td><strong>Default</strong></td><td>Whatever your Claude settings choose.</td></tr>
+        <tr><td><strong>Ask</strong></td><td>Ask before edits and commands that your rules do not allow.</td></tr>
+        <tr><td><strong>Accept edits</strong></td><td>Edit files without a question. Still ask for commands.</td></tr>
+        <tr><td><strong>Plan</strong></td><td>Research and propose a plan. Change nothing.</td></tr>
+        <tr><td><strong>Auto</strong></td><td>The classifier of Claude approves safe actions.</td></tr>
+        <tr><td><strong>Bypass</strong></td><td>Never ask. Everything is allowed.</td></tr>
+      </table></div>
+      <ul>
+        <li>Claude tasks that you start from the compose box or from the command bar start in Auto.</li>
+        <li>In the full form, the agent and the mode start from what your last prompt used. At first the mode is Default.</li>
+        <li>A task on Autopilot runs in Auto unless you picked a mode yourself.</li>
+        <li><kbd>Shift+Tab</kbd> cycles Default, Ask, Accept edits, Plan and Auto. It skips Bypass.</li>
+        <li>Codex has its own picker inside its chat: <strong>Read only</strong>, <strong>Ask</strong>, <strong>Auto</strong> and <strong>Full access</strong>. On Autopilot, Codex uses Auto, because a question would hand the task straight back.</li>
+        <li>Pi has no modes.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/shared/claude-chat.ts:1768-1775" data-ref-contains="export const CHAT_PERMISSION_MODES" href="#">claude-chat.ts</a> <a class="ref" data-ref="src/renderer/components/promptChips.tsx:43" data-ref-contains="const MODE_CYCLE" href="#">promptChips.tsx</a> <a class="ref" data-ref="src/renderer/components/desk/deskStart.ts:124" data-ref-contains="{ mode: &#x27;auto&#x27; as const }" href="#">deskStart.ts</a> <a class="ref" data-ref="src/shared/claude-chat.ts:1782-1788" data-ref-contains="export const CODEX_CHAT_MODES" href="#">claude-chat.ts</a></p>
+    </section>
+
+    <section id="same-folder">
+      <h2>The same-folder warning</h2>
+      <p class="lead">Two agents in one folder edit the same files. When you start a task in a folder where another agent works at this time, a yellow box appears under the prompt. This section shows when the box appears and what each choice does.</p>
+      <p>The box reads: "Fix login bug" is already working in the project folder. Two agents there edit the same files. For a worktree stream, it reads "N agents are already working in the 0.7.0 worktree."</p>
+      <p>The box never appears when the new task gets its own worktree. It appears for main without task worktrees, for project-folder streams and for tasks that skip the worktree of their stream with the <strong>Folder</strong> chip. Terminal tasks in the form never warn.</p>
+      <p>The box asks what the start does. <kbd>Enter</kbd> and the send button follow your choice:</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Choice</th><th>What it does</th><th>When it is offered</th></tr>
+        <tr><td><strong>Queue</strong></td><td>Files the task as snoozed. When the other agents there finish, DevTool sends the first prompt by itself. The task waits in the Snoozed tab. <strong>Start now</strong> on the row ends the wait.</td><td>For chat agents, without images. It is the default when offered.</td></tr>
+        <tr><td><strong>Own worktree</strong></td><td>Starts at once in a worktree of its own, cut from the last commit of the project folder. Done lands it back into the folder.</td><td>Only for main, when its task worktrees are off and the project supports them.</td></tr>
+        <tr><td><strong>Start here</strong></td><td>Starts at once in the same folder, beside the other agents.</td><td>Always.</td></tr>
+      </table></div>
+      <ul>
+        <li>In the compose box, a <strong>New stream…</strong> link next to the warning makes a worktree stream and aims the box at it. The full form has its own stream picker.</li>
+        <li>Autopilot never waits in the queue. <kbd>⌘↵</kbd> / <kbd>Ctrl+Enter</kbd> starts it at once.</li>
+        <li>In the command bar, <kbd>⌘↵</kbd> / <kbd>Ctrl+Enter</kbd> means "queue it behind them".</li>
+      </ul>
+      <p class="callout">To avoid the warning, turn on <strong>Worktrees on main</strong> (Settings, <strong>Inbox</strong>) or work in a worktree stream.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/desk/deskStart.ts:178" data-ref-contains="export function busyChoices" href="#">deskStart.ts</a> <a class="ref" data-ref="src/renderer/components/desk/deskStart.ts:193" data-ref-contains="export function sameFolderWarning" href="#">deskStart.ts</a> <a class="ref" data-ref="src/renderer/components/desk/SameFolderWarning.tsx:29" data-ref-contains="New stream…" href="#">SameFolderWarning.tsx</a></p>
+    </section>
+
+    <section id="drafts">
+      <h2>Unsent drafts</h2>
+      <p class="lead">DevTool keeps what you typed. Three places hold a draft, and each place keeps it in a different way.</p>
+      <ul>
+        <li>The compose box keeps its text, and a start of the task clears it. <strong>Options…</strong> keeps the text, and the form clears it when it files the task.</li>
+        <li>The full form keeps what you typed when you close it without a start (<kbd>Esc</kbd>, a click outside or the close button). It keeps the prompt, the images, the destination, the agent and the settings. The form shows them again only when you open it on the same project and stream. It then says <strong>Your unsent prompt for this project is back.</strong> and offers a <strong>Clear</strong> link. A prompt for one project is never offered to another. The draft lives in memory in that window, so a restart empties it.</li>
+        <li>Drafts in the Inbox are a different thing: tasks that another agent proposed. See <a href="using.html#inbox">The Inbox</a>.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/NewTaskModal.tsx:80" data-ref-contains="const unsentDrafts = new Map" href="#">NewTaskModal.tsx</a></p>
+    </section>
+
+    <section id="empty-tasks">
+      <h2>Empty tasks and why they show no tab</h2>
+      <p class="lead">A task that you make from a stream menu, a project menu or the form with nothing typed has no tab. Its panel shows a prompt box instead. This section shows what that box and the worktree messages mean.</p>
+      <ul>
+        <li>The prompt box reads <strong>Describe the task for Claude — Enter to send, Shift+Enter for a new line</strong>. It has the chips <strong>Model</strong>, <strong>Mode</strong> and <strong>Effort</strong>. A send opens the agent tab with your prompt and names the task after it.</li>
+        <li>If no agent is switched on, or the project is a custom shell, the panel shows links for <strong>Terminal</strong> and <strong>Browser</strong> instead.</li>
+        <li>A task in a worktree stream shows <strong>Preparing worktree…</strong> (and <strong>Running worktree setup…</strong>) before its first tab opens.</li>
+        <li>If the setup needs your answer, the panel shows <strong>Run the worktree setup?</strong> with the commands. <strong>Run setup</strong> approves that exact file for the repository. If the file changes, DevTool asks again.</li>
+        <li>If git refuses, the panel shows <strong>Couldn't create the task's worktree</strong> with the error and a <strong>Retry</strong> button.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/TaskPromptBox.tsx:145" data-ref-contains="Describe the task for" href="#">TaskPromptBox.tsx</a> <a class="ref" data-ref="src/renderer/components/TaskWorktreePanel.tsx:6" data-ref-contains="Preparing worktree…" href="#">TaskWorktreePanel.tsx</a></p>
+      <p class="related">Next: <a href="using-landing.html">Landing and closing</a> explains what <strong>Done</strong> does with a task that has its own worktree.</p>
+    </section>
+<!-- /page:content -->
+
+    <!-- nav:pager -->
+<div class="next-page"><a href="using.html">← 2 Using</a><a href="using-landing.html">Landing →</a></div>
+<!-- /nav:pager -->
+  </main>
+</div>
+
+<script src="glossary.js?v=7f4a8567"></script>
+<script src="docs.js?v=15fe63d0"></script>
+<!-- page:script --><!-- /page:script -->
+</body>
+</html>

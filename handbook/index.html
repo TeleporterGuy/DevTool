@@ -3,70 +3,105 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
-<title>Start here · DevTool handbook</title>
-<meta name="description" content="How to work with DevTool day to day, for someone who has used Claude Code in a terminal and the Claude desktop app.">
-<link rel="stylesheet" href="style.css">
+<title>DevTool handbook</title>
+<meta name="docs-repo-root" content="../">
+<link rel="stylesheet" href="docs.css?v=9a2b40c2">
 </head>
 <body>
-<header class="top"><a class="brand" href="index.html">DevTool handbook</a><span class="sub">How to work with it day to day</span></header>
-<details class="mnav"><summary>Pages</summary><ol><li><a href="index.html" aria-current="page">Start here</a></li><li><a href="concepts.html">Concepts</a></li><li><a href="landing.html">Landing and closing</a></li><li><a href="desk.html">The desk</a></li><li><a href="tasks.html">Starting tasks</a></li><li><a href="autopilot.html">Autopilot</a></li><li><a href="automation.html">Queue, schedules, run commands</a></li><li><a href="agents.html">Agent tabs</a></li><li><a href="tabs.html">Other tabs</a></li><li><a href="projects.html">Projects and hosts</a></li><li><a href="settings.html">Settings tour</a></li><li><a href="recipes.html">Recipes</a></li><li><a href="troubleshooting.html">Troubleshooting and FAQ</a></li><li><a href="shortcuts.html">Shortcuts</a></li></ol></details>
-<div class="shell">
-<nav class="side" aria-label="Pages"><ol><li><a href="index.html" aria-current="page">Start here</a></li></ol><div class="grp">Understand</div><ol><li><a href="concepts.html">Concepts</a></li><li><a href="landing.html">Landing and closing</a></li></ol><div class="grp">Work day to day</div><ol><li><a href="desk.html">The desk</a></li><li><a href="tasks.html">Starting tasks</a></li><li><a href="autopilot.html">Autopilot</a></li><li><a href="automation.html">Queue, schedules, run commands</a></li></ol><div class="grp">Tools</div><ol><li><a href="agents.html">Agent tabs</a></li><li><a href="tabs.html">Other tabs</a></li><li><a href="projects.html">Projects and hosts</a></li><li><a href="settings.html">Settings tour</a></li></ol><div class="grp">Look up</div><ol><li><a href="recipes.html">Recipes</a></li><li><a href="troubleshooting.html">Troubleshooting and FAQ</a></li><li><a href="shortcuts.html">Shortcuts</a></li></ol></nav>
-<main id="main">
-<h1>DevTool handbook</h1>
-<p class="lead">How to work with DevTool day to day, for someone who has used Claude Code in a terminal and the Claude desktop app.</p>
-<p>DevTool is a desktop app that runs coding agents for you, several at a time, and keeps track of which ones need you. It hosts the agents you already know: Claude Code, Claude chat, Codex and Pi. It does not replace them. Your own logins and settings stay in charge.</p>
-<p>If you tried it and got stuck on the words <b>Task</b>, <b>New task</b> and <b>New stream</b>, that is normal. They mean something specific here. This page gives you the short version. The next page, <a href="concepts.html">Concepts</a>, gives you the full picture.</p>
+<!-- Site navigation, breadcrumbs, the previous / next footer, the page table and the asset stamps are generated
+     from site.json: python3 <skill-dir>/scripts/build_nav.py <docs-folder>. Edit site.json, not these blocks. -->
+<!-- nav:site -->
+<nav class="site" aria-label="Pages"><ol>
+  <li><a href="index.html" aria-current="page">Overview</a></li>
+  <li><a href="background.html">1 Concepts</a></li>
+  <li><a href="using.html">2 Using</a></li>
+  <li><a href="recipes.html">3 Recipes</a></li>
+  <li><a href="troubleshooting.html">4 Troubleshooting</a></li>
+  <li><a href="glossary.html">Glossary</a></li>
+  <li><a href="reference.html">Reference</a></li>
+</ol></nav>
+<!-- /nav:site -->
 
-<h2>The idea in one paragraph</h2>
-<p>You keep a list of <b>projects</b>. Inside a project, work is split into <b>streams</b>, which are lines of work on a branch (a release, a big feature). Inside a stream, each thing you ask an agent to do is a <b>task</b>. A task usually gets its own git worktree, so two agents never edit the same files. When a task is good, you press <b>Done</b>. DevTool commits it, squashes it into one commit and lands it into the stream. A task holds <b>tabs</b>: the agent, plus any terminals, browsers, notes or files you open beside it.</p>
+<div class="layout">
+  <nav class="toc" aria-label="On this page"><ol id="toc"></ol></nav>
+  <main>
+    <header class="hero">
+      <h1>DevTool handbook</h1>
+      <!-- REPLACE: what the software does, for whom, in the reader's words -->
+      <p class="lede">DevTool is a desktop app that runs coding agents for you, several at a time, and shows which ones need you. This handbook explains how to work with it day to day, for someone who has used Claude Code in a terminal or the Claude desktop app.</p>
+      <div class="meta"><button class="theme-toggle" type="button" id="themeToggle">◐ Theme</button></div>
+    </header>
 
-<table>
-<tr><th>You know this</th><th>In DevTool it is</th></tr>
-<tr><td>One <code>claude</code> session in one terminal</td><td>A <b>task</b> whose agent is a Claude Code (terminal) tab</td></tr>
-<tr><td>A chat in the Claude desktop app</td><td>A <b>task</b> whose agent is a Claude chat tab. It drives the same <code>claude</code> program with your login, settings and hooks, in DevTool's own window.</td></tr>
-<tr><td><code>git checkout -b feature</code> plus a new clone or worktree</td><td>A <b>stream</b> with its own worktree</td></tr>
-<tr><td>Opening a second terminal for a second agent</td><td>A second <b>task</b>. A task holds one agent, so a second agent is always a new task.</td></tr>
-<tr><td>Merging a feature branch by hand</td><td><b>Done</b>, which lands the task into its stream</td></tr>
+    <section id="what">
+      <h2>What it does</h2>
+      <p class="lead">DevTool hosts the agents that you already know: Claude Code, Claude chat, Codex and Pi. It does not replace them. Your own logins and settings stay in charge. DevTool adds a list of tasks, a worktree for each task and a way to finish each task into your git history.</p>
+      <p>You keep a list of projects. Inside a project, you split the work into streams: lines of work on a branch, such as a release or a big feature. Inside a stream, each job that you give to an agent is a task. A task usually gets its own git worktree, so two agents never edit the same files. When a task is good, you press <strong>Done</strong>. DevTool commits it, squashes it into one commit and lands it into the stream. A task holds tabs: the agent, and the terminals, browsers, notes or files that you open beside it.</p>
+
+      <figure class="figure-box">
+        <svg class="diagram" viewBox="0 0 720 90" role="img" aria-label="The workflow in five steps: add a project, give a task, the agent works, you answer, Done lands the task">
+          <a href="using-remote.html#add-project"><g class="node"><rect x="10" y="12" width="124" height="60" rx="8"/><text x="72" y="36" text-anchor="middle">Add a project</text><text class="small" x="72" y="56" text-anchor="middle">a folder or a host</text></g></a>
+          <path class="edge flow" d="M134,42 L152,42"/>
+          <a href="using.html#compose"><g class="node accent"><rect x="154" y="12" width="124" height="60" rx="8"/><text x="216" y="36" text-anchor="middle">Give a task</text><text class="small" x="216" y="56" text-anchor="middle">the compose box</text></g></a>
+          <path class="edge flow" d="M278,42 L296,42"/>
+          <a href="background.html#task-worktrees"><g class="node"><rect x="298" y="12" width="124" height="60" rx="8"/><text x="360" y="36" text-anchor="middle">Agent works</text><text class="small" x="360" y="56" text-anchor="middle">in its worktree</text></g></a>
+          <path class="edge flow" d="M422,42 L440,42"/>
+          <a href="using.html#inbox"><g class="node"><rect x="442" y="12" width="124" height="60" rx="8"/><text x="504" y="36" text-anchor="middle">You answer</text><text class="small" x="504" y="56" text-anchor="middle">rows in Needs you</text></g></a>
+          <path class="edge flow" d="M566,42 L584,42"/>
+          <a href="using-landing.html#landing"><g class="node accent"><rect x="586" y="12" width="124" height="60" rx="8"/><text x="648" y="36" text-anchor="middle">Done lands it</text><text class="small" x="648" y="56" text-anchor="middle">into the stream</text></g></a>
+        </svg>
+        <figcaption>The workflow in five steps. Click a step to read how it works.</figcaption>
+      </figure>
+    </section>
+
+    <section id="translation">
+      <h2>What you know, and what it is in DevTool</h2>
+      <p class="lead">The words Task, New task and New stream mean something specific in DevTool. This table maps the habits that you have to the parts of the app. <a href="background.html">Concepts</a> gives the full picture.</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>You know this</th><th>In DevTool it is</th></tr>
+        <tr><td>One <code>claude</code> session in one terminal</td><td>A task whose agent is a <strong>Claude Code</strong> (terminal) tab.</td></tr>
+        <tr><td>A chat in the Claude desktop app</td><td>A task whose agent is a <strong>Claude</strong> chat tab. It drives the same <code>claude</code> program, with your login, your settings and your hooks, in a window of DevTool.</td></tr>
+        <tr><td><code>git checkout -b feature</code> and a new clone or worktree</td><td>A stream with its own worktree.</td></tr>
+        <tr><td>A second terminal for a second agent</td><td>A second task. A task holds one agent, so a second agent is always a new task.</td></tr>
+        <tr><td>A merge of a feature branch by hand</td><td><strong>Done</strong>, which lands the task into its stream.</td></tr>
+      </table></div>
+      <p class="callout">Keys: DevTool shows <kbd>⌘</kbd> on a Mac and <kbd>Ctrl</kbd> on Windows and Linux. This handbook writes both, like <kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd>. A few hints inside the app always show <kbd>⌘</kbd>, also on Windows. The key still works there as <kbd>Ctrl</kbd>. Words in bold are labels that the app shows.</p>
+    </section>
+
+    <section id="paths">
+      <h2>Where to start</h2>
+      <p class="lead">Each reader path starts on a different page. Follow the links down to the depth that you need.</p>
+      <div class="paths">
+        <a class="path" href="background.html"><strong>Understand the model</strong><span>Project, stream, task and tab, and where each task works. No steps, only the ideas.</span></a>
+        <a class="path" href="using.html"><strong>Use the app</strong><span>The first ten minutes, the compose box, the Inbox, then one page for each feature.</span></a>
+        <a class="path" href="recipes.html"><strong>Follow a recipe</strong><span>A bug fix beside another agent, a release stream, a run on Autopilot, a nightly check.</span></a>
+      </div>
+      <p>If something does not work as you expect, open <a href="troubleshooting.html">Troubleshooting</a>. The <a href="glossary.html">Glossary</a> explains every term of DevTool.</p>
+    </section>
+
+    <section id="pages">
+      <h2>Pages</h2>
+      <p class="lead">Every page of the handbook in reading order. The sub-pages of Using are listed on the page <a href="using.html">Using DevTool</a>.</p>
+      <!-- nav:pages -->
+<table class="data">
+  <tr><th>Page</th><th>For</th><th>What it holds</th></tr>
+  <tr><td><a href="background.html">1 Concepts</a></td><td>everyone</td><td>Project, stream, task and tab; git worktrees and where each task works; the ideas the rest of the handbook rests on</td></tr>
+  <tr><td><a href="using.html">2 Using</a></td><td>users</td><td>The main screen: compose box, Inbox, command bar, project page; the first ten minutes</td></tr>
+  <tr><td><a href="recipes.html">3 Recipes</a></td><td>users</td><td>Step by step: parallel bug fix, release stream, Autopilot with review, nightly schedule</td></tr>
+  <tr><td><a href="troubleshooting.html">4 Troubleshooting</a></td><td>users</td><td>Why a task shows no tab or sits in Needs you, blocked landings, missing agents</td></tr>
+  <tr><td><a href="glossary.html">Glossary</a></td><td>everyone</td><td>Every term and short name, A to Z</td></tr>
+  <tr><td><a href="reference.html">Reference</a></td><td>everyone</td><td>Decision index, follow-ups, build history</td></tr>
 </table>
+<!-- /nav:pages -->
+    </section>
 
-<h2>Your first ten minutes</h2>
-<ol class="steps">
-<li><b>Switch an agent on.</b> Open Settings, then <span class="ui">AI Tools</span>. In a fresh config Claude Code, Codex and Pi are all off. Turn on the ones you use. If DevTool cannot find the program, set <span class="ui">Command path</span> in the same page. See <a href="settings.html">Settings</a>.</li>
-<li><b>Add a project.</b> Open the scope menu at the top of the left column and choose <span class="ui">+ New project…</span>. Pick a host (<span class="ui">This Mac</span> for a local folder) and a folder. See <a href="projects.html">Projects</a>.</li>
-<li><b>Answer the worktree question.</b> On a fresh install DevTool asks <i>Give each task its own worktree?</i> with the answers <span class="ui">Use worktrees</span> and <span class="ui">Work in the project folder</span>. If unsure, use worktrees. You can change it later in Settings, under <span class="ui">Inbox</span>.</li>
-<li><b>Give a task.</b> Click the box that says <i>Ask or give a task…</i>, type what you want, press <kbd>Enter</kbd>. The task appears in the Inbox as a row and starts working.</li>
-<li><b>Come back when it asks.</b> Rows that need you move to the top, under <i>Needs you</i>. Open one, read, answer.</li>
-<li><b>Finish it.</b> When you are happy, press <span class="k"><kbd>⌘E</kbd><span class="sep">/</span><kbd>Ctrl+E</kbd></span> or click <span class="ui">Done</span>. The work lands into the stream and the task moves to the Done tab.</li>
-</ol>
 
-<h2>Where to read next</h2>
-<ul class="cards">
-<li><a href="concepts.html"><b>Concepts</b><span>Project, stream, task, tabs, worktrees. The model behind everything.</span></a></li>
-<li><a href="landing.html"><b>Landing and closing</b><span>What Done does, what a conflict looks like, closing a stream.</span></a></li>
-<li><a href="desk.html"><b>The desk</b><span>The Inbox, the compose box, ⌘K, the project page.</span></a></li>
-<li><a href="tasks.html"><b>Starting tasks</b><span>Compose box, the full form, modes, the same-folder warning.</span></a></li>
-<li><a href="autopilot.html"><b>Autopilot</b><span>Let a task go from prompt to Done by itself.</span></a></li>
-<li><a href="automation.html"><b>Queue, schedules, run commands</b><span>Work that waits, repeats or runs your app.</span></a></li>
-<li><a href="agents.html"><b>Agent tabs</b><span>Claude Code, Claude chat, Codex, Pi, and what DevTool adds.</span></a></li>
-<li><a href="tabs.html"><b>Other tabs</b><span>Terminal, editor, git panel, browser, notebooks, notes.</span></a></li>
-<li><a href="projects.html"><b>Projects and hosts</b><span>Local, SSH, DevTool servers, custom shells, your phone.</span></a></li>
-<li><a href="settings.html"><b>Settings tour</b><span>The few settings you need.</span></a></li>
-<li><a href="recipes.html"><b>Recipes</b><span>Step by step: parallel bug fix, release stream, nightly check.</span></a></li>
-<li><a href="troubleshooting.html"><b>Troubleshooting and FAQ</b><span>Why is my task in Needs you? Where are my worktrees?</span></a></li>
-<li><a href="shortcuts.html"><b>Shortcuts</b><span>Keys for Mac and for Windows and Linux.</span></a></li>
-</ul>
 
-<div class="note">
-<p><b>About keys.</b> DevTool shows <kbd>⌘</kbd> on a Mac and <kbd>Ctrl</kbd> on Windows and Linux. This handbook writes both, like <span class="k"><kbd>⌘K</kbd><span class="sep">/</span><kbd>Ctrl+K</kbd></span>. A few hints inside the app always show <kbd>⌘</kbd>, even on Windows; the key still works as <kbd>Ctrl</kbd>.</p>
+    <!-- nav:pager -->
+<div class="next-page"><span></span><a href="background.html">1 Concepts →</a></div>
+<!-- /nav:pager -->
+  </main>
 </div>
-
-<div class="note">
-<p><b>How this handbook was checked.</b> Every statement here was read from DevTool's source code, its README and its protocol notes. Where the code does not settle something, the handbook says nothing rather than guess. Screens change between versions, so the words in <span class="ui">bold</span> are the labels the code uses at the time of writing.</p>
-</div>
-
-</main>
-</div>
+<script src="glossary.js?v=7f4a8567"></script>
+<script src="docs.js?v=15fe63d0"></script>
 </body>
 </html>

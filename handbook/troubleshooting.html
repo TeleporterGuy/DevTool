@@ -3,137 +3,155 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
 <title>Troubleshooting and FAQ · DevTool handbook</title>
-<meta name="description" content="The confusions people hit most, with the reason for each.">
-<link rel="stylesheet" href="style.css">
+<!-- Path from this page to the repo root, so code refs open the local file; the SHA shows in their tooltip -->
+<meta name="docs-repo-root" content="../">
+<meta name="docs-repo-sha" content="0857055">
+<!-- Hosted site: permalinks instead of local files (line numbers work only with this) -->
+<!-- <meta name="docs-repo-url" content="https://git.example.org/owner/repo/blob/main/">: code links when the pages are served over HTTP; opened as local files they use docs-repo-root -->
+<link rel="stylesheet" href="docs.css?v=9a2b40c2">
 </head>
 <body>
-<header class="top"><a class="brand" href="index.html">DevTool handbook</a><span class="sub">How to work with it day to day</span></header>
-<details class="mnav"><summary>Pages</summary><ol><li><a href="index.html">Start here</a></li><li><a href="concepts.html">Concepts</a></li><li><a href="landing.html">Landing and closing</a></li><li><a href="desk.html">The desk</a></li><li><a href="tasks.html">Starting tasks</a></li><li><a href="autopilot.html">Autopilot</a></li><li><a href="automation.html">Queue, schedules, run commands</a></li><li><a href="agents.html">Agent tabs</a></li><li><a href="tabs.html">Other tabs</a></li><li><a href="projects.html">Projects and hosts</a></li><li><a href="settings.html">Settings tour</a></li><li><a href="recipes.html">Recipes</a></li><li><a href="troubleshooting.html" aria-current="page">Troubleshooting and FAQ</a></li><li><a href="shortcuts.html">Shortcuts</a></li></ol></details>
-<div class="shell">
-<nav class="side" aria-label="Pages"><ol><li><a href="index.html">Start here</a></li></ol><div class="grp">Understand</div><ol><li><a href="concepts.html">Concepts</a></li><li><a href="landing.html">Landing and closing</a></li></ol><div class="grp">Work day to day</div><ol><li><a href="desk.html">The desk</a></li><li><a href="tasks.html">Starting tasks</a></li><li><a href="autopilot.html">Autopilot</a></li><li><a href="automation.html">Queue, schedules, run commands</a></li></ol><div class="grp">Tools</div><ol><li><a href="agents.html">Agent tabs</a></li><li><a href="tabs.html">Other tabs</a></li><li><a href="projects.html">Projects and hosts</a></li><li><a href="settings.html">Settings tour</a></li></ol><div class="grp">Look up</div><ol><li><a href="recipes.html">Recipes</a></li><li><a href="troubleshooting.html" aria-current="page">Troubleshooting and FAQ</a></li><li><a href="shortcuts.html">Shortcuts</a></li></ol></nav>
-<main id="main">
-<h1>Troubleshooting and FAQ</h1>
-<p class="lead">The confusions people hit most, with the reason for each.</p>
+<!-- Site navigation, breadcrumbs, the previous / next footer and the asset stamps are generated from site.json:
+     python3 <skill-dir>/scripts/build_nav.py <docs-folder>. Edit site.json, not these blocks. -->
+<!-- nav:site -->
+<nav class="site" aria-label="Pages"><ol>
+  <li><a href="index.html">Overview</a></li>
+  <li><a href="background.html">1 Concepts</a></li>
+  <li><a href="using.html">2 Using</a></li>
+  <li><a href="recipes.html">3 Recipes</a></li>
+  <li><a href="troubleshooting.html" aria-current="page">4 Troubleshooting</a></li>
+  <li><a href="glossary.html">Glossary</a></li>
+  <li><a href="reference.html">Reference</a></li>
+</ol></nav>
+<!-- /nav:site -->
 
-<h2>Tasks and tabs</h2>
-<details class="fold" open><summary>My task shows no tab</summary>
-<p>Check these, in this order:</p>
-<ul>
-<li><b>It is an empty task.</b> A <span class="ui">New task</span> in a stream or project menu makes a task named <i>New Task</i> with no tab. It shows a prompt box. Type your prompt and press <kbd>Enter</kbd>, and the agent tab appears. See <a href="tasks.html">Starting tasks</a>.</li>
-<li><b>Its worktree is still being made.</b> The panel says <i>Preparing worktree…</i>, <i>Running worktree setup…</i>, <i>Run the worktree setup?</i> (answer it) or <i>Couldn't create the task's worktree</i> (press <span class="ui">Retry</span>).</li>
-<li><b>No agent is switched on.</b> You get Terminal and Browser links, or the message <i>No agent is switched on in Settings.</i> Open Settings, <span class="ui">AI Tools</span>.</li>
-<li><b>The tab is in the Bench.</b> With a chat agent the conversation fills the window. Terminals, files and notes are behind the strip <i>Terminal · Browser · Files · Changes · Notes</i>. Browsers show in a Side panel beside the conversation. Open the Bench with <kbd>⌃`</kbd> / <kbd>Ctrl+`</kbd>.</li>
-<li><b>It is waiting to be resumed.</b> After a restart, a Claude Code or Pi terminal tab with history waits for <span class="ui">Resume</span> (Settings, <span class="ui">Lazy-load Claude tasks</span>).</li>
-<li><b>It is queued.</b> A task started with <span class="ui">Queue</span> sits under <span class="ui">Snoozed</span> until the folder is free. <span class="ui">Start now</span> starts it.</li>
-</ul>
-</details>
+<div class="layout">
+  <nav class="toc" aria-label="On this page"><ol id="toc"></ol></nav>
 
-<details class="fold"><summary>I clicked "New task" and nothing was created</summary>
-<p><span class="k"><kbd>⌘N</kbd><span class="sep">/</span><kbd>Ctrl+N</kbd></span>, the project page's <span class="ui">New task</span> and <span class="ui">+ Task</span>, and the tab bar's <span class="ui">New task in …</span> only move your cursor to the compose box, aimed at that stream. Type, then press <kbd>Enter</kbd>.</p>
-</details>
+  <main>
+    <header class="hero">
+      <!-- nav:crumbs -->
+<div class="crumbs"><a href="index.html">Handbook</a> › 4 Troubleshooting</div>
+<!-- /nav:crumbs -->
+      <span class="audience">For users</span>
+      <h1>Troubleshooting and FAQ</h1>
+      <p class="lede">The questions that readers ask most often, each with the reason. After this page you can tell why a task shows no tab, why it sits in Needs you and why a landing stops.</p>
+      <p class="read-first">Read first: <a href="background.html">Concepts</a> and <a href="using.html">Using DevTool</a>.</p>
+      <div class="meta"><button class="theme-toggle" type="button" id="themeToggle">◐ Theme</button></div>
+    </header>
 
-<details class="fold"><summary>An agent isn't offered, or DevTool can't find its program</summary>
-<ul>
-<li>All three agents are off in a fresh config. Switch them on in Settings, <span class="ui">AI Tools</span>. Codex and Pi chats are not offered for SSH projects. A custom shell project offers no agents.</li>
-<li>When the program is not found DevTool says <i>Cannot find "claude". Set a command path in Settings → AI Tools, or add the folder that contains it to PATH.</i> Browse to the program in <span class="ui">Command path</span>.</li>
-<li>On Windows, npm installs agents as <code>.cmd</code> shims, usually in <code>%AppData%\npm</code>. Windows may report <i>Cannot create process, error code: 2</i> (not found) or <i>193</i> (a <code>.cmd</code> started directly). Setting <span class="ui">Command path</span>, or adding <code>%AppData%\npm</code> to <code>PATH</code>, fixes both.</li>
-<li>Claude Code's hooks need <code>curl</code>. On Windows DevTool looks for it in Git for Windows, and says <i>Cannot find curl</i> if it is missing.</li>
-<li>On a DevTool server the tab says <i>&lt;Agent&gt; isn't installed on &lt;server&gt;</i> with an <span class="ui">Install</span> button.</li>
-</ul>
-</details>
+<!-- page:content -->
+    <section id="tasks-tabs">
+      <h2>Tasks and tabs</h2>
+      <p class="lead">These questions are about a task that looks wrong: it shows no tab, it sits in Needs you, or it closed without a landing.</p>
 
-<details class="fold" id="needsyou"><summary>Why is my task in Needs you?</summary>
-<p>A task sits in <b>Needs you</b> when it cannot go on without a person. The reasons:</p>
-<ul>
-<li>The agent asked a question, or wants a <b>permission</b> your mode does not cover.</li>
-<li>A turn <b>failed</b> (an API error). Its row says so.</li>
-<li>A terminal task's program <b>rang the terminal bell</b>. Only the task's main terminal can do this; a dev server in a side terminal cannot.</li>
-<li>The task's <b>landing stopped</b> on a conflict or a blocked stream. It stays until you Retry or Abort, whatever you type meanwhile. The row reads <i>conflicts with &lt;stream&gt; in N files</i> or <i>&lt;stream&gt; has local changes</i>.</li>
-<li><b>Autopilot handed it back.</b> The row reads <i>Autopilot stopped: &lt;reason&gt;</i>. See <a href="autopilot.html">Autopilot</a>.</li>
-<li>The agent asked for a <b>secret</b>: <i>Needs secret: NAME</i>.</li>
-</ul>
-<p>A snooze does not hide these: a question or permission prompt wakes any snooze. Writing to the task takes an Autopilot hand-back out of Needs you.</p>
-<p>The related group <b>Answered</b> is different: the agent finished or stopped, and the last thing that happened was the agent's doing. It is not blocked, but it is your turn.</p>
-</details>
+      <h3 id="no-tab">My task shows no tab</h3>
+      <p>Check these causes, in this order:</p>
+      <ol class="steps">
+        <li>The task is empty. <strong>New task</strong> in a stream menu or a project menu makes a task named <strong>New Task</strong> with no tab. It shows a prompt box. Type your prompt and press <kbd>Enter</kbd>, and the agent tab appears. See <a href="using-tasks.html#empty-tasks">Empty tasks</a>.</li>
+        <li>Its worktree is still in preparation. The panel says <strong>Preparing worktree…</strong>, <strong>Running worktree setup…</strong>, <strong>Run the worktree setup?</strong> (answer it) or <strong>Couldn't create the task's worktree</strong> (press <strong>Retry</strong>).</li>
+        <li>No agent is switched on. You see links for <strong>Terminal</strong> and <strong>Browser</strong>, or the message <strong>No agent is switched on in Settings</strong>. Open Settings, <strong>AI Tools</strong>.</li>
+        <li>The tab is in the Bench. With a chat agent, the conversation fills the window. Terminals, files and notes are behind the strip <strong>Terminal · Browser · Files · Changes · Notes</strong>. Browsers show in a Side panel beside the conversation. Open the Bench with <kbd>Ctrl+`</kbd>.</li>
+        <li>The task waits to be resumed. After a restart, a Claude Code tab or a Pi terminal tab with history waits for a click on <strong>Resume</strong> (Settings, <strong>Lazy-load Claude tasks</strong>).</li>
+        <li>The task is queued. A task that you started with <strong>Queue</strong> waits under Snoozed, and DevTool starts it when the folder is free. <strong>Start now</strong> starts it at once.</li>
+      </ol>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/TaskWorktreePanel.tsx:65" data-ref-contains="Run the worktree setup?" href="#">TaskWorktreePanel.tsx</a> <a class="ref" data-ref="src/renderer/components/NewTaskModal.tsx:445" data-ref-contains="No agent is switched on in Settings" href="#">NewTaskModal.tsx</a></p>
 
-<details class="fold"><summary>I pressed Done and the task just closed. Nothing landed.</summary>
-<p>Landing only applies to a task with its <b>own worktree</b>. A task working in a shared folder (main without worktrees, a project-folder stream, any SSH task) has nothing to land, and Done closes it. The row's mark shows which kind it was: a branch icon is a worktree, a folder icon is the project folder.</p>
-<p>If a worktree task lands with <i>Nothing to land into &lt;stream&gt;</i>, the agent made no change that is not already in the stream.</p>
-</details>
+      <h3 id="nothing-created">I clicked "New task" and nothing was created</h3>
+      <p>Some controls only move your cursor to the compose box, aimed at that stream. They are <kbd>⌘N</kbd> / <kbd>Ctrl+N</kbd>, the <strong>New task</strong> and <strong>+ Task</strong> buttons of the project page, and <strong>New task in …</strong> in the tab bar. Type, then press <kbd>Enter</kbd>.</p>
 
-<details class="fold"><summary>I closed a task by mistake</summary>
-<p>Open the <span class="ui">Done</span> tab (last 30 days; <span class="ui">Show older</span> goes further). <span class="ui">Reopen</span> brings the task back. A reopened task is yours: it has no landing and no Autopilot. A task that had its own worktree comes back in one: restored from its branch if the branch still exists, otherwise a fresh worktree cut from the stream's tip. If you chose <span class="ui">Discard</span>, the branch is gone and so is unlanded work.</p>
-</details>
+      <h3 id="agent-missing">An agent is not offered, or DevTool cannot find its program</h3>
+      <ul>
+        <li>All three agents are off in a fresh config. Switch them on in Settings, <strong>AI Tools</strong>. Codex chats and Pi chats are not offered for SSH projects. A custom shell project offers no agents.</li>
+        <li>When DevTool does not find the program, it says <strong>Cannot find "claude"</strong>. Set a command path in Settings, <strong>AI Tools</strong>, or add the folder that holds the program to <code>PATH</code>. Use <strong>Browse</strong> in <strong>Command path</strong>.</li>
+        <li>On Windows, npm installs agents as <code>.cmd</code> shims, usually in <code>%AppData%\npm</code>. Windows can report <code>Cannot create process, error code: 2</code> (not found) or <code>193</code> (a <code>.cmd</code> started directly). A command path, or <code>%AppData%\npm</code> on <code>PATH</code>, fixes both.</li>
+        <li>The hooks of Claude Code need <code>curl</code>. On Windows, DevTool looks for it in Git for Windows and says <strong>Cannot find curl</strong> when it is missing.</li>
+        <li>On a DevTool server, the tab says <strong>&lt;Agent&gt; isn't installed on &lt;server&gt;</strong> with an <strong>Install</strong> button.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/resolve-agent-command.ts:73" data-ref-contains="Set a command path in Settings → AI Tools" href="#">resolve-agent-command.ts</a> <a class="ref" data-ref="src/main/resolve-agent-command.ts:36" data-ref-contains="Cannot find curl" href="#">resolve-agent-command.ts</a></p>
 
-<details class="fold"><summary>I can't move a task to another stream</summary>
-<p>A task with its own worktree stays in its stream: its branch was cut from that stream and lands back into it. The menu entry shows <i>has its own worktree</i> and is greyed.</p>
-</details>
+      <h3 id="needs-you">Why is my task in Needs you?</h3>
+      <p>A task sits in Needs you when it cannot go on without a person. The reasons are:</p>
+      <ul>
+        <li>The agent asked a question, or it wants a permission that your mode does not cover.</li>
+        <li>A turn failed (an API error). The row says so.</li>
+        <li>The program of a terminal task rang the terminal bell. Only the main terminal of the task can do this. A dev server in a side terminal cannot.</li>
+        <li>The landing of the task stopped on a conflict or a blocked stream. The task stays there, whatever you type. Press <strong>Retry</strong> or <strong>Abort</strong> to move it. The row reads <strong>conflicts with &lt;stream&gt; in N files</strong> or <strong>&lt;stream&gt; has local changes</strong>.</li>
+        <li>Autopilot handed the task back. The row reads <strong>Autopilot stopped: &lt;reason&gt;</strong>. See <a href="using-autopilot.html#handed-back">Autopilot</a>.</li>
+        <li>The agent asked for a secret: <strong>Needs secret: NAME</strong>.</li>
+      </ul>
+      <p>A snooze does not hide these tasks: a question or a permission prompt wakes every snooze. When you write to the task, an Autopilot hand-back leaves Needs you.</p>
+      <p>The group <strong>Answered</strong> is a different thing. The agent finished or stopped, and the last event was its own action. The task is not blocked, but it is your turn.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/desk/DeskColumn.tsx:663" data-ref-contains="label=&quot;Needs you&quot;" href="#">DeskColumn.tsx</a> <a class="ref" data-ref="src/shared/inbox-state.ts:40" data-ref-contains="if (!inbox.snoozeUntilAttention" href="#">inbox-state.ts</a></p>
 
-<h2>Landing</h2>
-<details class="fold"><summary>Landing is blocked</summary>
-<p>The banner on the task names the files. Git refused the fast-forward because the stream's own folder has uncommitted changes in files the landing touches. For a task in <code>main</code> that folder is your project folder. Commit or stash those changes, then press <span class="ui">Retry</span>. If the files are <b>untracked</b> in the stream's folder and the task brings in files at the same paths, <span class="ui">Move aside and retry</span> moves them out of the way without deleting them. The banner then tells you where they went. (By the code, the folder is <code>devtool-set-aside</code> inside the repository's git folder, although the confirm dialog calls it DevTool's config folder. Go by the folder the banner names.)</p>
-<p>A blocked landing with no file list and the message <i>The stream's worktree is not on &lt;branch&gt;</i> means someone checked out another branch in the stream's folder. Switch it back.</p>
-</details>
-<details class="fold"><summary>Landing hit a conflict</summary>
-<p>Two tasks changed the same lines. Press <span class="ui">Ask agent to fix</span>, or <span class="ui">I'll fix it</span> to open a terminal in the worktree. Resolve, <code>git add</code>, press <span class="ui">Retry</span>. <span class="ui">Abort</span> puts the branch back as it was. Details are in <a href="landing.html">Landing and closing</a>.</p>
-</details>
-<details class="fold"><summary>"The agent is working. Try again once it stops."</summary>
-<p>DevTool will not land or update a task while its agent works. Wait, or stop the agent. Done offers to stop it for you.</p>
-</details>
+      <h3 id="done-closed">I pressed Done and the task just closed. Nothing landed.</h3>
+      <p>Landing applies only to a task with its own worktree. A task that works in a shared folder (main without worktrees, a project-folder stream, any SSH task) has nothing to land, and Done closes it. The mark of the row shows which kind it was: a branch icon is a worktree, and a folder icon is the project folder.</p>
+      <p>If a worktree task lands with <strong>Nothing to land into &lt;stream&gt;</strong>, the agent made no change that the stream does not already have.</p>
 
-<h2>Where things are</h2>
-<details class="fold"><summary>Where do worktrees live on disk?</summary>
-<p>In the repository, under <code>.worktrees/</code>, in a folder named after the branch: <code>&lt;repo root&gt;/.worktrees/0.7.0</code> for a stream, <code>&lt;repo root&gt;/.worktrees/0.7.0--login-bug</code> for a task. Ask git with <code>git worktree list</code>. The task's agent and terminals start in that folder.</p>
-<p>DevTool keeps <code>.worktrees/</code> out of git by listing it in the repository's local exclude file when it sets worktrees up. If a task is closed without landing, its worktree folder goes; <span class="ui">Keep branch</span> leaves the branch in the repository.</p>
-</details>
+      <h3 id="closed-by-mistake">I closed a task by mistake</h3>
+      <p>Open the Done tab (the last 30 days; <strong>Show older</strong> goes further) and press <strong>Reopen</strong>. The task returns to the stream where it was closed, or to main when that stream is gone. A reopened task is yours: it has no landing and no Autopilot. A task that had its own worktree gets one again. DevTool restores it from the branch when the branch exists. Otherwise it cuts a fresh worktree from the tip of the stream. If you chose <strong>Discard</strong>, the branch is gone, and so is the work that did not land.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/shared/streams.ts:187" data-ref-contains="export function reopenedTask" href="#">streams.ts</a> <a class="ref" data-ref="src/main/task-worktree.ts:31" data-ref-contains="A reopened task can bring the worktree" href="#">task-worktree.ts</a></p>
 
-<details class="fold"><summary>Where does DevTool keep its own state? What are <code>~/.devtool</code> and <code>~/.devtool-dev</code>?</summary>
-<p>Your projects, streams, tasks and settings live in a <b>config folder</b> in your home folder:</p>
-<ul>
-<li><code>~/.devtool</code> for the installed app.</li>
-<li><code>~/.devtool-dev</code> for a development build run from source (<code>npm run dev</code>).</li>
-<li>Either can be overridden with the <code>DEVTOOL_CONFIG_DIR</code> environment variable.</li>
-</ul>
-<p>They are separate on purpose. DevTool saves <code>projects.json</code> as a full snapshot, last writer wins, so two copies sharing a folder would silently erase each other's changes. If you run both, you will see two different sets of projects. Inside the folder:</p>
-<ul>
-<li><code>projects.json</code> and <code>config.json</code>: your projects and settings. A damaged file is moved aside, not overwritten.</li>
-<li><code>backups/</code>: snapshots of <code>projects.json</code> taken when DevTool starts. The last 10 are kept.</li>
-<li><code>archive/&lt;project&gt;.json</code>: closed tasks and streams (the Done tab).</li>
-<li><code>secrets.json</code>: secrets you chose to remember, encrypted with your system keychain.</li>
-</ul>
-<p>On Windows "home" is your user folder, for example <code>C:\Users\you\.devtool</code>. Agents' own sessions and logins are kept by the agents, not here.</p>
-</details>
+      <h3 id="move-task">I cannot move a task to another stream</h3>
+      <p>A task with its own worktree stays in its stream. Its branch was cut from that stream and lands back into it. The menu entry shows <strong>has its own worktree</strong> and is grey.</p>
+    </section>
 
-<details class="fold"><summary>DevTool changed <code>.claude/settings.local.json</code> in my project</summary>
-<p>That is how it learns what Claude Code in a terminal is doing. It adds its own hook entries, leaves yours alone, and removes its own entries when the last tab using the folder closes. The file is kept out of git and out of landings.</p>
-</details>
+    <section id="landing-problems">
+      <h2>Landing</h2>
+      <p class="lead">These questions are about a landing that stops. The banner on the task always names the cause. See <a href="using-landing.html#banner">the banner</a> for every button.</p>
 
-<h2>Other questions</h2>
-<details class="fold"><summary>The same-folder warning keeps appearing</summary>
-<p>Another agent is working in the folder your new task would use. Pick <span class="ui">Queue</span>, <span class="ui">Own worktree</span> or <span class="ui">Start here</span>. To stop meeting it, turn on <span class="ui">Worktrees on main</span> or use a worktree stream. See <a href="tasks.html#samefolder">the warning</a>.</p>
-</details>
-<details class="fold"><summary>There is no Autopilot (or Loop, or Schedules) for my project</summary>
-<ul>
-<li>Autopilot and schedules are for projects on <b>this computer</b>: not SSH, DevTool-server or custom shell projects.</li>
-<li>Autopilot needs a <b>chat</b> agent. A terminal agent has no chip.</li>
-<li><span class="ui">+ Codex review</span> needs Codex switched on. <span class="ui">Loop</span> needs a task that can have its own worktree.</li>
-</ul>
-</details>
-<details class="fold"><summary>A server project is greyed out</summary>
-<p>The DevTool server is offline. Its projects stay in the list from the last snapshot, and open tabs say <i>&lt;server&gt; is offline, reconnecting…</i>. They reattach when it comes back. Settings, <span class="ui">Hosts</span> shows its state.</p>
-</details>
-<details class="fold"><summary>My Done tab is missing old tasks</summary>
-<p>Done shows the last 30 days; <span class="ui">Show older</span> reaches further. Settings, <span class="ui">Inbox</span>, <span class="ui">Keep done tasks</span> sets when old ones are deleted for good, with their terminal scrollback. Your agents' session files are not touched.</p>
-</details>
-<details class="fold"><summary>Shortcuts show ⌘ on Windows</summary>
-<p>A few hints, such as the compose box's <code>⌘↵ autopilot</code>, always draw the Mac symbol. The key is <kbd>Ctrl</kbd> there. See <a href="shortcuts.html">Shortcuts</a>.</p>
-</details>
+      <h3 id="blocked">Landing is blocked</h3>
+      <p>The banner on the task names the files. Git refused the fast-forward because the folder of the stream has uncommitted changes in files that the landing touches. For a task in main, that folder is your project folder. Commit or stash those changes, then press <strong>Retry</strong>.</p>
+      <p>Some files can be untracked in the folder of the stream, while the task brings in files at the same paths. <strong>Move aside and retry</strong> moves them out of the way. It deletes nothing. The banner then tells you where the files went. The confirm dialog and the code agree: DevTool moves the files into <code>set-aside/</code> in its config folder.</p>
+      <p>Sometimes a blocked landing has no list of files and says <strong>The stream's worktree is not on &lt;branch&gt;</strong>. Someone checked out another branch in the folder of the stream. Switch it back.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/task-landing.ts:691" data-ref-contains="private async setAsideUntracked" href="#">task-landing.ts</a> <a class="ref" data-ref="src/main/host/host-services.ts:523" data-ref-contains="setAsideDir: path.join(configDir, &#x27;set-aside&#x27;)" href="#">host-services.ts</a></p>
 
-<div class="pager"><a href="recipes.html">← Recipes</a><a href="shortcuts.html">Shortcuts →</a></div>
+      <h3 id="conflict">Landing hit a conflict</h3>
+      <p>Two tasks changed the same lines. Press <strong>Ask agent to fix</strong>, or press <strong>I'll fix it</strong> to open a terminal in the worktree. Resolve the files, run <code>git add</code> and press <strong>Retry</strong>. <strong>Abort</strong> puts the branch back as it was. See <a href="using-landing.html#banner">the banner</a>.</p>
 
-</main>
+      <h3 id="agent-working">"The agent is working. Try again once it stops."</h3>
+      <p>DevTool does not land or update a task while its agent works. Wait, or stop the agent. The Done button offers to stop it for you.</p>
+    </section>
+
+    <section id="other-questions">
+      <h2>Other questions</h2>
+      <p class="lead">These questions do not belong to one screen.</p>
+
+      <h3 id="same-folder-again">The same-folder warning keeps appearing</h3>
+      <p>Another agent works in the folder that your new task would use. Pick <strong>Queue</strong>, <strong>Own worktree</strong> or <strong>Start here</strong>. To stop meeting the warning, turn on <strong>Worktrees on main</strong> or use a worktree stream. See <a href="using-tasks.html#same-folder">the warning</a>.</p>
+
+      <h3 id="no-autopilot">There is no Autopilot, Loop or Schedules for my project</h3>
+      <ul>
+        <li>Autopilot is for projects on this computer: not for SSH projects, DevTool-server projects or custom shell projects.</li>
+        <li>Autopilot needs a chat agent. A terminal agent has no chip.</li>
+        <li><strong>+ Codex review</strong> needs Codex switched on. <strong>Loop</strong> needs a task that can have its own worktree.</li>
+        <li>Schedules are not offered for SSH projects and custom shell projects. A project on a DevTool server has schedules, and its server runs them.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/shared/autopilot.ts:55" data-ref-contains="export function autopilotSupported" href="#">autopilot.ts</a> <a class="ref" data-ref="src/renderer/components/desk/DeskSchedules.tsx:16" data-ref-contains="export function schedulesShown" href="#">DeskSchedules.tsx</a></p>
+
+      <h3 id="server-grey">A server project is grey</h3>
+      <p>The DevTool server is offline. Its projects stay in the list from the last snapshot, and open tabs say <strong>&lt;server&gt; is offline, reconnecting…</strong>. They attach again when the server comes back. Settings, <strong>Hosts</strong> shows its state.</p>
+
+      <h3 id="done-missing">Tasks are missing from my Done tab</h3>
+      <p>The Done tab shows the last 30 days. <strong>Show older</strong> reaches further. Settings, <strong>Inbox</strong>, <strong>Keep done tasks</strong> sets the age at which DevTool deletes tasks for good, with their terminal scrollback. The session files of your agents stay.</p>
+
+      <h3 id="cmd-on-windows">Shortcuts show ⌘ on Windows</h3>
+      <p>A few hints, such as the <strong>⌘↵ autopilot</strong> hint of the compose box, always draw the Mac symbol. On Windows and Linux the key is <kbd>Ctrl</kbd>. See <a href="using-settings.html#shortcuts">Shortcuts</a>.</p>
+
+      <h3 id="where-files">Where are my worktrees, my settings and my backups?</h3>
+      <p>The page <a href="using-files.html">Files that DevTool reads and writes</a> lists every folder and file, with the rules for each. For the question "why does my project have a <code>.claude/settings.local.json</code> that I did not write?", see <a href="using-files.html#hook-file">The hook file of Claude Code</a>.</p>
+    </section>
+<!-- /page:content -->
+
+    <!-- nav:pager -->
+<div class="next-page"><a href="recipes.html">← 3 Recipes</a><a href="glossary.html">Glossary →</a></div>
+<!-- /nav:pager -->
+  </main>
 </div>
+
+<script src="glossary.js?v=7f4a8567"></script>
+<script src="docs.js?v=15fe63d0"></script>
+<!-- page:script --><!-- /page:script -->
 </body>
 </html>

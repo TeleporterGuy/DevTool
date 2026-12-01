@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Other tabs · DevTool handbook</title>
+<!-- Path from this page to the repo root, so code refs open the local file; the SHA shows in their tooltip -->
+<meta name="docs-repo-root" content="../">
+<meta name="docs-repo-sha" content="0857055">
+<!-- Hosted site: permalinks instead of local files (line numbers work only with this) -->
+<!-- <meta name="docs-repo-url" content="https://git.example.org/owner/repo/blob/main/">: code links when the pages are served over HTTP; opened as local files they use docs-repo-root -->
+<link rel="stylesheet" href="docs.css?v=9a2b40c2">
+</head>
+<body>
+<!-- Site navigation, breadcrumbs, the previous / next footer and the asset stamps are generated from site.json:
+     python3 <skill-dir>/scripts/build_nav.py <docs-folder>. Edit site.json, not these blocks. -->
+<!-- nav:site -->
+<nav class="site" aria-label="Pages"><ol>
+  <li><a href="index.html">Overview</a></li>
+  <li><a href="background.html">1 Concepts</a></li>
+  <li><a href="using.html" aria-current="true">2 Using</a></li>
+  <li><a href="recipes.html">3 Recipes</a></li>
+  <li><a href="troubleshooting.html">4 Troubleshooting</a></li>
+  <li><a href="glossary.html">Glossary</a></li>
+  <li><a href="reference.html">Reference</a></li>
+</ol>
+<ol class="sub" aria-label="Sub-pages of 2 Using">
+  <li><a href="using.html">2 Using</a></li>
+  <li><a href="using-tasks.html">Starting tasks</a></li>
+  <li><a href="using-landing.html">Landing</a></li>
+  <li><a href="using-autopilot.html">Autopilot</a></li>
+  <li><a href="using-automation.html">Queue and schedules</a></li>
+  <li><a href="using-agents.html">Agents</a></li>
+  <li><a href="using-tabs.html" aria-current="page">Other tabs</a></li>
+  <li><a href="using-remote.html">Projects and hosts</a></li>
+  <li><a href="using-settings.html">Settings and keys</a></li>
+  <li><a href="using-files.html">Files</a></li>
+</ol></nav>
+<!-- /nav:site -->
+
+<div class="layout">
+  <nav class="toc" aria-label="On this page"><ol id="toc"></ol></nav>
+
+  <main>
+    <header class="hero">
+      <!-- nav:crumbs -->
+<div class="crumbs"><a href="index.html">Handbook</a> › <a href="using.html">Using DevTool</a> › Other tabs</div>
+<!-- /nav:crumbs -->
+      <span class="audience">For users</span>
+      <h1>Other tabs</h1>
+      <p class="lede">Terminal, files, the git panel, diff, browser, notebooks and notes: the tools that sit beside the agent. After this page you know where each tool is and which keys control it.</p>
+      <p class="read-first">Read first: <a href="using-agents.html">Agent tabs</a> (a task holds one agent, and the other tabs are tools for that task).</p>
+      <div class="meta"><button class="theme-toggle" type="button" id="themeToggle">◐ Theme</button></div>
+    </header>
+
+<!-- page:content -->
+    <section id="bench">
+      <h2>The Bench</h2>
+      <p class="lead">When a task has a chat agent, the conversation takes the full width. Everything else lives in a drawer under it: the Bench. It is closed at first, and you open it when you need it. Its strip reads <strong>Terminal · Browser · Files · Changes · Notes</strong> and has a chevron on the left.</p>
+      <ul>
+        <li>Open or close the Bench with the chevron or with <kbd>Ctrl+`</kbd>. This key is <kbd>Ctrl</kbd> on every system, also on a Mac. The menu item is <strong>View</strong>, <strong>Toggle Bench</strong>.</li>
+        <li>Click an item to show it. A click on the lit item closes the drawer. Drag the top edge of the strip to resize the drawer.</li>
+        <li><strong>Terminal</strong> and <strong>Browser</strong> open a tab of that kind the first time and show it afterwards. A count appears when there are several.</li>
+        <li><strong>Files</strong>, <strong>Changes</strong> and <strong>Notes</strong> are panels. When you open a file, a diff or a note from them, it shows in a pane at once.</li>
+        <li>The log of a command, opened from a run, gets an entry of its own on the strip with a small close mark.</li>
+        <li>A task without a chat tab (a terminal task, or a Claude Code terminal tab) shows its tabs at full size and has no drawer.</li>
+        <li>For projects on an SSH box and for custom shell projects, the strip has only <strong>Terminal</strong>, <strong>Browser</strong> and <strong>Notes</strong>.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/index.ts:263" data-ref-contains="label: &#x27;Toggle Bench&#x27;" href="#">index.ts</a> <a class="ref" data-ref="src/renderer/components/desk/DeskTaskBody.tsx:32" data-ref-contains="notes: &#x27;Notes&#x27;" href="#">DeskTaskBody.tsx</a> <a class="ref" data-ref="src/renderer/components/FileBrowserPanel.tsx:23" data-ref-contains="export function hasLocalFileTabs" href="#">FileBrowserPanel.tsx</a></p>
+    </section>
+
+    <section id="tab-basics">
+      <h2>Tab basics</h2>
+      <p class="lead">A task holds one agent. Everything else that you open in the task is a tool for that task. Where the tools show up depends on whether the task has a chat tab.</p>
+      <ul>
+        <li>The "+" of the tab bar offers <strong>Terminal</strong> (<kbd>⌘T</kbd> / <kbd>Ctrl+T</kbd>), <strong>Browser</strong>, <strong>Note</strong> and <strong>New task in …</strong>. It has no item for a second agent. A second agent is a new task.</li>
+        <li>Editor tabs, diff tabs and notebook tabs open from the <strong>Files</strong> and <strong>Changes</strong> panels, from the file tree and from the <code>/</code> mode of the command bar.</li>
+        <li>Right-click a tab for <strong>Rename tab</strong> (where it applies), <strong>Split right</strong> and <strong>Close tab</strong>. The main tab of a task (its agent or its terminal) closes only with the task.</li>
+        <li>Close the current tab with <kbd>⌘W</kbd> / <kbd>Ctrl+W</kbd>. Bring back the last closed tab with <kbd>⌘⇧T</kbd> / <kbd>Ctrl+Shift+T</kbd>.</li>
+        <li>Jump to a tab of the focused pane with <kbd>⌃1</kbd> to <kbd>⌃9</kbd> on a Mac, or <kbd>Alt+1</kbd> to <kbd>Alt+9</kbd> elsewhere. The numbers show while you hold the key.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/NewTabMenu.tsx:37" data-ref-contains="label: &#x27;Browser&#x27;" href="#">NewTabMenu.tsx</a> <a class="ref" data-ref="src/renderer/hooks/useMetaHeld.ts:17" data-ref-contains="export function isTabJumpKey" href="#">useMetaHeld.ts</a> <a class="ref" data-ref="src/renderer/components/TabBar.tsx:300" data-ref-contains="Rename tab" href="#">TabBar.tsx</a></p>
+    </section>
+
+    <section id="split-panes">
+      <h2>Split panes</h2>
+      <p class="lead">The tabs of a task sit in a single row of panes, side by side. You can make as many columns as you like.</p>
+      <ul>
+        <li>Right-click a tab and choose <strong>Split right</strong>. The menu offers it when the pane has more than one tab.</li>
+        <li>Or drag a tab to the left edge or the right edge of a pane to split there, or onto the tab bar of another pane to move it.</li>
+        <li>You can drag a divider to make panes wider or narrower, down to a tenth of the row. A pane that loses its last tab disappears, and the other panes share the room.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/shared/panes.ts:15" data-ref-contains="export const MIN_PANE_WIDTH = 0.1" href="#">panes.ts</a> <a class="ref" data-ref="src/shared/panes.ts:224" data-ref-contains="&quot;Split right&quot;: the tab moves" href="#">panes.ts</a></p>
+    </section>
+
+    <section id="terminal">
+      <h2>Terminal</h2>
+      <p class="lead">A terminal tab is a real terminal with a native shell. This section lists what it keeps, where it starts and which shell it uses.</p>
+      <ul>
+        <li>The terminal is xterm.js with a native shell. Its scrollback survives restarts. Search with <kbd>⌘F</kbd> / <kbd>Ctrl+F</kbd>. <strong>Copy on select</strong> is off by default. Switch it on in Settings (<strong>Terminal</strong>).</li>
+        <li>The terminal starts in the folder of the task, which is its worktree when it has one. When the project has a conda environment, a new terminal activates it after the login. Tabs that are already open keep their previous environment.</li>
+        <li>On Windows, terminals are Git Bash only. Settings, <strong>Terminal</strong>, <strong>Default shell</strong> lets you point at a <code>bash.exe</code>. An empty field finds the one of Git for Windows. On other systems the terminal uses your login shell.</li>
+        <li>In an SSH project, the terminal runs on the remote machine.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/Settings.tsx:214" data-ref-contains="label=&quot;Copy on select&quot;" href="#">Settings.tsx</a> <a class="ref" data-ref="src/shared/types.ts:1376" data-ref-contains="windowsTerminal: &#x27;git-bash&#x27;" href="#">types.ts</a></p>
+    </section>
+
+    <section id="files-editor-diff">
+      <h2>Files, editor and diff</h2>
+      <p class="lead">Three panels show the files of the task: the file tree, the editor and the git panel. All three work on the folder of the task.</p>
+      <ul>
+        <li><strong>Files</strong> is a tree of the folder of the task with a <strong>Filter</strong> box and the buttons <strong>New file</strong>, <strong>New folder</strong> and <strong>Collapse all</strong>. Right-click for rename, delete and more. Toggle the file browser with <kbd>⌘⇧E</kbd> / <kbd>Ctrl+Shift+E</kbd>.</li>
+        <li><strong>Editor.</strong> A Monaco editor (the editor engine of Visual Studio Code) with syntax colouring. <kbd>⌘S</kbd> / <kbd>Ctrl+S</kbd> saves. A dot in the corner means unsaved changes. Markdown files open as a preview, and a button switches to the source. Font, tab size, wrap, line numbers, whitespace and minimap are in Settings, <strong>Editor &amp; Diff</strong>.</li>
+        <li><strong>Changes</strong> is the git panel: the current branch and the changed files in staged and unstaged sections, <strong>Pull</strong>, <strong>Push</strong>, <strong>Stage all</strong>, a <strong>Commit message…</strong> box and a commit button. Each file has stage, unstage and discard (discard asks you to click again). Click a file to open its diff tab. The panel says <strong>No changes</strong> or <strong>Not a git repository</strong> when that is true.</li>
+        <li><strong>Diff tab.</strong> It shows the two sides next to each other by default. Settings has <strong>Diff layout</strong> and <strong>Ignore trim whitespace in diffs</strong> (on by default).</li>
+        <li>Files and Changes work for projects on this computer and on DevTool servers. For SSH projects they are not in the Bench.</li>
+        <li><strong>Open in an external editor.</strong> After you add an editor in Settings, <strong>Editor &amp; Diff</strong> (<strong>Add editor</strong>), a button <strong>Open in &lt;editor&gt;</strong> in the task header opens the folder of the task there. The header hides the button when it is narrow. The command bar has the same action.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/GitStatus.tsx:267" data-ref-contains="Stage all unstaged and untracked files" href="#">GitStatus.tsx</a> <a class="ref" data-ref="src/renderer/components/Settings.tsx:381" data-ref-contains="label=&quot;Ignore trim whitespace in diffs&quot;" href="#">Settings.tsx</a> <a class="ref" data-ref="src/renderer/components/OpenInIdeButton.tsx:31" data-ref-contains="Open in ${defaultEditor?.name" href="#">OpenInIdeButton.tsx</a></p>
+    </section>
+
+    <section id="browser">
+      <h2>Browser</h2>
+      <p class="lead">A browser tab is an embedded Chromium. The address bar says <strong>Type a URL, e.g. localhost:3000</strong>. It has <strong>Back</strong>, <strong>Forward</strong>, <strong>Reload</strong> (<kbd>⌘R</kbd> / <kbd>Ctrl+R</kbd>) and a toggle for the developer tools (<kbd>⌘⌥I</kbd> / <kbd>Ctrl+Alt+I</kbd>).</p>
+      <ul>
+        <li>With a chat agent, browser tabs open in the Side, to the right of the conversation, instead of in the drawer. The <strong>Browser</strong> item of the Bench shows or hides the Side. A page that the agent published as an artifact can take the whole task (<strong>Focus</strong>). <kbd>Esc</kbd> leaves Focus when you do not type.</li>
+        <li>For an SSH project, a switch routes pages through the remote host.</li>
+        <li>For a DevTool-server project, the tab says <strong>Pages load through &lt;server&gt;</strong>. <code>localhost</code> means the server, so <code>localhost:3000</code> is port 3000 of the server.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/BrowserTab.tsx:346" data-ref-contains="placeholder=&quot;Type a URL, e.g. localhost:3000&quot;" href="#">BrowserTab.tsx</a> <a class="ref" data-ref="src/renderer/components/BrowserTab.tsx:339" data-ref-contains="Pages load through ${serverName}" href="#">BrowserTab.tsx</a></p>
+    </section>
+
+    <section id="notebooks">
+      <h2>Notebooks</h2>
+      <p class="lead">A notebook tab is a native editor for <code>.ipynb</code> files. Open one from the Files panel.</p>
+      <ul>
+        <li>Only the focused cell is a live editor. The other code cells are coloured read-only previews.</li>
+        <li>The toolbar has <strong>Run cell</strong> (<kbd>⌘↵</kbd> / <kbd>Ctrl+Enter</kbd>), <strong>Run all</strong> (and run all above), <strong>Restart kernel</strong>, <strong>Interrupt</strong>, a button to clear all outputs and an environment picker.</li>
+        <li>A notebook runs against an <code>ipykernel</code> in the conda environment of the project, or in an override for the notebook. The environment needs <code>jupyter_client</code> and <code>ipykernel</code>. DevTool does not create or delete environments.</li>
+        <li>The output shows stream text, plain text, PNG images and errors.</li>
+        <li><kbd>⌘L</kbd> / <kbd>Ctrl+L</kbd> links a cell to the agent. <kbd>⌘⇧L</kbd> / <kbd>Ctrl+Shift+L</kbd> links the whole notebook.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/shared/notebook.ts:96" data-ref-contains="Install jupyter_client and ipykernel" href="#">notebook.ts</a> <a class="ref" data-ref="src/renderer/components/NotebookTab.tsx:688" data-ref-contains="title=&quot;Restart kernel&quot;" href="#">NotebookTab.tsx</a></p>
+    </section>
+
+    <section id="notes">
+      <h2>Notes</h2>
+      <p class="lead">Notes belong to the project, not to a task. Use them for things that you want to keep across tasks.</p>
+      <p>The <strong>Notes</strong> panel of the Bench lists them with <strong>New note</strong>. A double-click renames a note, and a context menu has <strong>Rename</strong>. A note opens in a tab of the task that you are in. Notes also appear in the <code>/</code> mode of the command bar.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/NewTabMenu.tsx:41" data-ref-contains="const note = createNote(projectId, &#x27;Untitled&#x27;)" href="#">NewTabMenu.tsx</a> <a class="ref" data-ref="src/main/notes-storage.ts:9" data-ref-contains="this.filePath = path.join(dir, &#x27;notes.json&#x27;)" href="#">notes-storage.ts</a></p>
+      <p class="related">Next: <a href="using-remote.html">Projects, hosts and the phone</a> covers where your projects can live.</p>
+    </section>
+<!-- /page:content -->
+
+    <!-- nav:pager -->
+<div class="next-page"><a href="using-agents.html">← Agents</a><a href="using-remote.html">Projects and hosts →</a></div>
+<!-- /nav:pager -->
+  </main>
+</div>
+
+<script src="glossary.js?v=7f4a8567"></script>
+<script src="docs.js?v=15fe63d0"></script>
+<!-- page:script --><!-- /page:script -->
+</body>
+</html>

@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Projects, hosts and the phone · DevTool handbook</title>
+<!-- Path from this page to the repo root, so code refs open the local file; the SHA shows in their tooltip -->
+<meta name="docs-repo-root" content="../">
+<meta name="docs-repo-sha" content="0857055">
+<!-- Hosted site: permalinks instead of local files (line numbers work only with this) -->
+<!-- <meta name="docs-repo-url" content="https://git.example.org/owner/repo/blob/main/">: code links when the pages are served over HTTP; opened as local files they use docs-repo-root -->
+<link rel="stylesheet" href="docs.css?v=9a2b40c2">
+</head>
+<body>
+<!-- Site navigation, breadcrumbs, the previous / next footer and the asset stamps are generated from site.json:
+     python3 <skill-dir>/scripts/build_nav.py <docs-folder>. Edit site.json, not these blocks. -->
+<!-- nav:site -->
+<nav class="site" aria-label="Pages"><ol>
+  <li><a href="index.html">Overview</a></li>
+  <li><a href="background.html">1 Concepts</a></li>
+  <li><a href="using.html" aria-current="true">2 Using</a></li>
+  <li><a href="recipes.html">3 Recipes</a></li>
+  <li><a href="troubleshooting.html">4 Troubleshooting</a></li>
+  <li><a href="glossary.html">Glossary</a></li>
+  <li><a href="reference.html">Reference</a></li>
+</ol>
+<ol class="sub" aria-label="Sub-pages of 2 Using">
+  <li><a href="using.html">2 Using</a></li>
+  <li><a href="using-tasks.html">Starting tasks</a></li>
+  <li><a href="using-landing.html">Landing</a></li>
+  <li><a href="using-autopilot.html">Autopilot</a></li>
+  <li><a href="using-automation.html">Queue and schedules</a></li>
+  <li><a href="using-agents.html">Agents</a></li>
+  <li><a href="using-tabs.html">Other tabs</a></li>
+  <li><a href="using-remote.html" aria-current="page">Projects and hosts</a></li>
+  <li><a href="using-settings.html">Settings and keys</a></li>
+  <li><a href="using-files.html">Files</a></li>
+</ol></nav>
+<!-- /nav:site -->
+
+<div class="layout">
+  <nav class="toc" aria-label="On this page"><ol id="toc"></ol></nav>
+
+  <main>
+    <header class="hero">
+      <!-- nav:crumbs -->
+<div class="crumbs"><a href="index.html">Handbook</a> › <a href="using.html">Using DevTool</a> › Projects and hosts</div>
+<!-- /nav:crumbs -->
+      <span class="audience">For users</span>
+      <h1>Projects, hosts and the phone</h1>
+      <p class="lede">Where your code lives, which kinds of project DevTool knows, what each project setting does and how a phone fits in. After this page you can add a project of any kind and pair a phone.</p>
+      <p class="read-first">Read first: <a href="background.html">Concepts</a> (a project holds streams).</p>
+      <div class="meta"><button class="theme-toggle" type="button" id="themeToggle">◐ Theme</button></div>
+    </header>
+
+<!-- page:content -->
+    <section id="add-project">
+      <h2>Adding a project</h2>
+      <p class="lead">You add a project once. DevTool then keeps its streams, tasks and notes. Every project gets a main stream.</p>
+      <ol class="steps">
+        <li>Open the scope menu at the top left of the Inbox column and press <strong>+ New project…</strong>. The command bar has <strong>New Project…</strong> too.</li>
+        <li>Pick a <strong>Host</strong>. <strong>This Mac</strong> is the default. <strong>+ Add a host…</strong> leaves for Settings.</li>
+        <li>On this computer or on a DevTool server, choose <strong>New folder</strong> or <strong>Existing folder</strong>. DevTool makes a new folder under your Projects folder (Settings, <strong>Inbox</strong>, <strong>Projects folder</strong>) and runs <code>git init</code> in it. For an existing folder, DevTool only picks it.</li>
+        <li>Give the project a name, or leave the name empty to use the name of the folder. Then create the project.</li>
+      </ol>
+      <p>A new project does not need a first commit for worktrees. DevTool makes one when the first worktree is asked for.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/Sidebar.tsx:266" data-ref-contains="label: &#x27;+ New project…&#x27;" href="#">Sidebar.tsx</a> <a class="ref" data-ref="src/renderer/components/desk/DeskNewProject.tsx:143" data-ref-contains="label: &#x27;New folder&#x27;" href="#">DeskNewProject.tsx</a> <a class="ref" data-ref="src/main/workspace-manager.ts:155" data-ref-contains="await this.ensureFirstCommit(repoRoot, baseBranch)" href="#">workspace-manager.ts</a></p>
+    </section>
+
+    <section id="kinds">
+      <h2>Kinds of project</h2>
+      <p class="lead">Settings, <strong>Hosts</strong> lists every place where code can run, in four kinds. A project picks one host when you make it. The kind decides which features the project has.</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Host</th><th>What it is</th><th>What you give up</th></tr>
+        <tr><td><strong>This Mac</strong> (local)</td><td>A folder on this computer. Its agents stop when the computer sleeps or DevTool quits.</td><td>Nothing. Every feature of this handbook works.</td></tr>
+        <tr><td><strong>DevTool servers</strong></td><td>A Linux or macOS machine of yours that runs the DevTool server. Its terminals and agents keep running while this computer sleeps, and your phone reaches it directly. Terminals, Claude Code, Codex and Pi tabs, Claude chat, files, the editor, diff, the git panel, notebooks, conda, streams with task worktrees and landing, and browser tabs all work there.</td><td>Autopilot is for projects on this computer. Reveal in Finder is not offered. Agent programs run on the server, with the logins of the server. Schedules and the prompt queue run on the server.</td></tr>
+        <tr><td><strong>SSH boxes</strong></td><td>Any machine that you can reach with <code>ssh</code>, with nothing to install. This computer opens every terminal over SSH.</td><td>The agents need this computer awake. Tasks share one folder: there is no worktree for each task, so nothing lands, and the same-folder warning applies. Codex chats and Pi chats are not offered. No Autopilot and no schedules. The Bench has no Files and no Changes.</td></tr>
+        <tr><td><strong>Custom shells</strong></td><td>A command that this computer runs to open each terminal, such as <code>docker exec -it mycontainer /bin/bash</code>, or the shell of a VM.</td><td>No agents and no prompt, no worktrees.</td></tr>
+      </table></div>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/settings/HostsSettings.tsx:33" data-ref-contains="const SECTIONS: Record" href="#">HostsSettings.tsx</a> <a class="ref" data-ref="src/shared/autopilot.ts:55" data-ref-contains="export function autopilotSupported" href="#">autopilot.ts</a> <a class="ref" data-ref="src/main/servers/host-routes.ts:229" data-ref-contains="a server project&#x27;s schedules are its server&#x27;s to run" href="#">host-routes.ts</a> <a class="ref" data-ref="src/shared/streams.ts:77" data-ref-contains="export function taskWorktreesSupported" href="#">streams.ts</a></p>
+
+      <h3 class="chapter">Adding the other kinds</h3>
+      <ul>
+        <li><strong>SSH box.</strong> Settings, <strong>Hosts</strong>, <strong>Add SSH box</strong>. One field takes <code>user@host[:port]</code>, with an optional key file. <strong>Test</strong> checks that this computer can reach the box. Then press <strong>Add</strong>. Choose the box as the host of a new project and give the path of the folder on the box. Right-click an SSH project for <strong>Reconnect SSH</strong>.</li>
+        <li><strong>Custom shell.</strong> Settings, <strong>Hosts</strong>, <strong>Add shell</strong>: a name and the command, for example <code>docker exec -it mycontainer /bin/bash</code>. A custom shell project has only a name and no folder.</li>
+        <li><strong>DevTool server.</strong> Settings, <strong>Hosts</strong>, <strong>Add server</strong> shows a one-line command to paste on the machine. It needs no root. It installs the server under <code>~/.devtool-server</code> and pairs it with this DevTool. The link <strong>I have a code</strong> works the other way round: run the installer without a token on the machine and paste the code that it prints. The link <strong>Install over SSH…</strong> installs the server through an SSH connection.</li>
+        <li>Settings lists each server with its state. You can rename it, update it (<strong>Update now</strong>), pair a phone, add another desktop (<strong>Add another device</strong>) and remove it (<strong>Remove…</strong>). When a server goes offline, its projects stay in the list, greyed out, and open tabs say <strong>&lt;server&gt; is offline, reconnecting…</strong>. A server needs a relay to connect. See <a href="using-settings.html#settings-remote">Settings, Relay</a>.</li>
+        <li>An SSH project can move to the server on its machine. <strong>Move to…</strong> in its menu installs a server over the same SSH connection and recreates the project there, with its streams, tasks, notes, tags and archive.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/settings/HostsSettings.tsx:114" data-ref-contains="Add SSH box" href="#">HostsSettings.tsx</a> <a class="ref" data-ref="src/renderer/components/servers/addServerFlow.ts:123" data-ref-contains="no root needed" href="#">addServerFlow.ts</a> <a class="ref" data-ref="src/renderer/components/servers/AddServerDialog.tsx:132" data-ref-contains="I have a code" href="#">AddServerDialog.tsx</a> <a class="ref" data-ref="src/renderer/components/menus/EntityMenus.tsx:298" data-ref-contains="label=&quot;Move to…&quot;" href="#">EntityMenus.tsx</a></p>
+    </section>
+
+    <section id="project-settings">
+      <h2>Project Settings</h2>
+      <p class="lead">Project Settings holds the settings of one project. Open it from the project page (<strong>Settings</strong>), from the <strong>⋯</strong> menu of the project, or from the command bar (<strong>Open Project Settings</strong>). Each field shows only where it applies.</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Field</th><th>What it does</th></tr>
+        <tr><td><strong>Host</strong></td><td>Where the project lives. A pick of another server, or of This Mac, offers <strong>Move to…</strong>. It carries the project, its worktrees, uncommitted work and agent chats. Tasks wait for the end of the move.</td></tr>
+        <tr><td><strong>Folder</strong></td><td>Update it when the folder moved on disk.</td></tr>
+        <tr><td><strong>Conda environment</strong></td><td>Choose <strong>None</strong> (the default <code>PATH</code>) or an environment that DevTool found on the machine. Save, then open a new tab, because open tabs keep their previous environment. New agent tabs get the environment on <code>PATH</code>, new terminals activate it after the login and notebook kernels use it. DevTool does not create or delete environments.</td></tr>
+        <tr><td><strong>Dashboard icon</strong>, <strong>Emoji (fallback)</strong></td><td>The tile beside the name of the project: an icon from dashboardicons.com, or an emoji.</td></tr>
+        <tr><td><strong>Tags</strong></td><td>A tag picker. DevTool stores the tags with the project.</td></tr>
+        <tr><td><strong>AI tool arguments</strong></td><td>Extra command-line flags for each agent, such as <code>--model sonnet</code>. DevTool passes them when the agent starts in this project. This is how you give flags to Pi.</td></tr>
+        <tr><td><strong>Commands</strong></td><td>Named run commands for every stream. See <a href="using-automation.html#run-commands">Stream run commands</a>.</td></tr>
+        <tr><td><strong>Worktrees on main</strong></td><td>This project only. Each new task in main gets its own worktree, cut from the branch that the folder is on. Done lands it back. Tasks that are already in main stay in the folder.</td></tr>
+        <tr><td><strong>Secrets</strong></td><td>Lists the secret names that you asked DevTool to remember, and lets you forget them. A project on a DevTool server has no remembered secrets, because a server has no keychain.</td></tr>
+        <tr><td><strong>Hide from mobile</strong></td><td>Paired phones do not see this project or its tasks.</td></tr>
+      </table></div>
+      <p>The menu of the project also has <strong>Rename…</strong> (it can rename the folder too), <strong>Pin project</strong>, <strong>Duplicate</strong>, <strong>Delete…</strong> and <strong>Delete with folder…</strong>. <strong>Delete…</strong> only makes DevTool forget the project. The files stay.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/ProjectSettings.tsx:288" data-ref-contains="&lt;SetBlock label=&quot;Conda environment&quot;&gt;" href="#">ProjectSettings.tsx</a> <a class="ref" data-ref="src/renderer/components/ProjectSettings.tsx:394" data-ref-contains="&lt;SetBlock label=&quot;AI tool arguments&quot;&gt;" href="#">ProjectSettings.tsx</a> <a class="ref" data-ref="src/renderer/components/ProjectSettings.tsx:438" data-ref-contains="&lt;SetBlock label=&quot;Hide from mobile&quot; divider&gt;" href="#">ProjectSettings.tsx</a> <a class="ref" data-ref="src/renderer/components/menus/EntityMenus.tsx:313" data-ref-contains="Delete with folder…" href="#">EntityMenus.tsx</a></p>
+    </section>
+
+    <section id="phone">
+      <h2>Phone pairing</h2>
+      <p class="lead">The DevTool iOS app shows the projects and tasks of this desktop. It lets you start, answer and finish tasks. The traffic is end-to-end encrypted through a relay. The relay sees device ids, timing and sizes, and no content.</p>
+      <ol class="steps">
+        <li>Open Settings, <strong>Mobile</strong>. Switch on <strong>Connect phones to this desktop</strong>.</li>
+        <li>Press <strong>Show pairing code</strong>. A QR code appears. It pairs one phone and expires after 5 minutes.</li>
+        <li>Scan the code with DevTool on your phone.</li>
+        <li>The desktop shows <strong>&lt;phone&gt; wants to pair</strong>. Press <strong>Accept</strong> only if you just scanned the code. Otherwise press <strong>Reject</strong>.</li>
+      </ol>
+      <ul>
+        <li>The phone icon of the status bar speaks up when a pairing waits for you.</li>
+        <li>From the phone you can start tasks, answer, triage, land, push a stream, run commands, and edit the prompt queue and the schedules. A phone never sends the value of a secret. It says <strong>Answer on desktop</strong>.</li>
+        <li><strong>Relay</strong> holds the one relay address that phones and servers share. If anything is paired, a change of the address asks first, because every server and every phone has to move with it.</li>
+        <li>A DevTool server pairs with a phone too: <strong>Pair a phone</strong> on its entry in Hosts. The phone then keeps working with it while your laptop is closed.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/settings/MobileSettings.tsx:157" data-ref-contains="Show pairing code" href="#">MobileSettings.tsx</a> <a class="ref" data-ref="protocol/ts/pairing-uri.ts:13" data-ref-contains="export const PAIRING_TTL_SECONDS = 300" href="#">pairing-uri.ts</a> <a class="ref" data-ref="src/main/mobile/channel.ts:34" data-ref-contains="a Noise IK responder" href="#">channel.ts</a></p>
+      <p class="related">Next: <a href="using-settings.html">Settings and shortcuts</a> lists the settings that you need and every key.</p>
+    </section>
+<!-- /page:content -->
+
+    <!-- nav:pager -->
+<div class="next-page"><a href="using-tabs.html">← Other tabs</a><a href="using-settings.html">Settings and keys →</a></div>
+<!-- /nav:pager -->
+  </main>
+</div>
+
+<script src="glossary.js?v=7f4a8567"></script>
+<script src="docs.js?v=15fe63d0"></script>
+<!-- page:script --><!-- /page:script -->
+</body>
+</html>

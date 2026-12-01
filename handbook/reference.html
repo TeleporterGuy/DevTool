@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reference · DevTool handbook</title>
+<meta name="docs-repo-root" content="../">
+<link rel="stylesheet" href="docs.css?v=9a2b40c2">
+</head>
+<body>
+<!-- Site navigation, breadcrumbs, the previous / next footer and the asset stamps are generated from site.json:
+     python3 <skill-dir>/scripts/build_nav.py <docs-folder>. Edit site.json, not these blocks. -->
+<!-- nav:site -->
+<nav class="site" aria-label="Pages"><ol>
+  <li><a href="index.html">Overview</a></li>
+  <li><a href="background.html">1 Concepts</a></li>
+  <li><a href="using.html">2 Using</a></li>
+  <li><a href="recipes.html">3 Recipes</a></li>
+  <li><a href="troubleshooting.html">4 Troubleshooting</a></li>
+  <li><a href="glossary.html">Glossary</a></li>
+  <li><a href="reference.html" aria-current="page">Reference</a></li>
+</ol></nav>
+<!-- /nav:site -->
+
+<div class="layout">
+  <nav class="toc" aria-label="On this page"><ol id="toc"></ol></nav>
+  <main>
+    <header class="hero">
+      <!-- nav:crumbs -->
+<div class="crumbs"><a href="index.html">Handbook</a> › Reference</div>
+<!-- /nav:crumbs -->
+      <h1>Reference</h1>
+      <p class="lede">Every decision in one line, the open follow-ups and the build history of this handbook. Terms and short names are in the <a href="glossary.html">Glossary</a>.</p>
+      <div class="meta"><button class="theme-toggle" type="button" id="themeToggle">◐ Theme</button></div>
+    </header>
+
+    <section id="decisions">
+      <h2>Decision index</h2>
+      <p class="lead">Every decision in one line. The project keeps no numbered decision records, so each row links straight to its card.</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Statement</th><th>Area</th></tr>
+        <tr><td><a href="background.html#d-double-dash">A task branch joins its stream with a double dash, not a slash</a></td><td>Concepts</td></tr>
+        <tr><td><a href="using-landing.html#d-commit-message">A commit message comes from the commits, never from the chat</a></td><td>Landing</td></tr>
+        <tr><td><a href="using-landing.html#d-skip-hooks">DevTool's own git commands skip the hooks of your repository</a></td><td>Landing</td></tr>
+        <tr><td><a href="using-autopilot.html#d-autopilot-main">Autopilot runs in the main process, not in a window</a></td><td>Autopilot</td></tr>
+        <tr><td><a href="using-automation.html#d-background-runners">The queue and the schedules run in the main process</a></td><td>Queue and schedules</td></tr>
+        <tr><td><a href="using-agents.html#d-secret-to-file">A secret goes to a file, and the agent gets only the path</a></td><td>Agents</td></tr>
+        <tr><td><a href="using-files.html#d-separate-config">The installed app and a development build use different config folders</a></td><td>Files</td></tr>
+        <tr><td><a href="using-files.html#d-archive-file">Closed tasks live in a file for each project, not in projects.json</a></td><td>Files</td></tr>
+      </table></div>
+    </section>
+
+    <section id="follow-ups">
+      <h2>Follow-ups and open questions</h2>
+      <p class="lead">Open items first. Settled items are in the collapsed list below them. Each open item names a place where a project document, a label or a hint disagrees with the code at HEAD.</p>
+      <ol class="questions">
+        <li id="q-readme-servers"><span class="chip todo">small</span> <strong>The README says "Settings › Servers"</strong>: the page of Settings is named <strong>Hosts</strong>, and the servers are a section of it. The README uses "Settings › Servers" for the list of servers, <strong>Add another device</strong>, <strong>Pair a phone</strong> and <strong>Remove…</strong>. <a class="ref" data-ref="README.md:225" data-ref-contains="### Settings › Servers and Relay" href="#">README.md:225</a> <a class="ref" data-ref="src/renderer/components/Settings.tsx:104" data-ref-contains="{ id: &#x27;hosts&#x27;, label: &#x27;Hosts&#x27;" href="#">Settings.tsx:104</a></li>
+        <li id="q-readme-add-server"><span class="chip todo">small</span> <strong>The README says "+ › Add server…"</strong>: the screen has no "+" menu with that item. The entry points are the button <strong>Add server</strong> in Settings › Hosts and, when no server is paired, <strong>Add server…</strong> in the list of servers. <a class="ref" data-ref="README.md:200" data-ref-contains="**+** › **Add server…**" href="#">README.md:200</a> <a class="ref" data-ref="src/renderer/components/settings/HostsSettings.tsx:109" data-ref-contains="testId=&quot;hosts-add-server&quot;" href="#">HostsSettings.tsx:109</a></li>
+        <li id="q-cmd-enter-hint"><span class="chip todo">small</span> <strong>Hints write ⌘↵ on every system</strong>: the compose box and Settings print the Mac symbol also on Windows and Linux, where the key is Ctrl+Enter. The tooltip of the same box formats <kbd>⌘N</kbd> for the system, so the hints disagree with each other. <a class="ref" data-ref="src/renderer/components/desk/DeskCompose.tsx:145" data-ref-contains="const autopilotHint" href="#">DeskCompose.tsx:145</a> <a class="ref" data-ref="src/renderer/components/Settings.tsx:461" data-ref-contains="A quick task fired with ⌘↵ goes on Autopilot" href="#">Settings.tsx:461</a> <a class="ref" data-ref="src/renderer/components/NewTaskModal.tsx:657" data-ref-contains="⌘↵ starts it on Autopilot." href="#">NewTaskModal.tsx:657</a></li>
+        <li id="q-readme-start-task"><span class="chip todo">small</span> <strong>The README says start_task runs on Autopilot "when that mode is auto"</strong>: the tool description in the code says "auto or bypass". <a class="ref" data-ref="README.md:31" data-ref-contains="on Autopilot by default when that mode is auto" href="#">README.md:31</a> <a class="ref" data-ref="src/main/devtool-mcp.ts:526" data-ref-contains="By default it runs on Autopilot when your mode allows" href="#">devtool-mcp.ts:526</a></li>
+        <li id="q-snooze-lists"><span class="chip todo">small</span> <strong>Two snooze lists differ</strong>: the Snooze button of a row and of the task header offers Tomorrow, This evening, Next week, Until it needs me and Pick a date…. The task menu offers Until it needs me, 1 hour, This evening, Tomorrow and Monday. <a class="ref" data-ref="src/renderer/components/desk/deskSnooze.ts:28" data-ref-contains="export function deskSnoozeChoices" href="#">deskSnooze.ts:28</a> <a class="ref" data-ref="src/renderer/components/inbox.ts:254" data-ref-contains="export function snoozePresets" href="#">inbox.ts:254</a></li>
+        <li id="q-phone-labels"><span class="chip todo">question</span> <strong>Labels of the phone app are not in this repository</strong>: the handbook names the operations of the prompt queue that the phone sends (add, edit, remove, move, auto-run, run). It does not quote the buttons of the phone app, because the code of that app is elsewhere. <a class="ref" data-ref="src/main/mobile/queue.ts:21" data-ref-contains="export function updateQueueInData" href="#">queue.ts:21</a></li>
+      </ol>
+      <details class="settled"><summary>Settled (1)</summary>
+      <ol class="questions">
+        <li><span class="chip done">done</span> <strong>The Move aside dialog and the code agree</strong>. The confirm dialog says that files go to <code>set-aside/</code> in the config folder. The app passes exactly that folder to the landing. The default folder in <code>task-landing.ts</code> is <code>devtool-set-aside</code> in the git folder. It applies only to a caller that passes no folder. The app has no such caller. <a class="ref" data-ref="src/renderer/components/useTaskLandingActions.ts:118" data-ref-contains="DevTool moves them into its set-aside folder" href="#">useTaskLandingActions.ts:118</a> <a class="ref" data-ref="src/main/host/host-services.ts:523" data-ref-contains="setAsideDir: path.join(configDir, &#x27;set-aside&#x27;)" href="#">host-services.ts:523</a> <a class="ref" data-ref="src/main/task-landing.ts:698" data-ref-contains="const base = this.deps.setAsideDir ??" href="#">task-landing.ts:698</a></li>
+      </ol>
+      </details>
+    </section>
+
+    <section id="history">
+      <h2>Build history</h2>
+      <p class="lead">One line per build or update of this handbook.</p>
+      <details class="history" open>
+        <summary>Generated 2026-12-01, last updated 2026-12-01 (0 updates)</summary>
+        <ul>
+          <li><time>2026-12-01</time> Built from the code at the HEAD of the repository (<code>0857055</code>, <code>docs/usage-handbook</code>); usage pages only</li>
+        </ul>
+      </details>
+    </section>
+
+
+
+
+    <!-- nav:pager -->
+<div class="next-page"><a href="glossary.html">← Glossary</a><span></span></div>
+<!-- /nav:pager -->
+  </main>
+</div>
+<script src="glossary.js?v=7f4a8567"></script>
+<script src="docs.js?v=15fe63d0"></script>
+</body>
+</html>

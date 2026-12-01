@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent tabs · DevTool handbook</title>
+<!-- Path from this page to the repo root, so code refs open the local file; the SHA shows in their tooltip -->
+<meta name="docs-repo-root" content="../">
+<meta name="docs-repo-sha" content="0857055">
+<!-- Hosted site: permalinks instead of local files (line numbers work only with this) -->
+<!-- <meta name="docs-repo-url" content="https://git.example.org/owner/repo/blob/main/">: code links when the pages are served over HTTP; opened as local files they use docs-repo-root -->
+<link rel="stylesheet" href="docs.css?v=9a2b40c2">
+</head>
+<body>
+<!-- Site navigation, breadcrumbs, the previous / next footer and the asset stamps are generated from site.json:
+     python3 <skill-dir>/scripts/build_nav.py <docs-folder>. Edit site.json, not these blocks. -->
+<!-- nav:site -->
+<nav class="site" aria-label="Pages"><ol>
+  <li><a href="index.html">Overview</a></li>
+  <li><a href="background.html">1 Concepts</a></li>
+  <li><a href="using.html" aria-current="true">2 Using</a></li>
+  <li><a href="recipes.html">3 Recipes</a></li>
+  <li><a href="troubleshooting.html">4 Troubleshooting</a></li>
+  <li><a href="glossary.html">Glossary</a></li>
+  <li><a href="reference.html">Reference</a></li>
+</ol>
+<ol class="sub" aria-label="Sub-pages of 2 Using">
+  <li><a href="using.html">2 Using</a></li>
+  <li><a href="using-tasks.html">Starting tasks</a></li>
+  <li><a href="using-landing.html">Landing</a></li>
+  <li><a href="using-autopilot.html">Autopilot</a></li>
+  <li><a href="using-automation.html">Queue and schedules</a></li>
+  <li><a href="using-agents.html" aria-current="page">Agents</a></li>
+  <li><a href="using-tabs.html">Other tabs</a></li>
+  <li><a href="using-remote.html">Projects and hosts</a></li>
+  <li><a href="using-settings.html">Settings and keys</a></li>
+  <li><a href="using-files.html">Files</a></li>
+</ol></nav>
+<!-- /nav:site -->
+
+<div class="layout">
+  <nav class="toc" aria-label="On this page"><ol id="toc"></ol></nav>
+
+  <main>
+    <header class="hero">
+      <!-- nav:crumbs -->
+<div class="crumbs"><a href="index.html">Handbook</a> › <a href="using.html">Using DevTool</a> › Agents</div>
+<!-- /nav:crumbs -->
+      <span class="audience">For users</span>
+      <h1>Agent tabs</h1>
+      <p class="lede">Claude Code in a terminal, Claude chat, Codex and Pi: what each tab is and what DevTool adds around the agent. After this page you know how DevTool sees an agent and what an agent can do to DevTool.</p>
+      <p class="read-first">Read first: <a href="background.html">Concepts</a> (a task holds one agent tab).</p>
+      <div class="meta"><button class="theme-toggle" type="button" id="themeToggle">◐ Theme</button></div>
+    </header>
+
+<!-- page:content -->
+    <section id="faces">
+      <h2>Four agents, two faces</h2>
+      <p class="lead">DevTool does not run a model of its own. Each agent is the real program on your machine, with your own login and your own settings. The settings for inference (models, API keys, base URLs) stay in the config of each agent. DevTool keeps only extra command-line flags for each project.</p>
+      <p>Each agent can show up as a terminal tab (its normal text interface in a terminal) or as a chat tab (a window of DevTool that drives the same program).</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Agent</th><th>Terminal tab</th><th>Chat tab</th></tr>
+        <tr><td>Claude</td><td><strong>Claude Code</strong> or <strong>Claude (terminal)</strong>: runs <code>claude</code>.</td><td><strong>Claude</strong>: driven through the Agent SDK. It is the same <code>claude</code>, with your login, your settings and your hooks.</td></tr>
+        <tr><td>Codex</td><td><strong>Codex (terminal)</strong>: runs <code>codex</code>.</td><td><strong>Codex</strong>: through <code>codex app-server</code>.</td></tr>
+        <tr><td>Pi</td><td><strong>Pi (terminal)</strong>: runs <code>pi</code>.</td><td><strong>Pi</strong>: through <code>pi --mode rpc</code>.</td></tr>
+      </table></div>
+      <ul>
+        <li>Which face a new task gets: Settings, <strong>AI Tools</strong>, <strong>New Claude tasks open as</strong> (also for Codex and Pi). The default is Chat for all three. The compose box always uses the quick-task agent, which is Claude chat unless you change it.</li>
+        <li>To switch a task between faces, use the <strong>…</strong> menu of the task: <strong>Switch to chat</strong> or <strong>Switch to terminal</strong>. It is the same session in another face. Codex chats and Pi chats are not offered over SSH.</li>
+        <li>Autopilot needs a chat tab. Schedules and the prompt queue start Claude chat tasks.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/agent-chat/pi-session.ts:53" data-ref-contains="Pi as a chat: one `pi --mode rpc` per tab" href="#">pi-session.ts</a> <a class="ref" data-ref="src/renderer/components/Settings.tsx:517" data-ref-contains="label=&quot;New Claude tasks open as&quot;" href="#">Settings.tsx</a> <a class="ref" data-ref="src/renderer/components/TaskHeader.tsx:135" data-ref-contains="label: toChat ? &#x27;Switch to chat&#x27;" href="#">TaskHeader.tsx</a></p>
+
+      <h3 class="chapter">What a chat tab gives you</h3>
+      <ul>
+        <li>A timeline with tool calls and diffs, and a composer: <strong>Message Claude</strong>, with <code>@</code> for files, <code>/</code> for commands and <code>!</code> for shell.</li>
+        <li><kbd>Esc</kbd> stops the agent while it works.</li>
+        <li>While the agent works, <kbd>Enter</kbd> queues or steers. <strong>Queue</strong> sends your message when the turn ends. <strong>Steer</strong> lets the agent read it at its next step. <kbd>⌘↵</kbd> / <kbd>Ctrl+Enter</kbd> does the other one. A small control by the send button flips which one <kbd>Enter</kbd> does.</li>
+        <li><kbd>Shift+Tab</kbd> cycles the permission mode. Chips set the model, the mode and the effort. See <a href="using-tasks.html#modes">Permission modes</a>.</li>
+        <li>A line that starts with <code>!</code> runs a shell command in the shell of the project. The agent gets the command and its output with your next message.</li>
+        <li>You can paste or drop images.</li>
+        <li>Claude chat also has <code>/permissions</code> (edit your Claude permission rules), plugins, a side question and a list of background tasks. Codex chat has its own mode picker. Pi chat has none of these.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/claude-chat/Composer.tsx:376" data-ref-contains="Steer ${features.label}" href="#">Composer.tsx</a> <a class="ref" data-ref="src/shared/claude-chat.ts:1829" data-ref-contains="export const CHAT_AGENT_FEATURES" href="#">claude-chat.ts</a></p>
+
+      <h3 class="chapter">What a terminal tab gives you</h3>
+      <ul>
+        <li>The program as you know it, with scrollback that survives restarts.</li>
+        <li>Lazy loading. After a restart, Claude Code tabs and Pi tabs that have history wait for a click on <strong>Resume</strong>. This saves tokens. Settings, <strong>AI Tools</strong>, <strong>Lazy-load Claude tasks</strong> turns it off. Chat tasks start only when you send.</li>
+      </ul>
+    </section>
+
+    <section id="status">
+      <h2>Status dots: how DevTool knows what an agent does</h2>
+      <p class="lead">The Inbox works only if DevTool knows when an agent works, asks or is done. DevTool learns this in a different way for each tab.</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Tab</th><th>How the status arrives</th></tr>
+        <tr><td>Claude Code (terminal)</td><td>Hooks. DevTool adds its own entries to <code>.claude/settings.local.json</code> in the folder of the task: SessionStart, UserPromptSubmit, Stop and Notification, plus events for tools, permissions, subagents and compaction. Each entry is a <code>curl</code> to a small local server, and it carries the id and the token of the tab. Your own hooks on those events stay. DevTool removes its entries when the last tab that uses the folder goes. It keeps that file out of git and out of landings. It needs <code>curl</code>. On Windows, DevTool looks for <code>curl</code> inside Git for Windows.</td></tr>
+        <tr><td>Pi (terminal)</td><td>A status extension, loaded with the <code>-e</code> flag of Pi. DevTool writes nothing into your project.</td></tr>
+        <tr><td>Codex (terminal)</td><td>No hooks. DevTool reads the activity and the bell of the terminal.</td></tr>
+        <tr><td>Any chat tab</td><td>The chat reports its status directly. No hooks are needed.</td></tr>
+      </table></div>
+      <p>The result is three live states: <strong>working</strong>, <strong>needs you</strong> (a question, a permission prompt, a failed turn or a bell) and <strong>exited</strong>. The Inbox row also shows a line such as <strong>Bash · npm test</strong> or <strong>Permission: Edit a.ts</strong>.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/hook-injector.ts:24-38" data-ref-contains="const HOOK_EVENTS" href="#">hook-injector.ts</a> <a class="ref" data-ref="src/main/pi-extension-injector.ts:6" data-ref-contains="Unlike Claude" href="#">pi-extension-injector.ts</a> <a class="ref" data-ref="src/main/resolve-agent-command.ts:36" data-ref-contains="Cannot find curl" href="#">resolve-agent-command.ts</a></p>
+    </section>
+
+    <section id="context">
+      <h2>DevTool context for the agent</h2>
+      <p class="lead">DevTool tells each agent that it starts where it runs. The text names its task, its stream and its branch. It says that DevTool lands the task and merges the stream, so the agent should not merge or cherry-pick by hand. It also says what the agent shares with the tasks beside it, for example a linked <code>node_modules</code>.</p>
+      <p>Claude gets this text from its session-start hook, and a Claude chat gets it as an added system prompt. Pi gets it before each turn. Codex gets it as developer instructions.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/agent-context.ts:106" data-ref-contains="DevTool does the merging." href="#">agent-context.ts</a></p>
+    </section>
+
+    <section id="mcp">
+      <h2>The devtool MCP server: agents that run DevTool</h2>
+      <p class="lead">Claude (terminal and chat) and Codex (terminal and chat) get a Model Context Protocol (MCP) server called <code>devtool</code>. Pi does not get it. The server lets an agent act on DevTool itself, within its own project. Each agent authenticates with the token of its own tab, so a leaked token acts only as that one tab.</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Tool</th><th>What the agent can do</th></tr>
+        <tr><td><code>start_task</code></td><td>Start a task in its project, on a complete brief. It can choose another agent (<code>codex</code>, <code>pi</code>), a model, or <code>draft: true</code> to propose the task for you to review. The task starts in the permission mode of the agent, or in a stricter one. By default it runs on Autopilot when the mode of the parent is auto or bypass. It gets its own worktree when the stream allows, or it waits its turn. When the child finishes, DevTool messages the parent, so the parent can end its turn instead of waiting. Only an agent that runs with no permission prompts (Claude in Bypass, Codex with Full access) can start a Pi task.</td></tr>
+        <tr><td><code>list_tasks</code>, <code>get_task</code>, <code>wait_for_tasks</code>, <code>send_to_task</code></td><td>See the streams and tasks of the project. Read the state and the last reply of a task. Wait for tasks to settle. Message a task that the agent started.</td></tr>
+        <tr><td><code>create_stream</code></td><td>Make a stream, like <strong>New stream</strong>.</td></tr>
+        <tr><td><code>land_task</code>, <code>update_task</code></td><td>Land or update its own task. See <a href="using-landing.html">Landing and closing</a>.</td></tr>
+        <tr><td><code>schedule_task</code>, <code>list_schedules</code>, <code>cancel_schedule</code></td><td>Manage schedules.</td></tr>
+        <tr><td><code>list_commands</code>, <code>set_command</code>, <code>remove_command</code></td><td>Manage stream run commands.</td></tr>
+        <tr><td><code>request_secret</code></td><td>Ask you for a secret. See <a href="#secrets">Secrets</a>.</td></tr>
+        <tr><td><code>submit_score</code>, <code>loop_evidence</code>, <code>nothing_new</code></td><td>Used by Autopilot loops and by schedules.</td></tr>
+      </table></div>
+      <p>Only the read-only tools and <code>request_secret</code> skip the permission prompt. Starting and messaging tasks go through the permission mode of the tab, so in Auto mode the classifier decides.</p>
+      <p>You see the effect in the Inbox. A task that an agent started sits under its parent and shows <strong>↑ parent name</strong> in its header. The parent shows how many of its tasks are done. Drafts that an agent proposed wait in the <strong>Drafts</strong> group of the Inbox.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/devtool-mcp.ts:521" data-ref-contains="name: &#x27;start_task&#x27;" href="#">devtool-mcp.ts</a> <a class="ref" data-ref="src/main/devtool-mcp.ts:708" data-ref-contains="name: &#x27;land_task&#x27;" href="#">devtool-mcp.ts</a></p>
+    </section>
+
+    <section id="secrets">
+      <h2>Secrets: request_secret</h2>
+      <p class="lead">When an agent needs an API key, a token or a password, it should not ask you to paste it into the chat. It calls <code>request_secret</code> with a name and a reason. This section shows what you see and where the value goes.</p>
+      <ul>
+        <li>A masked field appears in the view of the task, and as a row in the Inbox (<strong>Needs secret: NAME · reason</strong>). The field says <strong>Paste the value</strong>.</li>
+        <li>DevTool writes the value to a file in the folder of the task. The agent names the file. The default is <code>.env</code>, as <code>NAME=value</code>. Any other file holds the value alone. DevTool adds the file to <code>.git/info/exclude</code> unless git already ignores it, and it refuses a file that git tracks.</li>
+        <li>The agent learns only the path of the file, never the value. The call waits for your answer for up to 30 minutes.</li>
+        <li>Tick <strong>Remember for this project</strong> to keep the value, encrypted with the keychain of your operating system. The next request offers <strong>Use saved</strong>. Project Settings lists the saved names and can forget them.</li>
+        <li>A value that you give shows as <code>[secret NAME]</code> in chat views, Inbox previews and the phone.</li>
+        <li>The phone shows <strong>Needs secret NAME. Answer on desktop</strong>. A phone never sends a value.</li>
+        <li>Secrets are not available for SSH projects. The scrollback of a terminal is not redacted.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/devtool-mcp.ts:608" data-ref-contains="name: &#x27;request_secret&#x27;" href="#">devtool-mcp.ts</a> <a class="ref" data-ref="src/main/secrets/secret-file.ts:60" data-ref-contains="export async function excludeFromGit" href="#">secret-file.ts</a> <a class="ref" data-ref="src/renderer/components/SecretPrompt.tsx:96" data-ref-contains="Remember for this project" href="#">SecretPrompt.tsx</a> <a class="ref" data-ref="src/shared/secrets.ts:164" data-ref-contains="join(`[secret ${name" href="#">secrets.ts</a></p>
+
+      <article class="decision" id="d-secret-to-file">
+        <header>
+          <h3>A secret goes to a file, and the agent gets only the path</h3>
+          <span class="badge documented">Documented</span>
+        </header>
+        <div class="grid wrap">
+          <dl>
+            <dt>Context</dt><dd>An agent needs a secret, but the chat is saved in session files, logs and previews.</dd>
+            <dt>Decision</dt><dd>DevTool shows a masked field, writes the value to a git-ignored file in the folder of the task and returns only the location to the agent.</dd>
+            <dt>Why</dt><dd>The value never passes through the conversation. DevTool also replaces known values by <code>[secret NAME]</code> in the views that it controls.</dd>
+            <dt>Consequences</dt><dd><ul><li>The agent reads the value from the file with dotenv or a shell.</li><li>A terminal tab can still show the value, because DevTool does not redact its scrollback.</li></ul></dd>
+            <dt>Evidence</dt><dd><ul><li>The description of the tool and the comment of <code>secret-file.ts</code> state the design.</li></ul></dd>
+            <dt>Code</dt><dd class="code-refs"><a class="ref" data-ref="src/main/secrets/secret-file.ts:9" data-ref-contains="The file must not be tracked by git" href="#">secret-file.ts</a></dd>
+          </dl>
+        </div>
+      </article>
+    </section>
+
+    <section id="agent-links">
+      <h2>Agent links: ⌘L / Ctrl+L</h2>
+      <p class="lead">In an editor tab or a notebook tab, a shortcut puts a link to your selection into the input of the agent of the task. It does not send the link.</p>
+      <ul>
+        <li><kbd>⌘L</kbd> / <kbd>Ctrl+L</kbd> links the selection. <kbd>⌘⇧L</kbd> / <kbd>Ctrl+Shift+L</kbd> links the whole file.</li>
+        <li>The link reads like <code>@src/foo.ts (lines 10-24)</code> or <code>@analysis.ipynb (cell 4, id 3c8d9b5c)</code>.</li>
+        <li>It goes to the agent tab where you typed last, or else to one on the screen. It works for Claude, Codex, Pi and chat tabs.</li>
+        <li>The same action is in other places. The context menus of the editor and the file tree have <strong>Link to agent</strong>. The command bar has <strong>Link Selection to Agent</strong> and <strong>Link File to Agent</strong>. A selection ends with an <strong>Add to agent</strong> chip.</li>
+        <li>A terminal agent that has not started gets the link queued. The tab says <strong>Link queued</strong>. Resume the task to send it.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/palette/sources/commands.ts:195" data-ref-contains="shortcut: &#x27;CmdOrCtrl+L&#x27;" href="#">commands.ts</a> <a class="ref" data-ref="src/renderer/components/AiToolTab.tsx:827" data-ref-contains="Link queued. Resume the task to send it." href="#">AiToolTab.tsx</a></p>
+    </section>
+
+    <section id="missing">
+      <h2>When the program is missing</h2>
+      <p class="lead">DevTool shows a clear message when it cannot start an agent. The fix depends on where the project lives.</p>
+      <ul>
+        <li><strong>On this computer.</strong> Agents are off. To use one, switch it on in Settings, <strong>AI Tools</strong>. If DevTool cannot start one, it says <strong>Cannot find "claude"</strong>. Set a command path in Settings, <strong>AI Tools</strong>, or add the folder that holds the program to <code>PATH</code>.</li>
+        <li><strong>On a DevTool server.</strong> The tab shows <strong>&lt;Agent&gt; isn't installed on &lt;server&gt;</strong> with <strong>Install</strong> (the official installer of the agent, run in a terminal tab on the server) and <strong>Check again</strong>.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/resolve-agent-command.ts:73" data-ref-contains="Set a command path in Settings → AI Tools" href="#">resolve-agent-command.ts</a> <a class="ref" data-ref="src/renderer/components/AgentCliMissing.tsx:25" data-ref-contains="isn&#x27;t installed on" href="#">AgentCliMissing.tsx</a></p>
+      <p class="related">Next: <a href="using-tabs.html">Other tabs</a> covers the tools beside the agent.</p>
+    </section>
+<!-- /page:content -->
+
+    <!-- nav:pager -->
+<div class="next-page"><a href="using-automation.html">← Queue and schedules</a><a href="using-tabs.html">Other tabs →</a></div>
+<!-- /nav:pager -->
+  </main>
+</div>
+
+<script src="glossary.js?v=7f4a8567"></script>
+<script src="docs.js?v=15fe63d0"></script>
+<!-- page:script --><!-- /page:script -->
+</body>
+</html>

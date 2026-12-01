@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glossary · DevTool handbook</title>
+<meta name="docs-repo-root" content="../">
+<link rel="stylesheet" href="docs.css?v=9a2b40c2">
+</head>
+<body>
+<!-- Site navigation, breadcrumbs, the previous / next footer and the asset stamps are generated from site.json:
+     python3 <skill-dir>/scripts/build_nav.py <docs-folder>. Edit site.json, not these blocks. -->
+<!-- nav:site -->
+<nav class="site" aria-label="Pages"><ol>
+  <li><a href="index.html">Overview</a></li>
+  <li><a href="background.html">1 Concepts</a></li>
+  <li><a href="using.html">2 Using</a></li>
+  <li><a href="recipes.html">3 Recipes</a></li>
+  <li><a href="troubleshooting.html">4 Troubleshooting</a></li>
+  <li><a href="glossary.html" aria-current="page">Glossary</a></li>
+  <li><a href="reference.html">Reference</a></li>
+</ol></nav>
+<!-- /nav:site -->
+
+<div class="layout">
+  <nav class="toc" aria-label="On this page"><ol id="toc"></ol></nav>
+  <main>
+    <header class="hero">
+      <!-- nav:crumbs -->
+<div class="crumbs"><a href="index.html">Handbook</a> › Glossary</div>
+<!-- /nav:crumbs -->
+      <h1>Glossary</h1>
+      <p class="lede">Every term and short name of the handbook, A to Z, then the symbols. A dotted underline marks the first use of a short name in each section of a page; point at it for the definition.</p>
+      <div class="meta"><button class="theme-toggle" type="button" id="themeToggle">◐ Theme</button></div>
+    </header>
+
+    <section id="glossary">
+      <h2>Terms and short names</h2>
+      <p class="lead">One definition per term, in the words the pages use. Each entry links the page that explains it.</p>
+      <dl class="glossary">
+        <dt id="g-agent-link">Agent link</dt><dd>A reference such as <code>@src/foo.ts (lines 10-24)</code> that an editor or notebook puts into the input of an agent, without sending it. See <a href="using-agents.html#agent-links">Agent links</a>.</dd>
+        <dt id="g-answered">Answered</dt><dd>A group of the Inbox. The agent stopped, and its own action was the last event. See <a href="using.html#inbox">The Inbox</a>.</dd>
+        <dt id="g-archive">Archive</dt><dd>The file <code>archive/&lt;project-id&gt;.json</code> that holds the closed tasks and streams of one project. The Done tab reads it. See <a href="using-files.html#archive">The archive</a>.</dd>
+        <dt id="g-autopilot">Autopilot</dt><dd>A mode in which a task goes from its first prompt to the Done tab with no help. It stops and returns to you when something needs a person. See <a href="using-autopilot.html">Autopilot</a>.</dd>
+        <dt id="g-banner">Banner</dt><dd>The strip above the panes of a task that shows a landing that runs or has stopped, with the buttons to go on. See <a href="using-landing.html#banner">When landing stops</a>.</dd>
+        <dt id="g-bench">Bench</dt><dd>The drawer under the conversation of a chat task. It holds the terminal, the browser, the files, the changes and the notes. See <a href="using-tabs.html#bench">The Bench</a>.</dd>
+        <dt id="g-blocked">Blocked landing</dt><dd>A landing that git refused, because the folder of the stream has uncommitted changes in files that the landing touches. See <a href="using-landing.html#banner">When landing stops</a>.</dd>
+        <dt id="g-chat-tab">Chat tab</dt><dd>A tab where DevTool drives an agent program and shows a timeline and a composer. The other face of an agent is the terminal tab. See <a href="using-agents.html#faces">Four agents, two faces</a>.</dd>
+        <dt id="g-codex-review">Codex review</dt><dd>A step of Autopilot in which a headless Codex reads the diff of the task before it lands. See <a href="using-autopilot.html#codex-review">+ Codex review</a>.</dd>
+        <dt id="g-command-bar">Command bar</dt><dd>The input that <kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd> opens. It jumps to a task, runs a command or starts a task. See <a href="using.html#command-bar">The command bar</a>.</dd>
+        <dt id="g-compose-box">Compose box</dt><dd>The box at the top of the left column that starts a task when you press <kbd>Enter</kbd>. See <a href="using.html#compose">The compose box</a>.</dd>
+        <dt id="g-config-folder">Config folder</dt><dd>The folder in your home folder where DevTool keeps your projects, tasks and settings: <code>~/.devtool</code> for the installed app and <code>~/.devtool-dev</code> for a build from source. See <a href="using-files.html#config-folder">The config folder</a>.</dd>
+        <dt id="g-conflict">Conflict</dt><dd>A landing that stopped because the rebase of the task met changes that clash with the stream. See <a href="using-landing.html#banner">When landing stops</a>.</dd>
+        <dt id="g-custom-shell">Custom shell</dt><dd>A host kind. A command that this computer runs to open each terminal, for example <code>docker exec</code> into a container. See <a href="using-remote.html#kinds">Kinds of project</a>.</dd>
+        <dt id="g-decision-card">Decision card</dt><dd>A box that states one design choice, its reasons, its costs and the code that makes it. The <a href="reference.html#decisions">decision index</a> lists every card.</dd>
+        <dt id="g-desk">Desk</dt><dd>The name in the code of the main screen: the left column and the open task or project page. See <a href="using.html#desk">The desk</a>.</dd>
+        <dt id="g-devtool-mcp">devtool MCP server</dt><dd>The tool server that DevTool gives to Claude and Codex agents, so that they can start tasks, land their own task and ask for secrets. See <a href="using-agents.html#mcp">The devtool MCP server</a>.</dd>
+        <dt id="g-devtool-server">DevTool server</dt><dd>A Linux or macOS machine of yours that runs the DevTool server. Its terminals and agents keep running while your computer sleeps. See <a href="using-remote.html#kinds">Kinds of project</a>.</dd>
+        <dt id="g-done">Done</dt><dd>The button, and the tab, for a finished task. The button lands the task into its stream, removes its worktree and archives it. The tab lists closed tasks. See <a href="using-landing.html#finish-ways">Ways to finish a task</a>.</dd>
+        <dt id="g-drafts">Drafts</dt><dd>A group of the Inbox. Tasks that another agent proposed, with the prompt written but not sent. See <a href="using.html#inbox">The Inbox</a>.</dd>
+        <dt id="g-hook">Hook</dt><dd>An entry that DevTool adds to <code>.claude/settings.local.json</code>, so that Claude Code reports its status to a small local server. See <a href="using-agents.html#status">Status dots</a>.</dd>
+        <dt id="g-inbox">Inbox</dt><dd>The list of tasks in the left column, sorted into the tabs Inbox, Working, Snoozed and Done. See <a href="using.html#inbox">The Inbox</a>.</dd>
+        <dt id="g-judge">Judge</dt><dd>A task of its own that scores one round of a loop. Codex and Claude can judge, in that order. See <a href="using-autopilot.html#loop">Loop</a>.</dd>
+        <dt id="g-landing">Landing</dt><dd>The step that brings the work of a task back into its stream as one squashed commit. See <a href="using-landing.html#landing">What landing does</a>.</dd>
+        <dt id="g-lazy-loading">Lazy loading</dt><dd>After a restart, Claude Code tabs and Pi terminal tabs with history wait for a click on Resume. See <a href="using-agents.html#faces">Four agents, two faces</a>.</dd>
+        <dt id="g-loop">Loop</dt><dd>An Autopilot mode for work that you can score. Judges score each round, and the agent improves the task until every judge gives the target. See <a href="using-autopilot.html#loop">Loop</a>.</dd>
+        <dt id="g-main-stream">Main stream</dt><dd>The stream that every project has. It works in the project folder. You cannot close it. See <a href="background.html#streams">Streams: three kinds</a>.</dd>
+        <dt id="g-needs-you">Needs you</dt><dd>The top group of the Inbox. Tasks that cannot go on without a person. See <a href="using.html#inbox">The Inbox</a> and <a href="troubleshooting.html#needs-you">Why is my task in Needs you?</a></dd>
+        <dt id="g-pinned">Pinned item</dt><dd>A task, a stream or a project that you pinned. It sits first in its list. See <a href="using.html#inbox">The Inbox</a>.</dd>
+        <dt id="g-project">Project</dt><dd>A place where code lives: a folder on this computer, a folder on a DevTool server, an SSH box or a custom shell. See <a href="background.html#levels">The four levels</a>.</dd>
+        <dt id="g-project-page">Project page</dt><dd>The page that shows one project: its streams, its branch graph, its activity and its schedules. See <a href="using.html#project-page">The project page</a>.</dd>
+        <dt id="g-project-folder-stream">Project-folder stream</dt><dd>A stream that works in the project folder, like main. It labels a group of tasks and is not a branch. See <a href="background.html#streams">Streams: three kinds</a>.</dd>
+        <dt id="g-prompt-queue">Prompt queue</dt><dd>A list of prompts that you plan ahead. Each one runs as a Claude chat task in its stream. The phone app edits it. See <a href="using-automation.html#prompt-queue">The prompt queue</a>.</dd>
+        <dt id="g-queue-choice">Queue (choice)</dt><dd>A choice of the same-folder warning. The task waits, snoozed, until no other agent works in its folder. See <a href="using-automation.html#queue-choice">Waiting for a free folder</a>.</dd>
+        <dt id="g-quick-task-agent">Quick-task agent</dt><dd>The agent that the compose box and the command bar start. It is Claude chat unless you change it in Settings, AI Tools. See <a href="using.html#compose">The compose box</a>.</dd>
+        <dt id="g-relay">Relay</dt><dd>The service through which phones and DevTool servers reach this computer. It passes on end-to-end encrypted traffic. See <a href="using-remote.html#phone">Phone pairing</a>.</dd>
+        <dt id="g-run-command">Run command</dt><dd>A named shell line of a project or a stream, for example <code>run = npm run dev</code>. DevTool runs it in a terminal that no task owns. See <a href="using-automation.html#run-commands">Stream run commands</a>.</dd>
+        <dt id="g-run-dock">Run dock</dt><dd>The strip over the bottom of the Inbox column that shows running and crashed run commands and running loops. See <a href="using.html#dock-status">The run dock and the status bar</a>.</dd>
+        <dt id="g-same-folder-warning">Same-folder warning</dt><dd>The yellow box that appears when you start a task in a folder where another agent works. It offers Queue, Own worktree and Start here. See <a href="using-tasks.html#same-folder">The same-folder warning</a>.</dd>
+        <dt id="g-schedule">Schedule</dt><dd>A prompt that a project runs again and again, as a new Claude chat task for each run. See <a href="using-automation.html#schedules">Schedules</a>.</dd>
+        <dt id="g-scope-menu">Scope menu</dt><dd>The button at the top left of the left column. It narrows the Inbox to a project or a stream and aims the compose box. See <a href="using.html#scope-menu">The scope menu</a>.</dd>
+        <dt id="g-secret-request">Secret request</dt><dd>A call of an agent to <code>request_secret</code>. DevTool shows a masked field and writes the value to a git-ignored file. See <a href="using-agents.html#secrets">Secrets</a>.</dd>
+        <dt id="g-set-aside">Set-aside folder</dt><dd>The folder <code>set-aside/</code> in the config folder, where <strong>Move aside and retry</strong> puts untracked files. See <a href="using-landing.html#banner">When landing stops</a>.</dd>
+        <dt id="g-snooze">Snooze</dt><dd>An action that hides a task until a time, or until it needs you. See <a href="using.html#inbox">The Inbox</a>.</dd>
+        <dt id="g-ssh-box">SSH box</dt><dd>A host kind. Any machine that you can reach with <code>ssh</code>. Its tasks share one folder. See <a href="using-remote.html#kinds">Kinds of project</a>.</dd>
+        <dt id="g-status-bar">Status bar</dt><dd>The bar along the bottom of the window. It shows your machines, the limits of your Claude plan and the phone. See <a href="using.html#dock-status">The run dock and the status bar</a>.</dd>
+        <dt id="g-stream">Stream</dt><dd>A line of work inside a project, like a branch that you plan to merge later. See <a href="background.html#streams">Streams: three kinds</a>.</dd>
+        <dt id="g-tab">Tab</dt><dd>A view inside a task: the agent, a terminal, a browser, an editor, a diff, a notebook or a note. See <a href="background.html#levels">The four levels</a>.</dd>
+        <dt id="g-task">Task</dt><dd>One job for one agent. A task holds one agent tab and the other tabs that you add. It is a row in the Inbox. See <a href="background.html#levels">The four levels</a>.</dd>
+        <dt id="g-task-worktree">Task worktree</dt><dd>The own worktree of a task, on the branch <code>&lt;stream-branch&gt;--&lt;slug&gt;</code>. See <a href="background.html#task-worktrees">Task worktrees</a>.</dd>
+        <dt id="g-terminal-tab">Terminal tab</dt><dd>A tab where an agent runs in its normal text interface. The other face of an agent is the chat tab. See <a href="using-agents.html#faces">Four agents, two faces</a>.</dd>
+        <dt id="g-waiting-on-you">Waiting on you</dt><dd>A group of the Inbox. Idle tasks where you had the last word, or where nothing has happened yet. See <a href="using.html#inbox">The Inbox</a>.</dd>
+        <dt id="g-worktree">Worktree</dt><dd>A second checked-out folder of the same git repository, on its own branch. DevTool keeps worktrees in <code>.worktrees/</code>. See <a href="using-files.html#worktree-folders">Worktree folders</a>.</dd>
+        <dt id="g-worktree-setup">Worktree setup</dt><dd>The commands, links and copies that the file <code>.devtool/worktree.json</code> asks for in each new worktree. See <a href="using-files.html#worktree-folders">Worktree folders</a>.</dd>
+        <dt id="g-worktree-stream">Worktree stream</dt><dd>A stream with a worktree and a branch of its own. Each task in it gets its own worktree, cut from the stream branch. See <a href="background.html#streams">Streams: three kinds</a>.</dd>
+        <dt id="g-worktrees-on-main">Worktrees on main</dt><dd>A setting that gives each new task in main its own worktree. See <a href="using-settings.html#settings-inbox">Settings, Inbox</a>.</dd>
+      </dl>
+    </section>
+
+
+
+
+
+    <!-- nav:pager -->
+<div class="next-page"><a href="troubleshooting.html">← 4 Troubleshooting</a><a href="reference.html">Reference →</a></div>
+<!-- /nav:pager -->
+  </main>
+</div>
+<script src="glossary.js?v=7f4a8567"></script>
+<script src="docs.js?v=15fe63d0"></script>
+</body>
+</html>

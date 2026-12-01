@@ -11,6 +11,8 @@ export default tseslint.config(
       'index.js', 'site/server/**',
       // The relay and the iOS app have their own tooling and lint configs.
       'relay/**', 'ios/**',
+      // The usage handbook: static pages on the project-docs skill's vendored docs.js.
+      'handbook/**',
       // Task worktrees: full checkouts of other branches, linted in their own right.
       '.worktrees/**']
   },

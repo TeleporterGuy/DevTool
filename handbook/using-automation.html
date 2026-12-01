@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Queue, schedules and run commands · DevTool handbook</title>
+<!-- Path from this page to the repo root, so code refs open the local file; the SHA shows in their tooltip -->
+<meta name="docs-repo-root" content="../">
+<meta name="docs-repo-sha" content="0857055">
+<!-- Hosted site: permalinks instead of local files (line numbers work only with this) -->
+<!-- <meta name="docs-repo-url" content="https://git.example.org/owner/repo/blob/main/">: code links when the pages are served over HTTP; opened as local files they use docs-repo-root -->
+<link rel="stylesheet" href="docs.css?v=9a2b40c2">
+</head>
+<body>
+<!-- Site navigation, breadcrumbs, the previous / next footer and the asset stamps are generated from site.json:
+     python3 <skill-dir>/scripts/build_nav.py <docs-folder>. Edit site.json, not these blocks. -->
+<!-- nav:site -->
+<nav class="site" aria-label="Pages"><ol>
+  <li><a href="index.html">Overview</a></li>
+  <li><a href="background.html">1 Concepts</a></li>
+  <li><a href="using.html" aria-current="true">2 Using</a></li>
+  <li><a href="recipes.html">3 Recipes</a></li>
+  <li><a href="troubleshooting.html">4 Troubleshooting</a></li>
+  <li><a href="glossary.html">Glossary</a></li>
+  <li><a href="reference.html">Reference</a></li>
+</ol>
+<ol class="sub" aria-label="Sub-pages of 2 Using">
+  <li><a href="using.html">2 Using</a></li>
+  <li><a href="using-tasks.html">Starting tasks</a></li>
+  <li><a href="using-landing.html">Landing</a></li>
+  <li><a href="using-autopilot.html">Autopilot</a></li>
+  <li><a href="using-automation.html" aria-current="page">Queue and schedules</a></li>
+  <li><a href="using-agents.html">Agents</a></li>
+  <li><a href="using-tabs.html">Other tabs</a></li>
+  <li><a href="using-remote.html">Projects and hosts</a></li>
+  <li><a href="using-settings.html">Settings and keys</a></li>
+  <li><a href="using-files.html">Files</a></li>
+</ol></nav>
+<!-- /nav:site -->
+
+<div class="layout">
+  <nav class="toc" aria-label="On this page"><ol id="toc"></ol></nav>
+
+  <main>
+    <header class="hero">
+      <!-- nav:crumbs -->
+<div class="crumbs"><a href="index.html">Handbook</a> › <a href="using.html">Using DevTool</a> › Queue and schedules</div>
+<!-- /nav:crumbs -->
+      <span class="audience">For users</span>
+      <h1>Queue, schedules and run commands</h1>
+      <p class="lede">Work that waits for a free folder, work that repeats and the commands that run your app. After this page you can queue a task, make a schedule and start a dev server from a stream.</p>
+      <p class="read-first">Read first: <a href="using-tasks.html#same-folder">Starting tasks › The same-folder warning</a> (the queue choice starts there).</p>
+      <div class="meta"><button class="theme-toggle" type="button" id="themeToggle">◐ Theme</button></div>
+    </header>
+
+<!-- page:content -->
+    <section id="queue-choice">
+      <h2>Waiting for a free folder: the queue choice</h2>
+      <p class="lead">These are three separate features. They share one idea: the background process of DevTool does the work, so no window has to be open for most of it. The first feature is the <strong>Queue</strong> choice of the same-folder warning.</p>
+      <p>When you start a task in a folder that another agent uses, the warning offers <strong>Queue</strong>. A queued task:</p>
+      <ul>
+        <li>is filed as a normal task, but is listed under <strong>Snoozed</strong>;</li>
+        <li>keeps its prompt while another agent works in its folder. When the folder is free, DevTool sends that first prompt by itself (the oldest queued task in a folder goes first);</li>
+        <li>can start early with <strong>Start now</strong> (the button on the row, or <kbd>W</kbd>);</li>
+        <li>must be a chat start without images. A terminal task cannot wait.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/queued-task-runner.ts:36" data-ref-contains="export class QueuedTaskRunner" href="#">queued-task-runner.ts</a> <a class="ref" data-ref="src/renderer/components/desk/deskStart.ts:156" data-ref-contains="export function canQueueStart" href="#">deskStart.ts</a></p>
+    </section>
+
+    <section id="prompt-queue">
+      <h2>The prompt queue</h2>
+      <p class="lead">The prompt queue is a second, separate feature: a list of prompts that you plan ahead. Each prompt becomes a Claude chat task in its stream when it runs. Every stream runs its own prompts one at a time, so streams on their own branches move in parallel.</p>
+      <ul>
+        <li>Each stream has an auto-run switch. With it on, the stream starts its next prompt whenever nothing that it started earlier is still running. The task that it started went from working to idle, or was closed. A task that waits for your answer counts as not finished.</li>
+        <li>An agent that dies, or a start that fails, switches the auto-run of the stream off.</li>
+        <li>A prompt can also start at once, whether or not auto-run is on.</li>
+        <li>The main process runs the queue, so it keeps going with no window open.</li>
+      </ul>
+      <p class="callout"><strong>Where you edit the queue.</strong> No screen of the desktop app adds, edits or moves queued prompts. The phone app does it. The phone sends the operations add, edit, remove and move, the auto-run switch of a stream and a run of one prompt. This handbook therefore treats the prompt queue as a phone feature. See <a href="using-remote.html#phone">Phone pairing</a>.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/prompt-queue-runner.ts:52" data-ref-contains="export class PromptQueueRunner" href="#">prompt-queue-runner.ts</a> <a class="ref" data-ref="src/main/mobile/queue.ts:21" data-ref-contains="export function updateQueueInData" href="#">queue.ts</a> <a class="ref" data-ref="src/shared/prompt-queue.ts:15" data-ref-contains="export type PromptQueueOp" href="#">prompt-queue.ts</a></p>
+    </section>
+
+    <section id="schedules">
+      <h2>Schedules</h2>
+      <p class="lead">A schedule is a prompt that a project runs again and again, for example "every week, check whether bug #123 is fixed". Each run is a Claude chat task in the stream of the schedule. DevTool starts it with no window needed.</p>
+
+      <h3 class="chapter">Where they live</h3>
+      <p>The Schedules card is on the project page, near the bottom. Schedules are not offered for SSH projects, custom shell projects and the hidden projects of a bare directory. A project on a DevTool server has schedules too. The server runs them, so they run while your computer sleeps, as long as the server runs.</p>
+
+      <h3 class="chapter">Making one</h3>
+      <ol class="steps">
+        <li>Open the project page and press <strong>New schedule</strong>.</li>
+        <li>Enter the <strong>Name</strong>, a short title of at most 120 characters. The task of every run carries a clock mark with this name.</li>
+        <li>Write the <strong>Prompt for each run</strong> as a complete brief. Each run starts a fresh agent that knows nothing about earlier runs. Say what counts as worth a report.</li>
+        <li>Set <strong>Every</strong> to a whole number of hours, days or weeks. The limits are 720 hours, 365 days and 52 weeks.</li>
+        <li>Set <strong>First run</strong> to a date and time. Later runs keep that time of day, so "Monday 9:00" stays Monday 9:00 across daylight saving time.</li>
+        <li>Choose the <strong>Stream</strong>. The form asks only when the project has more than one stream. The default is main.</li>
+        <li>Press <strong>Create</strong>.</li>
+      </ol>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/desk/DeskSchedules.tsx:150" data-ref-contains="Prompt for each run" href="#">DeskSchedules.tsx</a> <a class="ref" data-ref="src/shared/schedules.ts:22" data-ref-contains="export const SCHEDULE_EVERY_MAX" href="#">schedules.ts</a> <a class="ref" data-ref="src/main/servers/host-routes.ts:229" data-ref-contains="a server project&#x27;s schedules are its server&#x27;s to run" href="#">host-routes.ts</a></p>
+
+      <h3 class="chapter">What a run does</h3>
+      <ul>
+        <li>It starts a Claude task with your prompt.</li>
+        <li>If there is nothing new, the agent says so with the MCP tool <code>nothing_new</code> of DevTool. When its turn ends, DevTool closes the task quietly.</li>
+        <li>If there is something to report, the task stays in your Inbox like any other task.</li>
+        <li>If the previous run still works, DevTool skips the next run.</li>
+        <li>DevTool has to run. Runs that DevTool missed while it was closed collapse into one catch-up run at the next launch.</li>
+      </ul>
+
+      <h3 class="chapter">Managing them</h3>
+      <p>Each schedule line shows the name, the cadence (every week, every 2 days), the next run or <strong>Paused</strong>, and the outcome of the latest run. The buttons are <strong>Run now</strong>, <strong>Pause</strong> / <strong>Resume</strong> and <strong>Edit</strong>. The edit form offers <strong>Delete schedule</strong>. A task that is a run shows the clock chip in its header, and a click on the chip opens the schedule.</p>
+      <p>An agent can also make schedules for you with its <code>schedule_task</code> tool. Such a schedule shows <strong>Made by task "…"</strong>.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/schedule-runner.ts:43" data-ref-contains="A run the previous one is still working through is skipped" href="#">schedule-runner.ts</a> <a class="ref" data-ref="src/main/devtool-mcp.ts:627" data-ref-contains="name: &#x27;schedule_task&#x27;" href="#">devtool-mcp.ts</a></p>
+
+      <article class="decision" id="d-background-runners">
+        <header>
+          <h3>The queue and the schedules run in the main process</h3>
+          <span class="badge documented">Documented</span>
+        </header>
+        <div class="grid wrap">
+          <dl>
+            <dt>Context</dt><dd>A queued prompt or a schedule must start with no window open. Every window sees the same projects.</dd>
+            <dt>Decision</dt><dd>The main process of DevTool runs both. A window only edits the data.</dd>
+            <dt>Why</dt><dd>A runner in a window would start the next prompt once for each window. The main process outlasts the windows.</dd>
+            <dt>Consequences</dt><dd><ul><li>Both keep going when you close every window.</li><li>Both need DevTool, or the server of the project, to run.</li></ul></dd>
+            <dt>Evidence</dt><dd><ul><li>The comments of <code>PromptQueueRunner</code> and of <code>schedules.ts</code> state the reason.</li></ul></dd>
+            <dt>Code</dt><dd class="code-refs"><a class="ref" data-ref="src/main/prompt-queue-runner.ts:49" data-ref-contains="Main is the one place this can live" href="#">prompt-queue-runner.ts</a><a class="ref" data-ref="src/shared/schedules.ts:3" data-ref-contains="Each run is a new Claude chat task" href="#">schedules.ts</a></dd>
+          </dl>
+        </div>
+      </article>
+    </section>
+
+    <section id="run-commands">
+      <h2>Stream run commands</h2>
+      <p class="lead">A command is a named shell line, for example <code>run = npm run dev</code> or <code>install = npm ci</code>. DevTool runs it in a terminal of its own that no task owns. The terminal works in the folder of the stream or in the worktree of one task. The output is a log that you open when you want it.</p>
+
+      <h3 class="chapter">Setting commands up</h3>
+      <ul>
+        <li><strong>For the whole project:</strong> Project Settings, <strong>Commands</strong>. Each row has a name and a command line (for example <code>npm run dev</code>). Rows have buttons to move up, to move down and to remove.</li>
+        <li><strong>For one stream:</strong> the menu of the stream, <strong>Commands…</strong>. A stream can add commands, or replace one by using the same name. On a stream row, commands that only repeat those of the project fold into <strong>Inherits dev, test from main</strong>.</li>
+        <li><strong>Suggest with Claude</strong> sits under the rows. Claude reads the project and fills in its install and run commands for you to check. While it works, the button says <strong>Claude is reading the project…</strong>. It is not available for SSH projects. Check what it fills in before you save.</li>
+        <li>An agent can also add commands with its <code>set_command</code> tool.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/RunCommandsEditor.tsx:179" data-ref-contains="Suggest with Claude" href="#">RunCommandsEditor.tsx</a> <a class="ref" data-ref="src/renderer/components/menus/EntityMenus.tsx:119" data-ref-contains="openStreamRunCommands({ projectId: project.id, streamId })" href="#">EntityMenus.tsx</a> <a class="ref" data-ref="src/renderer/components/desk/DeskProjectMap.tsx:103" data-ref-contains="Inherits" href="#">DeskProjectMap.tsx</a></p>
+
+      <h3 class="chapter">Running them</h3>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Where</th><th>What you see</th></tr>
+        <tr><td>Project page, stream row</td><td>Each command with a state dot, its name, <strong>Run</strong> (or <strong>Restart</strong> and <strong>Stop</strong> while it runs) and <strong>Logs</strong>.</td></tr>
+        <tr><td>Stream menu</td><td><strong>Run &lt;name&gt;</strong>, <strong>Restart &lt;name&gt;</strong>, <strong>Stop &lt;name&gt;</strong> and <strong>&lt;name&gt; logs</strong>.</td></tr>
+        <tr><td>Task menu</td><td>One item, <strong>Run here…</strong>, which opens a picker of the commands of the stream. They run in the worktree of this task. DevTool offers it only for a task with its own worktree. A command that runs elsewhere moves to this task.</td></tr>
+        <tr><td>Task header</td><td>A small play mark beside the stream name while a command runs, red after a failure. A click opens its log.</td></tr>
+        <tr><td>Run dock</td><td>Running and crashed commands over the Inbox column, with a log, <strong>Restart</strong> and <strong>Stop</strong>.</td></tr>
+      </table></div>
+      <p>The states read <strong>Running</strong>, <strong>Stopped</strong> (you stopped it), <strong>Exited</strong> and <strong>Exited (1)</strong> (it ended by itself, with its exit code). A non-zero exit counts as a crash. Each command has its own run, so <code>install</code> can run while nothing else runs, or <code>run</code> and <code>run (staging)</code> can run side by side. Logs open in the Bench of the task that you are on, if it is in the same project. Otherwise they open in a logs window.</p>
+      <p>The stream menu also offers <strong>Push to &lt;remote&gt;</strong> when the repository has a remote, with the count of commits that the remote lacks.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/StreamRunControls.tsx:13" data-ref-contains="export function streamRunLabel" href="#">StreamRunControls.tsx</a> <a class="ref" data-ref="src/renderer/components/StreamRunControls.tsx:221" data-ref-contains="label: &#x27;Run here…&#x27;" href="#">StreamRunControls.tsx</a> <a class="ref" data-ref="src/renderer/components/desk/DeskRunDock.tsx:17" data-ref-contains="export function openRunLog" href="#">DeskRunDock.tsx</a></p>
+      <p class="related">Next: <a href="using-agents.html">Agent tabs</a> explains the agents that start these tasks.</p>
+    </section>
+<!-- /page:content -->
+
+    <!-- nav:pager -->
+<div class="next-page"><a href="using-autopilot.html">← Autopilot</a><a href="using-agents.html">Agents →</a></div>
+<!-- /nav:pager -->
+  </main>
+</div>
+
+<script src="glossary.js?v=7f4a8567"></script>
+<script src="docs.js?v=15fe63d0"></script>
+<!-- page:script --><!-- /page:script -->
+</body>
+</html>

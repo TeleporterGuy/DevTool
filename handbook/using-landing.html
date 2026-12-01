@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Landing and closing · DevTool handbook</title>
+<!-- Path from this page to the repo root, so code refs open the local file; the SHA shows in their tooltip -->
+<meta name="docs-repo-root" content="../">
+<meta name="docs-repo-sha" content="0857055">
+<!-- Hosted site: permalinks instead of local files (line numbers work only with this) -->
+<!-- <meta name="docs-repo-url" content="https://git.example.org/owner/repo/blob/main/">: code links when the pages are served over HTTP; opened as local files they use docs-repo-root -->
+<link rel="stylesheet" href="docs.css?v=9a2b40c2">
+</head>
+<body>
+<!-- Site navigation, breadcrumbs, the previous / next footer and the asset stamps are generated from site.json:
+     python3 <skill-dir>/scripts/build_nav.py <docs-folder>. Edit site.json, not these blocks. -->
+<!-- nav:site -->
+<nav class="site" aria-label="Pages"><ol>
+  <li><a href="index.html">Overview</a></li>
+  <li><a href="background.html">1 Concepts</a></li>
+  <li><a href="using.html" aria-current="true">2 Using</a></li>
+  <li><a href="recipes.html">3 Recipes</a></li>
+  <li><a href="troubleshooting.html">4 Troubleshooting</a></li>
+  <li><a href="glossary.html">Glossary</a></li>
+  <li><a href="reference.html">Reference</a></li>
+</ol>
+<ol class="sub" aria-label="Sub-pages of 2 Using">
+  <li><a href="using.html">2 Using</a></li>
+  <li><a href="using-tasks.html">Starting tasks</a></li>
+  <li><a href="using-landing.html" aria-current="page">Landing</a></li>
+  <li><a href="using-autopilot.html">Autopilot</a></li>
+  <li><a href="using-automation.html">Queue and schedules</a></li>
+  <li><a href="using-agents.html">Agents</a></li>
+  <li><a href="using-tabs.html">Other tabs</a></li>
+  <li><a href="using-remote.html">Projects and hosts</a></li>
+  <li><a href="using-settings.html">Settings and keys</a></li>
+  <li><a href="using-files.html">Files</a></li>
+</ol></nav>
+<!-- /nav:site -->
+
+<div class="layout">
+  <nav class="toc" aria-label="On this page"><ol id="toc"></ol></nav>
+
+  <main>
+    <header class="hero">
+      <!-- nav:crumbs -->
+<div class="crumbs"><a href="index.html">Handbook</a> › <a href="using.html">Using DevTool</a> › Landing</div>
+<!-- /nav:crumbs -->
+      <span class="audience">For users</span>
+      <h1>Landing and closing</h1>
+      <p class="lede">What Done does to your git history, what to do when a landing stops, and what closing a stream asks. After this page you can finish a task without fear of the history.</p>
+      <p class="read-first">Read first: <a href="background.html#task-worktrees">Concepts › Task worktrees</a> (where a task works and where it lands).</p>
+      <div class="meta"><button class="theme-toggle" type="button" id="themeToggle">◐ Theme</button></div>
+    </header>
+
+<!-- page:content -->
+    <section id="landing">
+      <h2>What landing does</h2>
+      <p class="lead">"Landing" is the word of DevTool for the step that brings the work of a task back into its stream. It replaces the <code>git merge</code> or <code>git rebase</code> that you would do by hand. It applies only to tasks with their own worktree. A task in a shared folder has nothing to land, and Done closes it.</p>
+
+      <figure class="figure-box stepper">
+  <svg class="diagram" viewBox="0 0 720 338" role="img" aria-label="The landing pipeline in five steps: commit what is left, squash, rebase, fast-forward, then close or keep working">
+    <g class="node" data-step="1" data-ref="src/main/task-landing.ts:614" data-ref-contains="private async autoCommit"><rect x="10" y="8" width="700" height="50" rx="8"/><text x="26" y="29">1  Commit what is left over</text><text class="small" x="26" y="47">Anything uncommitted in the task's worktree becomes one commit.</text></g>
+    <path class="edge" data-step="2" d="M360,58 L360,76" marker-end="url(#arrow)"/>
+    <g class="node" data-step="2" data-ref="src/main/task-landing.ts:627" data-ref-contains="private async squash"><rect x="10" y="76" width="700" height="50" rx="8"/><text x="26" y="97">2  Squash the task's commits into one</text><text class="small" x="26" y="115">The subjects of the commits go into the body of the one commit.</text></g>
+    <path class="edge" data-step="3" d="M360,126 L360,144" marker-end="url(#arrow)"/>
+    <g class="node" data-step="3" data-ref="src/main/task-landing.ts:654" data-ref-contains="private async rebase"><rect x="10" y="144" width="700" height="50" rx="8"/><text x="26" y="165">3  Rebase onto the current tip of the stream</text><text class="small" x="26" y="183">A conflict stops here, in the worktree of the task.</text></g>
+    <path class="edge" data-step="4" d="M360,194 L360,212" marker-end="url(#arrow)"/>
+    <g class="node accent" data-step="4" data-ref="src/main/task-landing.ts:663" data-ref-contains="private async fastForward"><rect x="10" y="212" width="700" height="50" rx="8"/><text x="26" y="233">4  Fast-forward the stream to the result</text><text class="small" x="26" y="251">If the stream moved meanwhile, DevTool rebases again, in up to 3 rounds.</text></g>
+    <path class="edge" data-step="5" d="M360,262 L360,280" marker-end="url(#arrow)"/>
+    <g class="node" data-step="5" data-ref="src/main/task-landing.ts:598" data-ref-contains="landed into ${at.target.branchName}"><rect x="10" y="280" width="700" height="50" rx="8"/><text x="26" y="301">5  Close the task, or keep it open</text><text class="small" x="26" y="319">Done removes the worktree and the branch and archives the task. Land and keep working leaves it open.</text></g>
+  </svg>
+  <ol class="captions">
+    <li>DevTool commits what is left in the worktree. The message lists the changed files.</li>
+    <li>DevTool squashes all commits of the task into one commit on the task branch.</li>
+    <li>DevTool rebases that commit onto the current tip of the stream. A conflict stops the landing here.</li>
+    <li>DevTool fast-forwards the stream to the result. If the stream moved, it goes back to step 3, at most 3 rounds in all.</li>
+    <li>Done removes the worktree and the branch and archives the task. Land and keep working leaves the task open on the new tip.</li>
+  </ol>
+</figure>
+      <p>Landings into one stream run one at a time, so two tasks never race for the same fast-forward. Landings into different streams run in parallel.</p>
+      <ul>
+        <li>The message of the automatic commit lists the changed files: <code>Uncommitted changes: a.ts, b.ts and 2 more</code>. DevTool never puts the name, the prompt or the chat of the task into a commit message, because the history may be public.</li>
+        <li>The subject of the squashed commit is the first subject that the agent wrote. DevTool skips its own automatic commits and the loop checkpoints. The body lists every commit subject as a bullet. A task with a single commit keeps it as it is. If the agent gave a summary when it landed the task itself, the summary comes first in the body.</li>
+        <li>The git commands of DevTool skip the hooks of your repository: <code>core.hooksPath</code> is switched off for them. A slow pre-commit hook cannot stall a landing. Your own commits still run the hooks.</li>
+        <li>DevTool never lands a task while its agent works. You see <strong>The agent is working. Try again once it stops.</strong> The Done button offers to stop the agent first.</li>
+        <li>DevTool leaves three kinds of files out of the commit. The first is its own hook file <code>.claude/settings.local.json</code>. The second is anything that the setup commands left untracked. The third is a new symlink that points out of the worktree (for example <code>node_modules -&gt; ../../node_modules</code>).</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/task-landing.ts:220" data-ref-contains="export const AUTO_COMMIT_PREFIX" href="#">task-landing.ts</a> <a class="ref" data-ref="src/main/task-landing.ts:125" data-ref-contains="const NO_HOOKS" href="#">task-landing.ts</a> <a class="ref" data-ref="src/main/task-landing.ts:274" data-ref-contains="export async function commitWorktreeChanges" href="#">task-landing.ts</a> <a class="ref" data-ref="src/renderer/components/useTaskLandingActions.ts:31" data-ref-contains="The agent is working. Try again once it stops." href="#">useTaskLandingActions.ts</a></p>
+
+      <article class="decision" id="d-commit-message">
+        <header>
+          <h3>A commit message comes from the commits, never from the chat</h3>
+          <span class="badge documented">Documented</span>
+        </header>
+        <div class="grid wrap">
+          <dl>
+            <dt>Context</dt><dd>A landing makes a commit in a repository whose history can be public. The chat of a task can hold personal text.</dd>
+            <dt>Decision</dt><dd>The subject and the body of a squashed commit come only from the commits of the task. DevTool never copies the task name, the prompt or the chat into them.</dd>
+            <dt>Why</dt><dd>A personal conversation would otherwise enter the history of the repository. The context that DevTool gives to the agent states the same rule.</dd>
+            <dt>Consequences</dt><dd><ul><li>The history shows what the code change is, and nothing about the conversation.</li><li>An agent that writes poor commit subjects makes a poor squashed subject.</li></ul></dd>
+            <dt>Evidence</dt><dd><ul><li>The comment above <code>squash</code> and the rule in the agent context state the reason.</li></ul></dd>
+            <dt>Code</dt><dd class="code-refs"><a class="ref" data-ref="src/main/task-landing.ts:627" data-ref-contains="private async squash" href="#">task-landing.ts</a><a class="ref" data-ref="src/main/agent-context.ts:108" data-ref-contains="which may be public" href="#">agent-context.ts</a></dd>
+          </dl>
+        </div>
+      </article>
+
+      <article class="decision" id="d-skip-hooks">
+        <header>
+          <h3>DevTool's own git commands skip the hooks of your repository</h3>
+          <span class="badge documented">Documented</span>
+        </header>
+        <div class="grid wrap">
+          <dl>
+            <dt>Context</dt><dd>A landing runs commits, rebases and merges that you did not type. A repository can have a slow pre-commit hook.</dd>
+            <dt>Decision</dt><dd>DevTool runs its own commits, rebases and merges with <code>core.hooksPath</code> set to <code>/dev/null</code>. Your own commits run the hooks as usual.</dd>
+            <dt>Why</dt><dd>The hooks of the repository are for your commits. A slow hook would stall every landing.</dd>
+            <dt>Consequences</dt><dd><ul><li>A landing does not run your linters or tests.</li><li>A hook that must run on every commit does not see the squashed commit.</li></ul></dd>
+            <dt>Evidence</dt><dd><ul><li>The comment at the top of <code>task-landing.ts</code> states the reason.</li></ul></dd>
+            <dt>Code</dt><dd class="code-refs"><a class="ref" data-ref="src/main/task-landing.ts:125" data-ref-contains="const NO_HOOKS" href="#">task-landing.ts</a></dd>
+          </dl>
+        </div>
+      </article>
+    </section>
+
+    <section id="finish-ways">
+      <h2>Ways to finish a task</h2>
+      <p class="lead">Several controls finish a task, and each one does something different with the work. This table lists them in the order of the Done menu, then the other ways.</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>You do</th><th>What happens</th></tr>
+        <tr><td><strong>✓ Done</strong>, <kbd>⌘E</kbd> / <kbd>Ctrl+E</kbd>, or <kbd>E</kbd> on a row</td><td>Lands the task into its stream, removes its worktree and its branch and archives it. DevTool asks nothing, with four exceptions. If the agent still works, it asks <strong>Stop it and land?</strong> If work runs in the background, it asks about that work. If tasks that this task started still work, it asks about them. If an editor has unsaved changes, it asks about those changes. A task with no worktree of its own just closes.</td></tr>
+        <tr><td><strong>Done ▾</strong> then <strong>Land and keep working</strong></td><td>Lands the task, and the task stays open. Its worktree moves to the new tip of the stream.</td></tr>
+        <tr><td><strong>Done ▾</strong> then <strong>Land and push</strong></td><td>Lands as above, then pushes the stream. DevTool offers it only when the project can push (a git project that is not on an SSH box).</td></tr>
+        <tr><td><strong>Done ▾</strong> then <strong>Update from stream</strong></td><td>Rebases the task onto the tip of the stream, to take in what other tasks landed. Nothing lands. The task header shows <strong>+N</strong> next to the stream name when the stream is ahead.</td></tr>
+        <tr><td><strong>Done ▾</strong> then <strong>Close and keep branch</strong></td><td>Closes the task without landing. The branch stays in your repository. DevTool commits uncommitted work to it first.</td></tr>
+        <tr><td><strong>Done ▾</strong> then <strong>Discard…</strong></td><td>After a confirm, deletes the worktree and the branch. Everything that did not land is gone.</td></tr>
+        <tr><td>Task menu, <strong>Close task</strong></td><td>Asks <strong>Close task "…"?</strong> with <strong>Land &amp; close</strong>, <strong>Keep branch</strong>, <strong>Discard</strong> and <strong>Cancel</strong>. The question says what landing takes in ("Squash 3 commits and uncommitted changes in 2 files into 0.7.0."). It asks nothing when nothing needs to land.</td></tr>
+        <tr><td><kbd>⌫</kbd> on the Inbox row under the pointer, or <strong>Remove</strong> in the bulk bar</td><td>Removes the task without landing. Its worktree and branch go, and uncommitted work goes with them. DevTool asks first. A task with no worktree of its own just closes.</td></tr>
+      </table></div>
+      <p>The task menu also has <strong>Land into &lt;stream&gt;</strong> and <strong>Update from &lt;stream&gt;</strong>. Both are off while the agent works, while a landing runs and while a stopped landing waits for you.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/desk/DeskTaskHeader.tsx:228-233" data-ref-contains="{ id: &#x27;land&#x27;, label: &#x27;Land and keep working&#x27;" href="#">DeskTaskHeader.tsx</a> <a class="ref" data-ref="src/renderer/components/desk/useDeskDone.ts:111" data-ref-contains="Stop it and ${verb}?" href="#">useDeskDone.ts</a> <a class="ref" data-ref="src/renderer/components/sidebar/closeRules.ts:125" data-ref-contains="export function landingActionBlocker" href="#">closeRules.ts</a></p>
+    </section>
+
+    <section id="banner">
+      <h2>When landing stops: the banner</h2>
+      <p class="lead">If a landing cannot finish, the task keeps a banner above its panes and moves to Needs you in the Inbox. The state survives a restart: a rebase that is still stopped comes back as a conflict.</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>The banner says</th><th>What it means</th><th>Buttons</th></tr>
+        <tr><td><strong>Landing into &lt;stream&gt;…</strong> or <strong>Updating from &lt;stream&gt;…</strong></td><td>The landing runs.</td><td>None</td></tr>
+        <tr><td><strong>Conflicts with &lt;stream&gt; in N files</strong></td><td>The rebase stopped. The banner lists the conflicted files (the first 8, then "and N more").</td><td><strong>Ask agent to fix</strong>, <strong>I'll fix it</strong>, <strong>Retry</strong>, <strong>Abort</strong></td></tr>
+        <tr><td><strong>Fixing conflicts with &lt;stream&gt;…</strong></td><td>The agent resolves the conflicts. The landing goes on when the agent is done.</td><td><strong>Retry</strong>, <strong>Abort</strong></td></tr>
+        <tr><td><strong>&lt;stream&gt; has local changes in N files this landing touches</strong></td><td>Blocked. Git refused the fast-forward, because the folder of the stream has uncommitted changes in those files.</td><td><strong>Retry</strong>, <strong>Abort</strong>. For untracked files also <strong>Move aside and retry</strong></td></tr>
+        <tr><td><strong>Couldn't land into &lt;stream&gt;</strong></td><td>Blocked, with no list of files. One cause is a folder of the stream that is not on the branch of the stream.</td><td><strong>Retry</strong>, <strong>Abort</strong></td></tr>
+      </table></div>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/TaskLandingBanner.tsx:68" data-ref-contains="Conflicts with ${streamName} in" href="#">TaskLandingBanner.tsx</a> <a class="ref" data-ref="src/main/task-landing.ts:669" data-ref-contains="message: `${where} is not on ${branch}`" href="#">task-landing.ts</a></p>
+
+      <h3 class="chapter">What each button does</h3>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Button</th><th>What it does</th></tr>
+        <tr><td><strong>Ask agent to fix</strong></td><td>Sends the agent of the task a prompt. The prompt tells it to finish the rebase in place, to resolve every conflict, and to run <code>git add</code> and <code>git rebase --continue</code>. It forbids <code>reset --hard</code>, <code>stash</code>, <code>rebase --abort</code>, a switch of branches and a push. When the agent goes idle with the rebase finished, the landing goes on by itself. The button is off if the task has no agent tab.</td></tr>
+        <tr><td><strong>I'll fix it</strong></td><td>Opens a terminal tab in the worktree root of the task, where the rebase stopped. Resolve the files, run <code>git add</code> and press <strong>Retry</strong>.</td></tr>
+        <tr><td><strong>Retry</strong></td><td>Picks the stopped landing up again. A conflict that you resolved goes on. A blocked landing tries the fast-forward again. It ends the way you first asked: a close closes, a Land stays open.</td></tr>
+        <tr><td><strong>Abort</strong></td><td>Undoes the stopped rebase and puts the branch back as it was. The task stays open and nothing lands.</td></tr>
+        <tr><td><strong>Move aside and retry</strong></td><td>For untracked files in the folder of the stream that the task also brings in. After a confirm, DevTool moves those files out of the way and keeps their paths, then retries. DevTool deletes nothing. The banner then says where the files went (<strong>Moved N untracked files to …</strong>). The folder is <code>set-aside/</code> in the <a href="using-files.html#config-folder">config folder</a>.</td></tr>
+      </table></div>
+      <p class="callout"><strong>Done and conflicts.</strong> If a rebase conflicts after you press <strong>Done</strong>, DevTool does not stop to ask. It hands the conflict to the agent of the task at once and retries when the turn of the agent ends. A second conflict, or a blocked stream, leaves the task in Needs you with the banner.</p>
+      <p>Short result lines appear on the banner for six seconds: <strong>Landed into &lt;stream&gt;.</strong>, <strong>Updated from &lt;stream&gt;.</strong>, <strong>Nothing to land into &lt;stream&gt;.</strong> and <strong>Already up to date with &lt;stream&gt;.</strong> Dismiss an error to remove it.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/task-landing.ts:244" data-ref-contains="function conflictPrompt" href="#">task-landing.ts</a> <a class="ref" data-ref="src/renderer/components/useTaskLandingActions.ts:118" data-ref-contains="DevTool moves them into its set-aside folder" href="#">useTaskLandingActions.ts</a> <a class="ref" data-ref="src/main/host/host-services.ts:523" data-ref-contains="setAsideDir: path.join(configDir, &#x27;set-aside&#x27;)" href="#">host-services.ts</a> <a class="ref" data-ref="src/renderer/taskLanding.ts:27" data-ref-contains="const INFO_MS = 6000" href="#">taskLanding.ts</a></p>
+    </section>
+
+    <section id="close-stream">
+      <h2>Closing a stream</h2>
+      <p class="lead">Open the menu of the stream (the <strong>⋯</strong> on its row on the project page, the stream name in a task header, or a right-click) and choose <strong>Close stream</strong>. Main has no such item. DevTool then asks up to three questions, in this order.</p>
+      <ol class="steps">
+        <li><strong>Working agents.</strong> If a task of the stream works, DevTool asks <strong>Close stream "…" anyway?</strong> and stops the agents.</li>
+        <li><strong>Tasks with unlanded work.</strong> If tasks with their own worktree hold commits or uncommitted changes, one dialog lists them with <strong>Land all, then close</strong>, <strong>Keep branches</strong>, <strong>Discard all</strong> and <strong>Cancel</strong>. Land all squashes each task into the stream in the order of the list. It stops at the first conflict and leaves the stream open. It is off while an agent works or a landing is stopped.</li>
+        <li><strong>The worktree of the stream.</strong> A clean worktree whose branch is merged goes quietly. Otherwise DevTool asks <strong>Close stream "…"?</strong> with <strong>Cancel</strong>, <strong>Discard branch</strong>, <strong>Keep branch</strong> and, when the branch has commits that its base branch lacks, <strong>Merge into &lt;base&gt;</strong>.</li>
+      </ol>
+
+      <h3 class="chapter">Merge into the base branch</h3>
+      <p>The base is the branch that you cut the stream from (the <strong>From</strong> field when you made it). <strong>Merge into &lt;base&gt;</strong> is the default, and <kbd>Enter</kbd> picks it.</p>
+      <ul>
+        <li>It adds the committed work of the stream as a merge commit, also when a fast-forward is possible, so the commits of the stream stay together on the base. The message is <code>Merge stream "&lt;name&gt;" (&lt;branch&gt;) into &lt;base&gt;</code>.</li>
+        <li>The checkbox <strong>Delete &lt;branch&gt; after merging</strong> is on by default. It is locked off when task branches were kept, because they start from it.</li>
+        <li>DevTool computes the merge without a checkout, so a conflict leaves nothing half done.</li>
+        <li>On a conflict, nothing is merged and the stream stays open. A dialog offers <strong>Resolve with AI</strong>. It starts a Claude task in the stream that merges the base into it and resolves the conflicts. Close the stream again afterwards.</li>
+        <li>If the checkout of the base branch has local changes in files that the merge touches, the merge is blocked. Commit or stash the changes, or use <strong>Fix with AI</strong> where offered, then close the stream again.</li>
+        <li>Uncommitted changes in the worktree of the stream are not merged. The dialog warns that they are lost in every case.</li>
+      </ul>
+      <p><strong>Keep branch</strong> removes the worktree folder and leaves the branch in your repository. <strong>Discard branch</strong> deletes both. A closed stream is archived. It shows as <strong>N archived streams</strong> at the bottom of the project page and opens read-only.</p>
+      <p>To publish a stream, use <strong>Push to &lt;remote&gt;</strong> in the same stream menu. It appears only when the repository has a remote.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/sidebar/closeRules.ts:72" data-ref-contains="export function worktreePreflight" href="#">closeRules.ts</a> <a class="ref" data-ref="src/main/stream-merge.ts:64" data-ref-contains="const message = `Merge stream" href="#">stream-merge.ts</a> <a class="ref" data-ref="src/renderer/components/sidebar/WorktreeChoiceDialog.tsx:23" data-ref-contains="const [deleteBranch" href="#">WorktreeChoiceDialog.tsx</a> <a class="ref" data-ref="src/renderer/components/menus/EntityMenus.tsx:146" data-ref-contains="`Push to ${status.remote}`" href="#">EntityMenus.tsx</a></p>
+      <p class="related">Next: <a href="using-autopilot.html">Autopilot</a> lands tasks for you. If a landing fails, see <a href="troubleshooting.html#landing-problems">Troubleshooting › Landing</a>.</p>
+    </section>
+<!-- /page:content -->
+
+    <!-- nav:pager -->
+<div class="next-page"><a href="using-tasks.html">← Starting tasks</a><a href="using-autopilot.html">Autopilot →</a></div>
+<!-- /nav:pager -->
+  </main>
+</div>
+
+<script src="glossary.js?v=7f4a8567"></script>
+<script src="docs.js?v=15fe63d0"></script>
+<!-- page:script --><!-- /page:script -->
+</body>
+</html>

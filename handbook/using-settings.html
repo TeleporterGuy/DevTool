@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings and shortcuts · DevTool handbook</title>
+<!-- Path from this page to the repo root, so code refs open the local file; the SHA shows in their tooltip -->
+<meta name="docs-repo-root" content="../">
+<meta name="docs-repo-sha" content="0857055">
+<!-- Hosted site: permalinks instead of local files (line numbers work only with this) -->
+<!-- <meta name="docs-repo-url" content="https://git.example.org/owner/repo/blob/main/">: code links when the pages are served over HTTP; opened as local files they use docs-repo-root -->
+<link rel="stylesheet" href="docs.css?v=9a2b40c2">
+</head>
+<body>
+<!-- Site navigation, breadcrumbs, the previous / next footer and the asset stamps are generated from site.json:
+     python3 <skill-dir>/scripts/build_nav.py <docs-folder>. Edit site.json, not these blocks. -->
+<!-- nav:site -->
+<nav class="site" aria-label="Pages"><ol>
+  <li><a href="index.html">Overview</a></li>
+  <li><a href="background.html">1 Concepts</a></li>
+  <li><a href="using.html" aria-current="true">2 Using</a></li>
+  <li><a href="recipes.html">3 Recipes</a></li>
+  <li><a href="troubleshooting.html">4 Troubleshooting</a></li>
+  <li><a href="glossary.html">Glossary</a></li>
+  <li><a href="reference.html">Reference</a></li>
+</ol>
+<ol class="sub" aria-label="Sub-pages of 2 Using">
+  <li><a href="using.html">2 Using</a></li>
+  <li><a href="using-tasks.html">Starting tasks</a></li>
+  <li><a href="using-landing.html">Landing</a></li>
+  <li><a href="using-autopilot.html">Autopilot</a></li>
+  <li><a href="using-automation.html">Queue and schedules</a></li>
+  <li><a href="using-agents.html">Agents</a></li>
+  <li><a href="using-tabs.html">Other tabs</a></li>
+  <li><a href="using-remote.html">Projects and hosts</a></li>
+  <li><a href="using-settings.html" aria-current="page">Settings and keys</a></li>
+  <li><a href="using-files.html">Files</a></li>
+</ol></nav>
+<!-- /nav:site -->
+
+<div class="layout">
+  <nav class="toc" aria-label="On this page"><ol id="toc"></ol></nav>
+
+  <main>
+    <header class="hero">
+      <!-- nav:crumbs -->
+<div class="crumbs"><a href="index.html">Handbook</a> › <a href="using.html">Using DevTool</a> › Settings and keys</div>
+<!-- /nav:crumbs -->
+      <span class="audience">For users</span>
+      <h1>Settings and shortcuts</h1>
+      <p class="lede">The settings that you need and every keyboard shortcut, for Mac and for Windows and Linux. After this page you know which switch to turn first and which key does what.</p>
+      <p class="read-first">Read first: <a href="using.html">Using DevTool</a> (the screen that these settings change).</p>
+      <div class="meta"><button class="theme-toggle" type="button" id="themeToggle">◐ Theme</button></div>
+    </header>
+
+<!-- page:content -->
+    <section id="settings-tour">
+      <h2>Settings tour</h2>
+      <p class="lead">This section covers the settings that you are likely to need, and what each one changes in your day. Settings apply as you make them.</p>
+      <p>Open Settings from the <strong>Settings</strong> item of the scope menu, or from the command bar (type <code>&gt;</code> and then <strong>Open Settings</strong>). On a Mac, <kbd>⌘,</kbd> works too. On Windows and Linux there is no key for it. The page list has three groups: App (<strong>Appearance</strong>, <strong>Terminal</strong>, <strong>Editor &amp; Diff</strong>, <strong>AI Tools</strong>, <strong>Inbox</strong>), Remote (<strong>Hosts</strong>, <strong>Mobile</strong>, <strong>Relay</strong>, <strong>MCP access</strong>) and About (<strong>Updates</strong>).</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/Settings.tsx:94-113" data-ref-contains="{ id: &#x27;appearance&#x27;, label: &#x27;Appearance&#x27;" href="#">Settings.tsx</a> <a class="ref" data-ref="src/main/index.ts:177" data-ref-contains="accelerator: &#x27;Cmd+,&#x27;" href="#">index.ts</a> <a class="ref" data-ref="src/shared/types.ts:1389" data-ref-contains="enableClaude: false," href="#">types.ts</a></p>
+
+      <h3 class="chapter" id="settings-ai">AI Tools: the page to visit first</h3>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Setting</th><th>Why it matters</th></tr>
+        <tr><td><strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Pi</strong> (enabled tools)</td><td>All three are off in a fresh config. Without one switched on, nothing can start an agent. With none on, the prompt boxes say <strong>No agent is switched on in Settings</strong>.</td></tr>
+        <tr><td><strong>Keep the computer awake while agents work</strong></td><td>On by default. While an agent works, the system does not sleep. The display still can.</td></tr>
+        <tr><td><strong>Quick task</strong> › <strong>Agent</strong></td><td>What the compose box and the command bar start. It is Claude chat unless you change it. <strong>Options…</strong> picks another agent for one task.</td></tr>
+        <tr><td><strong>Codex reviews Autopilot tasks</strong></td><td>It shows only when Codex is on. A task that you start with <kbd>⌘↵</kbd> / <kbd>Ctrl+Enter</kbd> then gets a Codex review before it lands. The New task form has its own switch.</td></tr>
+        <tr><td><strong>Response style</strong></td><td>How Claude, Codex and Pi write their answers, in every project and on your servers. A running agent uses a changed style after it restarts.</td></tr>
+        <tr><td><strong>Command path</strong> (for each agent)</td><td>Leave it empty to use <code>claude</code>, <code>codex</code> or <code>pi</code> from your <code>PATH</code>. Browse to a program when DevTool cannot find it. On Windows this is often <code>%AppData%\npm\claude.cmd</code>.</td></tr>
+        <tr><td><strong>New Claude tasks open as</strong>, <strong>New Codex tasks open as</strong>, <strong>New Pi tasks open as</strong></td><td>Terminal or Chat. Chat is the default. You can switch a task later from its menu.</td></tr>
+        <tr><td><strong>Lazy-load Claude tasks</strong></td><td>On by default. After a restart, Claude Code tasks and Pi terminal tasks with history wait for a click on <strong>Resume</strong>.</td></tr>
+      </table></div>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/Settings.tsx:430" data-ref-contains="label=&quot;Keep the computer awake while agents work&quot;" href="#">Settings.tsx</a> <a class="ref" data-ref="src/renderer/components/Settings.tsx:474" data-ref-contains="&lt;SetBlock label=&quot;Response style&quot;&gt;" href="#">Settings.tsx</a> <a class="ref" data-ref="src/shared/types.ts:1396" data-ref-contains="keepAwakeWhileWorking: true," href="#">types.ts</a></p>
+
+      <h3 class="chapter" id="settings-inbox">Inbox</h3>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Setting</th><th>What it does</th></tr>
+        <tr><td><strong>Group the list</strong></td><td><strong>By status</strong> (the default) or <strong>By project</strong>.</td></tr>
+        <tr><td><strong>Leave the task after sending</strong></td><td>On by default. After you send a prompt, the window empties, so you can start something else. The reply returns unread. Pinned tasks stay open.</td></tr>
+        <tr><td><strong>Keep done tasks</strong></td><td>DevTool deletes closed tasks and streams that are older than this from the Done lists for good, with their terminal scrollback. The choices are 1 week, 30 days (the default), 90 days, 1 year and Forever. The session files of your agents stay.</td></tr>
+        <tr><td><strong>Projects folder</strong></td><td>Where <strong>New project…</strong> makes new folders (and runs <code>git init</code>).</td></tr>
+        <tr><td><strong>Worktrees on main</strong></td><td>New tasks in main of every project get a worktree of their own, cut from the branch of the project folder. Done lands them back. A fresh config has it off, and the first-run question sets it. The switch applies to all projects and to new projects. Project Settings can still change one project.</td></tr>
+        <tr><td><strong>Set up worktrees without asking</strong></td><td>On by default. A new worktree runs the <code>.devtool/worktree.json</code> setup commands of its repository at once, and a repository without that file gets the suggested setup of DevTool committed. When it is off, DevTool asks before each new or changed setup runs.</td></tr>
+        <tr><td><strong>Show project icons</strong></td><td>Shows the tile of a project beside its name.</td></tr>
+      </table></div>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/shared/types.ts:1397" data-ref-contains="doneRetentionDays: 30," href="#">types.ts</a> <a class="ref" data-ref="src/renderer/components/Settings.tsx:727" data-ref-contains="label=&quot;Set up worktrees without asking&quot;" href="#">Settings.tsx</a> <a class="ref" data-ref="src/main/storage.ts:180" data-ref-contains="mainTaskWorktreesAsked: !fresh" href="#">storage.ts</a></p>
+
+      <h3 class="chapter" id="settings-terminal">Terminal</h3>
+      <ul>
+        <li><strong>Copy on select</strong> is off by default.</li>
+        <li><strong>Default shell.</strong> An empty field uses your login shell. On Windows, only Git Bash works. An empty field finds <code>bash.exe</code>, and <strong>Browse</strong> picks one. It applies to new tabs only.</li>
+        <li><strong>Node directory</strong> (a Windows setting): the folder that holds <code>node.exe</code>. DevTool puts it first on <code>PATH</code> for new terminal tabs and new Pi tabs. Open tabs keep their <code>PATH</code>.</li>
+        <li>Font, size, terminal theme and colour scheme are on this page and on <strong>Appearance</strong>.</li>
+      </ul>
+
+      <h3 class="chapter" id="settings-editor">Editor &amp; Diff, Appearance</h3>
+      <p><strong>Editor &amp; Diff</strong> holds these settings. They are the font, the size, the tab size, word wrap, line numbers, whitespace and the minimap. They also include the diff layout (side by side by default) and <strong>Ignore trim whitespace in diffs</strong>. The page also holds the list of external editors for the <strong>Open in …</strong> button (<strong>Add editor</strong>). <strong>Appearance</strong> holds the application theme (system, light or dark), the interface size, the font family and the font size.</p>
+
+      <h3 class="chapter" id="settings-remote">Hosts, Mobile, Relay, MCP access, Updates</h3>
+      <ul>
+        <li><strong>Hosts:</strong> the places where your projects can run. See <a href="using-remote.html#kinds">Kinds of project</a>.</li>
+        <li><strong>Mobile:</strong> the switch for phones and the pairing code. See <a href="using-remote.html#phone">Phone pairing</a>.</li>
+        <li><strong>Relay:</strong> the one relay address that phones and servers share. It warns when you set an unencrypted address.</li>
+        <li><strong>MCP access:</strong> <strong>Let other apps control DevTool</strong> turns on an MCP server that listens on <code>127.0.0.1</code> only. An app that has the URL and the token can list your projects, start tasks, follow them and message their agents, as you would. The page shows the URL and an <code>Authorization: Bearer …</code> header, with <strong>New token…</strong> to rotate the token. Tasks that other apps start run in a mode that you choose. This server is a different thing from the <code>devtool</code> server that DevTool gives to each agent (see <a href="using-agents.html#mcp">Agent tabs</a>).</li>
+        <li><strong>Updates:</strong> your version, a <strong>Check now</strong> button and <strong>Check for updates automatically</strong>. Only a signed installer updates itself. Portable folders and unsigned installers tell you that a new version exists and open its release page.</li>
+      </ul>
+      <p>Settings that belong to one project are elsewhere. The conda environment, the extra agent flags, the run commands and the worktrees on main of one project are in Project Settings, not here.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/settings/McpSettings.tsx:90" data-ref-contains="label=&quot;Let other apps control DevTool&quot;" href="#">McpSettings.tsx</a> <a class="ref" data-ref="src/renderer/components/settings/UpdatesSettings.tsx:6" data-ref-contains="const MODE_HELP" href="#">UpdatesSettings.tsx</a> <a class="ref" data-ref="src/renderer/components/settings/RelaySettings.tsx:69" data-ref-contains="isUnencryptedRemoteRelay(shown)" href="#">RelaySettings.tsx</a></p>
+    </section>
+
+    <section id="shortcuts">
+      <h2>Shortcuts</h2>
+      <p class="lead">On a Mac the main modifier key is ⌘. On Windows and Linux it is Ctrl. Each cell shows both. A few hints inside the app always show the Mac symbol, also on Windows and Linux. The key still works there as Ctrl.</p>
+
+      <h3 class="chapter">Anywhere in the window</h3>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Keys</th><th>What they do</th></tr>
+        <tr><td><kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd></td><td>Command bar: jump, run a command or start a task. <kbd>⌘P</kbd> / <kbd>Ctrl+P</kbd> opens the same bar (menu name <strong>Go to…</strong>).</td></tr>
+        <tr><td><kbd>⌘N</kbd> / <kbd>Ctrl+N</kbd></td><td>New Task: puts the cursor in the compose box.</td></tr>
+        <tr><td><kbd>⌘⌥N</kbd> / <kbd>Ctrl+Alt+N</kbd></td><td><strong>New Stream…</strong> for the current project.</td></tr>
+        <tr><td><kbd>⌘⇧N</kbd> / <kbd>Ctrl+Shift+N</kbd></td><td>New window.</td></tr>
+        <tr><td><kbd>⌘T</kbd> / <kbd>Ctrl+T</kbd></td><td>New terminal tab.</td></tr>
+        <tr><td><kbd>⌘W</kbd> / <kbd>Ctrl+W</kbd></td><td>Close tab.</td></tr>
+        <tr><td><kbd>⌘⇧T</kbd> / <kbd>Ctrl+Shift+T</kbd></td><td>Reopen the last closed tab.</td></tr>
+        <tr><td><kbd>⌘B</kbd> / <kbd>Ctrl+B</kbd></td><td>Show or hide the Inbox column.</td></tr>
+        <tr><td><kbd>⌘⇧E</kbd> / <kbd>Ctrl+Shift+E</kbd></td><td>Show or hide the file browser.</td></tr>
+        <tr><td><kbd>Ctrl+`</kbd></td><td>Open or close the Bench. This is Control, not Command, also on a Mac.</td></tr>
+        <tr><td><kbd>⌘R</kbd> / <kbd>Ctrl+R</kbd></td><td>Reload the current tab (a browser tab reloads its page).</td></tr>
+        <tr><td><kbd>⌘=</kbd> / <kbd>Ctrl+=</kbd>, <kbd>⌘-</kbd> / <kbd>Ctrl+-</kbd>, <kbd>⌘0</kbd> / <kbd>Ctrl+0</kbd></td><td>Zoom in, zoom out, reset the zoom.</td></tr>
+        <tr><td><kbd>⌘⌥I</kbd> / <kbd>Ctrl+Alt+I</kbd></td><td>Developer tools.</td></tr>
+        <tr><td><kbd>⌘,</kbd> (Mac only)</td><td>Settings. On Windows and Linux, open it from the scope menu or the command bar.</td></tr>
+      </table></div>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/index.ts:196-199" data-ref-contains="label: &#x27;New Window&#x27;," href="#">index.ts</a> <a class="ref" data-ref="src/main/index.ts:263" data-ref-contains="label: &#x27;Toggle Bench&#x27;" href="#">index.ts</a> <a class="ref" data-ref="src/main/index.ts:228" data-ref-contains="accelerator: &#x27;CmdOrCtrl+P&#x27;" href="#">index.ts</a></p>
+
+      <h3 class="chapter">The Inbox</h3>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Keys</th><th>What they do</th></tr>
+        <tr><td><kbd>⌘E</kbd> / <kbd>Ctrl+E</kbd></td><td>Done on the open task: land and close. (<kbd>E</kbd> on a row.)</td></tr>
+        <tr><td><kbd>⌘⇧S</kbd> / <kbd>Ctrl+Shift+S</kbd></td><td>Snooze. (<kbd>S</kbd> on a row.)</td></tr>
+        <tr><td><kbd>⌘⇧W</kbd> / <kbd>Ctrl+Shift+W</kbd></td><td>Wake a snoozed task. (<kbd>W</kbd>.)</td></tr>
+        <tr><td><kbd>⌘⇧U</kbd> / <kbd>Ctrl+Shift+U</kbd></td><td>Mark unread. (<kbd>U</kbd>.)</td></tr>
+        <tr><td><kbd>⌫</kbd> or <kbd>Delete</kbd> on the row under the pointer</td><td>Remove without landing.</td></tr>
+        <tr><td><kbd>X</kbd></td><td>Tick the row under the pointer for a bulk action. <kbd>Esc</kbd> clears the ticks.</td></tr>
+        <tr><td><kbd>⌘A</kbd> / <kbd>Ctrl+A</kbd></td><td>Tick all rows, after you tick one.</td></tr>
+        <tr><td><kbd>⌥↓</kbd> / <kbd>⌥↑</kbd> · <kbd>Alt+↓</kbd> / <kbd>Alt+↑</kbd></td><td>Next or previous row.</td></tr>
+        <tr><td><kbd>⌘J</kbd> / <kbd>Ctrl+J</kbd></td><td>The next task that needs you.</td></tr>
+        <tr><td><kbd>⌘1</kbd> to <kbd>⌘9</kbd> · <kbd>Ctrl+1</kbd> to <kbd>Ctrl+9</kbd></td><td>Open the row with that number.</td></tr>
+      </table></div>
+      <p>The bare-letter keys (<kbd>E</kbd>, <kbd>S</kbd>, <kbd>W</kbd>, <kbd>U</kbd>, <kbd>X</kbd>, <kbd>⌫</kbd>) do nothing while you type in a field, a terminal or an editor. They also do nothing while a dialog is open. The versions with a modifier work from anywhere.</p>
+
+      <h3 class="chapter">Starting a task</h3>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Where</th><th>Keys</th><th>What they do</th></tr>
+        <tr><td>Compose box</td><td><kbd>Enter</kbd></td><td>Start.</td></tr>
+        <tr><td>Compose box</td><td><kbd>⌘↵</kbd> / <kbd>Ctrl+Enter</kbd></td><td>Start on Autopilot.</td></tr>
+        <tr><td>Compose box</td><td><kbd>Shift+Enter</kbd></td><td>New line.</td></tr>
+        <tr><td>Compose box</td><td><code>@</code></td><td>Pick a project or stream. <kbd>↑</kbd> <kbd>↓</kbd>, <kbd>Enter</kbd> or <kbd>Tab</kbd>, <kbd>Esc</kbd>.</td></tr>
+        <tr><td>New task form</td><td><kbd>Enter</kbd> / <kbd>⌘↵</kbd> / <kbd>Ctrl+Enter</kbd></td><td>Start / start on Autopilot.</td></tr>
+        <tr><td>New task form</td><td><kbd>Shift+Tab</kbd></td><td>Cycle the permission mode (Claude).</td></tr>
+        <tr><td>New task form</td><td><kbd>Esc</kbd></td><td>Close and keep an unsent draft.</td></tr>
+        <tr><td>Command bar</td><td><kbd>Enter</kbd>, <kbd>⌘↵</kbd> / <kbd>Ctrl+Enter</kbd>, <kbd>Tab</kbd></td><td>Run the row; queue behind busy agents; complete <code>@</code> or <code>#</code>.</td></tr>
+      </table></div>
+
+      <h3 class="chapter">Inside a task</h3>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Keys</th><th>What they do</th></tr>
+        <tr><td><kbd>Esc</kbd> in a chat</td><td>Stop the agent while it works.</td></tr>
+        <tr><td><kbd>Enter</kbd> / <kbd>⌘↵</kbd> / <kbd>Ctrl+Enter</kbd> in a chat, while the agent works</td><td>Queue or steer, whichever <kbd>Enter</kbd> is set to. The modified key does the other one.</td></tr>
+        <tr><td><kbd>Shift+Tab</kbd> in a chat</td><td>Cycle the permission mode.</td></tr>
+        <tr><td><kbd>⌘L</kbd> / <kbd>Ctrl+L</kbd>, <kbd>⌘⇧L</kbd> / <kbd>Ctrl+Shift+L</kbd></td><td>Link the selection, or the file, to the agent, from an editor or a notebook.</td></tr>
+        <tr><td><kbd>⌘S</kbd> / <kbd>Ctrl+S</kbd></td><td>Save in the editor or the notebook.</td></tr>
+        <tr><td><kbd>⌘↵</kbd> / <kbd>Ctrl+Enter</kbd> in a notebook</td><td>Run the cell.</td></tr>
+        <tr><td><kbd>⌘F</kbd> / <kbd>Ctrl+F</kbd> in a terminal</td><td>Search.</td></tr>
+        <tr><td><kbd>⌃1</kbd> to <kbd>⌃9</kbd> on a Mac, <kbd>Alt+1</kbd> to <kbd>Alt+9</kbd> elsewhere</td><td>Pick that tab of the focused pane.</td></tr>
+        <tr><td><kbd>Esc</kbd> in a browser that fills the task (Focus)</td><td>Leave Focus.</td></tr>
+      </table></div>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/desk/DeskColumn.tsx:375" data-ref-contains="e.key.toLowerCase() === &#x27;j&#x27;" href="#">DeskColumn.tsx</a> <a class="ref" data-ref="src/renderer/hooks/useMetaHeld.ts:12" data-ref-contains="export function isTaskJumpKey" href="#">useMetaHeld.ts</a> <a class="ref" data-ref="src/renderer/components/promptChips.tsx:43" data-ref-contains="const MODE_CYCLE" href="#">promptChips.tsx</a> <a class="ref" data-ref="src/renderer/palette/sources/commands.ts:204" data-ref-contains="shortcut: &#x27;CmdOrCtrl+Shift+L&#x27;" href="#">commands.ts</a></p>
+      <p class="related">Next: <a href="using-files.html">Files</a> lists what DevTool writes to your disk. <a href="recipes.html">Recipes</a> put these keys to work.</p>
+    </section>
+<!-- /page:content -->
+
+    <!-- nav:pager -->
+<div class="next-page"><a href="using-remote.html">← Projects and hosts</a><a href="using-files.html">Files →</a></div>
+<!-- /nav:pager -->
+  </main>
+</div>
+
+<script src="glossary.js?v=7f4a8567"></script>
+<script src="docs.js?v=15fe63d0"></script>
+<!-- page:script --><!-- /page:script -->
+</body>
+</html>

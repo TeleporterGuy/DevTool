@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Files DevTool reads and writes · DevTool handbook</title>
+<!-- Path from this page to the repo root, so code refs open the local file; the SHA shows in their tooltip -->
+<meta name="docs-repo-root" content="../">
+<meta name="docs-repo-sha" content="0857055">
+<!-- Hosted site: permalinks instead of local files (line numbers work only with this) -->
+<!-- <meta name="docs-repo-url" content="https://git.example.org/owner/repo/blob/main/">: code links when the pages are served over HTTP; opened as local files they use docs-repo-root -->
+<link rel="stylesheet" href="docs.css?v=9a2b40c2">
+</head>
+<body>
+<!-- Site navigation, breadcrumbs, the previous / next footer and the asset stamps are generated from site.json:
+     python3 <skill-dir>/scripts/build_nav.py <docs-folder>. Edit site.json, not these blocks. -->
+<!-- nav:site -->
+<nav class="site" aria-label="Pages"><ol>
+  <li><a href="index.html">Overview</a></li>
+  <li><a href="background.html">1 Concepts</a></li>
+  <li><a href="using.html" aria-current="true">2 Using</a></li>
+  <li><a href="recipes.html">3 Recipes</a></li>
+  <li><a href="troubleshooting.html">4 Troubleshooting</a></li>
+  <li><a href="glossary.html">Glossary</a></li>
+  <li><a href="reference.html">Reference</a></li>
+</ol>
+<ol class="sub" aria-label="Sub-pages of 2 Using">
+  <li><a href="using.html">2 Using</a></li>
+  <li><a href="using-tasks.html">Starting tasks</a></li>
+  <li><a href="using-landing.html">Landing</a></li>
+  <li><a href="using-autopilot.html">Autopilot</a></li>
+  <li><a href="using-automation.html">Queue and schedules</a></li>
+  <li><a href="using-agents.html">Agents</a></li>
+  <li><a href="using-tabs.html">Other tabs</a></li>
+  <li><a href="using-remote.html">Projects and hosts</a></li>
+  <li><a href="using-settings.html">Settings and keys</a></li>
+  <li><a href="using-files.html" aria-current="page">Files</a></li>
+</ol></nav>
+<!-- /nav:site -->
+
+<div class="layout">
+  <nav class="toc" aria-label="On this page"><ol id="toc"></ol></nav>
+
+  <main>
+    <header class="hero">
+      <!-- nav:crumbs -->
+<div class="crumbs"><a href="index.html">Handbook</a> › <a href="using.html">Using DevTool</a> › Files</div>
+<!-- /nav:crumbs -->
+      <span class="audience">For users</span>
+      <h1>Files DevTool reads and writes</h1>
+      <p class="lede">Every file and folder that DevTool reads or writes: the config folder, the worktree folders, the setup file of a repository and the hook file. After this page you know where your state lives and which files are safe to remove.</p>
+      <p class="read-first">Read first: <a href="background.html#task-worktrees">Concepts › Task worktrees</a> (worktrees and their branches).</p>
+      <div class="meta"><button class="theme-toggle" type="button" id="themeToggle">◐ Theme</button></div>
+    </header>
+
+<!-- page:content -->
+    <section id="config-folder">
+      <h2>The config folder</h2>
+      <p class="lead">DevTool keeps your projects, streams, tasks and settings in one config folder in your home folder. The installed app and a build that runs from source use different folders, on purpose. This section shows where the folder is and what it holds.</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Build</th><th>Config folder</th></tr>
+        <tr><td>The installed app</td><td><code>~/.devtool</code></td></tr>
+        <tr><td>A build that runs from source (<code>npm run dev</code>)</td><td><code>~/.devtool-dev</code></td></tr>
+        <tr><td>Either build, with the variable <code>DEVTOOL_CONFIG_DIR</code> set</td><td>The folder that the variable names</td></tr>
+      </table></div>
+      <p>On Windows, "home" is your user folder, for example <code>C:\Users\you\.devtool</code>. The agents keep their own sessions and logins. They are not in this folder.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/config-dir.ts:8-10" data-ref-contains="export const CONFIG_DIR =" href="#">config-dir.ts</a></p>
+
+      <article class="decision" id="d-separate-config">
+        <header>
+          <h3>The installed app and a development build use different config folders</h3>
+          <span class="badge documented">Documented</span>
+        </header>
+        <div class="grid wrap">
+          <dl>
+            <dt>Context</dt><dd>A developer can run the app from source beside the installed app, on the same computer.</dd>
+            <dt>Decision</dt><dd>The installed app uses <code>~/.devtool</code>. A build from source uses <code>~/.devtool-dev</code>. The variable <code>DEVTOOL_CONFIG_DIR</code> overrides both.</dd>
+            <dt>Why</dt><dd>DevTool saves <code>projects.json</code> as a full snapshot, and the last writer wins. Two instances on one folder would lose each other's changes without a message.</dd>
+            <dt>Consequences</dt><dd><ul><li>You see two different sets of projects if you run both builds.</li><li>A lock file in the folder stops a second instance of the same folder. It focuses the first window instead.</li></ul></dd>
+            <dt>Evidence</dt><dd><ul><li>The comment above <code>CONFIG_DIR</code> states the reason.</li></ul></dd>
+            <dt>Code</dt><dd class="code-refs"><a class="ref" data-ref="src/main/config-dir.ts:5" data-ref-contains="Dev and production builds must not share" href="#">config-dir.ts</a><a class="ref" data-ref="src/main/instance-lock.ts:28" data-ref-contains="const LOCK_FILE = &#x27;instance.lock&#x27;" href="#">instance-lock.ts</a></dd>
+          </dl>
+        </div>
+      </article>
+
+      <h3 class="chapter">What is inside</h3>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Path in the folder</th><th>What it holds</th><th>Rules</th></tr>
+        <tr><td><code>projects.json</code></td><td>Your projects, streams, tasks and tabs. DevTool also keeps the tags, the order of the projects and the pinned items here.</td><td>A full snapshot, written atomically. A damaged file moves aside and a backup replaces it. See <a href="#recovery">Backups and damaged files</a>.</td></tr>
+        <tr><td><code>config.json</code></td><td>Your settings.</td><td>A damaged file moves aside. DevTool then uses the default settings.</td></tr>
+        <tr><td><code>backups/</code></td><td>Snapshots of <code>projects.json</code> from the start of DevTool.</td><td>DevTool keeps the last 10.</td></tr>
+        <tr><td><code>archive/&lt;project-id&gt;.json</code></td><td>The closed tasks and streams of one project (the Done tab).</td><td>One file for each project. DevTool reads it only when you open a Done row.</td></tr>
+        <tr><td><code>secrets.json</code></td><td>The secrets that you chose to remember, encrypted with the keychain of your system.</td><td>Names are in clear text. Each value is encrypted on its own. DevTool never writes a value without encryption.</td></tr>
+        <tr><td><code>set-aside/</code></td><td>Untracked files that <strong>Move aside and retry</strong> moved out of the way.</td><td>One folder for each use, named after the stream folder and a time stamp. The paths of the files stay as they were.</td></tr>
+        <tr><td><code>scrollback/&lt;tab-id&gt;.txt</code></td><td>The terminal scrollback of a tab.</td><td>Goes with the task when the Done list drops it.</td></tr>
+        <tr><td><code>window-session.json</code></td><td>The windows that were open, for the next start.</td><td>A missing or damaged file gives a default window.</td></tr>
+        <tr><td><code>notes.json</code></td><td>The notes of all projects.</td><td>Notes belong to a project.</td></tr>
+        <tr><td><code>worktree-setup-approvals.json</code></td><td>Which <code>.devtool/worktree.json</code> files you allowed to run.</td><td>An unreadable file approves nothing.</td></tr>
+        <tr><td><code>debug.log</code>, <code>instance.lock</code>, <code>instance.sock</code>, <code>palette-frecency.json</code></td><td>A debug log, the lock of the running instance and the usage counts of the command bar.</td><td>DevTool recreates them when they are missing.</td></tr>
+        <tr><td><code>token-usage.json</code>, <code>claude-models.json</code>, <code>loop-evidence/</code></td><td>The token usage index, the models that Claude Code offered last and the screenshots of Autopilot loops.</td><td>A cache of data from other sources, except <code>loop-evidence/</code>, which holds copies of the screenshots of the agent.</td></tr>
+        <tr><td><code>mobile/</code>, <code>servers/</code>, <code>ssh/</code>, <code>moves.json</code></td><td>The pairing identity of this desktop, the paired servers, SSH control sockets and the state of project moves.</td><td>Remove them only by removing the pairing or the server in Settings.</td></tr>
+      </table></div>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/storage.ts:113" data-ref-contains="this.projectsPath = path.join(dir, &#x27;projects.json&#x27;)" href="#">storage.ts</a> <a class="ref" data-ref="src/main/host/host-services.ts:462" data-ref-contains="this.archiveStorage = new ArchiveStorage" href="#">host-services.ts</a> <a class="ref" data-ref="src/main/host/host-services.ts:461" data-ref-contains="this.scrollbackStorage = new ScrollbackStorage" href="#">host-services.ts</a> <a class="ref" data-ref="src/main/secrets/secret-store.ts:8" data-ref-contains="Secrets the user chose to remember" href="#">secret-store.ts</a> <a class="ref" data-ref="src/main/notes-storage.ts:9" data-ref-contains="this.filePath = path.join(dir, &#x27;notes.json&#x27;)" href="#">notes-storage.ts</a> <a class="ref" data-ref="src/main/worktree-setup-approvals.ts:32" data-ref-contains="export const SETUP_APPROVALS_FILE" href="#">worktree-setup-approvals.ts</a></p>
+
+      <h3 class="chapter">Example from a real run</h3>
+      <p>This listing is the config folder of a build from source after normal use. The file <code>projects.json</code> of the same run has the keys <code>projects</code>, <code>tags</code>, <code>projectOrder</code> and <code>pinnedItems</code>. The file <code>window-session.json</code> has the key <code>windows</code>. An archive file of the installed app has the keys <code>version</code>, <code>tasks</code> and <code>streams</code>.</p>
+      <figure class="figure-box">
+        <svg class="diagram" viewBox="0 0 720 250" role="img" aria-label="Listing of a config folder: backups, config.json, debug.log, palette-frecency.json, projects.json, scrollback and window-session.json">
+          <rect class="group" x="10" y="10" width="700" height="230" rx="10"/>
+          <text class="mono" x="26" y="36">~/.devtool-dev/</text>
+          <g class="node" data-ref="src/main/storage.ts:115" data-ref-contains="this.backupsDir = path.join(dir, &#x27;backups&#x27;)"><rect x="40" y="48" width="640" height="26" rx="6"/><text class="mono" x="52" y="66">backups/projects-2026-10-01T19-22-12-006Z.json  (start snapshot)</text></g>
+          <g class="node" data-ref="src/main/storage.ts:112" data-ref-contains="this.configPath = path.join(dir, &#x27;config.json&#x27;)"><rect x="40" y="78" width="640" height="26" rx="6"/><text class="mono" x="52" y="96">config.json   (settings)</text></g>
+          <g class="node" data-ref="src/main/desktop-host-env.ts:8" data-ref-contains="const DEBUG_LOG_PATH"><rect x="40" y="108" width="640" height="26" rx="6"/><text class="mono" x="52" y="126">debug.log   (appended by DevTool)</text></g>
+          <g class="node" data-ref="src/main/palette-frecency-storage.ts:10" data-ref-contains="const FILENAME = &#x27;palette-frecency.json&#x27;"><rect x="40" y="138" width="640" height="26" rx="6"/><text class="mono" x="52" y="156">palette-frecency.json   (command bar usage)</text></g>
+          <g class="node accent" data-ref="src/main/storage.ts:113" data-ref-contains="this.projectsPath = path.join(dir, &#x27;projects.json&#x27;)"><rect x="40" y="168" width="640" height="26" rx="6"/><text class="mono" x="52" y="186">projects.json   (projects, streams, tasks)</text></g>
+          <g class="node" data-ref="src/main/scrollback-storage.ts:15" data-ref-contains="return path.join(this.dir, `${tabId}.txt`)"><rect x="40" y="198" width="310" height="26" rx="6"/><text class="mono" x="52" y="216">scrollback/&lt;tab-id&gt;.txt</text></g>
+          <g class="node" data-ref="src/main/storage.ts:114" data-ref-contains="this.windowSessionPath = path.join(dir, &#x27;window-session.json&#x27;)"><rect x="360" y="198" width="320" height="26" rx="6"/><text class="mono" x="372" y="216">window-session.json</text></g>
+        </svg>
+        <figcaption>A config folder after normal use. A folder gets <code>archive/</code> after the first closed task, <code>secrets.json</code> after the first remembered secret and <code>set-aside/</code> after the first use of <strong>Move aside and retry</strong>.</figcaption>
+      </figure>
+    </section>
+
+    <section id="recovery">
+      <h2>Backups and damaged files</h2>
+      <p class="lead">DevTool protects <code>projects.json</code> in two ways. It takes a snapshot at each start, and it never overwrites a file that it cannot read. This section shows the rules.</p>
+      <ul>
+        <li>At each start, DevTool copies <code>projects.json</code> to <code>backups/projects-&lt;time stamp&gt;.json</code>. It keeps the 10 newest copies. It skips the copy when the file is identical to the newest snapshot, and it never copies a file that it cannot parse.</li>
+        <li>If <code>projects.json</code> cannot be read, DevTool renames it to <code>projects.json.corrupt-&lt;time stamp&gt;</code>. It then restores the newest snapshot that it can read. If no snapshot works, it starts with no projects.</li>
+        <li>If <code>config.json</code> cannot be read, DevTool renames it to <code>config.json.corrupt-&lt;time stamp&gt;</code> and uses the default settings.</li>
+        <li>An archive file that cannot be read moves aside the same way, with the suffix <code>.corrupt-&lt;time stamp&gt;</code>.</li>
+        <li>DevTool writes <code>projects.json</code>, <code>config.json</code> and the archive files atomically: it writes a temporary file, flushes it and renames it over the target.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/storage.ts:138" data-ref-contains="backupProjectsOnStartup(keep = 10)" href="#">storage.ts</a> <a class="ref" data-ref="src/main/storage.ts:243" data-ref-contains="private recoverProjects" href="#">storage.ts</a> <a class="ref" data-ref="src/main/storage.ts:72" data-ref-contains="export function quarantine" href="#">storage.ts</a> <a class="ref" data-ref="src/main/atomic-write.ts:9" data-ref-contains="export function atomicWriteFileSync" href="#">atomic-write.ts</a></p>
+    </section>
+
+    <section id="archive">
+      <h2>The archive</h2>
+      <p class="lead">When you close a task or a stream, DevTool moves it out of <code>projects.json</code> into <code>archive/&lt;project-id&gt;.json</code>. The Done tab reads that file.</p>
+      <ul>
+        <li>The live data keeps only a count of archived tasks for each stream and a count of archived streams for each project.</li>
+        <li>An archive entry has the task, the stream where it was closed, the stream name, the folder where its tabs ran and the time of closing.</li>
+        <li>A file with no tasks and no streams is deleted.</li>
+        <li><strong>Keep done tasks</strong> in Settings sets the age at which DevTool drops entries.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/archive-storage.ts:21" data-ref-contains="export class ArchiveStorage" href="#">archive-storage.ts</a> <a class="ref" data-ref="src/shared/archive.ts:25" data-ref-contains="export interface ArchivedTask" href="#">archive.ts</a> <a class="ref" data-ref="src/shared/archive.ts:186" data-ref-contains="export function doneRetentionCutoff" href="#">archive.ts</a></p>
+
+      <article class="decision" id="d-archive-file">
+        <header>
+          <h3>Closed tasks live in a file for each project, not in projects.json</h3>
+          <span class="badge documented">Documented</span>
+        </header>
+        <div class="grid wrap">
+          <dl>
+            <dt>Context</dt><dd>Closed tasks pile up over months. The Inbox reads <code>projects.json</code> all the time, and DevTool snapshots it at each start.</dd>
+            <dt>Decision</dt><dd>DevTool writes each closed task and stream to <code>archive/&lt;project-id&gt;.json</code> and keeps only a count in the live data.</dd>
+            <dt>Why</dt><dd>The main snapshot and its startup backups stay small. The archive file is read only when you open a Done row.</dd>
+            <dt>Consequences</dt><dd><ul><li>A crash between the two writes leaves an item in both files, never in neither.</li><li>The Done list needs a read of one file for each project that you open.</li></ul></dd>
+            <dt>Evidence</dt><dd><ul><li>The comments of <code>ArchiveStorage</code> and of <code>archive.ts</code> state the reason and the crash rule.</li></ul></dd>
+            <dt>Code</dt><dd class="code-refs"><a class="ref" data-ref="src/main/archive-storage.ts:13" data-ref-contains="kept out of `projects.json`" href="#">archive-storage.ts</a><a class="ref" data-ref="src/shared/archive.ts:14" data-ref-contains="A crash in between leaves an item in both" href="#">archive.ts</a></dd>
+          </dl>
+        </div>
+      </article>
+    </section>
+
+    <section id="secrets-file">
+      <h2>Secrets and the secret file of a task</h2>
+      <p class="lead">Two files hold secrets. <code>secrets.json</code> holds the values that you chose to remember. The file that <code>request_secret</code> writes in the folder of a task holds the value for the agent.</p>
+      <ul>
+        <li><code>secrets.json</code> has the mode 0600. It keeps the names of the secrets for each project in clear text, and each value encrypted with the key of your system keychain. DevTool does not write a value when encryption is not available.</li>
+        <li>The file of a task is <code>.env</code> by default, with the line <code>NAME=value</code>. The agent can name another file. A file with another name holds the value alone. DevTool adds the file to <code>.git/info/exclude</code> and refuses a file that git tracks.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/secrets/secret-store.ts:13" data-ref-contains="Nothing is ever written unencrypted" href="#">secret-store.ts</a> <a class="ref" data-ref="src/main/secrets/secret-file.ts:50" data-ref-contains="is tracked by git, so the secret would be committed" href="#">secret-file.ts</a></p>
+    </section>
+
+    <section id="worktree-folders">
+      <h2>Worktree folders and setup files</h2>
+      <p class="lead">Worktrees live inside your repository. This section shows which files DevTool creates there, which files it reads from the repository and which files it keeps out of git.</p>
+      <ul>
+        <li><strong><code>.worktrees/</code></strong> in the repository root holds one folder for each worktree, named after the branch: <code>.worktrees/0.7.0</code> for a stream and <code>.worktrees/0.7.0--login-bug</code> for a task. <code>git worktree list</code> shows them. When a task closes without landing, its worktree folder goes. <strong>Keep branch</strong> leaves the branch in the repository.</li>
+        <li><strong><code>.devtool/worktree.json</code></strong> in the repository is a file that you write. It lists <code>setup</code> commands, <code>symlink</code> paths and <code>copy</code> paths. DevTool runs the setup in each new worktree, after you approve the exact content of the file. An edit asks again.</li>
+        <li><strong>The local exclude file</strong> of the repository (<code>.git/info/exclude</code>) gets some lines under the header <code># Added by DevTool for worktree setup</code>. They are <code>/.worktrees/</code>, <code>**/.claude/settings.local.json</code> and one line for each path of <code>symlink</code> and <code>copy</code>.</li>
+        <li><strong><code>devtool-setup-artifacts.json</code></strong> in the git folder of a task worktree lists the untracked paths that the setup commands left. A landing leaves them out of the commit.</li>
+      </ul>
+      <p>An example of <code>.devtool/worktree.json</code>, taken from the code comment that defines the format:</p>
+      <p><code>{ "setup": ["npm ci"], "symlink": ["node_modules"], "copy": [".env"] }</code></p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/workspace-manager.ts:153" data-ref-contains="path.join(repoRoot, &#x27;.worktrees&#x27;, name)" href="#">workspace-manager.ts</a> <a class="ref" data-ref="src/main/worktree-setup.ts:21" data-ref-contains="export const WORKTREE_CONFIG_FILE" href="#">worktree-setup.ts</a> <a class="ref" data-ref="src/main/worktree-setup.ts:181" data-ref-contains="const EXCLUDE_HEADER" href="#">worktree-setup.ts</a> <a class="ref" data-ref="src/main/task-landing.ts:131" data-ref-contains="export const SETUP_ARTIFACTS_FILE" href="#">task-landing.ts</a></p>
+    </section>
+
+    <section id="hook-file">
+      <h2>The hook file of Claude Code</h2>
+      <p class="lead">DevTool learns what a Claude Code terminal tab does through hooks. It writes the hooks into <code>.claude/settings.local.json</code> in the folder of the task. This is why that file changes in your project.</p>
+      <ul>
+        <li>DevTool adds its own hook entries and keeps yours. It removes its own entries when the last tab that uses the folder closes.</li>
+        <li>The exclude file of the repository lists <code>**/.claude/settings.local.json</code>, and a landing never commits the file, also when the repository tracks it.</li>
+        <li>On a remote machine, DevTool merges its hooks into the same file there with a short shell script.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/hook-injector.ts:122" data-ref-contains="const settingsPath = path.join(claudeDir, &#x27;settings.local.json&#x27;)" href="#">hook-injector.ts</a> <a class="ref" data-ref="src/main/task-landing.ts:133" data-ref-contains="const HOOK_FILE = &#x27;.claude/settings.local.json&#x27;" href="#">task-landing.ts</a></p>
+      <p class="related">See also <a href="using-agents.html#status">Status dots</a> for the hook events.</p>
+    </section>
+<!-- /page:content -->
+
+    <!-- nav:pager -->
+<div class="next-page"><a href="using-settings.html">← Settings and keys</a><a href="recipes.html">3 Recipes →</a></div>
+<!-- /nav:pager -->
+  </main>
+</div>
+
+<script src="glossary.js?v=7f4a8567"></script>
+<script src="docs.js?v=15fe63d0"></script>
+<!-- page:script --><!-- /page:script -->
+</body>
+</html>

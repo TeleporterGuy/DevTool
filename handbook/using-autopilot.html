@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Autopilot · DevTool handbook</title>
+<!-- Path from this page to the repo root, so code refs open the local file; the SHA shows in their tooltip -->
+<meta name="docs-repo-root" content="../">
+<meta name="docs-repo-sha" content="0857055">
+<!-- Hosted site: permalinks instead of local files (line numbers work only with this) -->
+<!-- <meta name="docs-repo-url" content="https://git.example.org/owner/repo/blob/main/">: code links when the pages are served over HTTP; opened as local files they use docs-repo-root -->
+<link rel="stylesheet" href="docs.css?v=9a2b40c2">
+</head>
+<body>
+<!-- Site navigation, breadcrumbs, the previous / next footer and the asset stamps are generated from site.json:
+     python3 <skill-dir>/scripts/build_nav.py <docs-folder>. Edit site.json, not these blocks. -->
+<!-- nav:site -->
+<nav class="site" aria-label="Pages"><ol>
+  <li><a href="index.html">Overview</a></li>
+  <li><a href="background.html">1 Concepts</a></li>
+  <li><a href="using.html" aria-current="true">2 Using</a></li>
+  <li><a href="recipes.html">3 Recipes</a></li>
+  <li><a href="troubleshooting.html">4 Troubleshooting</a></li>
+  <li><a href="glossary.html">Glossary</a></li>
+  <li><a href="reference.html">Reference</a></li>
+</ol>
+<ol class="sub" aria-label="Sub-pages of 2 Using">
+  <li><a href="using.html">2 Using</a></li>
+  <li><a href="using-tasks.html">Starting tasks</a></li>
+  <li><a href="using-landing.html">Landing</a></li>
+  <li><a href="using-autopilot.html" aria-current="page">Autopilot</a></li>
+  <li><a href="using-automation.html">Queue and schedules</a></li>
+  <li><a href="using-agents.html">Agents</a></li>
+  <li><a href="using-tabs.html">Other tabs</a></li>
+  <li><a href="using-remote.html">Projects and hosts</a></li>
+  <li><a href="using-settings.html">Settings and keys</a></li>
+  <li><a href="using-files.html">Files</a></li>
+</ol></nav>
+<!-- /nav:site -->
+
+<div class="layout">
+  <nav class="toc" aria-label="On this page"><ol id="toc"></ol></nav>
+
+  <main>
+    <header class="hero">
+      <!-- nav:crumbs -->
+<div class="crumbs"><a href="index.html">Handbook</a> › <a href="using.html">Using DevTool</a> › Autopilot</div>
+<!-- /nav:crumbs -->
+      <span class="audience">For users</span>
+      <h1>Autopilot</h1>
+      <p class="lede">Hand a task over from its first prompt to Done. It comes back to you only when something needs a person. After this page you know how to switch Autopilot on, what a loop is and why a run stops.</p>
+      <p class="read-first">Read first: <a href="using-landing.html">Landing and closing</a> (Autopilot lands a task the way the Done button does).</p>
+      <div class="meta"><button class="theme-toggle" type="button" id="themeToggle">◐ Theme</button></div>
+    </header>
+
+<!-- page:content -->
+    <section id="turn-on">
+      <h2>Turning it on</h2>
+      <p class="lead">With Autopilot on, you do not watch the task. The agent works in Auto mode. When its turn ends, DevTool checks that files changed, optionally asks Codex for a second opinion, then lands the task and moves it to the Done tab. Anything that needs a person stops the run and puts the task in Needs you.</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Where</th><th>How</th></tr>
+        <tr><td>Compose box</td><td>Press <kbd>⌘↵</kbd> / <kbd>Ctrl+Enter</kbd> instead of <kbd>Enter</kbd>. A Codex review joins if <strong>Codex reviews Autopilot tasks</strong> is on in Settings, <strong>AI Tools</strong>. That switch shows only when Codex is switched on.</td></tr>
+        <tr><td>Full New task form, or the command bar</td><td>Use the <strong>Autopilot</strong> chip. It is off by default, every time. When it is on, two more chips can appear: <strong>+ Codex review</strong> (when Codex is on) and <strong>Loop</strong> (when the task can have its own worktree).</td></tr>
+      </table></div>
+      <p>Autopilot needs a project on this computer and a chat agent. DevTool does not offer it for SSH projects, DevTool-server projects, custom shell projects or terminal agents.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/shared/autopilot.ts:55" data-ref-contains="export function autopilotSupported" href="#">autopilot.ts</a> <a class="ref" data-ref="src/renderer/components/desk/AutopilotChips.tsx:13" data-ref-contains="+ Codex review" href="#">AutopilotChips.tsx</a> <a class="ref" data-ref="src/renderer/components/Settings.tsx:460" data-ref-contains="label=&quot;Codex reviews Autopilot tasks&quot;" href="#">Settings.tsx</a></p>
+    </section>
+
+    <section id="plain">
+      <h2>Plain Autopilot</h2>
+      <p class="lead">A plain run has five steps. Step through the figure to see the order. The text under the figure gives the details of each step.</p>
+      <figure class="figure-box stepper">
+  <svg class="diagram" viewBox="0 0 720 338" role="img" aria-label="Plain Autopilot in five steps: the agent works, the turn ends, DevTool checks the files, optionally Codex reviews, then the task lands">
+    <g class="node" data-step="1" data-ref="src/renderer/components/desk/deskStart.ts:124" data-ref-contains="{ mode: &#x27;auto&#x27; as const }"><rect x="10" y="8" width="700" height="50" rx="8"/><text x="26" y="29">1  The agent works in Auto mode</text><text class="small" x="26" y="47">Codex uses its Auto preset, because a question would hand the task straight back.</text></g>
+    <path class="edge" data-step="2" d="M360,58 L360,76" marker-end="url(#arrow)"/>
+    <g class="node" data-step="2" data-ref="src/main/autopilot.ts:40" data-ref-contains="const SETTLE_MS = 1500"><rect x="10" y="76" width="700" height="50" rx="8"/><text x="26" y="97">2  The turn ends and stays ended</text><text class="small" x="26" y="115">DevTool waits 1.5 s. It also waits for background work and for tasks that the agent started.</text></g>
+    <path class="edge" data-step="3" d="M360,126 L360,144" marker-end="url(#arrow)"/>
+    <g class="node" data-step="3" data-ref="src/main/autopilot.ts:313" data-ref-contains="this.stop(task.id, &#x27;No files changed&#x27;)"><rect x="10" y="144" width="700" height="50" rx="8"/><text x="26" y="165">3  DevTool checks that files changed</text><text class="small" x="26" y="183">No change in the files: the run stops with No files changed.</text></g>
+    <path class="edge" data-step="4" d="M360,194 L360,212" marker-end="url(#arrow)"/>
+    <g class="node" data-step="4" data-ref="src/main/autopilot.ts:42" data-ref-contains="const MAX_REVIEWS = 2"><rect x="10" y="212" width="700" height="50" rx="8"/><text x="26" y="233">4  Codex reviews the diff (optional)</text><text class="small" x="26" y="251">Findings go back to the agent once. At most two reviews happen.</text></g>
+    <path class="edge" data-step="5" d="M360,262 L360,280" marker-end="url(#arrow)"/>
+    <g class="node accent" data-step="5" data-ref="src/main/autopilot.ts:348" data-ref-contains="private async land("><rect x="10" y="280" width="700" height="50" rx="8"/><text x="26" y="301">5  The task lands and moves to Done</text><text class="small" x="26" y="319">It lands as the Done button does. A conflict goes to the agent first.</text></g>
+  </svg>
+  <ol class="captions">
+    <li>The agent works on your prompt in Auto mode.</li>
+    <li>When the turn ends, DevTool waits to see that it stays ended.</li>
+    <li>DevTool checks that files changed. If no file changed, the run stops.</li>
+    <li>With a Codex review, a headless Codex reads the diff. Findings go back to the agent once.</li>
+    <li>The task lands as the Done button does, and its row moves to the Done tab.</li>
+  </ol>
+</figure>
+      <ul>
+        <li>The agent works on your prompt in Auto mode. Codex works in its Auto preset.</li>
+        <li>When the turn ends, DevTool waits 1.5 seconds to make sure that it stays ended. It also waits for background work that the turn started and for tasks that the agent started.</li>
+        <li>DevTool checks that files changed. In a task with its own worktree, this means everything after the task left the stream, committed or not. If nothing changed, the run stops with <strong>No files changed</strong>.</li>
+        <li>DevTool lands the task as <strong>✓ Done</strong> does (see <a href="using-landing.html#landing">What landing does</a>). A conflict goes to the agent first. A task without a worktree of its own just closes.</li>
+        <li>The row moves to the Done tab with a small autopilot mark.</li>
+      </ul>
+      <p>While the run goes on, the row says <strong>autopilot</strong>, and the task header shows a pill with a close mark. <strong>Turn Autopilot off</strong> leaves the task as it is and makes it yours. When you press <strong>Done</strong> yourself, DevTool takes the task off Autopilot first.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/autopilot.ts:300" data-ref-contains="private async advance" href="#">autopilot.ts</a> <a class="ref" data-ref="src/renderer/components/desk/DeskTaskHeader.tsx:86" data-ref-contains="aria-label=&quot;Turn Autopilot off&quot;" href="#">DeskTaskHeader.tsx</a></p>
+
+      <article class="decision" id="d-autopilot-main">
+        <header>
+          <h3>Autopilot runs in the main process, not in a window</h3>
+          <span class="badge documented">Documented</span>
+        </header>
+        <div class="grid wrap">
+          <dl>
+            <dt>Context</dt><dd>An Autopilot run must go on when you close a window, and every window sees the same projects.</dd>
+            <dt>Decision</dt><dd>The main process runs Autopilot. The state of a run lives on the task, so the Inbox shows where a run is.</dd>
+            <dt>Why</dt><dd>The main process outlasts the windows. A runner in each window would act once for each window.</dd>
+            <dt>Consequences</dt><dd><ul><li>A run goes on with no window open.</li><li>A restart ends the turn of the agent, so DevTool hands a run that is still going at startup back to you.</li></ul></dd>
+            <dt>Evidence</dt><dd><ul><li>The comment at the top of <code>autopilot.ts</code> states the reason.</li></ul></dd>
+            <dt>Code</dt><dd class="code-refs"><a class="ref" data-ref="src/main/autopilot.ts:33" data-ref-contains="Main is the one place this can live" href="#">autopilot.ts</a><a class="ref" data-ref="src/main/autopilot.ts:164" data-ref-contains="DevTool restarted before Autopilot finished" href="#">autopilot.ts</a></dd>
+          </dl>
+        </div>
+      </article>
+    </section>
+
+    <section id="codex-review">
+      <h2>+ Codex review</h2>
+      <p class="lead">With <strong>+ Codex review</strong>, a headless Codex reads the diff of the task after the turn of the agent and reports. The row says <strong>Autopilot · Codex reviewing</strong>.</p>
+      <ul>
+        <li>No findings: the task lands.</li>
+        <li>Findings: they go back to the agent once (<strong>Autopilot · fixing Codex's findings</strong>). When the fix turn ends, Codex reviews again.</li>
+        <li>Still findings after the second review: the run stops with <strong>Codex still has findings: …</strong>. At most two reviews happen.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/autopilot.ts:42" data-ref-contains="const MAX_REVIEWS = 2" href="#">autopilot.ts</a> <a class="ref" data-ref="src/main/autopilot.ts:332" data-ref-contains="`Codex still has findings: ${review.text}`" href="#">autopilot.ts</a></p>
+    </section>
+
+    <section id="loop">
+      <h2>Loop</h2>
+      <p class="lead">A loop is for work that you can score, for example "make this page look right" or "make the benchmark faster". Instead of one review, independent judges score each round. The agent improves the task in rounds. The loop ends when every judge gives the target score or the rounds run out.</p>
+      <p>A loop needs a task with its own worktree, because it makes commits and, when a round gets worse, puts the folder back. On main, the loop asks for its own worktree.</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Setting</th><th>Default</th><th>Meaning</th></tr>
+        <tr><td><strong>to N/10</strong> (target)</td><td class="num">8</td><td>The score that every judge must give. From 1 to 10.</td></tr>
+        <tr><td><strong>rounds</strong></td><td class="num">5</td><td>The most rounds that the agent gets. At most 20.</td></tr>
+        <tr><td>Judges: <strong>Codex</strong>, <strong>Claude</strong></td><td>both</td><td>Which judges are on. They always run in that order. With Codex off in Settings, only Claude is offered.</td></tr>
+      </table></div>
+      <p>DevTool remembers the settings that you used last, for the next loop.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/shared/loop.ts:21-24" data-ref-contains="export const LOOP_DEFAULT_ROUNDS = 5" href="#">loop.ts</a> <a class="ref" data-ref="src/renderer/components/desk/deskStart.ts:33" data-ref-contains="const LOOP_SETTINGS_KEY" href="#">deskStart.ts</a></p>
+
+      <h3 class="chapter">How a loop runs</h3>
+      <figure class="figure-box stepper">
+  <svg class="diagram" viewBox="0 0 720 338" role="img" aria-label="One loop in five steps: the rubric, the agent improves, the judges score, a worse round resets, the run ends by landing or by handing back">
+    <g class="node" data-step="1" data-ref="src/shared/loop.ts:6" data-ref-contains="Round 0 the first judge"><rect x="10" y="8" width="700" height="50" rx="8"/><text x="26" y="29">Round 0  The first judge writes a rubric</text><text class="small" x="26" y="47">The judge scores the original state of the task.</text></g>
+    <path class="edge" data-step="2" d="M360,58 L360,76" marker-end="url(#arrow)"/>
+    <g class="node" data-step="2" data-ref="src/main/autopilot-loop.ts:302" data-ref-contains="`loop: round ${loop.round}`"><rect x="10" y="76" width="700" height="50" rx="8"/><text x="26" y="97">Each round  The agent improves the task</text><text class="small" x="26" y="115">DevTool commits a checkpoint named loop: round N.</text></g>
+    <path class="edge" data-step="3" d="M360,126 L360,144" marker-end="url(#arrow)"/>
+    <g class="node" data-step="3" data-ref="src/shared/loop.ts:59" data-ref-contains="export function judgeAfter"><rect x="10" y="144" width="700" height="50" rx="8"/><text x="26" y="165">The judges score the checkpoint, in order</text><text class="small" x="26" y="183">A judge is asked only after the judge before it gave the target.</text></g>
+    <path class="edge" data-step="4" d="M360,194 L360,212" marker-end="url(#arrow)"/>
+    <g class="node" data-step="4" data-ref="src/main/autopilot-loop.ts:274" data-ref-contains="private async resetTo"><rect x="10" y="212" width="700" height="50" rx="8"/><text x="26" y="233">A worse round goes back to the best round</text><text class="small" x="26" y="251">The first score is below the best score and below the target: the folder resets to the best checkpoint.</text></g>
+    <path class="edge" data-step="5" d="M360,262 L360,280" marker-end="url(#arrow)"/>
+    <g class="node accent" data-step="5" data-ref="src/shared/loop.ts:22" data-ref-contains="export const LOOP_MAX_ROUNDS"><rect x="10" y="280" width="700" height="50" rx="8"/><text x="26" y="301">The loop ends</text><text class="small" x="26" y="319">Every judge at the target: the task lands. Out of rounds: the best round returns and you get the task.</text></g>
+  </svg>
+  <ol class="captions">
+    <li>In round 0, the first judge writes a rubric and scores the original state.</li>
+    <li>In each round, the agent improves the task. DevTool commits a checkpoint.</li>
+    <li>The judges score the checkpoint in order. A judge gets its turn only after the one before it gave the target.</li>
+    <li>If the first score is below the best round and below the target, the folder resets to the best checkpoint. The agent gets the findings and tries again.</li>
+    <li>When every judge gives the target, the task lands. When the rounds run out, the folder goes back to the best round and the task returns to you.</li>
+  </ol>
+</figure>
+      <ul>
+        <li>The judges are tasks of their own. They work in the folder of the agent while the agent waits. They build and run what the agent built, and they must not change files. Open one with the button <strong>Watch Codex</strong> or <strong>Watch Claude</strong>.</li>
+        <li>A strip above the task, <strong>Loop</strong>, shows one segment for each round, the scores and, when the agent showed them, screenshots, numbers and findings. Running loops also show in the run dock.</li>
+        <li>If a loop stops while the agent had the turn (an API error, a question, <strong>Stop</strong> or a restart), writing to the task again resumes it from that round. A loop that stopped while judging, or that ran out of rounds, stays yours.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/shared/autopilot.ts:72" data-ref-contains="export function loopResumable" href="#">autopilot.ts</a> <a class="ref" [[A src/renderer/components/desk/DeskLoopProgress.tsx|Watch {JUDGE_LABEL[judging.agent]}]] href="#">DeskLoopProgress.tsx</a></p>
+    </section>
+
+    <section id="handed-back">
+      <h2>What sends a task back to Needs you</h2>
+      <p class="lead">When Autopilot stops, the row reads <strong>Autopilot stopped: &lt;reason&gt;</strong>. It stays in Needs you. Write to it to take it on. Autopilot does not pick it up again, except for the loop case above.</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Reason on the row</th><th>What happened</th></tr>
+        <tr><td><strong>The agent asked you something</strong></td><td>A question or the approval of a plan.</td></tr>
+        <tr><td><strong>Wants a permission: …</strong></td><td>A permission prompt that the mode did not cover.</td></tr>
+        <tr><td><strong>The turn failed: …</strong></td><td>An API error ended the turn.</td></tr>
+        <tr><td><strong>The agent exited</strong></td><td>The process of the agent ended.</td></tr>
+        <tr><td><strong>You stopped it</strong></td><td>You pressed Stop.</td></tr>
+        <tr><td><strong>DevTool restarted before Autopilot finished</strong></td><td>A restart ends the turn of the agent, so DevTool hands a run that is still going at startup back to you.</td></tr>
+        <tr><td><strong>No files changed</strong></td><td>The agent finished without a change to any file.</td></tr>
+        <tr><td><strong>Couldn't read what the task changed</strong></td><td>Git could not tell (not a repository).</td></tr>
+        <tr><td><strong>Codex couldn't review: …</strong>, <strong>Codex still has findings: …</strong></td><td>See <a href="#codex-review">+ Codex review</a>.</td></tr>
+        <tr><td><strong>Conflicts with &lt;stream&gt; the agent couldn't resolve</strong></td><td>The landing conflicted and the fix of the agent did not settle it. The banner is on the task. See <a href="using-landing.html#banner">the banner</a>.</td></tr>
+        <tr><td><strong>&lt;stream&gt; has local changes in the way</strong></td><td>The landing was blocked.</td></tr>
+        <tr><td><strong>The agent was still working</strong></td><td>The landing found the agent in a turn.</td></tr>
+        <tr><td><strong>Couldn't land: …</strong></td><td>Git refused for another reason.</td></tr>
+      </table></div>
+      <p>A good prompt for Autopilot says what "done" means and avoids questions. A prompt that makes the agent ask you something stops the run at the first question.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/main/autopilot.ts:107" data-ref-contains="export function landingStopReason" href="#">autopilot.ts</a> <a class="ref" data-ref="src/main/autopilot.ts:185" data-ref-contains="this.stop(found.task.id, &#x27;You stopped it&#x27;)" href="#">autopilot.ts</a> <a class="ref" data-ref="src/main/autopilot.ts:224" data-ref-contains="this.stop(found.task.id, &#x27;The agent exited&#x27;)" href="#">autopilot.ts</a></p>
+      <p class="related">Next: <a href="using-automation.html">Queue, schedules and run commands</a> covers work that waits or repeats.</p>
+    </section>
+<!-- /page:content -->
+
+    <!-- nav:pager -->
+<div class="next-page"><a href="using-landing.html">← Landing</a><a href="using-automation.html">Queue and schedules →</a></div>
+<!-- /nav:pager -->
+  </main>
+</div>
+
+<script src="glossary.js?v=7f4a8567"></script>
+<script src="docs.js?v=15fe63d0"></script>
+<!-- page:script --><!-- /page:script -->
+</body>
+</html>

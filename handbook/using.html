@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Using DevTool · DevTool handbook</title>
+<!-- Path from this page to the repo root, so code refs open the local file; the SHA shows in their tooltip -->
+<meta name="docs-repo-root" content="../">
+<meta name="docs-repo-sha" content="0857055">
+<!-- Hosted site: permalinks instead of local files (line numbers work only with this) -->
+<!-- <meta name="docs-repo-url" content="https://git.example.org/owner/repo/blob/main/">: code links when the pages are served over HTTP; opened as local files they use docs-repo-root -->
+<link rel="stylesheet" href="docs.css?v=9a2b40c2">
+</head>
+<body>
+<!-- Site navigation, breadcrumbs, the previous / next footer and the asset stamps are generated from site.json:
+     python3 <skill-dir>/scripts/build_nav.py <docs-folder>. Edit site.json, not these blocks. -->
+<!-- nav:site -->
+<nav class="site" aria-label="Pages"><ol>
+  <li><a href="index.html">Overview</a></li>
+  <li><a href="background.html">1 Concepts</a></li>
+  <li><a href="using.html" aria-current="page">2 Using</a></li>
+  <li><a href="recipes.html">3 Recipes</a></li>
+  <li><a href="troubleshooting.html">4 Troubleshooting</a></li>
+  <li><a href="glossary.html">Glossary</a></li>
+  <li><a href="reference.html">Reference</a></li>
+</ol>
+<ol class="sub" aria-label="Sub-pages of 2 Using">
+  <li><a href="using.html" aria-current="page">2 Using</a></li>
+  <li><a href="using-tasks.html">Starting tasks</a></li>
+  <li><a href="using-landing.html">Landing</a></li>
+  <li><a href="using-autopilot.html">Autopilot</a></li>
+  <li><a href="using-automation.html">Queue and schedules</a></li>
+  <li><a href="using-agents.html">Agents</a></li>
+  <li><a href="using-tabs.html">Other tabs</a></li>
+  <li><a href="using-remote.html">Projects and hosts</a></li>
+  <li><a href="using-settings.html">Settings and keys</a></li>
+  <li><a href="using-files.html">Files</a></li>
+</ol></nav>
+<!-- /nav:site -->
+
+<div class="layout">
+  <nav class="toc" aria-label="On this page"><ol id="toc"></ol></nav>
+
+  <main>
+    <header class="hero">
+      <!-- nav:crumbs -->
+<div class="crumbs"><a href="index.html">Handbook</a> › 2 Using</div>
+<!-- /nav:crumbs -->
+      <span class="audience">For users</span>
+      <h1>Using DevTool</h1>
+      <p class="lede">The main screen of DevTool: the compose box, the Inbox, the command bar and the project page. After this page you can give a task, find the task that needs you and finish it.</p>
+      <p class="read-first">Read first: <a href="background.html">Concepts</a> (project, stream, task and tab).</p>
+      <div class="meta"><button class="theme-toggle" type="button" id="themeToggle">◐ Theme</button></div>
+    </header>
+
+<!-- page:content -->
+    <section id="first-ten-minutes">
+      <h2>Your first ten minutes</h2>
+      <p class="lead">Six steps take you from a fresh install to a finished task. Each step names the screen that explains it.</p>
+      <ol class="steps">
+        <li>Switch an agent on. Open Settings and then <strong>AI Tools</strong>. In a fresh config, Claude Code, Codex and Pi are all off. Turn on the agents that you use. If DevTool cannot find the program, set <strong>Command path</strong> on the same page. See <a href="using-settings.html">Settings and shortcuts</a>.</li>
+        <li>Add a project. Open the scope menu at the top of the left column and choose <strong>+ New project…</strong>. Pick a host (<strong>This Mac</strong> for a folder on this computer) and a folder. See <a href="using-remote.html">Projects, hosts and the phone</a>.</li>
+        <li>Answer the worktree question. On a fresh install, DevTool asks <strong>Give each task its own worktree?</strong> with the answers <strong>Use worktrees</strong> and <strong>Work in the project folder</strong>. If you are not sure, choose worktrees. You can change the answer later in Settings, under <strong>Inbox</strong>.</li>
+        <li>Give a task. Click the box <strong>Ask or give a task…</strong>, type what you want and press <kbd>Enter</kbd>. The task appears in the Inbox as a row and starts to work.</li>
+        <li>Come back when it asks. Rows that need you move to the top, under <strong>Needs you</strong>. Open one, read it and answer.</li>
+        <li>Finish the task. When the result is good, press <kbd>⌘E</kbd> / <kbd>Ctrl+E</kbd> or click <strong>Done</strong>. The work lands in the stream and the task moves to the <strong>Done</strong> tab.</li>
+      </ol>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/FirstRunWorktreesPrompt.tsx:21" data-ref-contains="Give each task its own worktree?" href="#">FirstRunWorktreesPrompt.tsx</a> <a class="ref" data-ref="src/shared/types.ts:1389" data-ref-contains="enableClaude: false," href="#">types.ts</a></p>
+    </section>
+
+    <section id="desk">
+      <h2>The desk</h2>
+      <p class="lead">The main screen has a column on the left and the open task or the project page on the right. The code calls this screen the desk. No button has this name. It describes the layout of the window.</p>
+
+      <figure class="figure-box">
+        <svg class="diagram" viewBox="0 0 720 366" role="img" aria-label="The window. The left column holds the scope menu, the compose box, the Inbox with its groups and the run dock. The right side holds the task header, the conversation and the Bench. A status bar runs along the bottom.">
+          <rect class="group" x="10" y="10" width="250" height="296" rx="10"/>
+          <g class="node" data-ref="src/renderer/components/desk/DeskScopeMenu.tsx:11" data-ref-contains="All projects"><rect x="22" y="22" width="226" height="34" rx="8"/><text x="135" y="44" text-anchor="middle">All projects ▾   ⌘K</text></g>
+          <g class="node accent" data-ref="src/renderer/components/desk/DeskCompose.tsx:148" data-ref-contains="data-testid=&quot;desk-compose&quot;"><rect x="22" y="64" width="226" height="48" rx="8"/><text x="135" y="84" text-anchor="middle">Ask or give a task…</text><text class="small" x="135" y="102" text-anchor="middle">my-app › 0.7.0 · ↵ fire</text></g>
+          <g class="node" data-ref="src/renderer/components/desk/DeskColumn.tsx:663" data-ref-contains="label=&quot;Needs you&quot;"><rect x="22" y="122" width="226" height="64" rx="8"/><text x="135" y="144" text-anchor="middle">Inbox · Working · Snoozed · Done</text><text class="small" x="135" y="164" text-anchor="middle">NEEDS YOU</text><text class="small" x="135" y="178" text-anchor="middle">Fix login bug</text></g>
+          <g class="node" data-ref="src/renderer/components/desk/DeskColumn.tsx:667" data-ref-contains="label=&quot;Answered&quot;"><rect x="22" y="196" width="226" height="48" rx="8"/><text x="135" y="216" text-anchor="middle">ANSWERED</text><text class="small" x="135" y="234" text-anchor="middle">Add CSV export</text></g>
+          <g class="node" data-ref="src/renderer/components/desk/DeskRunDock.tsx:17" data-ref-contains="export function openRunLog"><rect x="22" y="254" width="226" height="40" rx="8"/><text x="135" y="279" text-anchor="middle">run dock: dev server running</text></g>
+
+          <g class="node" data-ref="src/renderer/components/desk/DeskTaskHeader.tsx:228" data-ref-contains="Land and keep working"><rect x="280" y="10" width="430" height="40" rx="8"/><text x="495" y="35" text-anchor="middle">my-app › 0.7.0 › Fix login bug      ✓ Done ▾</text></g>
+          <g class="node accent" data-ref="src/renderer/components/desk/DeskTaskBody.tsx:53" data-ref-contains="export default function"><rect x="280" y="60" width="430" height="190" rx="8"/><text x="495" y="146" text-anchor="middle">The conversation</text><text class="small" x="495" y="166" text-anchor="middle">The agent of the task, at full width</text></g>
+          <g class="node" data-ref="src/renderer/components/desk/benchState.ts:11" data-ref-contains="export interface BenchState"><rect x="280" y="260" width="430" height="46" rx="8"/><text x="495" y="280" text-anchor="middle">▴ Terminal · Browser · Files · Changes · Notes</text><text class="small" x="495" y="297" text-anchor="middle">The Bench: a drawer, closed until you open it</text></g>
+
+          <g class="node" data-ref="src/renderer/components/desk/DeskStatusBar.tsx:28" data-ref-contains="export default function DeskStatusBar"><rect x="10" y="316" width="700" height="38" rx="8"/><text x="360" y="340" text-anchor="middle">Status bar: your machines · Claude limits · phone</text></g>
+        </svg>
+        <figcaption>The window, simplified. Press <kbd>⌘B</kbd> / <kbd>Ctrl+B</kbd> to show or hide the left column.</figcaption>
+      </figure>
+      <p class="related">Concepts behind the screen: <a href="background.html#levels">the four levels</a>. Where each tab of the Bench works: <a href="using-tabs.html#bench">The Bench</a>.</p>
+    </section>
+
+    <section id="compose">
+      <h2>The compose box</h2>
+      <p class="lead">The box at the top of the left column starts a task in two key presses. Type your words, press <kbd>Enter</kbd> and a task starts. You stay where you are.</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Key</th><th>What it does</th></tr>
+        <tr><td><kbd>Enter</kbd></td><td>Starts the task in the stream that the chip under the box shows.</td></tr>
+        <tr><td><kbd>⌘↵</kbd> / <kbd>Ctrl+Enter</kbd></td><td>Starts the task on Autopilot. A Codex review joins if Settings asks for it. This works only when the agent is a chat agent and the project is on this computer.</td></tr>
+        <tr><td><kbd>Shift+Enter</kbd></td><td>Adds a new line.</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>Leaves the box.</td></tr>
+        <tr><td><kbd>⌘N</kbd> / <kbd>Ctrl+N</kbd></td><td>Puts the cursor back in this box, from anywhere.</td></tr>
+      </table></div>
+      <p>The hint of the box reads <strong>⌘↵ autopilot</strong>, also on Windows and Linux. On those systems the key is <kbd>Ctrl+Enter</kbd>. The code accepts both keys.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/desk/DeskCompose.tsx:177" data-ref-contains="if (e.key === &#x27;Enter&#x27; &amp;&amp; (e.metaKey || e.ctrlKey))" href="#">DeskCompose.tsx</a> <a class="ref" data-ref="src/shared/autopilot.ts:55" data-ref-contains="export function autopilotSupported" href="#">autopilot.ts</a> <a class="ref" data-ref="src/main/index.ts:201" data-ref-contains="label: &#x27;New Task&#x27;," href="#">index.ts</a></p>
+
+      <h3 class="chapter">The where chip and the @ picker</h3>
+      <p>Under the box, a chip names where the task goes: <strong>my-app</strong> or <strong>my-app › 0.7.0</strong>. The chip leaves out the stream name for main. By default the box aims at the first of these that exists:</p>
+      <ul>
+        <li>the scope that you picked in the menu at the top left of the column (a project, or a project and a stream);</li>
+        <li>the project and stream where you last started a task;</li>
+        <li>the first project.</li>
+      </ul>
+      <p>To aim elsewhere, type <code>@</code> at the start of the text or after a space. You can also click the chip, which types the <code>@</code> for you. A list opens under the box:</p>
+      <ul>
+        <li>The list shows projects, most recently used first. Each shows <strong>› stream</strong> on the right: the stream that a plain project pick uses (the one that you last started a task in).</li>
+        <li>Under each project, the list shows its other streams. When you type, the matches read <strong>project › stream</strong>.</li>
+        <li><kbd>↑</kbd> and <kbd>↓</kbd> move. <kbd>Enter</kbd> or <kbd>Tab</kbd> picks. <kbd>Esc</kbd> closes. The <code>@word</code> disappears from your text.</li>
+      </ul>
+      <p>The aim that you picked stays. A start of the task, or a change of the scope, resets it.</p>
+      <p>Which agent starts? The agent chosen in Settings under <strong>AI Tools</strong>, <strong>Quick task</strong>. It is Claude chat unless you change it. The box names the agent only when a project cannot run it. For another agent, a model, a permission mode, a terminal task or any folder, press <strong>Options…</strong> on the right of the chip row. The full form opens with your text and your pasted images. See <a href="using-tasks.html">Starting tasks</a>.</p>
+      <p>With a Claude chat agent, you can paste or drop images into the box. They go with the prompt. If another agent works in the folder that the task would use, a yellow warning appears under the box. This is the <a href="using-tasks.html#same-folder">same-folder warning</a>.</p>
+    </section>
+
+    <section id="inbox">
+      <h2>The Inbox</h2>
+      <p class="lead">The Inbox is a to-do list for agents. Each task is a row. DevTool sorts the rows into four tabs and, inside the first tab, into groups. This section shows what each tab and group holds.</p>
+
+      <h3 class="chapter">Four tabs</h3>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Tab</th><th>What it holds</th></tr>
+        <tr><td><strong>Inbox</strong></td><td>Everything that is yours to act on. The badge counts unread rows and rows that need you.</td></tr>
+        <tr><td><strong>Working</strong></td><td>Tasks whose agent runs. It also holds tasks where DevTool works for them (a Codex review, a loop judge, a landing) and tasks that wait for the tasks that they started.</td></tr>
+        <tr><td><strong>Snoozed</strong></td><td>Tasks that you put away, and tasks that wait in the queue for a free folder.</td></tr>
+        <tr><td><strong>Done</strong></td><td>Closed tasks of the last 30 days. <strong>Show older</strong> goes further back. Open a task read-only or press <strong>Reopen</strong>. The setting <strong>Keep done tasks</strong> sets the age at which DevTool deletes closed tasks for good.</td></tr>
+      </table></div>
+
+      <h3 class="chapter">Groups inside the Inbox tab</h3>
+      <p>From top to bottom, the groups are:</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Group</th><th>What it holds</th></tr>
+        <tr><td><strong>Needs you</strong></td><td>Tasks that cannot go on without you: a question, a permission prompt, a terminal bell or a failed turn. It also holds tasks whose landing stopped (conflict or blocked) and Autopilot runs that returned to you. The longest wait is first. See <a href="troubleshooting.html#needs-you">Why is my task in Needs you?</a></td></tr>
+        <tr><td><strong>Pinned · working</strong></td><td>Pinned tasks whose agent works. They stay in the Inbox and do not move to Working.</td></tr>
+        <tr><td><strong>Answered</strong></td><td>The agent stopped and its own action was the last event (it finished, asked or exited). Looking at the reply does not clear the row. Typing into the task, or snoozing it, does.</td></tr>
+        <tr><td><strong>Waiting on you</strong></td><td>Idle tasks where you had the last word, or where nothing has happened yet.</td></tr>
+        <tr><td><strong>Drafts</strong></td><td>Tasks that another agent proposed, with the prompt written but not sent. Open one, edit the prompt if you want and start it. Nothing runs before you start it.</td></tr>
+      </table></div>
+      <p>A live agent wins over a snooze. A snoozed task that starts to work or asks a question shows in Working or in Needs you. It drops back to Snoozed when it goes quiet.</p>
+      <p>The button next to the tabs switches between <strong>Group by status</strong> and <strong>Group by project</strong>. You can also set it in Settings, under <strong>Inbox</strong>, in <strong>Group the list</strong>.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/desk/DeskColumn.tsx:665" data-ref-contains="label=&quot;Pinned · working&quot;" href="#">DeskColumn.tsx</a> <a class="ref" data-ref="src/renderer/components/desk/deskInbox.ts:112" data-ref-contains="export const DONE_WINDOW_MS" href="#">deskInbox.ts</a> <a class="ref" data-ref="src/shared/inbox-state.ts:40" data-ref-contains="if (!inbox.snoozeUntilAttention" href="#">inbox-state.ts</a></p>
+
+      <h3 class="chapter">Reading a row</h3>
+      <ul>
+        <li>A small dot: a pulsing dot means that the agent works. A second dot marks the task unread.</li>
+        <li>The task name, the project (when the list shows several projects) and the stream.</li>
+        <li>A small mark for where the task works: a branch icon for a worktree and a folder icon for the project folder.</li>
+        <li>The word <strong>autopilot</strong>, if Autopilot runs the task.</li>
+        <li>The counts <strong>+N −M</strong>: lines added and removed in the task's files.</li>
+        <li>A line about what the agent does ("Bash · npm test", "Permission: Edit a.ts") or its last reply.</li>
+        <li>How long the task waits (4m, 2h).</li>
+        <li>Tasks that an agent started for another task sit under their parent. The header of the parent shows how many of them are done.</li>
+      </ul>
+
+      <h3 class="chapter">Row actions and keys</h3>
+      <p>Point at a row to see <strong>✓ Done</strong>, <strong>Snooze</strong> (or <strong>Wake</strong>, or <strong>Start now</strong> for a queued task), a pin and <strong>⋯</strong>. The same keys work on the row under the pointer, or else on the open task. The bare letters work only when you do not type in a field.</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Key</th><th>What it does</th><th>Also works from anywhere, even the compose box</th></tr>
+        <tr><td><kbd>E</kbd></td><td>Done: land and close</td><td><kbd>⌘E</kbd> / <kbd>Ctrl+E</kbd></td></tr>
+        <tr><td><kbd>S</kbd></td><td>Snooze</td><td><kbd>⌘⇧S</kbd> / <kbd>Ctrl+Shift+S</kbd></td></tr>
+        <tr><td><kbd>W</kbd></td><td>Wake a snoozed task</td><td><kbd>⌘⇧W</kbd> / <kbd>Ctrl+Shift+W</kbd></td></tr>
+        <tr><td><kbd>U</kbd></td><td>Mark unread (or read)</td><td><kbd>⌘⇧U</kbd> / <kbd>Ctrl+Shift+U</kbd></td></tr>
+        <tr><td><kbd>⌫</kbd> / <kbd>Delete</kbd></td><td>Remove without landing, on the row under the pointer only</td><td>No key</td></tr>
+        <tr><td><kbd>⌥↓</kbd> / <kbd>⌥↑</kbd> · <kbd>Alt+↓</kbd> / <kbd>Alt+↑</kbd></td><td>Next or previous row in this tab</td><td>Same keys</td></tr>
+        <tr><td><kbd>⌘J</kbd> / <kbd>Ctrl+J</kbd></td><td>Jump to the next task that needs you</td><td>Same keys</td></tr>
+        <tr><td><kbd>⌘1</kbd> to <kbd>⌘9</kbd> · <kbd>Ctrl+1</kbd> to <kbd>Ctrl+9</kbd></td><td>Open the row with that number. The numbers show while you hold the key.</td><td>Same keys</td></tr>
+      </table></div>
+      <p>For a bulk action, press <kbd>X</kbd> to tick the row under the pointer. You can also click rows while you hold <kbd>⌘</kbd> / <kbd>Ctrl</kbd> or <kbd>Shift</kbd>. Press <kbd>⌘A</kbd> / <kbd>Ctrl+A</kbd> to tick all rows, after you tick one. A bar replaces the tabs, with <strong>✓ Done</strong>, <strong>Snooze</strong>, <strong>Wake</strong>, <strong>Read</strong> / <strong>Unread</strong> and <strong>Remove</strong>. Press <kbd>Esc</kbd> to clear the ticks. A bulk Done lands one task at a time.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/desk/DeskColumn.tsx:448" data-ref-contains="const key = e.key === &#x27;Backspace&#x27;" href="#">DeskColumn.tsx</a></p>
+
+      <h3 class="chapter">Snooze</h3>
+      <p>Snooze hides a task, so that it comes back when it is worth a look. The Snooze button of a row and of the task header offers five choices. They are <strong>Tomorrow</strong> (09:00), <strong>This evening</strong> (18:00, only before that time), <strong>Next week</strong> (Monday, 09:00), <strong>Until it needs me</strong> and <strong>Pick a date…</strong>. The task menu (<strong>…</strong>) shows a second list: <strong>Until it needs me</strong>, <strong>1 hour</strong>, <strong>This evening</strong>, <strong>Tomorrow</strong> and <strong>Monday</strong>.</p>
+      <ul>
+        <li>A question or a permission prompt wakes every snooze, timed or not.</li>
+        <li>A plain "the agent finished" does not wake a snooze.</li>
+        <li><strong>Wake</strong> (<kbd>⌘⇧W</kbd> / <kbd>Ctrl+Shift+W</kbd>) brings the task back at once.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/desk/deskSnooze.ts:28" data-ref-contains="export function deskSnoozeChoices" href="#">deskSnooze.ts</a> <a class="ref" data-ref="src/renderer/components/inbox.ts:254" data-ref-contains="export function snoozePresets" href="#">inbox.ts</a></p>
+
+      <h3 class="chapter">Pinned items</h3>
+      <p>You can pin a task, a stream or a project, from its row, its header or its menu.</p>
+      <ul>
+        <li>A pinned task stays in the Inbox while its agent works (<strong>Pinned · working</strong>) and sits first in its group. Use it for a conversation that you keep coming back to.</li>
+        <li>A pinned stream is first in the scope menu, as <strong>project › stream</strong>.</li>
+        <li>A pinned project is first in the scope menu, and first when the list is grouped by project.</li>
+      </ul>
+    </section>
+
+    <section id="scope-menu">
+      <h2>The scope menu</h2>
+      <p class="lead">The button at the top left of the column narrows the Inbox and aims the compose box. It reads <strong>All projects</strong> at the start.</p>
+      <p>Pick a project, or one of its streams. A pick of a project also opens its project page. The bottom of the menu has <strong>+ New project…</strong>, <strong>Token usage…</strong>, <strong>Hosts…</strong> and <strong>Settings</strong>.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/Sidebar.tsx:266" data-ref-contains="label: &#x27;+ New project…&#x27;" href="#">Sidebar.tsx</a> <a class="ref" data-ref="src/renderer/components/desk/DeskScopeMenu.tsx:15" data-ref-contains="export default function" href="#">DeskScopeMenu.tsx</a></p>
+    </section>
+
+    <section id="command-bar">
+      <h2>The command bar</h2>
+      <p class="lead">Press <kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd> to open one input that works as a switcher, a command palette and a box for a new task. The shortcut <kbd>⌘P</kbd> / <kbd>Ctrl+P</kbd> opens the same bar.</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>You type</th><th>Result</th></tr>
+        <tr><td>Plain words</td><td>Matching tasks, projects, streams and running apps to jump to. The first row is <strong>Start task in …</strong>. It starts a task with your words as the prompt.</td></tr>
+        <tr><td><code>@project</code> and <code>#stream</code></td><td>Pick where the task goes and narrow the matches. <kbd>Tab</kbd> completes the name. A token that names nothing stays in the prompt ("fix #123").</td></tr>
+        <tr><td><code>&gt;</code> first</td><td>Commands, for example open Settings, <strong>New Stream…</strong>, switch theme and pin.</td></tr>
+        <tr><td><code>/</code> first</td><td>Files of the target folder, and notes.</td></tr>
+        <tr><td><code>*</code></td><td>Search every project.</td></tr>
+        <tr><td><kbd>Enter</kbd></td><td>Runs the selected row.</td></tr>
+        <tr><td><kbd>⌘↵</kbd> / <kbd>Ctrl+Enter</kbd></td><td>When other agents work in the target folder, queues the task behind them.</td></tr>
+      </table></div>
+      <p>The bar has the same agent chip and the same Autopilot chips as the full New task form. It also lists running apps (<strong>Open … logs</strong>).</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/desk/commandBar.ts:43" data-ref-contains="export function parseBar" href="#">commandBar.ts</a> <a class="ref" data-ref="src/renderer/components/desk/DeskCommandBar.tsx:440" data-ref-contains="Start task in" href="#">DeskCommandBar.tsx</a></p>
+    </section>
+
+    <section id="project-page">
+      <h2>The project page</h2>
+      <p class="lead">The project page shows one project: its streams, its branches and its activity. There are three ways to open it. Pick a project in the scope menu. Click the project name in a task header. Run <strong>Open Project Map</strong> from the command bar.</p>
+      <ul>
+        <li><strong>Header.</strong> The project name, its host and folder, counts of streams, open tasks and running apps, and the buttons <strong>Settings</strong>, <strong>Move to…</strong> (where offered), <strong>New stream</strong> and <strong>New task</strong>.</li>
+        <li><strong>Streams.</strong> One row for each stream. A row shows a colour, the name, a <strong>⋯</strong> menu (also on right-click), the branch and whether the stream has its own worktree. It also shows a state line (for example changed files, "2 ahead of main" or "up to date with main") and the stream commands with <strong>Run</strong> and <strong>Logs</strong>. A dashed <strong>+ Task</strong> chip aims the compose box at this stream.</li>
+        <li><strong>Branches · newest first.</strong> A git graph of the project branches. Open tasks sit dashed at the tip of their branch. Finished tasks show as ticked commits (<strong>Show done tasks · N</strong>). Point at an item for a card. Click a task to open it. Without a git graph (SSH and shell projects), the heading reads <strong>Open tasks</strong>.</li>
+        <li><strong>Activity.</strong> A commit heatmap of 16 weeks, the last commit, and counts of created tasks and written notes. <strong>History</strong> opens a view of the year.</li>
+        <li><strong>Token cards and Schedules.</strong> A card of token use where DevTool has the data, and the Schedules card (see <a href="using-automation.html#schedules">Schedules</a>).</li>
+        <li><strong>N archived streams</strong> under the list of streams: closed streams, readable but not live.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/desk/DeskProjectMap.tsx:47" data-ref-contains="const HEAT_WEEKS = 16" href="#">DeskProjectMap.tsx</a> <a class="ref" data-ref="src/renderer/components/desk/DeskProjectMap.tsx:658" data-ref-contains="&#x27;Branches · newest first&#x27;" href="#">DeskProjectMap.tsx</a></p>
+    </section>
+
+    <section id="dock-status">
+      <h2>The run dock and the status bar</h2>
+      <p class="lead">Two thin areas show what runs in the background. Both stay quiet when nothing needs you.</p>
+      <ul>
+        <li><strong>Run dock.</strong> It sits over the bottom of the Inbox column. It appears only while a stream command runs or has crashed, or while an Autopilot loop runs. A command row opens its log and has <strong>Restart</strong> and <strong>Stop</strong>. A crashed command offers to run again or to dismiss. More than three rows fold into one header.</li>
+        <li><strong>Status bar.</strong> It runs along the bottom. It has one chip for your machines (this Mac, servers and SSH boxes). The chip turns loud only when a machine is in trouble. It also has chips for the limits of your Claude plan. A phone icon speaks up only when it wants you, for example when a pairing waits for your answer.</li>
+      </ul>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/renderer/components/desk/statusBar.ts:101" data-ref-contains="export function runDockFolds" href="#">statusBar.ts</a> <a class="ref" data-ref="src/renderer/components/desk/DeskStatusBar.tsx:38" data-ref-contains="const phoneSpeaks" href="#">DeskStatusBar.tsx</a></p>
+    </section>
+
+    <section id="inside-task">
+      <h2>Inside a task</h2>
+      <p class="lead">A click on a row fills the right side with the task. The header reads <strong>project › stream +N › task name</strong>.</p>
+      <p>The right side of the header holds these controls. They are the Autopilot pill (when Autopilot is on), the pin, <strong>Snooze</strong>, <strong>✓ Done ▾</strong>, a run button for the stream commands and the task menu (<strong>…</strong>). The agent conversation takes the full width. All other tools are in the Bench drawer under it. See <a href="using-tabs.html#bench">The Bench</a>.</p>
+      <p>When <strong>Leave the task after sending</strong> is on (the default), a sent prompt empties the window, so you can pick the next task. The reply comes back unread in the Inbox. Pinned tasks stay open.</p>
+      <p class="code-refs">Code: <a class="ref" data-ref="src/shared/types.ts:1413" data-ref-contains="leaveTaskOnSend: true," href="#">types.ts</a> <a class="ref" data-ref="src/renderer/components/desk/DeskTaskHeader.tsx:228" data-ref-contains="label: &#x27;Land and keep working&#x27;" href="#">DeskTaskHeader.tsx</a></p>
+    </section>
+
+    <section id="sub-pages">
+      <h2>Where to read next</h2>
+      <p class="lead">This page covers the main screen. One page for each feature goes deeper.</p>
+      <div class="table-wrap"><table class="data">
+        <tr><th>Page</th><th>What it covers</th></tr>
+        <tr><td><a href="using-tasks.html">Starting tasks</a></td><td>Every way to start a task, the New task form, agent and terminal tasks, permission modes and the same-folder warning.</td></tr>
+        <tr><td><a href="using-landing.html">Landing and closing</a></td><td>What Done does, the banner of a landing and its buttons, closing and merging a stream.</td></tr>
+        <tr><td><a href="using-autopilot.html">Autopilot</a></td><td>Plain Autopilot, a Codex review and a loop, and what hands a task back.</td></tr>
+        <tr><td><a href="using-automation.html">Queue and schedules</a></td><td>Waiting for a free folder, the prompt queue, schedules and stream run commands.</td></tr>
+        <tr><td><a href="using-agents.html">Agent tabs</a></td><td>Claude Code, Claude chat, Codex and Pi, the status of an agent, the devtool MCP tools, secrets and agent links.</td></tr>
+        <tr><td><a href="using-tabs.html">Other tabs</a></td><td>The Bench, split panes, terminal, files, the git panel, diff, browser, notebooks and notes.</td></tr>
+        <tr><td><a href="using-remote.html">Projects, hosts and the phone</a></td><td>Local, SSH, DevTool server and custom shell projects, Project Settings and phone pairing.</td></tr>
+        <tr><td><a href="using-settings.html">Settings and shortcuts</a></td><td>The settings that you need and every keyboard shortcut.</td></tr>
+        <tr><td><a href="using-files.html">Files</a></td><td>The config folder, the worktree folders, the setup file of a repository and the hook file.</td></tr>
+      </table></div>
+    </section>
+<!-- /page:content -->
+
+    <!-- nav:pager -->
+<div class="next-page"><a href="background.html">← 1 Concepts</a><a href="using-tasks.html">Starting tasks →</a></div>
+<!-- /nav:pager -->
+  </main>
+</div>
+
+<script src="glossary.js?v=7f4a8567"></script>
+<script src="docs.js?v=15fe63d0"></script>
+<!-- page:script --><!-- /page:script -->
+</body>
+</html>

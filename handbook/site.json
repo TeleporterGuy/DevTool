@@ -1,0 +1,25 @@
+{
+  "title": "DevTool handbook",
+  "common": ["CSS", "CSV", "HTML", "JSON", "PDF", "PNG", "SVG", "URL", "UI", "ID", "OS", "CLI", "npm", "macOS", "iOS", "Git", "QR", "HTTP", "HTTPS", "SSH", "API", "MCP", "PATH", "IDE", "UTF-8", "SDK", "TUI", "VM", "Ctrl", "Alt", "Esc", "Enter", "Tab", "Shift", "NAME", "AI", "FAQ", "HEAD"],
+  "ignore": ["draft-*.html"],
+  "pages": [
+    {"file": "index.html",          "nav": "Overview",          "title": "Handbook"},
+    {"file": "background.html",     "nav": "1 Concepts",        "title": "Concepts", "audience": "For developers who use coding agents", "for": "everyone", "holds": "Project, stream, task and tab; git worktrees and where each task works; the ideas the rest of the handbook rests on"},
+    {"file": "using.html",          "nav": "2 Using",           "title": "Using DevTool", "audience": "For users", "for": "users", "holds": "The main screen: compose box, Inbox, command bar, project page; the first ten minutes",
+      "children": [
+        {"file": "using-tasks.html",      "nav": "Starting tasks",   "title": "Starting tasks", "audience": "For users", "for": "users", "holds": "Every way to start a task, the New task form, agent and terminal tasks, permission modes, the same-folder warning"},
+        {"file": "using-landing.html",    "nav": "Landing",          "title": "Landing and closing", "audience": "For users", "for": "users", "holds": "What Done does, the landing banner and its buttons, closing and merging a stream"},
+        {"file": "using-autopilot.html",  "nav": "Autopilot",        "title": "Autopilot", "audience": "For users", "for": "users", "holds": "Plain Autopilot, Codex review and Loop, and what hands a task back"},
+        {"file": "using-automation.html", "nav": "Queue and schedules", "title": "Queue, schedules and run commands", "audience": "For users", "for": "users", "holds": "Waiting for a free folder, the prompt queue, schedules, stream run commands"},
+        {"file": "using-agents.html",     "nav": "Agents",           "title": "Agent tabs", "audience": "For users", "for": "users", "holds": "Claude Code, Claude chat, Codex and Pi; status, the devtool MCP tools, secrets, agent links"},
+        {"file": "using-tabs.html",       "nav": "Other tabs",       "title": "Other tabs", "audience": "For users", "for": "users", "holds": "The Bench, split panes, terminal, files, git panel, diff, browser, notebooks, notes"},
+        {"file": "using-remote.html",     "nav": "Projects and hosts", "title": "Projects, hosts and the phone", "audience": "For users", "for": "users", "holds": "Local, SSH, DevTool server and custom shell projects, Project Settings, phone pairing"},
+        {"file": "using-settings.html",   "nav": "Settings and keys", "title": "Settings and shortcuts", "audience": "For users", "for": "users", "holds": "The settings you need and every keyboard shortcut, Mac and Windows/Linux"},
+        {"file": "using-files.html",      "nav": "Files",            "title": "Files DevTool reads and writes", "audience": "For users", "for": "users", "holds": "The config folder, worktree folders, the hook file and other files DevTool writes"}
+      ]},
+    {"file": "recipes.html",        "nav": "3 Recipes",         "title": "Recipes", "audience": "For users", "for": "users", "holds": "Step by step: parallel bug fix, release stream, Autopilot with review, nightly schedule"},
+    {"file": "troubleshooting.html","nav": "4 Troubleshooting", "title": "Troubleshooting and FAQ", "audience": "For users", "for": "users", "holds": "Why a task shows no tab or sits in Needs you, blocked landings, missing agents"},
+    {"file": "glossary.html",       "nav": "Glossary",          "title": "Glossary", "for": "everyone", "holds": "Every term and short name, A to Z"},
+    {"file": "reference.html",      "nav": "Reference",         "title": "Reference", "for": "everyone", "holds": "Decision index, follow-ups, build history"}
+  ]
+}
