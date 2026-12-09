@@ -7,6 +7,7 @@ import { HostServices } from './host/host-services'
 import { ServerHub } from './servers/server-hub'
 import { desktopBundle, desktopBundleDir } from './servers/desktop-bundle'
 import { DEFAULT_INSTALL_URL } from '../shared/servers'
+import { EXTERNAL_MCP_HOST_FEATURE, EXTERNAL_MCP_TOOL_CHANNEL } from '../shared/external-mcp'
 import { DesktopRouting } from './servers/desktop-routing'
 import { registerProjectMoveHandlers, registerServerHandlers, registerSshInstallHandlers, type ProjectMoveControl, type SshInstallControl } from './ipc/servers'
 import { SshInstallSessions } from './servers/ssh-install'
@@ -135,10 +136,31 @@ export class AppRuntime {
     })
     this.updates = this.createUpdates()
     this.createServerTools()
+    this.attachExternalMcpServers()
     this.registerEventForwarders()
     this.registerIpcHandlers()
     this.moves.start()
     this.updates.start()
+  }
+
+  /** Settings → MCP access lists and reaches the servers' projects too (protocol/SERVER.md §16). */
+  private attachExternalMcpServers(): void {
+    const serverHost = (host: string | undefined) => (host && host !== LOCAL_HOST ? host : undefined)
+    this.host.setExternalMcpServers({
+      list: () => this.servers.getState().servers.map(s => {
+        const online = s.state === 'online' && this.routing.projects.isOnline(s.id)
+        return {
+          id: s.id,
+          name: s.name || `server ${s.id.slice(0, 6)}`,
+          online,
+          reachable: online && this.servers.hasFeature(s.id, EXTERNAL_MCP_HOST_FEATURE)
+        }
+      }),
+      projects: () => this.routing.foreignProjects(),
+      hostOfProject: (projectId) => serverHost(this.routing.index.hostOfProject(projectId)),
+      hostOfTask: (taskId) => serverHost(this.routing.index.hostOfTask(taskId)),
+      call: (serverId, tool, args, mode) => this.servers.call(serverId, MAIN_CLIENT_ID, EXTERNAL_MCP_TOOL_CHANNEL, [tool, args, mode])
+    })
   }
 
   private installUrl(): string {

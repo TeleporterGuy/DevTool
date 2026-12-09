@@ -98,7 +98,7 @@ export default function McpSettings(): React.ReactElement {
         />
       </Group>
       <HelperText>
-        An MCP server on this computer only (127.0.0.1). An app that has the URL and token can list your projects, start tasks, follow them and message their agents, as you would. In Stem, add it under Settings → Tools → MCP servers → From a URL, with the token in Headers. If Stem runs on a server, pin it to this computer.
+        An MCP server on this computer only (127.0.0.1). An app that has the URL and token can list your projects (on your DevTool servers too), start tasks, follow them and message their agents, as you would. In Stem, add it under Settings → Tools → MCP servers → From a URL, with the token in Headers. If Stem runs on a server, pin it to this computer.
       </HelperText>
       {error && <HelperText><span className="text-danger">{error}</span></HelperText>}
 

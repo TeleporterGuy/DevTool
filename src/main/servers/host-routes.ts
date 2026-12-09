@@ -194,6 +194,8 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   'external-mcp-set-port': 'local',
   'external-mcp-set-mode': 'local',
   'external-mcp-new-token': 'local',
+  // A desktop's MCP access calls it on its servers directly (protocol/SERVER.md §16); no window does.
+  'external-mcp-tool': 'local',
   // a server's phones (Settings › Servers › Pair a phone): the first argument names the host
   'server-mobile-get-state': { by: [{ host: 0 }] },
   'server-mobile-start-pairing': { by: [{ host: 0 }] },

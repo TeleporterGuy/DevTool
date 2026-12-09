@@ -36,7 +36,7 @@ The desktop's `build` is the server bundle it carries (§10): its commit, build 
 
 Rules:
 - The server accepts a desktop only when its pairings (`<data>/desktops.json`) have a record for the relay-authenticated sender ID and that record's `x25519Pub` equals the static key message 1 revealed. The sender ID is the hash of the Ed25519 key the relay checked, so this binds both keys.
-- Unknown fields are ignored. A desktop sends no `features` in version 1. A server being installed says `features: ["bootstrap"]` (§11). A server that can answer direct offers says `"direct"` (§13). A server that serves project moves says `"move"` (§14), and `"move.secrets"` when a move carries the project's secrets sealed (§14.1). A server that keeps project secrets says `"secrets"` (§15).
+- Unknown fields are ignored. A desktop sends no `features` in version 1. A server being installed says `features: ["bootstrap"]` (§11). A server that can answer direct offers says `"direct"` (§13). A server that serves project moves says `"move"` (§14), and `"move.secrets"` when a move carries the project's secrets sealed (§14.1). A server that keeps project secrets says `"secrets"` (§15). A server that answers its desktops' MCP access says `"mcp.tasks"` (§16).
 
 ### 2.3 Versions
 
@@ -426,3 +426,13 @@ Host channels (§5), routed by project (args[0]) to the project's host, except t
 - Before a task's first local process (agent chat, terminal tab, `!` bash, a stream run or named command) the host writes the task's secrets: values become env vars, files go into the task's folder (git-excluded, 0600) or, for a home file a tool can be pointed at (`~/.aws/credentials`, `~/.kube/config`…), into `<cfg>/task-secrets/<taskId>/home/` with the tool's env var. A stream's own run (no task) uses `stream-<streamId>` for that folder. A change to the project's secrets rewrites them; env vars reach only processes started afterwards. The folder goes when the task leaves the data, and at startup for tasks that are gone.
 - A secret flagged Confirm each use reaches a task only after the user allows it there: the host opens a `request_secret`-style prompt with `kind: "approve"` (pushed to the desktop as `server-secret-requests-changed`, with the agents' prompts) and takes `secret-answer` `{kind: "allow"}` or `{kind: "decline"}`. The answer holds for the task's life.
 - `request_secret`'s Remember (on by default) saves the value as a project secret on the server too.
+
+## 16. MCP access
+
+A desktop's Settings → MCP access (an MCP server for other apps on that computer) reaches its servers' projects too. A server that answers it says `"mcp.tasks"` in its hello's `features` (§2.2); a desktop lists an older server's projects from its own copy, and starts or follows none of their tasks.
+
+| channel | args | result |
+|---|---|---|
+| `external-mcp-tool` | `tool, args, mode` | `{ok: true, result}` or `{ok: false, error}` |
+
+`tool` is one of the MCP tools (`list_projects`, `list_tasks`, `start_task`, `get_task`, `send_to_task`, `wait_for_tasks`) and `args` its arguments; the server runs it on its own projects only, as the desktop's own server would on the desktop's. `mode` is the desktop's MCP access mode (`default`, `acceptEdits`, `auto`): tasks `start_task` makes there run in it, as on the desktop. A refusal (no such task, an empty prompt) is `ok: false` with the words for the caller. The desktop asks `wait_for_tasks` in chunks of at most 30 s, so a call never outlives a lost link or a cancelled wait by long.

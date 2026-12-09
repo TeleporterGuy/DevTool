@@ -1,4 +1,4 @@
-import { EXTERNAL_MCP_MODES, MAX_EXTERNAL_MCP_PORT, MIN_EXTERNAL_MCP_PORT, type ExternalMcpMode, type ExternalMcpState } from '../../shared/external-mcp'
+import { EXTERNAL_MCP_MODES, EXTERNAL_MCP_TOOL_CHANNEL, MAX_EXTERNAL_MCP_PORT, MIN_EXTERNAL_MCP_PORT, type ExternalMcpMode, type ExternalMcpState } from '../../shared/external-mcp'
 import type { IpcRegistrar } from './registrar'
 import { v } from './validate'
 
@@ -33,4 +33,19 @@ export function registerExternalMcpHandlers(ipc: IpcRegistrar, deps: { externalM
     deps.externalMcp().newToken()
     return deps.externalMcp().getState()
   })
+}
+
+/**
+ * A server's side of a desktop's MCP access (`EXTERNAL_MCP_TOOL_CHANNEL`): one
+ * tool on this server's own projects, in the mode the desktop's Settings give.
+ */
+export function registerForwardedMcpHandler(
+  ipc: IpcRegistrar,
+  deps: { answer(tool: string, args: Record<string, unknown>, mode: ExternalMcpMode): Promise<unknown> }
+): void {
+  ipc.handle(
+    EXTERNAL_MCP_TOOL_CHANNEL,
+    [v.string({ nonEmpty: true, max: 64 }), v.record(v.unknown), v.literal(...EXTERNAL_MCP_MODES)],
+    (_event, tool, args, mode) => deps.answer(tool, args, mode)
+  )
 }

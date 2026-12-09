@@ -31,8 +31,10 @@ import { resolveModel, type AgentModel } from './agent-models'
  * caller is one task's agent and which reaches only that task's project, this
  * one's caller is the user, through that app: it sees every project on this
  * machine and starts top-level tasks, in the permission mode Settings picks.
- * Projects on other machines (SSH, a DevTool server) are listed but can't
- * start tasks from here. The transport is `external-mcp-server.ts`.
+ * On a desktop it reaches its DevTool servers' projects too: a tool about a
+ * server's project or task runs on that server (`EXTERNAL_MCP_TOOL_CHANNEL`),
+ * in this desktop's mode. SSH projects are listed but can't start tasks from
+ * here. The transport is `external-mcp-service.ts`.
  */
 
 export interface ExternalStartInput {
@@ -43,6 +45,21 @@ export interface ExternalStartInput {
   model?: string
   autopilot: boolean
   review: boolean
+  /** The permission mode it starts in: Settings → MCP access of the desktop the call came through. */
+  mode: ExternalMcpMode
+}
+
+/** A desktop's DevTool servers, as the tools reach them. */
+export interface ExternalMcpServers {
+  /** Every paired server: its name, and whether it answers the tools now (online, and new enough). */
+  list(): { id: string; name: string; reachable: boolean; online: boolean }[]
+  /** Every server's projects as this desktop last got them (`host` names the server). */
+  projects(): readonly Project[]
+  /** The server a project or task is on; undefined for this desktop's own or an unknown id. */
+  hostOfProject(projectId: string): string | undefined
+  hostOfTask(taskId: string): string | undefined
+  /** Runs `EXTERNAL_MCP_TOOL_CHANNEL` on the server. */
+  call(serverId: string, tool: string, args: Record<string, unknown>, mode: ExternalMcpMode): Promise<unknown>
 }
 
 export interface ExternalMcpDeps extends TaskReadDeps {
@@ -52,6 +69,8 @@ export interface ExternalMcpDeps extends TaskReadDeps {
   /** The permission mode Settings gives tasks started here. */
   mode(): ExternalMcpMode
   modelsFor?(agent: AiTabType): AgentModel[] | null
+  /** A desktop's servers; absent on a server, which reaches only its own projects. */
+  servers?(): ExternalMcpServers | null
 }
 
 /** A project whose tasks DevTool can start by itself: one on this machine. */
@@ -72,7 +91,7 @@ export function externalTools(mode: ExternalMcpMode): ToolDef[] {
     {
       name: 'list_projects',
       title: 'List DevTool projects',
-      description: 'The user\'s DevTool projects: each one\'s id, folder, streams (a stream is a branch line; `main` is the project folder\'s own branch) and how many tasks are open. Only projects `onThisMachine` can start tasks from here.',
+      description: 'The user\'s DevTool projects, on this computer and on the user\'s DevTool servers (`server` names the server): each one\'s id, folder, streams (a stream is a branch line; `main` is the project folder\'s own branch) and how many tasks are open. Only projects with `canStartTasks` can start tasks from here; a server project without it is on a server that is offline or runs an older DevTool.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true }
     },
@@ -182,7 +201,8 @@ function findProject(data: ProjectsData, projectId: string): Project {
   return project
 }
 
-async function callExternalTool(name: string, args: Record<string, unknown>, deps: ExternalMcpDeps, signal?: AbortSignal): Promise<unknown> {
+/** One tool, on this host's own projects only. */
+async function callLocalTool(name: string, args: Record<string, unknown>, deps: ExternalMcpDeps, signal?: AbortSignal): Promise<unknown> {
   const now = deps.now?.() ?? Date.now()
   const data = deps.peek()
 
@@ -194,6 +214,7 @@ async function callExternalTool(name: string, args: Record<string, unknown>, dep
           name: project.name,
           ...(onThisMachine(project) ? { folder: project.directory } : {}),
           onThisMachine: onThisMachine(project),
+          canStartTasks: onThisMachine(project),
           streams: (project.streams ?? []).map(stream => ({
             streamId: stream.id,
             name: stream.name,
@@ -240,7 +261,8 @@ async function callExternalTool(name: string, args: Record<string, unknown>, dep
         agent,
         ...(model ? { model } : {}),
         autopilot: wantsAutopilot,
-        review: bool(args, 'codexReview', false)
+        review: bool(args, 'codexReview', false),
+        mode: deps.mode()
       })
       if (!result.ok) throw new ToolError(result.error)
       const found = findLiveTask(deps.peek(), result.taskId)
@@ -309,6 +331,259 @@ async function callExternalTool(name: string, args: Record<string, unknown>, dep
 
     default:
       throw new ToolError(`Unknown tool: ${name}`)
+  }
+}
+
+/** How long one forwarded wait runs before the desktop asks again: a lost link or a cancel costs at most this. */
+export const REMOTE_WAIT_CHUNK_S = 30
+
+type Rec = Record<string, unknown>
+const isRec = (value: unknown): value is Rec => typeof value === 'object' && value !== null && !Array.isArray(value)
+const recs = (value: unknown): Rec[] => (Array.isArray(value) ? value.filter(isRec) : [])
+
+/** Where a task or project is: this host (`null`) or a server. */
+type Where = { serverId: string; name: string } | null
+
+/**
+ * One tool, wherever its project or task is: this host's own, or a server's,
+ * run there over the link. Lists cover this host and every reachable server.
+ */
+async function callExternalTool(name: string, args: Rec, deps: ExternalMcpDeps, signal?: AbortSignal): Promise<unknown> {
+  const servers = deps.servers?.() ?? null
+  if (!servers || servers.list().length === 0) return callLocalTool(name, args, deps, signal)
+  const remote = new RemoteTools(servers, deps)
+
+  switch (name) {
+    case 'list_projects': {
+      const local = await callLocalTool(name, args, deps, signal) as { projects: Rec[] }
+      return { projects: [...local.projects, ...(await remote.projects())] }
+    }
+
+    case 'list_tasks': {
+      const projectId = str(args, 'projectId')
+      if (projectId) {
+        const where = remote.whereProject(projectId)
+        return where ? remote.run(where, name, args) : callLocalTool(name, args, deps, signal)
+      }
+      const local = await callLocalTool(name, args, deps, signal) as { tasks: Rec[] }
+      const failed: string[] = []
+      const answers = await Promise.all(remote.reachable().map(async where => {
+        try {
+          return recs((await remote.run(where, name, {}) as Rec).tasks)
+        } catch {
+          failed.push(where.name)
+          return []
+        }
+      }))
+      const unreachable = [...servers.list().filter(s => !s.reachable).map(s => s.name), ...failed]
+      return {
+        tasks: [...local.tasks, ...answers.flat()],
+        ...(unreachable.length > 0 ? { note: `Tasks on ${unreachable.join(', ')} are not listed: offline, not answering, or an older DevTool there.` } : {})
+      }
+    }
+
+    case 'start_task': {
+      const where = remote.whereProject(str(args, 'projectId', true))
+      return where ? remote.run(where, name, args) : callLocalTool(name, args, deps, signal)
+    }
+
+    case 'get_task':
+    case 'send_to_task': {
+      const where = await remote.whereTask(str(args, 'taskId', true))
+      return where ? remote.run(where, name, args) : callLocalTool(name, args, deps, signal)
+    }
+
+    case 'wait_for_tasks':
+      return remote.wait(args, signal)
+
+    default:
+      return callLocalTool(name, args, deps, signal)
+  }
+}
+
+/** The servers' side of one tool call. */
+class RemoteTools {
+  private readonly names: Map<string, { name: string; reachable: boolean; online: boolean }>
+
+  constructor(private readonly servers: ExternalMcpServers, private readonly deps: ExternalMcpDeps) {
+    this.names = new Map(servers.list().map(s => [s.id, s]))
+  }
+
+  reachable(): { serverId: string; name: string }[] {
+    return [...this.names].filter(([, s]) => s.reachable).map(([serverId, s]) => ({ serverId, name: s.name }))
+  }
+
+  /** The tool on the server: its answer, each project and task in it marked with the server's name. */
+  async run(where: { serverId: string; name: string }, tool: string, args: Rec): Promise<unknown> {
+    const server = this.names.get(where.serverId)
+    if (!server?.online) throw new ToolError(`That is on the DevTool server ${where.name}, which is offline.`)
+    if (!server.reachable) throw new ToolError(`That is on the DevTool server ${where.name}, which runs an older DevTool. Update it in DevTool's Settings › Hosts.`)
+    let answer: unknown
+    try {
+      answer = await this.servers.call(where.serverId, tool, args, this.deps.mode())
+    } catch (err) {
+      throw new ToolError(`The DevTool server ${where.name} did not answer: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    if (!isRec(answer)) throw new ToolError(`The DevTool server ${where.name} gave no answer.`)
+    if (answer.ok !== true) throw new ToolError(typeof answer.error === 'string' ? answer.error : `The DevTool server ${where.name} refused.`)
+    return marked(answer.result, where.name)
+  }
+
+  /** Every server's projects: from the server when it answers, else from this desktop's last copy (no tasks can start). */
+  async projects(): Promise<Rec[]> {
+    const local = new Set(visibleProjects(this.deps.peek()).map(p => p.id))
+    const lists = await Promise.all([...this.names].map(async ([serverId, s]) => {
+      if (s.reachable) {
+        try {
+          const answer = await this.run({ serverId, name: s.name }, 'list_projects', {}) as Rec
+          return recs(answer.projects).filter(p => !local.has(String(p.projectId)))
+        } catch {
+          // Listed below from the last copy.
+        }
+      }
+      return this.servers.projects()
+        .filter(p => p.host === serverId && !local.has(p.id) && !isEphemeralProject(p))
+        .map(p => ({
+          projectId: p.id,
+          name: p.name,
+          server: s.name,
+          onThisMachine: false,
+          canStartTasks: false,
+          note: s.online ? 'Its server runs an older DevTool: update it to see and start its tasks here.' : 'Its server is offline.',
+          streams: (p.streams ?? []).map(stream => ({ streamId: stream.id, name: stream.name, ...(stream.isMain ? { main: true } : {}) })),
+          openTasks: (p.streams ?? []).reduce((n, stream) => n + stream.tasks.length, 0)
+        }))
+    }))
+    return lists.flat()
+  }
+
+  whereProject(projectId: string): Where {
+    if (visibleProjects(this.deps.peek()).some(p => p.id === projectId)) return null
+    const serverId = this.servers.hostOfProject(projectId)
+    return serverId ? this.at(serverId) : null
+  }
+
+  /** The host a task is on: known from the projects, this host's own (open or closed), or a server that knows it (a closed one). */
+  async whereTask(taskId: string): Promise<Where> {
+    const serverId = this.servers.hostOfTask(taskId)
+    if (serverId) return this.at(serverId)
+    if (findAnyTask(this.deps.peek(), this.deps, taskId)) return null
+    for (const where of this.reachable()) {
+      try {
+        await this.run(where, 'get_task', { taskId })
+        return where
+      } catch {
+        // Not that one's.
+      }
+    }
+    return null
+  }
+
+  private at(serverId: string): { serverId: string; name: string } {
+    return { serverId, name: this.names.get(serverId)?.name ?? `server ${serverId.slice(0, 6)}` }
+  }
+
+  /**
+   * wait_for_tasks across hosts: each host waits on its own tasks (a server in
+   * chunks, so a lost link or a cancelled call ends it soon), the answers merged
+   * in the order asked. `any` ends with the first host whose task settled; the
+   * others then report where theirs are now.
+   */
+  async wait(args: Rec, signal?: AbortSignal): Promise<unknown> {
+    const raw = args.taskIds
+    if (!Array.isArray(raw) || raw.length === 0 || !raw.every(id => typeof id === 'string')) throw new ToolError('`taskIds` must be a list of task ids.')
+    const taskIds = [...new Set(raw as string[])].slice(0, 50)
+    const until = args.until === 'any' ? 'any' : 'all'
+    const timeout = typeof args.timeoutSeconds === 'number' && args.timeoutSeconds > 0
+      ? Math.min(args.timeoutSeconds, WAIT_MAX_S)
+      : WAIT_DEFAULT_S
+    const groups = new Map<string, { where: Where; ids: string[] }>()
+    for (const taskId of taskIds) {
+      const where = await this.whereTask(taskId)
+      if (!where && !findAnyTask(this.deps.peek(), this.deps, taskId)) throw new ToolError(`No such task: ${taskId}`)
+      const key = where?.serverId ?? ''
+      const group = groups.get(key) ?? { where, ids: [] }
+      group.ids.push(taskId)
+      groups.set(key, group)
+    }
+    const only = [...groups.values()]
+    if (only.length === 1 && only[0].where === null) return callLocalTool('wait_for_tasks', args, this.deps, signal)
+
+    const deadline = Date.now() + timeout * 1000
+    const stop = new AbortController()
+    const onAbort = (): void => stop.abort()
+    signal?.addEventListener('abort', onAbort)
+    const waitGroup = async (where: Where, ids: string[]): Promise<{ timedOut: boolean; tasks: Rec[] }> => {
+      for (;;) {
+        const left = Math.max(0.001, (deadline - Date.now()) / 1000)
+        const chunk = where ? Math.min(left, REMOTE_WAIT_CHUNK_S) : left
+        const callArgs = { taskIds: ids, until, timeoutSeconds: chunk }
+        const answer = (where ? await this.run(where, 'wait_for_tasks', callArgs) : await callLocalTool('wait_for_tasks', callArgs, this.deps, stop.signal)) as Rec
+        const done = answer.timedOut !== true
+        if (done || chunk >= left || stop.signal.aborted) return { timedOut: !done, tasks: recs(answer.tasks) }
+      }
+    }
+    // Where a group's tasks are now, without waiting.
+    const now = async (where: Where, ids: string[]): Promise<Rec[]> => {
+      const callArgs = { taskIds: ids, until: 'all', timeoutSeconds: 0.001 }
+      const answer = (where ? await this.run(where, 'wait_for_tasks', callArgs) : await callLocalTool('wait_for_tasks', callArgs, this.deps)) as Rec
+      return recs(answer.tasks)
+    }
+    try {
+      let timedOut: boolean
+      let tasks: Rec[]
+      if (until === 'all') {
+        const answers = await Promise.all(only.map(g => waitGroup(g.where, g.ids)))
+        timedOut = answers.some(a => a.timedOut)
+        tasks = answers.flatMap(a => a.tasks)
+      } else {
+        const first = await new Promise<{ index: number; timedOut: boolean; tasks: Rec[] }>((resolve, reject) => {
+          let left = only.length
+          let lastTimedOut: { index: number; timedOut: boolean; tasks: Rec[] } | null = null
+          only.forEach((g, index) => {
+            waitGroup(g.where, g.ids).then(answer => {
+              if (!answer.timedOut) resolve({ index, ...answer })
+              else lastTimedOut = { index, ...answer }
+            }, reject).finally(() => {
+              left--
+              if (left === 0 && lastTimedOut) resolve(lastTimedOut)
+            })
+          })
+        })
+        stop.abort()
+        timedOut = first.timedOut
+        const rest = await Promise.all(only.map((g, index) => (index === first.index ? Promise.resolve(first.tasks) : now(g.where, g.ids))))
+        tasks = rest.flat()
+      }
+      const byId = new Map(tasks.map(t => [String(t.taskId), t]))
+      return { timedOut, tasks: taskIds.map(taskId => byId.get(taskId) ?? { taskId, state: 'gone', detail: 'Deleted' }) }
+    } finally {
+      signal?.removeEventListener('abort', onAbort)
+    }
+  }
+}
+
+/** A server's answer: every project and task in it says which server it is on. */
+function marked(result: unknown, server: string): unknown {
+  if (!isRec(result)) return result
+  const mark = (item: Rec): Rec => ({ ...item, server, ...('onThisMachine' in item ? { onThisMachine: false } : {}) })
+  const out: Rec = 'taskId' in result || 'projectId' in result ? mark(result) : { ...result }
+  if (Array.isArray(result.projects)) out.projects = recs(result.projects).map(mark)
+  if (Array.isArray(result.tasks)) out.tasks = recs(result.tasks).map(mark)
+  return out
+}
+
+/**
+ * A desktop's call on this server (`EXTERNAL_MCP_TOOL_CHANNEL`): the tool on
+ * this host's own projects, in the desktop's mode. Refusals come back as data,
+ * so the desktop can pass their words on.
+ */
+export async function answerForwardedTool(tool: string, args: Rec, mode: ExternalMcpMode, deps: ExternalMcpDeps): Promise<{ ok: true; result: unknown } | { ok: false; error: string }> {
+  if (!externalTools(mode).some(t => t.name === tool)) return { ok: false, error: `Unknown tool: ${tool}` }
+  try {
+    return { ok: true, result: await callLocalTool(tool, args, { ...deps, mode: () => mode, servers: () => null }) }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
   }
 }
 

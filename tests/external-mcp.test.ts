@@ -4,7 +4,7 @@ import os from 'os'
 import path from 'path'
 import http from 'http'
 import net from 'net'
-import { handleExternalMcpMessage, externalTools, type ExternalMcpDeps, type ExternalStartInput } from '../src/main/external-mcp'
+import { answerForwardedTool, handleExternalMcpMessage, externalTools, type ExternalMcpDeps, type ExternalMcpServers, type ExternalStartInput } from '../src/main/external-mcp'
 import { ExternalMcpService } from '../src/main/external-mcp-service'
 import type { ExternalMcpMode, ExternalMcpState } from '../src/shared/external-mcp'
 import { emptyArchive, type ProjectArchive } from '../src/shared/archive'
@@ -49,8 +49,9 @@ function fakeDeps(initial: ProjectsData, mode: ExternalMcpMode = 'auto', archive
       started.push(input)
       const task = fixtureTask({ id: 'new', name: 'New', tabs: { left: [chatTab('new-tab')] }, lastInteractedAt: Date.now() })
       current = { ...current, projects: current.projects.map(p => p.id === input.projectId ? { ...p, streams: p.streams.map((s, i) => i === 0 ? { ...s, tasks: [...s.tasks, task] } : s) } : p) }
-      const autopilot = input.autopilot && mode === 'auto'
-      return { ok: true, taskId: 'new', queued: false, ownWorktree: true, autopilot, mode }
+      // As the host does: the mode the call came with.
+      const autopilot = input.autopilot && input.mode === 'auto'
+      return { ok: true, taskId: 'new', queued: false, ownWorktree: true, autopilot, mode: input.mode }
     },
     sendToTask: async (_project, task, _tab, text) => { sent.push({ taskId: task.id, text }) },
     mode: () => mode,
@@ -114,7 +115,7 @@ describe('external MCP tools', () => {
   it('start_task starts a top-level task in the named project', async () => {
     const { deps, started } = fakeDeps(data())
     const { json } = await call(deps, 'start_task', { projectId: 'p2', prompt: '  Fix the build  ' })
-    expect(started).toEqual([{ projectId: 'p2', prompt: 'Fix the build', agent: 'claude', autopilot: true, review: false }])
+    expect(started).toEqual([{ projectId: 'p2', prompt: 'Fix the build', agent: 'claude', autopilot: true, review: false, mode: 'auto' }])
     expect(json).toMatchObject({ taskId: 'new', project: 'Lib', autopilot: true, permissionMode: 'auto' })
     expect(json.note).toMatch(/worktree of its own/)
   })
@@ -169,6 +170,130 @@ describe('external MCP tools', () => {
     const { json } = await waiting
     expect(json.timedOut).toBe(false)
     expect(json.tasks[0]).toMatchObject({ taskId: 't1', state: 'idle', lastReply: 'Done: shipped it.' })
+  })
+})
+
+// ---- a desktop's servers ---------------------------------------------------------------
+
+function serverData(): ProjectsData {
+  const api = fixtureProject({ id: 'sp1', name: 'Api', directory: '/srv/api', tasks: [{ id: 'st1', name: 'Server task', tabs: { left: [chatTab('st1-tab')] } }] })
+  return { projects: [api] } as unknown as ProjectsData
+}
+
+/** A desktop (mode `acceptEdits`) with server `s1` (new, online) and `s2` (online, an older DevTool). */
+function withServers(options: { s1Online?: boolean } = {}) {
+  const desktop = fakeDeps(data(), 'acceptEdits')
+  const server = fakeDeps(serverData(), 'auto')
+  const calls: { serverId: string; tool: string; mode: string }[] = []
+  const old = fixtureProject({ id: 'op1', name: 'Old', directory: '/srv/old', tasks: [{ id: 'ot1', name: 'Old task', tabs: { left: [chatTab('ot1-tab')] } }] })
+  const foreign = [
+    ...server.deps.peek().projects.map(p => ({ ...p, host: 's1' })),
+    { ...old, host: 's2' }
+  ]
+  const hostOf = (pick: (p: (typeof foreign)[number]) => boolean) => foreign.find(pick)?.host
+  const s1Online = options.s1Online ?? true
+  const servers: ExternalMcpServers = {
+    list: () => [
+      { id: 's1', name: 'Box', online: s1Online, reachable: s1Online },
+      { id: 's2', name: 'Attic', online: true, reachable: false }
+    ],
+    projects: () => foreign,
+    hostOfProject: (projectId) => hostOf(p => p.id === projectId),
+    hostOfTask: (taskId) => hostOf(p => p.streams.some(s => s.tasks.some(t => t.id === taskId))),
+    call: async (serverId, tool, args, mode) => {
+      calls.push({ serverId, tool, mode })
+      if (serverId !== 's1') throw new Error('No handler')
+      // Over the link: plain JSON both ways.
+      return JSON.parse(JSON.stringify(await answerForwardedTool(tool, JSON.parse(JSON.stringify(args)), mode, server.deps)))
+    }
+  }
+  desktop.deps.servers = () => servers
+  return { desktop, server, calls }
+}
+
+describe('external MCP tools on a desktop with servers', () => {
+  it('list_projects adds every server\'s projects, saying which server and whether tasks can start', async () => {
+    const { desktop } = withServers()
+    const { json } = await call(desktop.deps, 'list_projects')
+    expect(json.projects.map((p: { projectId: string }) => p.projectId)).toEqual(['p1', 'p2', 'p3', 'sp1', 'op1'])
+    expect(json.projects[0]).toMatchObject({ projectId: 'p1', canStartTasks: true, onThisMachine: true })
+    expect(json.projects[0].server).toBeUndefined()
+    expect(json.projects[2]).toMatchObject({ projectId: 'p3', canStartTasks: false })
+    expect(json.projects[3]).toMatchObject({ projectId: 'sp1', server: 'Box', folder: '/srv/api', onThisMachine: false, canStartTasks: true, openTasks: 1 })
+    expect(json.projects[4]).toMatchObject({ projectId: 'op1', server: 'Attic', canStartTasks: false, openTasks: 1 })
+    expect(json.projects[4].note).toMatch(/older DevTool/)
+  })
+
+  it('lists an offline server\'s projects from the last copy', async () => {
+    const { desktop, calls } = withServers({ s1Online: false })
+    const { json } = await call(desktop.deps, 'list_projects')
+    expect(json.projects.find((p: { projectId: string }) => p.projectId === 'sp1')).toMatchObject({ server: 'Box', canStartTasks: false, note: 'Its server is offline.' })
+    expect(calls).toEqual([])
+    expect((await call(desktop.deps, 'get_task', { taskId: 'st1' })).text).toMatch(/Box, which is offline/)
+  })
+
+  it('list_tasks covers the servers\' tasks, with their states there', async () => {
+    const { desktop, server } = withServers()
+    server.set('st1-tab', 'working')
+    const all = await call(desktop.deps, 'list_tasks')
+    expect(all.json.tasks.map((t: { taskId: string }) => t.taskId)).toEqual(['t1', 'judge', 't2', 'st1'])
+    expect(all.json.tasks[3]).toMatchObject({ taskId: 'st1', project: 'Api', server: 'Box', state: 'working' })
+    expect(all.json.note).toMatch(/Attic/)
+    const one = await call(desktop.deps, 'list_tasks', { projectId: 'sp1' })
+    expect(one.json.tasks).toEqual([expect.objectContaining({ taskId: 'st1', server: 'Box' })])
+    expect((await call(desktop.deps, 'list_tasks', { projectId: 'op1' })).text).toMatch(/older DevTool/)
+  })
+
+  it('start_task starts it on the project\'s server, in this desktop\'s mode', async () => {
+    const { desktop, server, calls } = withServers()
+    const { json } = await call(desktop.deps, 'start_task', { projectId: 'sp1', prompt: 'Fix the API' })
+    expect(server.started).toEqual([expect.objectContaining({ projectId: 'sp1', prompt: 'Fix the API', mode: 'acceptEdits' })])
+    expect(desktop.started).toEqual([])
+    expect(json).toMatchObject({ taskId: 'new', project: 'Api', server: 'Box', autopilot: false })
+    expect(calls.at(-1)).toEqual({ serverId: 's1', tool: 'start_task', mode: 'acceptEdits' })
+  })
+
+  it('get_task and send_to_task reach a server\'s task, and a closed one it alone knows', async () => {
+    const { desktop, server } = withServers()
+    const archive = { ...emptyArchive(), tasks: [{ task: fixtureTask({ id: 'gone', name: 'Gone', tabs: { left: [chatTab('gone-tab')] } }), streamId: 'main-sp1', streamName: 'main', dir: '/srv/api', closedAt: 1 }] } as unknown as ProjectArchive
+    server.deps.archive = (projectId) => (projectId === 'sp1' ? archive : emptyArchive())
+    expect((await call(desktop.deps, 'get_task', { taskId: 'st1' })).json).toMatchObject({ taskId: 'st1', server: 'Box', lastReply: 'Done: shipped it.' })
+    expect((await call(desktop.deps, 'get_task', { taskId: 'gone' })).json).toMatchObject({ taskId: 'gone', state: 'done', server: 'Box' })
+    expect((await call(desktop.deps, 'send_to_task', { taskId: 'st1', message: 'Use Go' })).json).toMatchObject({ sent: true, server: 'Box' })
+    expect(server.sent).toEqual([{ taskId: 'st1', text: 'Use Go' }])
+    expect(desktop.sent).toEqual([])
+    expect((await call(desktop.deps, 'get_task', { taskId: 'nope' })).isError).toBe(true)
+  })
+
+  it('wait_for_tasks waits on tasks here and on a server together', async () => {
+    const { desktop, server } = withServers()
+    desktop.set('t1-tab', 'working')
+    server.set('st1-tab', 'working')
+    const any = call(desktop.deps, 'wait_for_tasks', { taskIds: ['t1', 'st1'], until: 'any', timeoutSeconds: 5 })
+    setTimeout(() => server.set('st1-tab', null), 20)
+    const first = (await any).json
+    expect(first.timedOut).toBe(false)
+    expect(first.tasks).toEqual([
+      expect.objectContaining({ taskId: 't1', state: 'working' }),
+      expect.objectContaining({ taskId: 'st1', state: 'idle', server: 'Box', lastReply: 'Done: shipped it.' })
+    ])
+    server.set('st1-tab', 'working')
+    const all = call(desktop.deps, 'wait_for_tasks', { taskIds: ['st1', 't1'], timeoutSeconds: 5 })
+    setTimeout(() => server.set('st1-tab', null), 20)
+    setTimeout(() => desktop.set('t1-tab', null), 60)
+    const both = (await all).json
+    expect(both.timedOut).toBe(false)
+    expect(both.tasks.map((t: { taskId: string; state: string }) => [t.taskId, t.state])).toEqual([['st1', 'idle'], ['t1', 'idle']])
+    const short = (await call(desktop.deps, 'wait_for_tasks', { taskIds: ['t1', 'st1'], timeoutSeconds: 0.05 }))
+    expect(short.json.timedOut).toBe(false)
+    server.set('st1-tab', 'working')
+    expect((await call(desktop.deps, 'wait_for_tasks', { taskIds: ['t1', 'st1'], timeoutSeconds: 0.05 })).json.timedOut).toBe(true)
+  })
+
+  it('a server answers only the tools there are, on its own projects', async () => {
+    const { server } = withServers()
+    expect(await answerForwardedTool('nope', {}, 'auto', server.deps)).toEqual({ ok: false, error: 'Unknown tool: nope' })
+    expect(await answerForwardedTool('get_task', { taskId: 't1' }, 'auto', server.deps)).toMatchObject({ ok: false })
   })
 })
 

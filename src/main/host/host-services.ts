@@ -102,9 +102,9 @@ import { listCondaEnvs, listCondaEnvsForNotebookKernel, resolveProjectCondaEnv }
 import { NOTEBOOK_KERNEL_HELPER_RESOURCE, NotebookKernelManager } from '../notebook-kernel'
 import type { CondaEnvInfo } from '../../shared/conda'
 import { registerHostMobileHandlers, registerMobileHandlers } from '../ipc/mobile'
-import { registerExternalMcpHandlers } from '../ipc/external-mcp'
+import { registerExternalMcpHandlers, registerForwardedMcpHandler } from '../ipc/external-mcp'
 import { ExternalMcpService } from '../external-mcp-service'
-import { handleExternalMcpMessage, type ExternalMcpDeps, type ExternalStartInput } from '../external-mcp'
+import { answerForwardedTool, handleExternalMcpMessage, type ExternalMcpDeps, type ExternalMcpServers, type ExternalStartInput } from '../external-mcp'
 import { registerTaskWorktreeHandlers } from '../ipc/task-worktrees'
 import { registerTaskLandingHandlers } from '../ipc/task-landing'
 import { registerPromptQueueHandlers } from '../ipc/prompt-queue'
@@ -343,6 +343,8 @@ export class HostServices {
   private mobileService!: MobileService
   /** Settings → MCP access: DevTool's MCP server for other apps on this computer. A desktop's only. */
   private readonly externalMcp: ExternalMcpService | null
+  /** A desktop's DevTool servers, which its MCP access reaches too (set once they start). */
+  private externalMcpServers: ExternalMcpServers | null = null
   /**
    * This host's keys (`<configDir>/mobile/identity.json`), for phones and the host
    * link alike. Loaded on first use: on macOS safeStorage can raise a Keychain prompt.
@@ -1757,8 +1759,14 @@ export class HostServices {
       startTask: (input) => this.startTaskForExternal(input),
       sendToTask: (project, task, tab, text) => this.sendToAgentTab(project, task, tab, text),
       mode: () => this.externalMcp?.getMode() ?? 'default',
-      modelsFor: (agent) => (agent === 'codex' ? readCodexModels() : null)
+      modelsFor: (agent) => (agent === 'codex' ? readCodexModels() : null),
+      servers: () => this.externalMcpServers
     }
+  }
+
+  /** A desktop's servers, for Settings → MCP access to list and reach their projects. */
+  setExternalMcpServers(servers: ExternalMcpServers): void {
+    this.externalMcpServers = servers
   }
 
   /**
@@ -1770,7 +1778,8 @@ export class HostServices {
     const project = this.projectsStore.peek().projects.find(p => p.id === input.projectId)
     if (!project) return { ok: false, error: 'No such project.' }
     if (input.agent === 'pi') return { ok: false, error: 'Pi tasks can\'t be started from here.' }
-    const claudeMode = this.externalMcp?.getMode() ?? 'default'
+    // The desktop's Settings → MCP access, also when it forwarded the call to this server.
+    const claudeMode = input.mode
     const mode = agentModeFor(input.agent, claudeMode)
     const autopilot = input.autopilot && claudeMode === 'auto' && autopilotSupported(project)
     const started = await this.startChatTaskFromMain({
@@ -2878,6 +2887,8 @@ export class HostServices {
     registerMobileHandlers(ipc, { mobile: () => this.mobileService })
     const externalMcp = this.externalMcp
     if (externalMcp) registerExternalMcpHandlers(ipc, { externalMcp: () => externalMcp })
+    // A server answers its desktops' MCP access for its own projects (protocol/SERVER.md §16).
+    registerForwardedMcpHandler(ipc, { answer: (tool, args, mode) => answerForwardedTool(tool, args, mode, this.externalMcpDeps()) })
     registerHostMobileHandlers(ipc, { mobile: () => this.mobileService })
     registerTaskWorktreeHandlers(ipc, { taskWorktrees: this.taskWorktrees })
     registerTaskForkHandlers(ipc, { forkTask: (projectId, taskId, tabId, messageUuid) => this.forkTask(projectId, taskId, tabId, messageUuid) })

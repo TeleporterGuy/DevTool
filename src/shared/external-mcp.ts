@@ -40,3 +40,12 @@ export function externalMcpUrl(port: number): string {
 export function validExternalMcpPort(port: unknown): port is number {
   return typeof port === 'number' && Number.isInteger(port) && port >= MIN_EXTERNAL_MCP_PORT && port <= MAX_EXTERNAL_MCP_PORT
 }
+
+/**
+ * A desktop's MCP access reaches its DevTool servers' projects too: it runs the
+ * tool on the server that owns the project or task, over the host link, on this
+ * channel (`[tool, args, mode]`, answered `{ ok, result }` or `{ ok: false, error }`).
+ * A server lists `EXTERNAL_MCP_HOST_FEATURE` in its hello when it answers it.
+ */
+export const EXTERNAL_MCP_TOOL_CHANNEL = 'external-mcp-tool'
+export const EXTERNAL_MCP_HOST_FEATURE = 'mcp.tasks'
