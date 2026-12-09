@@ -1,4 +1,4 @@
-import type { AppConfig } from '../../shared/types'
+import { PROMPT_BOX_AGENTS, type AppConfig } from '../../shared/types'
 import { isValidRelayUrl, normalizeRelayUrl, type MobileConfig } from '../../shared/mobile'
 import { IpcValidationError, isPlainRecord, v, type Validator } from './validate'
 
@@ -84,9 +84,9 @@ const CONFIG_FIELDS: { [K in keyof AppConfig]-?: Validator<AppConfig[K]> } = {
   mainTaskWorktrees: bool,
   mainTaskWorktreesAsked: bool,
   autoWorktreeSetup: bool,
-  promptBoxAgent: v.literal('claude-chat', 'claude', 'codex-chat', 'codex', 'pi-chat', 'pi'),
+  promptBoxAgent: v.literal(...PROMPT_BOX_AGENTS),
   promptBoxMode: v.literal('', 'default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'),
-  deskAgent: v.literal('claude-chat', 'claude', 'codex-chat', 'codex', 'pi-chat', 'pi'),
+  deskAgent: v.literal(...PROMPT_BOX_AGENTS),
   autopilotReview: bool,
   leaveTaskOnSend: bool,
   outputStyle: v.literal('standard', 'ste100'),

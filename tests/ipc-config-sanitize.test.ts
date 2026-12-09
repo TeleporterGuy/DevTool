@@ -11,6 +11,12 @@ describe('sanitizeConfigUpdate', () => {
     expect(rejectedKeys).toEqual([])
   })
 
+  it('accepts every prompt-box agent, Gemini included', () => {
+    const { config, rejectedKeys } = sanitizeConfigUpdate({ promptBoxAgent: 'gemini-chat', deskAgent: 'gemini' })
+    expect(config).toEqual({ promptBoxAgent: 'gemini-chat', deskAgent: 'gemini' })
+    expect(rejectedKeys).toEqual([])
+  })
+
   it('knows every AppConfig key', () => {
     expect([...APP_CONFIG_KEYS].sort()).toEqual(Object.keys(DEFAULT_CONFIG).sort())
   })

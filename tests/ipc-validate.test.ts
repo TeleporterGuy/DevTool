@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { IpcValidationError, v, validateArgs } from '../src/main/ipc/validate'
-import { safeId, sshConfig, windowViewState, chatPromptResponse, revisionSave, projectsData } from '../src/main/ipc/schemas'
+import { safeId, sshConfig, windowViewState, chatPromptResponse, revisionSave, projectsData, chatTabConfig } from '../src/main/ipc/schemas'
 import { createDefaultWindowViewState } from '../src/shared/types'
 
 describe('validators', () => {
@@ -75,6 +75,13 @@ describe('validateArgs', () => {
 })
 
 describe('domain schemas', () => {
+  it('accepts every chat agent when attaching a chat', () => {
+    for (const agent of ['claude', 'codex', 'pi', 'gemini']) {
+      expect(chatTabConfig({ agent, cwd: '/tmp', sessionId: 's1' }, 'c').agent).toBe(agent)
+    }
+    expect(() => chatTabConfig({ agent: 'other', cwd: '/tmp', sessionId: 's1' }, 'c')).toThrow(IpcValidationError)
+  })
+
   it('rejects ids that could escape a directory', () => {
     expect(safeId('3f0c-1', 'id')).toBe('3f0c-1')
     expect(safeId('home-tab-abc', 'id')).toBe('home-tab-abc')
