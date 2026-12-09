@@ -32,7 +32,7 @@ export interface AgentInstaller {
 }
 
 /**
- * The official installers. None needs Node or npm: Claude Code's and Codex's
+ * The official installers. Gemini CLI's is npm (it needs Node); the others don't: Claude Code's and Codex's
  * download a native binary into `~/.local/bin`, Pi's offers to install Node
  * itself when it is missing. Codex's is the command `codex` runs to update
  * itself, which skips its questions; the others may ask, in the terminal.
@@ -40,7 +40,8 @@ export interface AgentInstaller {
 export const AGENT_INSTALLERS: Readonly<Record<AiTabType, AgentInstaller>> = {
   claude: { command: 'curl -fsSL https://claude.ai/install.sh | bash', docs: 'https://code.claude.com/docs/en/setup' },
   codex: { command: 'curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh', docs: 'https://github.com/openai/codex' },
-  pi: { command: 'curl -fsSL https://pi.dev/install.sh | sh', docs: 'https://pi.dev' }
+  pi: { command: 'curl -fsSL https://pi.dev/install.sh | sh', docs: 'https://pi.dev' },
+  gemini: { command: 'npm install -g @google/gemini-cli', docs: 'https://github.com/google-gemini/gemini-cli' }
 }
 
 /** The CLI an agent tab type runs. */

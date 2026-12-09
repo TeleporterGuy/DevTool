@@ -64,7 +64,7 @@ export function agentTabType<T extends TabType>(type: T, view: ClaudeView): T | 
 }
 
 /** Settings' default view for an agent's new tabs. */
-export function defaultAgentView(config: Pick<AppConfig, 'claudeDefaultView' | 'codexDefaultView' | 'piDefaultView'> | null | undefined, agent: AiTabType): ClaudeView {
+export function defaultAgentView(config: Pick<AppConfig, 'claudeDefaultView' | 'codexDefaultView' | 'piDefaultView' | 'geminiDefaultView'> | null | undefined, agent: AiTabType): ClaudeView {
   if (!config) return 'chat'
-  return agent === 'claude' ? config.claudeDefaultView : agent === 'codex' ? config.codexDefaultView : config.piDefaultView
+  return agent === 'claude' ? config.claudeDefaultView : agent === 'codex' ? config.codexDefaultView : agent === 'gemini' ? config.geminiDefaultView : config.piDefaultView
 }

@@ -2261,6 +2261,7 @@ export class HostServices {
     if (isShellCommandProject(project)) return 'A shell-command project runs one command, not agents.'
     if (!this.isServer && agent === 'codex' && !this.config.enableCodex) return 'Codex is turned off in DevTool\'s Settings.'
     if (!this.isServer && agent === 'pi' && !this.config.enablePi) return 'Pi is turned off in DevTool\'s Settings.'
+    if (!this.isServer && agent === 'gemini' && !this.config.enableGemini) return 'Gemini is turned off in DevTool\'s Settings.'
     return featureUnavailableReason(project, 'chat')
   }
 

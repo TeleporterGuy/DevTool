@@ -60,7 +60,7 @@ export function isServerApp(app: string): boolean {
 export type InboxTabStatus = 'working' | 'attention' | 'exited' | 'idle'
 
 /** The tab types a desktop sends; kept open (`string`) on the type so newer ones parse. */
-export const INBOX_TAB_TYPES = ['claude-chat', 'claude', 'codex', 'pi', 'terminal'] as const
+export const INBOX_TAB_TYPES = ['claude-chat', 'claude', 'codex', 'pi', 'gemini', 'terminal'] as const
 
 export interface InboxTab {
   id: string

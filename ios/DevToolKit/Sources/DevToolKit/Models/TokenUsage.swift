@@ -51,6 +51,7 @@ public struct TokenUsageRow: Sendable, Equatable, Hashable {
         case "claude": "Claude"
         case "codex": "Codex"
         case "pi": "Pi"
+        case "gemini": "Gemini"
         default: agent
         }
     }

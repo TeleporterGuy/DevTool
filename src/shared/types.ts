@@ -1,23 +1,24 @@
 import { DEFAULT_MOBILE_CONFIG, type MobileConfig } from './mobile'
 import type { OutputStyle } from './output-style'
 
-export type TabType = 'terminal' | 'browser' | 'claude' | 'claude-chat' | 'codex' | 'codex-chat' | 'pi' | 'pi-chat' | 'diff' | 'editor' | 'notebook' | 'note'
+export type TabType = 'terminal' | 'browser' | 'claude' | 'claude-chat' | 'codex' | 'codex-chat' | 'pi' | 'pi-chat' | 'gemini' | 'gemini-chat' | 'diff' | 'editor' | 'notebook' | 'note'
 
-export const AI_TAB_TYPES = ['claude', 'codex', 'pi'] as const
+export const AI_TAB_TYPES = ['claude', 'codex', 'pi', 'gemini'] as const
 export type AiTabType = typeof AI_TAB_TYPES[number]
 
 export const AI_TAB_META: Record<AiTabType, { label: string; command: string }> = {
   claude: { label: 'Claude Code', command: 'claude' },
   codex: { label: 'Codex', command: 'codex' },
-  pi: { label: 'Pi', command: 'pi' }
+  pi: { label: 'Pi', command: 'pi' },
+  gemini: { label: 'Gemini', command: 'gemini' }
 }
 
 /**
  * DevTool's chat view, one tab type per agent: the same CLI, login and session
  * files as the agent's terminal tab, driven from main instead of a PTY (Claude
- * through the Agent SDK, Codex through `codex app-server`, Pi through `pi --mode rpc`).
+ * through the Agent SDK, Codex through `codex app-server`, Pi through `pi --mode rpc`, Gemini through `gemini --acp`).
  */
-export const CHAT_TAB_TYPES = ['claude-chat', 'codex-chat', 'pi-chat'] as const
+export const CHAT_TAB_TYPES = ['claude-chat', 'codex-chat', 'pi-chat', 'gemini-chat'] as const
 export type ChatTabType = typeof CHAT_TAB_TYPES[number]
 
 export function isChatTabType(type: TabType | string): type is ChatTabType {
@@ -26,7 +27,7 @@ export function isChatTabType(type: TabType | string): type is ChatTabType {
 
 /** The agent a chat tab runs. */
 export function chatTabAgent(type: ChatTabType): AiTabType {
-  return type === 'claude-chat' ? 'claude' : type === 'codex-chat' ? 'codex' : 'pi'
+  return type === 'claude-chat' ? 'claude' : type === 'codex-chat' ? 'codex' : type === 'pi-chat' ? 'pi' : 'gemini'
 }
 
 /** The chat tab type for an agent. */
@@ -51,7 +52,7 @@ export function agentOfTab(type: TabType): AiTabType | null {
 export const CLAUDE_CHAT_LABEL = 'Claude'
 
 /** A chat tab's title: the agent's short name. */
-export const CHAT_TAB_LABEL: Record<ChatTabType, string> = { 'claude-chat': CLAUDE_CHAT_LABEL, 'codex-chat': 'Codex', 'pi-chat': 'Pi' }
+export const CHAT_TAB_LABEL: Record<ChatTabType, string> = { 'claude-chat': CLAUDE_CHAT_LABEL, 'codex-chat': 'Codex', 'pi-chat': 'Pi', 'gemini-chat': 'Gemini' }
 
 /** Which way a new agent tab opens: the terminal UI, or DevTool's chat. */
 export type ClaudeView = 'terminal' | 'chat'
@@ -60,7 +61,7 @@ export type ClaudeView = 'terminal' | 'chat'
 export const NEW_TASK_NAME = 'New Task'
 
 /** The agents an empty task's prompt box can start, each as a chat or a terminal. */
-export const PROMPT_BOX_AGENTS = ['claude-chat', 'claude', 'codex-chat', 'codex', 'pi-chat', 'pi'] as const
+export const PROMPT_BOX_AGENTS = ['claude-chat', 'claude', 'codex-chat', 'codex', 'pi-chat', 'pi', 'gemini-chat', 'gemini'] as const
 export type PromptBoxAgent = typeof PROMPT_BOX_AGENTS[number]
 
 /**
@@ -1058,10 +1059,12 @@ export interface AppConfig {
   enableClaude: boolean
   enableCodex: boolean
   enablePi: boolean
-  /** Absolute path or command name. Empty uses the default (`claude` / `codex` / `pi`). */
+  enableGemini: boolean
+  /** Absolute path or command name. Empty uses the default (`claude` / `codex` / `pi` / `gemini`). */
   claudeCommand: string
   codexCommand: string
   piCommand: string
+  geminiCommand: string
   lazyLoadClaude: boolean
   /** Hold off system sleep while any agent tab is working (the display may still sleep). */
   keepAwakeWhileWorking: boolean
@@ -1074,9 +1077,10 @@ export interface AppConfig {
   autoCheckUpdates: boolean
   /** New Claude tabs (task auto-open, the tab bar's ✦) open as a terminal or a chat. */
   claudeDefaultView: ClaudeView
-  /** The same for new Codex and Pi tabs. */
+  /** The same for new Codex, Pi and Gemini tabs. */
   codexDefaultView: ClaudeView
   piDefaultView: ClaudeView
+  geminiDefaultView: ClaudeView
   lastProjectId: string | null
   lastTaskId: string | null
   /** The inbox column's rows by status (Needs you, Answered…), or under a heading per project. */
@@ -1392,9 +1396,11 @@ export const DEFAULT_CONFIG: AppConfig = {
   enableClaude: false,
   enableCodex: false,
   enablePi: false,
+  enableGemini: false,
   claudeCommand: '',
   codexCommand: '',
   piCommand: '',
+  geminiCommand: '',
   lazyLoadClaude: true,
   keepAwakeWhileWorking: true,
   doneRetentionDays: 30,
@@ -1402,6 +1408,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   claudeDefaultView: 'chat',
   codexDefaultView: 'chat',
   piDefaultView: 'chat',
+  geminiDefaultView: 'chat',
   lastProjectId: null,
   lastTaskId: null,
   inboxLayout: 'flat',

@@ -308,7 +308,7 @@ const api = {
   // Chat tabs (Claude through the Agent SDK, Codex, Pi). Main owns the process; windows attach to it.
   chatAttach: (
     tabId: string,
-    config: { agent?: 'claude' | 'codex' | 'pi'; cwd: string; sessionId: string; projectId?: string; sshConfig?: SshConfig; extraArgs?: string[] }
+    config: { agent?: 'claude' | 'codex' | 'pi' | 'gemini'; cwd: string; sessionId: string; projectId?: string; sshConfig?: SshConfig; extraArgs?: string[] }
   ): Promise<ChatSnapshot> => ipcRenderer.invoke('chat-attach', tabId, config),
   chatDetach: (tabId: string): void => ipcRenderer.send('chat-detach', tabId),
   /** `mode` decides what a mid-turn message does (`chat-send-queue.ts`); steer when absent. */

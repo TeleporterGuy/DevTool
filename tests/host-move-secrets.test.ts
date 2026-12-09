@@ -67,7 +67,7 @@ function testHost(root: string, name: string, initial: Project[]) {
     liveTabs: () => [],
     stopTabs: vi.fn(async () => {}),
     endTabs: vi.fn(async () => {}),
-    agentClis: async () => ({ clis: { claude: { found: false }, codex: { found: false }, pi: { found: false } }, platform: process.platform, checkedAt: 0 }),
+    agentClis: async () => ({ clis: { claude: { found: false }, codex: { found: false }, pi: { found: false }, gemini: { found: false } }, platform: process.platform, checkedAt: 0 }),
     progress: () => {},
     log: () => {},
     secrets

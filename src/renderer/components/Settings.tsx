@@ -429,6 +429,16 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
                 }
               />
               <GroupRow
+                label="Gemini"
+                sub="Gemini CLI, signed in with your Google account (or an API key) in its own config."
+                trailing={
+                  <Switch
+                    checked={config.enableGemini}
+                    onChange={(enableGemini) => updateConfig({ enableGemini })}
+                  />
+                }
+              />
+              <GroupRow
                 label="Keep the computer awake while agents work"
                 sub="While an agent is working, the system doesn't go to sleep. The display still can."
                 trailing={
@@ -447,7 +457,7 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
                   value={config.deskAgent}
                   onChange={(e) => updateConfig({ deskAgent: e.target.value as PromptBoxAgent })}
                 >
-                  {PROMPT_BOX_AGENTS.filter(agent => (agent.startsWith('codex') ? config.enableCodex : agent.startsWith('pi') ? config.enablePi : config.enableClaude) || agent === config.deskAgent).map(agent => (
+                  {PROMPT_BOX_AGENTS.filter(agent => (agent.startsWith('codex') ? config.enableCodex : agent.startsWith('pi') ? config.enablePi : agent.startsWith('gemini') ? config.enableGemini : config.enableClaude) || agent === config.deskAgent).map(agent => (
                     <option key={agent} value={agent}>{agent.endsWith('-chat') ? `${PROMPT_BOX_AGENT_LABEL[agent]} (chat)` : PROMPT_BOX_AGENT_LABEL[agent]}</option>
                   ))}
                 </Select>
@@ -618,6 +628,48 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
                     />
                     <HelperText>
                       Chat drives the same `pi` (your login and settings) in DevTool&apos;s own UI. Switch a task between the two from the … menu in its header.
+                    </HelperText>
+                  </SetBlock>
+                </FormGroup>
+              </>
+            )}
+
+            {config.enableGemini && (
+              <>
+                <GrpHead>Gemini</GrpHead>
+                <FormGroup>
+                  <SetBlock label="Command path">
+                    <div className="flex items-center gap-2.5">
+                      <Field
+                        className="flex-1"
+                        value={config.geminiCommand}
+                        onChange={(e) => updateConfig({ geminiCommand: e.target.value })}
+                        placeholder="gemini"
+                      />
+                      <LinkBtn
+                        onClick={() => {
+                          void window.api.pickFile('Select Gemini CLI executable').then((picked) => {
+                            if (picked) updateConfig({ geminiCommand: picked })
+                          })
+                        }}
+                      >
+                        Browse
+                      </LinkBtn>
+                    </div>
+                    <HelperText>
+                      Leave empty to use `gemini` on PATH. Sign in once by running `gemini` in a terminal tab and picking &ldquo;Sign in with Google&rdquo;: the chat uses the same login, so a Google AI Pro or Ultra plan applies.
+                    </HelperText>
+                  </SetBlock>
+                </FormGroup>
+                <FormGroup>
+                  <SetBlock label="New Gemini tasks open as">
+                    <SegCtl
+                      options={[{ value: 'terminal', label: 'Terminal' }, { value: 'chat', label: 'Chat' }] as const}
+                      value={config.geminiDefaultView}
+                      onChange={(geminiDefaultView) => updateConfig({ geminiDefaultView })}
+                    />
+                    <HelperText>
+                      Chat drives the same `gemini` (your login and settings) in DevTool&apos;s own UI through its Agent Client Protocol mode. Switch a task between the two from the … menu in its header.
                     </HelperText>
                   </SetBlock>
                 </FormGroup>

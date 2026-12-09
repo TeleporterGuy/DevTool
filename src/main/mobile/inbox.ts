@@ -52,11 +52,11 @@ export interface InboxTabLookup {
 }
 
 /**
- * Codex and Pi chat tabs reach the phone as their terminal kind with `chat: true`:
+ * Codex, Pi and Gemini chat tabs reach the phone as their terminal kind with `chat: true`:
  * a phone that knows the flag opens them in its chat view, an older one shows
  * their status and says they run on the desktop.
  */
-const PHONE_TYPE: Partial<Record<Tab['type'], MobileTabType>> = { 'codex-chat': 'codex', 'pi-chat': 'pi' }
+const PHONE_TYPE: Partial<Record<Tab['type'], MobileTabType>> = { 'codex-chat': 'codex', 'pi-chat': 'pi', 'gemini-chat': 'gemini' }
 
 function isMobileTab(tab: Tab): boolean {
   return MOBILE_TAB_TYPES.has(tab.type) || PHONE_TYPE[tab.type] !== undefined

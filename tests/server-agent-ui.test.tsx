@@ -32,7 +32,8 @@ function report(found: Partial<Record<'claude' | 'codex' | 'pi', boolean>>): Age
     clis: {
       claude: { found: !!found.claude },
       codex: { found: !!found.codex },
-      pi: { found: !!found.pi }
+      pi: { found: !!found.pi },
+      gemini: { found: false }
     }
   }
 }

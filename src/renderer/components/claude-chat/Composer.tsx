@@ -6,6 +6,7 @@ import {
   chatPromptKeywords,
   CODEX_CHAT_MODES,
   DEFAULT_CODEX_MODE,
+  DEFAULT_GEMINI_MODE,
   LOGOUT_COMMAND,
   PI_THINKING_LEVELS,
   PERMISSIONS_COMMAND,
@@ -72,9 +73,10 @@ interface Props {
 const MODE_CYCLE: Record<ChatAgent, string[]> = {
   claude: ['default', 'acceptEdits', 'plan', 'auto'],
   codex: ['read-only', 'ask', 'auto', 'full-access'],
-  pi: []
+  pi: [],
+  gemini: ['default', 'autoEdit', 'plan', 'yolo']
 }
-const DEFAULT_MODE: Record<ChatAgent, string> = { claude: 'default', codex: DEFAULT_CODEX_MODE, pi: '' }
+const DEFAULT_MODE: Record<ChatAgent, string> = { claude: 'default', codex: DEFAULT_CODEX_MODE, pi: '', gemini: DEFAULT_GEMINI_MODE }
 
 const SEND_MODE_KEY = 'devtool.chat.busySendMode'
 

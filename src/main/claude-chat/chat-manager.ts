@@ -1,5 +1,5 @@
 import type { SshConfig } from '../../shared/types'
-import { codexMcpArgs, type DevtoolMcpEndpoint } from '../devtool-mcp'
+import { codexMcpArgs, MCP_SERVER_NAME, type DevtoolMcpEndpoint } from '../devtool-mcp'
 import { detectServerTasks } from './background-servers'
 import {
   artifactSources,
@@ -28,6 +28,7 @@ import { ChatSession } from './chat-session'
 import type { AgentChatSession } from '../agent-chat/session'
 import { CodexChatSession } from '../agent-chat/codex-session'
 import { PiChatSession } from '../agent-chat/pi-session'
+import { AcpChatSession } from '../agent-chat/acp-session'
 import { runBash, type BashSpawn } from './bash-mode'
 import { artifactManifest, readArtifactFile } from './artifact-files'
 import type { ArtifactPreviewFile } from '../../shared/artifact-preview'
@@ -56,7 +57,7 @@ export interface ChatManagerDeps {
   /** The local `claude` to run (Settings override, else PATH). */
   resolveLocalClaude: () => string
   /** The local `codex` / `pi` to run (Settings override, else PATH). */
-  resolveLocalAgent: (agent: 'codex' | 'pi') => string
+  resolveLocalAgent: (agent: 'codex' | 'pi' | 'gemini') => string
   /** Windows: how to start a `.cmd` shim (through cmd.exe). */
   wrapSpawn?: (file: string, args: string[]) => { file: string; args: string[] }
   /** Env for a local `claude`: the login shell's, as terminal tabs get. */
@@ -729,8 +730,8 @@ export class ClaudeChatManager {
     }
   }
 
-  /** A Codex or Pi chat: local, or on the DevTool server this host is. SSH projects use the terminal tab. */
-  private async startAgentSession(runtime: ChatRuntime, agent: 'codex' | 'pi'): Promise<void> {
+  /** A Codex, Pi or Gemini chat: local, or on the DevTool server this host is. SSH projects use the terminal tab. */
+  private async startAgentSession(runtime: ChatRuntime, agent: 'codex' | 'pi' | 'gemini'): Promise<void> {
     const { tabId, config } = runtime
     const label = CHAT_AGENT_FEATURES[agent].label
     if (config.sshConfig && config.projectId) {
@@ -739,12 +740,17 @@ export class ClaudeChatManager {
     }
     let session: AgentChatSession | null = null
     const taskEnv = await this.deps.taskEnv?.(tabId)
+    const mcp = this.deps.mcpEndpoint?.(tabId) ?? null
+    const context = this.deps.agentContext?.(tabId) ?? null
     const options = {
       cwd: config.cwd,
       sessionId: config.sessionId,
       executable: this.deps.resolveLocalAgent(agent),
       env: { ...this.deps.localEnv(), ...taskEnv, [TAB_OWNER_ENV]: tabId },
-      extraArgs: agentExtraArgs(agent, this.deps.mcpEndpoint?.(tabId) ?? null, this.deps.agentContext?.(tabId) ?? null, config.extraArgs),
+      // Gemini takes DevTool's MCP server and note over ACP, not as flags.
+      extraArgs: agent === 'gemini' ? config.extraArgs : agentExtraArgs(agent, mcp, context, config.extraArgs),
+      mcpServer: mcp ? { name: MCP_SERVER_NAME, url: mcp.url, headers: mcp.headers } : null,
+      instructions: context,
       model: runtime.model,
       permissionMode: runtime.permissionMode,
       effort: runtime.effort,
@@ -769,7 +775,7 @@ export class ClaudeChatManager {
       },
       log: this.deps.log
     }
-    session = agent === 'codex' ? new CodexChatSession(options) : new PiChatSession(options)
+    session = agent === 'codex' ? new CodexChatSession(options) : agent === 'gemini' ? new AcpChatSession(options) : new PiChatSession(options)
     runtime.session = session
     this.deps.log(`chatStart tab=${tabId} agent=${agent} exe=${options.executable}`)
     this.deps.onProcessChange(tabId, true)

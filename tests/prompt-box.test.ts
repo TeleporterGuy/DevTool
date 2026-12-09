@@ -9,7 +9,7 @@ import {
   taskNameFromPrompt
 } from '../src/renderer/components/promptBox'
 
-const allOn = { enableClaude: true, enableCodex: true, enablePi: true }
+const allOn = { enableClaude: true, enableCodex: true, enablePi: true, enableGemini: false }
 
 describe('taskNameFromPrompt', () => {
   it('uses the first non-empty line with whitespace collapsed', () => {
@@ -35,6 +35,10 @@ describe('availablePromptAgents', () => {
   it('offers enabled agents in a fixed order', () => {
     expect(availablePromptAgents(allOn, {})).toEqual(['claude-chat', 'claude', 'codex-chat', 'codex', 'pi-chat', 'pi'])
     expect(availablePromptAgents({ ...allOn, enableClaude: false }, {})).toEqual(['codex-chat', 'codex', 'pi-chat', 'pi'])
+  })
+
+  it('offers Gemini when it is on', () => {
+    expect(availablePromptAgents({ ...allOn, enableClaude: false, enableCodex: false, enablePi: false, enableGemini: true }, {})).toEqual(['gemini-chat', 'gemini'])
   })
 
   it('keeps Codex and Pi to their terminals over SSH', () => {

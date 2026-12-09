@@ -38,7 +38,7 @@ interface Props {
   initialImages?: Attachment[]
   getProjectDir: (project: Project) => string
   /** Which agents are switched on, and the last agent and mode a prompt went to. */
-  config: Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'promptBoxAgent' | 'promptBoxMode'> & Partial<Pick<AppConfig, 'autopilotReview'>>
+  config: Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini' | 'promptBoxAgent' | 'promptBoxMode'> & Partial<Pick<AppConfig, 'autopilotReview'>>
   allTags: readonly Tag[]
   onEnsureTag: (name: string) => string
   onAddProject: (name: string, directory: string, tagIds?: string[]) => Project

@@ -158,7 +158,7 @@ function testHost(configDir: string, homeDir: string, initial: Project[], isServ
     liveTabs: (ids) => ids.filter(id => live.has(id)),
     stopTabs: vi.fn(async (p: Project) => { for (const id of p.streams.flatMap(s => s.tasks.flatMap(t => t.panes.flatMap(x => x.tabs.map(tab => tab.id))))) live.delete(id) }),
     endTabs: vi.fn(async () => {}),
-    agentClis: async () => ({ clis: { claude: { found: true }, codex: { found: false }, pi: { found: false } }, platform: process.platform, checkedAt: 0 }),
+    agentClis: async () => ({ clis: { claude: { found: true }, codex: { found: false }, pi: { found: false }, gemini: { found: false } }, platform: process.platform, checkedAt: 0 }),
     progress: (event) => events.push(event),
     log: () => {}
   }

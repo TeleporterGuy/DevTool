@@ -9,6 +9,8 @@ import { codexConfigArgs } from '../src/main/agent-chat/codex-session'
 import { piHistoryRows, piModels, piTool, piUsage } from '../src/main/agent-chat/pi-translate'
 import { piExtraArgs } from '../src/main/agent-chat/pi-session'
 import { JsonlReader } from '../src/main/agent-chat/session'
+import { acpAgentMode, acpAutoAllows, acpDevtoolMode, acpFlavor, acpPickOption, acpTool } from '../src/main/agent-chat/acp-translate'
+import { acpLaunchArgs } from '../src/main/agent-chat/acp-session'
 
 function fold(events: ChatEvent[], start: ChatState = emptyChatState()): ChatState {
   return events.reduce(reduceChat, start)
@@ -166,7 +168,7 @@ function manager() {
   const events: ChatEvent[] = []
   const hooks: string[] = []
   const bodies: Record<string, unknown>[] = []
-  const fakes = { codex: path.resolve('tests/helpers/fake-codex.mjs'), pi: path.resolve('tests/helpers/fake-pi.mjs') }
+  const fakes = { codex: path.resolve('tests/helpers/fake-codex.mjs'), pi: path.resolve('tests/helpers/fake-pi.mjs'), gemini: path.resolve('tests/helpers/fake-gemini.mjs') }
   const deps: ChatManagerDeps = {
     sendToClient: (_clientId, channel, _tabId, _seq, event) => { if (channel === 'chat-event') events.push(event as ChatEvent) },
     resolveLocalClaude: () => 'claude',
@@ -188,7 +190,7 @@ function manager() {
   return { chats, events, hooks, bodies }
 }
 
-function config(agent: 'codex' | 'pi', sessionId: string): ChatTabConfig {
+function config(agent: 'codex' | 'pi' | 'gemini', sessionId: string): ChatTabConfig {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'devtool-agent-chat-'))
   dirs.push(cwd)
   return { agent, cwd, sessionId, projectId: 'p' }
@@ -287,6 +289,98 @@ describe('pi chat session', () => {
     expect(chats.snapshot('tab')!.state.items.some((item) => 'streaming' in item && item.streaming)).toBe(false)
     expect(hooks).toEqual(expect.arrayContaining(['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop']))
   }, 20_000)
+})
+
+describe('gemini (ACP) chat session', () => {
+  it('signs in with Google, starts a session, holds the permission card and folds the turn', async () => {
+    const { chats, hooks, bodies } = manager()
+    await chats.attach('win', 'tab', config('gemini', 'fresh-id'))
+    await expect.poll(() => chats.snapshot('tab')?.state.process).toBe('running')
+    const ready = chats.snapshot('tab')!.state
+    expect(ready.info).toMatchObject({ agent: 'gemini', sessionId: 'gem-new', permissionMode: 'default', applied: { model: 'gemini-pro' } })
+    expect(ready.models).toEqual([{ value: 'gemini-pro', displayName: 'Gemini Pro' }, { value: 'gemini-flash', displayName: 'Gemini Flash', description: 'fast' }])
+    expect(hooks).toContain('SessionStart')
+
+    await chats.send('tab', 'list files')
+    await expect.poll(() => chats.snapshot('tab')?.state.pending.length).toBe(1)
+    const waiting = chats.snapshot('tab')!.state
+    expect(waiting.pending[0]).toMatchObject({ kind: 'permission', toolName: 'Bash', toolUseId: 'call-1', input: { command: 'ls' } })
+
+    expect(chats.respond('tab', waiting.pending[0].id, { behavior: 'allow' })).toBe(true)
+    await expect.poll(() => chats.snapshot('tab')?.state.busy).toBe(false)
+    const done = chats.snapshot('tab')!.state
+    expect(done.items).toMatchObject([
+      { kind: 'user', text: 'list files', queued: false },
+      { kind: 'thinking', text: 'Let me look' },
+      { kind: 'tool', id: 'call-1', name: 'Bash', status: 'done', result: 'a.txt' },
+      { kind: 'text', text: 'Found a.txt' }
+    ])
+    expect(done.items.some((item) => 'streaming' in item && item.streaming)).toBe(false)
+    expect(done.usage).toMatchObject({ contextTokens: 3000, contextMax: 1000000 })
+    expect(hooks).toEqual(expect.arrayContaining(['UserPromptSubmit', 'PermissionRequest', 'PreToolUse', 'PostToolUse', 'Stop']))
+    expect(bodies.find((b) => b.hook_event_name === 'Stop')).toMatchObject({ last_assistant_message: 'Found a.txt' })
+  }, 20_000)
+
+  it('lets YOLO mode through without a card', async () => {
+    const { chats } = manager()
+    await chats.attach('win', 'tab', config('gemini', 'fresh-id'))
+    await expect.poll(() => chats.snapshot('tab')?.state.process).toBe('running')
+    await chats.setPermissionMode('tab', 'yolo')
+    await chats.send('tab', 'list files')
+    await expect.poll(() => chats.snapshot('tab')?.state.items.find((item) => item.kind === 'text')).toMatchObject({ text: 'Found a.txt' })
+    await expect.poll(() => chats.snapshot('tab')?.state.busy).toBe(false)
+    expect(chats.snapshot('tab')!.state.pending).toEqual([])
+  }, 20_000)
+
+  it('reloads a known session with its history', async () => {
+    const { chats } = manager()
+    await chats.attach('win', 'tab', config('gemini', 'known'))
+    await expect.poll(() => chats.snapshot('tab')?.state.items.length).toBe(3)
+    expect(chats.snapshot('tab')!.state.items).toMatchObject([
+      { kind: 'user', text: 'earlier question' },
+      { kind: 'tool', id: 'h-call', name: 'Read', input: { file_path: '/p/notes.md' }, status: 'done', result: 'notes' },
+      { kind: 'text', text: 'earlier answer' }
+    ])
+    expect(chats.snapshot('tab')!.state.info).toMatchObject({ sessionId: 'known' })
+  }, 20_000)
+})
+
+describe('acp translation', () => {
+  it('tells Antigravity from Gemini CLI and launches each in ACP mode', () => {
+    expect(acpFlavor('/Users/me/.local/bin/agy')).toBe('agy')
+    expect(acpFlavor('C:\\npm\\gemini.cmd')).toBe('gemini')
+    expect(acpLaunchArgs('agy', [])).toEqual(['acp'])
+    expect(acpLaunchArgs('gemini', ['-m', 'x', '--yolo', '--resume', 'latest', '--sandbox'])).toEqual(['--acp', '-m', 'x', '--sandbox'])
+  })
+
+  it('maps ACP tool calls to Claude tools', () => {
+    expect(acpTool({ kind: 'edit', title: 'Edit', content: [{ type: 'diff', path: '/a.ts', oldText: 'x', newText: 'y' }] })).toEqual({ name: 'Edit', input: { file_path: '/a.ts', old_string: 'x', new_string: 'y' } })
+    expect(acpTool({ kind: 'edit', title: 'WriteFile', content: [{ type: 'diff', path: '/b.ts', oldText: null, newText: 'new' }] })).toEqual({ name: 'Write', input: { file_path: '/b.ts', content: 'new' } })
+    expect(acpTool({ kind: 'search', title: 'grep foo', rawInput: { pattern: 'foo' } })).toEqual({ name: 'Grep', input: { pattern: 'foo' } })
+    expect(acpTool({ kind: 'other', title: 'mcp tool', rawInput: { a: 1 } })).toEqual({ name: 'mcp tool', input: { a: 1 } })
+  })
+
+  it('picks permission options and the modes\' auto answers', () => {
+    const options = [{ optionId: 'o', kind: 'allow_once' }, { optionId: 'a', kind: 'allow_always' }, { optionId: 'r', kind: 'reject_once' }]
+    expect(acpPickOption(options, true, false)).toBe('o')
+    expect(acpPickOption(options, true, true)).toBe('a')
+    expect(acpPickOption(options, false, false)).toBe('r')
+    expect(acpAutoAllows('autoEdit', 'edit')).toBe(true)
+    expect(acpAutoAllows('autoEdit', 'execute')).toBe(false)
+    expect(acpAutoAllows('yolo', 'execute')).toBe(true)
+    expect(acpAutoAllows('default', 'edit')).toBe(false)
+  })
+
+  it('sets the agent\'s own mode by the ids it lists', () => {
+    const agy = ['default', 'accept-edits', 'auto', 'plan']
+    expect(acpAgentMode('autoEdit', agy)).toBe('accept-edits')
+    expect(acpAgentMode('yolo', agy)).toBe('default')
+    expect(acpAgentMode('plan', agy)).toBe('plan')
+    expect(acpAgentMode('yolo', ['default', 'autoEdit', 'yolo'])).toBe('yolo')
+    expect(acpAgentMode('plan', ['default', 'autoEdit', 'yolo'])).toBe('default')
+    expect(acpDevtoolMode('accept-edits')).toBe('autoEdit')
+    expect(acpDevtoolMode('auto')).toBeUndefined()
+  })
 })
 
 describe('phone view of Codex and Pi chats', () => {

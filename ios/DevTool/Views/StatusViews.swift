@@ -38,6 +38,7 @@ extension TabType {
         case .claude: "sparkles"
         case .codex: "curlybraces"
         case .pi: "p.circle"
+        case .gemini: "g.circle"
         case .terminal: "terminal"
         case .unknown: "square.dashed"
         }
@@ -49,6 +50,7 @@ extension TabType {
         case .claude: "Claude Code"
         case .codex: "Codex"
         case .pi: "Pi"
+        case .gemini: "Gemini"
         case .terminal: "Terminal"
         case .unknown(let raw): raw.isEmpty ? "Tab" : raw
         }

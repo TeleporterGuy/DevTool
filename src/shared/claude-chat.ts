@@ -196,7 +196,7 @@ export interface ChatCommand {
 }
 
 /** Which coding agent drives a chat tab. */
-export type ChatAgent = 'claude' | 'codex' | 'pi'
+export type ChatAgent = 'claude' | 'codex' | 'pi' | 'gemini'
 
 export interface ChatSessionInfo {
   /** Absent means Claude: older snapshots and the Claude session never set it. */
@@ -1869,6 +1869,20 @@ export function codexModePolicy(mode: string | undefined): { sandbox: 'read-only
   }
 }
 
+/**
+ * The Gemini chat's modes. Each is set as the agent's own mode where it has one
+ * (Gemini CLI: default/autoEdit/yolo/plan; Antigravity: default/accept-edits/plan),
+ * and DevTool answers permission requests to match. Approvals reach the tab as cards.
+ */
+export const GEMINI_CHAT_MODES = [
+  { value: 'default', label: 'Ask', description: 'Ask before edits and commands' },
+  { value: 'autoEdit', label: 'Auto edit', description: 'Edit files without asking; ask before commands' },
+  { value: 'plan', label: 'Plan', description: 'Plan first, before changing anything' },
+  { value: 'yolo', label: 'YOLO', description: 'Everything is allowed without asking' }
+] as const
+
+export const DEFAULT_GEMINI_MODE = 'default'
+
 /** Pi's thinking levels (`set_thinking_level`), for models that list none of their own. */
 export const PI_THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh']
 
@@ -1895,7 +1909,8 @@ export interface ChatAgentFeatures {
 export const CHAT_AGENT_FEATURES: Record<ChatAgent, ChatAgentFeatures> = {
   claude: { label: 'Claude', modes: CHAT_PERMISSION_MODES, sideQuestion: true, login: true, permissionsEditor: true, plugins: true, tasks: true, autoOffer: true },
   codex: { label: 'Codex', modes: CODEX_CHAT_MODES, sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false },
-  pi: { label: 'Pi', modes: [], sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false }
+  pi: { label: 'Pi', modes: [], sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false },
+  gemini: { label: 'Gemini', modes: GEMINI_CHAT_MODES, sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false }
 }
 
 export function chatAgentFeatures(agent: ChatAgent | undefined): ChatAgentFeatures {

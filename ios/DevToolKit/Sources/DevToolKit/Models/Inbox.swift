@@ -755,6 +755,7 @@ public struct InboxTaskDraft: Codable, Sendable, Equatable {
         case "claude": "Claude"
         case "codex": "Codex"
         case "pi": "Pi"
+        case "gemini": "Gemini"
         default: agent.capitalized
         }
     }
@@ -880,6 +881,7 @@ public enum TabType: Sendable, Hashable, Codable {
     case claude
     case codex
     case pi
+    case gemini
     case terminal
     case unknown(String)
 
@@ -889,6 +891,7 @@ public enum TabType: Sendable, Hashable, Codable {
         case "claude": self = .claude
         case "codex": self = .codex
         case "pi": self = .pi
+        case "gemini": self = .gemini
         case "terminal": self = .terminal
         default: self = .unknown(rawValue)
         }
@@ -900,6 +903,7 @@ public enum TabType: Sendable, Hashable, Codable {
         case .claude: "claude"
         case .codex: "codex"
         case .pi: "pi"
+        case .gemini: "gemini"
         case .terminal: "terminal"
         case .unknown(let raw): raw
         }

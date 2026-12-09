@@ -314,7 +314,7 @@ The desktop maps its `ChatState` (`src/shared/claude-chat.ts`) to this schema. T
 ChatView = {
   tabId: string,
   title: string,                       // tab title
-  agent?: string,                      // 'codex' | 'pi'; absent = Claude
+  agent?: string,                      // 'codex' | 'pi' | 'gemini'; absent = Claude
   busy: boolean, turnStartedAt?: number,
   process: 'idle' | 'starting' | 'running' | 'exited', processError?: string,
   permissionMode?: string, model?: string,
@@ -817,7 +817,7 @@ The tokens the agents spent per project, as the desktop's Tokens card (Project p
 ```ts
 TokensUsageRow = {
   day: string,              // YYYY-MM-DD on the desktop's clock
-  agent: string,            // 'claude' | 'codex' | 'pi'; a phone shows any other as it came
+  agent: string,            // 'claude' | 'codex' | 'pi' | 'gemini'; a phone shows any other as it came
   model: string,            // as the agent wrote it ("claude-opus-5-5"), "unknown" when it named none
   input: number,            // fresh input, not read from the prompt cache
   output: number,

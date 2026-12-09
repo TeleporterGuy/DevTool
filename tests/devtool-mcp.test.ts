@@ -155,7 +155,7 @@ describe('tools', () => {
     expect((await call(deps, 'start_task', {})).text).toMatch(/prompt/)
     expect((await call(deps, 'start_task', { prompt: 'x', streamId: 'nope' })).text).toMatch(/No such stream/)
     expect((await call(deps, 'start_task', { prompt: 'x', autopilot: 'yes' })).isError).toBe(true)
-    expect((await call(deps, 'start_task', { prompt: 'x', agent: 'gemini' })).text).toMatch(/agent/)
+    expect((await call(deps, 'start_task', { prompt: 'x', agent: 'cursor' })).text).toMatch(/agent/)
     expect((await call(deps, 'start_task', { prompt: 'x', model: 'two words' })).text).toMatch(/model/)
     expect(started).toEqual([])
   })

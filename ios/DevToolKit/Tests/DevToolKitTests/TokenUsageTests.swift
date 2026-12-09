@@ -59,7 +59,8 @@ import Testing
         #expect(TokenFormat.count(1_200_000_000) == "1.2B")
         #expect(TokenFormat.count(99_960) == "100k")
         #expect(TokenUsageRow.label(agent: "pi") == "Pi")
-        #expect(TokenUsageRow.label(agent: "gemini") == "gemini")
+        #expect(TokenUsageRow.label(agent: "gemini") == "Gemini")
+        #expect(TokenUsageRow.label(agent: "cursor") == "cursor")
     }
 
     @Test func mockCountsLocalProjectsOnly() async throws {

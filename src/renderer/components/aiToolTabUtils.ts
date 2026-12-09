@@ -27,6 +27,11 @@ export function buildAiToolArgs(toolType: AiTabType, parsedExtraArgs: string[], 
     return [...parsedExtraArgs, ...(resumeSessionId ? ['--session-id', resumeSessionId] : [])]
   }
 
+  if (toolType === 'gemini') {
+    // A Gemini chat's ACP session id; Gemini CLI resumes it by id.
+    return [...parsedExtraArgs, ...(resumeSessionId ? ['--resume', resumeSessionId] : [])]
+  }
+
   return parsedExtraArgs
 }
 

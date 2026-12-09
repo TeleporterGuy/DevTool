@@ -325,7 +325,7 @@ function appMessages(): unknown {
         // A newer desktop's landing state is kept; an unknown intent is dropped.
         landing: { state: 'queued', intent: 'squash', files: null, fileCount: null, message: null, eta: 5 },
         tabs: [
-          { id: 'tab1', type: 'gemini', title: 'Gemini', status: 'thinking', since: 5, badge: 3 },
+          { id: 'tab1', type: 'cursor', title: 'Cursor', status: 'thinking', since: 5, badge: 3 },
           { id: 'tab2', type: 'pi', title: 'Pi', status: 'attention', activity: null }
         ]
       }]
@@ -354,7 +354,7 @@ function appMessages(): unknown {
         id: 't1', name: 'fix-auth', streamId: 's-main', streamName: 'main', status: 'idle',
         landing: { state: 'queued' },
         tabs: [
-          { id: 'tab1', type: 'gemini', title: 'Gemini', status: 'idle', since: 5 },
+          { id: 'tab1', type: 'cursor', title: 'Cursor', status: 'idle', since: 5 },
           { id: 'tab2', type: 'pi', title: 'Pi', status: 'attention' }
         ]
       }]
@@ -1165,7 +1165,7 @@ function chatMessages(): unknown {
           projects: [
             { projectId: 'p1', rows: [{ day: '2026-10-30', agent: 'claude', model: 'claude-opus-5-5', input: 1200, output: 48000, cacheRead: 3400000, cacheWrite: 91000 }, { day: '2026-08-02', agent: 'codex', model: 'gpt-5.5-codex', input: 900, output: 300, cacheRead: 0, cacheWrite: 0 }] },
             { projectId: 'p2', rows: [], unavailable: true },
-            { projectId: 'p3', rows: [{ day: '2026-10-29', agent: 'gemini', model: 'gemini-3', input: 1, output: 2, cacheRead: 3, cacheWrite: 4, cost: 0.5 }], unavailable: false }
+            { projectId: 'p3', rows: [{ day: '2026-10-29', agent: 'cursor', model: 'cursor-1', input: 1, output: 2, cacheRead: 3, cacheWrite: 4, cost: 0.5 }], unavailable: false }
           ]
         })
       ].map((json) => ({ json, expected: parseTokensUsageResult(JSON.parse(json)) })),

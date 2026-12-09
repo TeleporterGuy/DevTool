@@ -3014,7 +3014,7 @@
         }
       },
       {
-        "json": "{\"today\":\"2026-10-30\",\"scannedAt\":1793350000000,\"projects\":[{\"projectId\":\"p1\",\"rows\":[{\"day\":\"2026-10-30\",\"agent\":\"claude\",\"model\":\"claude-opus-5-5\",\"input\":1200,\"output\":48000,\"cacheRead\":3400000,\"cacheWrite\":91000},{\"day\":\"2026-08-02\",\"agent\":\"codex\",\"model\":\"gpt-5.5-codex\",\"input\":900,\"output\":300,\"cacheRead\":0,\"cacheWrite\":0}]},{\"projectId\":\"p2\",\"rows\":[],\"unavailable\":true},{\"projectId\":\"p3\",\"rows\":[{\"day\":\"2026-10-29\",\"agent\":\"gemini\",\"model\":\"gemini-3\",\"input\":1,\"output\":2,\"cacheRead\":3,\"cacheWrite\":4,\"cost\":0.5}],\"unavailable\":false}]}",
+        "json": "{\"today\":\"2026-10-30\",\"scannedAt\":1793350000000,\"projects\":[{\"projectId\":\"p1\",\"rows\":[{\"day\":\"2026-10-30\",\"agent\":\"claude\",\"model\":\"claude-opus-5-5\",\"input\":1200,\"output\":48000,\"cacheRead\":3400000,\"cacheWrite\":91000},{\"day\":\"2026-08-02\",\"agent\":\"codex\",\"model\":\"gpt-5.5-codex\",\"input\":900,\"output\":300,\"cacheRead\":0,\"cacheWrite\":0}]},{\"projectId\":\"p2\",\"rows\":[],\"unavailable\":true},{\"projectId\":\"p3\",\"rows\":[{\"day\":\"2026-10-29\",\"agent\":\"cursor\",\"model\":\"cursor-1\",\"input\":1,\"output\":2,\"cacheRead\":3,\"cacheWrite\":4,\"cost\":0.5}],\"unavailable\":false}]}",
         "expected": {
           "today": "2026-10-30",
           "scannedAt": 1793350000000,
@@ -3052,8 +3052,8 @@
               "rows": [
                 {
                   "day": "2026-10-29",
-                  "agent": "gemini",
-                  "model": "gemini-3",
+                  "agent": "cursor",
+                  "model": "cursor-1",
                   "input": 1,
                   "output": 2,
                   "cacheRead": 3,

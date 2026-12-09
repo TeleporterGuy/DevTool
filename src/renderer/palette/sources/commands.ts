@@ -22,10 +22,11 @@ function currentPinTargets(actions: any): { project: PinnedItem | null; task: Pi
   return { project: projectTarget, task: taskTarget, isPinned }
 }
 
-const ENABLE_FLAG: Record<AiTabType, 'enableClaude' | 'enableCodex' | 'enablePi'> = {
+const ENABLE_FLAG: Record<AiTabType, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini'> = {
   claude: 'enableClaude',
   codex: 'enableCodex',
-  pi: 'enablePi'
+  pi: 'enablePi',
+  gemini: 'enableGemini'
 }
 
 commandRegistry.register({

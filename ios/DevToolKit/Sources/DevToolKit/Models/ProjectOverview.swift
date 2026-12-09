@@ -4,7 +4,7 @@ extension TabType {
     /// An agent tab: the one a task is about. A task has at most one (§9).
     public var isAgent: Bool {
         switch self {
-        case .claudeChat, .claude, .codex, .pi: true
+        case .claudeChat, .claude, .codex, .pi, .gemini: true
         case .terminal, .unknown: false
         }
     }

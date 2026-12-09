@@ -18,7 +18,9 @@ export const PROMPT_BOX_AGENT_LABEL: Record<PromptBoxAgent, string> = {
   'codex-chat': 'Codex',
   codex: 'Codex (terminal)',
   'pi-chat': 'Pi',
-  pi: 'Pi (terminal)'
+  pi: 'Pi (terminal)',
+  'gemini-chat': 'Gemini',
+  gemini: 'Gemini (terminal)'
 }
 
 /** What the first spawn or first send of an agent tab carries. */
@@ -43,10 +45,10 @@ export function shouldNameTask(currentName: string): boolean {
 /**
  * The agents this project's prompt box offers: the ones switched on in Settings, in
  * a fixed order. A shell-command project runs one command, not agents, so it gets none.
- * Codex and Pi chats don't run over SSH yet (their terminals do).
+ * Codex, Pi and Gemini chats don't run over SSH yet (their terminals do).
  */
 export function availablePromptAgents(
-  config: Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi'>,
+  config: Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini'>,
   project: Pick<Project, 'shellCommand' | 'host'> & { ssh?: unknown }
 ): PromptBoxAgent[] {
   if (project.shellCommand) return []
@@ -58,6 +60,7 @@ export function availablePromptAgents(
     const tool = isChatTabType(agent) ? chatTabAgent(agent) : agent
     if (tool === 'claude') return config.enableClaude
     if (tool === 'codex') return config.enableCodex
+    if (tool === 'gemini') return config.enableGemini
     return config.enablePi
   })
 }
