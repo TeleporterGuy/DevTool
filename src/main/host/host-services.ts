@@ -117,7 +117,7 @@ import { AutopilotRunner } from '../autopilot'
 import type { StartJudgeInput } from '../autopilot-loop'
 import { JUDGE_LABEL } from '../../shared/loop'
 import { runCodexReview } from '../codex-review'
-import { findAgentCli } from '../agent-clis'
+import { agentCommandFor, findAgentCli } from '../agent-clis'
 import { featureUnavailableReason } from '../../shared/project-features'
 import { canHaveMainTaskWorktrees, currentStreamId, findMainStream, findStreamOfTask, findTaskInProject, streamTakesLandings, mapTaskInProject, removeTaskFromProject, streamDirectory, streamGivesTaskWorktrees, taskDirectory, taskTabs, taskWorktreesSupported } from '../../shared/streams'
 import { projectRunCommands } from '../../shared/stream-run'
@@ -2724,7 +2724,7 @@ export class HostServices {
       mcpEndpoint: (tabId) => this.mcpEndpoint(tabId),
       redact: (event) => redactDeep(event, this.secretRequests.redactionList()),
       resolveLocalClaude: () => resolveAgentCommand(agentCommandOverride('claude', this.config).trim() || 'claude'),
-      resolveLocalAgent: (agent) => resolveAgentCommand(agentCommandOverride(agent, this.config).trim() || agent),
+      resolveLocalAgent: (agent) => resolveAgentCommand(agentCommandFor(agent, this.config, getShellEnv())),
       wrapSpawn: (file, args) => conptySpawnArgv(file, args, { env: getShellEnv() }),
       localEnv: () => getShellEnv(),
       // A chat spawns a fresh remote process per session, so check the master

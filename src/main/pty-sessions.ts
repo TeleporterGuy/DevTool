@@ -1,13 +1,15 @@
 import os from 'os'
 import { claudeMcpArgs, codexMcpArgs, type DevtoolMcpEndpoint } from './devtool-mcp'
-import { AI_TAB_META, type AppConfig, type SshConfig } from '../shared/types'
+import { AI_TAB_META, AI_TAB_TYPES, type AppConfig, type SshConfig } from '../shared/types'
 import type { PtyManager } from './pty-manager'
 import type { ScrollbackStorage } from './scrollback-storage'
 import type { SshConnectionManager } from './ssh-connection-manager'
 import type { HookInjector } from './hook-injector'
 import type { TabActivityRegistry } from './tab-activity-registry'
 import { TAB_OWNER_ENV } from './tab-processes'
-import { agentCommandOverride, conptySpawnArgv, isAiAgentCommand, resolveAgentCommand } from './resolve-agent-command'
+import { conptySpawnArgv, isAiAgentCommand, resolveAgentCommand } from './resolve-agent-command'
+import { agentCommandFor } from './agent-clis'
+import { getShellEnv } from './shell-env'
 import { isLocalInteractiveTerminal, resolveLocalTerminalSpawn } from './resolve-local-terminal'
 import { wrapInteractiveShellWithCondaActivate } from './conda-env'
 import type { CondaEnvInfo } from '../shared/conda'
@@ -494,8 +496,8 @@ export class PtySessions {
       let spawnArgs = localArgs ?? []
       const config = deps.getConfig()
       if (isAiAgentCommand(shell)) {
-        const override = agentCommandOverride(shell, config).trim()
-        spawnFile = resolveAgentCommand(override || shell)
+        const agent = AI_TAB_TYPES.find(type => AI_TAB_META[type].command === shell)
+        spawnFile = resolveAgentCommand(agent ? agentCommandFor(agent, config, getShellEnv()) : shell)
         const wrapped = conptySpawnArgv(spawnFile, spawnArgs)
         spawnFile = wrapped.file
         spawnArgs = wrapped.args

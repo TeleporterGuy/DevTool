@@ -3,7 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { detectAgentClis, findAgentCli } from '../src/main/agent-clis'
+import { agentCommandFor, detectAgentClis, findAgentCli } from '../src/main/agent-clis'
 import { AGENT_INSTALLERS, agentInstallScript, installScript, versionFrom } from '../src/shared/agent-clis'
 import { registerHostAgentHandlers } from '../src/main/ipc/host-agents'
 import type { IpcRegistrar } from '../src/main/ipc/registrar'
@@ -121,6 +121,20 @@ describe('agent CLI detection', () => {
     expect(await handlers.get('host-refresh-env')!({}, 'srv')).toEqual({ path: '/new' })
     expect(refreshed).toBe(1)
     expect(await handlers.get('host-agent-clis')!({}, 'local')).toMatchObject({ platform: 'linux' })
+  })
+})
+
+describe('agent command', () => {
+  const none = { claudeCommand: '', codexCommand: '', piCommand: '', geminiCommand: '' }
+
+  it('runs Antigravity\'s agy for Gemini when only agy is installed', () => {
+    const onPath = (names: string[]) => (file: string) => names.some(name => file === `/bin/${name}`)
+    const env = { PATH: '/bin' }
+    expect(agentCommandFor('gemini', none, env, 'darwin', onPath(['agy']))).toBe('agy')
+    expect(agentCommandFor('gemini', none, env, 'darwin', onPath(['gemini', 'agy']))).toBe('gemini')
+    expect(agentCommandFor('gemini', none, env, 'darwin', onPath([]))).toBe('gemini')
+    expect(agentCommandFor('gemini', { ...none, geminiCommand: '/opt/x/gemini' }, env, 'darwin', onPath(['agy']))).toBe('/opt/x/gemini')
+    expect(agentCommandFor('codex', none, env, 'darwin', onPath(['agy']))).toBe('codex')
   })
 })
 

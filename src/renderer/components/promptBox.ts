@@ -84,7 +84,7 @@ const PERMISSION_FLAGS = ['--permission-mode', '--dangerously-skip-permissions']
  * one. The prompt is one argv element; a leading dash would read as a flag, so it
  * gets a leading space instead. `withPrompt` is false where the prompt can't go
  * through argv safely (Windows `.cmd` shims run under cmd.exe) and is pasted
- * into the TUI instead.
+ * into the TUI instead. Gemini's goes after `-i` (`--prompt-interactive`).
  */
 export function initialPromptArgs(
   toolType: AiTabType,
@@ -97,7 +97,10 @@ export function initialPromptArgs(
     args.push('--permission-mode', prompt.mode)
   }
   const text = prompt.text.trim()
-  if (withPrompt && text) args.push(text.startsWith('-') ? ` ${text}` : text)
+  if (!withPrompt || !text) return args
+  // Antigravity's agy refuses a bare prompt argument; it and Gemini CLI both take `-i`.
+  if (toolType === 'gemini') args.push('-i')
+  args.push(text.startsWith('-') ? ` ${text}` : text)
   return args
 }
 

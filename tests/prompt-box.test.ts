@@ -61,6 +61,8 @@ describe('pickPromptAgent', () => {
 describe('initialPromptArgs', () => {
   it('appends the prompt as one argument', () => {
     expect(initialPromptArgs('codex', { text: ' fix it \n' }, [])).toEqual(['fix it'])
+    expect(initialPromptArgs('gemini', { text: 'fix it' }, [])).toEqual(['-i', 'fix it'])
+    expect(initialPromptArgs('gemini', { text: 'fix it' }, [], false)).toEqual([])
     expect(initialPromptArgs('pi', { text: 'a "quoted" & piped | thing' }, [])).toEqual(['a "quoted" & piped | thing'])
   })
 
