@@ -1871,15 +1871,21 @@ export function codexModePolicy(mode: string | undefined): { sandbox: 'read-only
 
 /**
  * The Gemini chat's modes. Each is set as the agent's own mode where it has one
- * (Gemini CLI: default/autoEdit/yolo/plan; Antigravity: default/accept-edits/plan),
+ * (Gemini CLI: default/autoEdit/yolo/plan; Antigravity: default/accept-edits/auto/plan),
  * and DevTool answers permission requests to match. Approvals reach the tab as cards.
+ * Auto is Antigravity's own; Gemini CLI, which lacks it, asks as in Ask.
  */
 export const GEMINI_CHAT_MODES = [
   { value: 'default', label: 'Ask', description: 'Ask before edits and commands' },
   { value: 'autoEdit', label: 'Auto edit', description: 'Edit files without asking; ask before commands' },
+  { value: 'auto', label: 'Auto', description: 'Edits and safe commands without asking; ask before irreversible ones (Antigravity)' },
   { value: 'plan', label: 'Plan', description: 'Plan first, before changing anything' },
   { value: 'yolo', label: 'YOLO', description: 'Everything is allowed without asking' }
 ] as const
+
+export function isGeminiChatMode(value: unknown): boolean {
+  return GEMINI_CHAT_MODES.some((mode) => mode.value === value)
+}
 
 export const DEFAULT_GEMINI_MODE = 'default'
 

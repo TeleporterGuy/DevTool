@@ -14,6 +14,7 @@ import {
   acpAgentMode,
   acpAutoAllows,
   acpDevtoolMode,
+  acpEffectiveMode,
   acpCommands,
   acpConfigOption,
   acpContentText,
@@ -565,12 +566,22 @@ export class AcpChatSession implements AgentChatSession {
 
   /** The agent's own mode for DevTool's, where it lists one (DevTool answers permissions for the rest). */
   private async applyMode(): Promise<void> {
+    if (!this.sessionId) return
     const modeId = acpAgentMode(this.mode, this.modeIds)
-    if (!this.sessionId || !modeId) return
-    await this.request('session/set_mode', { sessionId: this.sessionId, modeId }).catch((err) => {
-      this.options.log(`acpChat set_mode error=${String(err)}`)
-      this.options.onEvent({ t: 'notice', text: `${LABEL} didn't switch to ${modeId} mode: ${err instanceof Error ? err.message : String(err)}`, tone: 'warning' })
-    })
+    const applied = modeId
+      ? await this.request('session/set_mode', { sessionId: this.sessionId, modeId }).then(() => modeId, (err) => {
+        this.options.log(`acpChat set_mode error=${String(err)}`)
+        this.options.onEvent({ t: 'notice', text: `${LABEL} didn't switch to ${modeId} mode: ${err instanceof Error ? err.message : String(err)}`, tone: 'warning' })
+        return undefined
+      })
+      : undefined
+    // A mode the agent lacks (or refused) runs as Ask: say so, rather than show (and delegate) a looser one.
+    const effective = acpEffectiveMode(this.mode, applied)
+    if (effective !== this.mode) {
+      this.options.onEvent({ t: 'notice', text: `${LABEL} has no ${this.mode} mode here, so it asks first.`, tone: 'warning' })
+      this.mode = effective
+      this.options.onEvent({ t: 'meta', info: { permissionMode: effective } })
+    }
   }
 
   async setPermissionMode(mode: string): Promise<void> {

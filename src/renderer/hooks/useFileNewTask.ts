@@ -5,6 +5,7 @@ import { terminalTaskName, type NewTaskSubmission } from '../components/newTask'
 import { setPendingCommand } from '../components/terminalStartup'
 import { createTab } from '../components/newTaskTabs'
 import { agentTakesMode, setPendingPrompt, taskNameFromPrompt } from '../components/promptBox'
+import { modeFamily, rememberModePatch } from '../components/promptChips'
 import { newLoop } from '../../shared/loop'
 
 /**
@@ -51,7 +52,7 @@ export function useFileNewTask(): (submission: NewTaskSubmission) => Task {
       setPendingPrompt(tab.id, start.prompt)
       updateConfig({
         promptBoxAgent: start.agent,
-        ...(agentTakesMode(start.agent) ? { promptBoxMode: start.prompt.mode ?? '' } : {})
+        ...(agentTakesMode(start.agent) ? rememberModePatch(modeFamily(start.agent) ?? 'claude', start.prompt.mode ?? '') : {})
       })
       tabs = [tab]
       name = taskNameFromPrompt(start.prompt.text)

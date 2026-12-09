@@ -86,6 +86,7 @@ const CONFIG_FIELDS: { [K in keyof AppConfig]-?: Validator<AppConfig[K]> } = {
   autoWorktreeSetup: bool,
   promptBoxAgent: v.literal(...PROMPT_BOX_AGENTS),
   promptBoxMode: v.literal('', 'default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'),
+  promptBoxGeminiMode: v.literal('', 'default', 'autoEdit', 'auto', 'plan', 'yolo'),
   deskAgent: v.literal(...PROMPT_BOX_AGENTS),
   autopilotReview: bool,
   leaveTaskOnSend: bool,

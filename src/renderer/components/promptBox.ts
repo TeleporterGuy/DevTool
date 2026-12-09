@@ -26,9 +26,9 @@ export const PROMPT_BOX_AGENT_LABEL: Record<PromptBoxAgent, string> = {
 /** What the first spawn or first send of an agent tab carries. */
 export interface PendingPrompt {
   text: string
-  /** Claude only: a permission mode; '' or undefined leaves Claude's own default. */
+  /** Claude and Gemini: a permission mode; '' or undefined leaves the agent's own default. */
   mode?: string
-  /** Claude chat only. */
+  /** Claude chat, and Gemini in both views. */
   model?: string
   /** Claude chat only. */
   effort?: string
@@ -71,12 +71,24 @@ export function pickPromptAgent(saved: PromptBoxAgent | undefined, available: re
   return available[0] ?? null
 }
 
-/** Claude takes a permission mode in both views; Codex and Pi keep their own config. */
+/** Claude and Gemini take a permission mode in both views; Codex and Pi keep their own config. */
 export function agentTakesMode(agent: PromptBoxAgent): boolean {
-  return agent === 'claude-chat' || agent === 'claude'
+  return agent === 'claude-chat' || agent === 'claude' || agent === 'gemini-chat' || agent === 'gemini'
+}
+
+/** The model chip: Claude's chat, and Gemini in both views (its terminal takes `--model`). */
+export function agentTakesModel(agent: PromptBoxAgent): boolean {
+  return agent === 'claude-chat' || agent === 'gemini-chat' || agent === 'gemini'
 }
 
 const PERMISSION_FLAGS = ['--permission-mode', '--dangerously-skip-permissions']
+/** Gemini CLI's and Antigravity's: a project that sets one of these keeps it. */
+const GEMINI_MODE_FLAGS = ['--mode', '--approval-mode', '--yolo', '-y', '--dangerously-skip-permissions']
+const GEMINI_MODEL_FLAGS = ['--model', '-m']
+
+function hasFlag(args: readonly string[], flags: readonly string[]): boolean {
+  return args.some((arg) => flags.some((flag) => arg === flag || arg.startsWith(`${flag}=`)))
+}
 
 /**
  * Arguments appended to a terminal agent's first spawn so it starts on the prompt.
@@ -85,6 +97,8 @@ const PERMISSION_FLAGS = ['--permission-mode', '--dangerously-skip-permissions']
  * gets a leading space instead. `withPrompt` is false where the prompt can't go
  * through argv safely (Windows `.cmd` shims run under cmd.exe) and is pasted
  * into the TUI instead. Gemini's goes after `-i` (`--prompt-interactive`).
+ * Gemini's mode goes as `--mode <DevTool's mode>`, which main turns into the
+ * flags of the CLI it runs (`geminiTerminalArgs`); its model as `--model`.
  */
 export function initialPromptArgs(
   toolType: AiTabType,
@@ -93,8 +107,12 @@ export function initialPromptArgs(
   withPrompt = true
 ): string[] {
   const args: string[] = []
-  if (toolType === 'claude' && prompt.mode && !projectArgs.some((arg) => PERMISSION_FLAGS.some((flag) => arg === flag || arg.startsWith(`${flag}=`)))) {
+  if (toolType === 'claude' && prompt.mode && !hasFlag(projectArgs, PERMISSION_FLAGS)) {
     args.push('--permission-mode', prompt.mode)
+  }
+  if (toolType === 'gemini') {
+    if (prompt.mode && prompt.mode !== 'default' && !hasFlag(projectArgs, GEMINI_MODE_FLAGS)) args.push('--mode', prompt.mode)
+    if (prompt.model && !hasFlag(projectArgs, GEMINI_MODEL_FLAGS)) args.push('--model', prompt.model)
   }
   const text = prompt.text.trim()
   if (!withPrompt || !text) return args

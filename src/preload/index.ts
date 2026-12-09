@@ -808,6 +808,13 @@ const api = {
     ipcRenderer.on('claude-models-changed', handler)
     return () => ipcRenderer.removeListener('claude-models-changed', handler)
   },
+  /** The models Gemini (Gemini CLI or Antigravity) last offered on this machine (empty until a Gemini chat has run once). */
+  geminiModelsGet: (): Promise<ChatModelOption[]> => ipcRenderer.invoke('gemini-models-get'),
+  onGeminiModelsChanged: (callback: (models: ChatModelOption[]) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, models: ChatModelOption[]) => callback(models)
+    ipcRenderer.on('gemini-models-changed', handler)
+    return () => ipcRenderer.removeListener('gemini-models-changed', handler)
+  },
   /** An Autopilot loop's saved screenshot as a data URL; null when it is gone. */
   loopShotRead: (taskId: string, file: string): Promise<string | null> => ipcRenderer.invoke('loop-shot-read', taskId, file),
   /** CPU and memory per tab on this machine. */

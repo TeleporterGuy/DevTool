@@ -216,7 +216,8 @@ export function delegatedMode(callerMode: string | null): string {
  * The caller's rights in Claude's terms, read from its own agent's mode: a
  * Claude chat's through `delegatedMode`; a Codex chat's presets by what they
  * let it do without asking (full access acts freely; auto and ask edit the
- * folder; read-only edits nothing); anything else (a terminal tab, whose mode
+ * folder; read-only edits nothing); a Gemini chat's likewise (YOLO and Auto act
+ * on their own, Auto edit edits); anything else (a terminal tab, whose mode
  * main can't see) asks.
  */
 export function callerClaudeMode(callerTabType: string | undefined, callerMode: string | null): string {
@@ -225,6 +226,10 @@ export function callerClaudeMode(callerTabType: string | undefined, callerMode: 
     if (callerMode === 'full-access') return 'auto'
     if (callerMode === 'auto' || callerMode === 'ask') return 'acceptEdits'
   }
+  if (callerTabType === 'gemini-chat') {
+    if (callerMode === 'yolo' || callerMode === 'auto') return 'auto'
+    if (callerMode === 'autoEdit') return 'acceptEdits'
+  }
   return 'default'
 }
 
@@ -232,17 +237,20 @@ export function callerClaudeMode(callerTabType: string | undefined, callerMode: 
 export function unrestrictedCaller(callerTabType: string | undefined, callerMode: string | null): boolean {
   return (callerTabType === 'claude-chat' && callerMode === 'bypassPermissions')
     || (callerTabType === 'codex-chat' && callerMode === 'full-access')
+    || (callerTabType === 'gemini-chat' && callerMode === 'yolo')
 }
 
 /**
  * The started agent's mode, from the caller's rights in Claude's terms
  * (`callerClaudeMode`): Claude's as is; Codex's strictest preset that still
  * allows as much (auto works without asking, acceptEdits edits the folder and
- * asks for the rest, anything else reads only); nothing for Pi, which has no modes.
+ * asks for the rest, anything else reads only); Gemini's Auto, Auto edit or Ask
+ * (Auto is Antigravity's; Gemini CLI asks instead); nothing for Pi, which has no modes.
  */
 export function agentModeFor(agent: AiTabType, claudeMode: string): string | undefined {
   if (agent === 'claude') return claudeMode
   if (agent === 'codex') return claudeMode === 'auto' ? 'auto' : claudeMode === 'acceptEdits' ? 'ask' : 'read-only'
+  if (agent === 'gemini') return claudeMode === 'auto' ? 'auto' : claudeMode === 'acceptEdits' ? 'autoEdit' : 'default'
   return undefined
 }
 
@@ -535,7 +543,7 @@ export const TOOLS: ToolDef[] = [
         prompt: { type: 'string', description: 'The new agent\'s first message: a complete, self-contained brief.' },
         streamId: { type: 'string', description: 'A stream from list_tasks. Default: your stream.' },
         agent: { type: 'string', enum: [...AI_TAB_TYPES], description: 'The agent that does the task. Default `claude`. `codex`, `pi` and `gemini` need turning on in DevTool\'s Settings.' },
-        model: { type: 'string', description: 'The model it starts on, as that agent names it (Claude: an alias like `opus` or `sonnet`, or a full model id; Codex: a model id from its list, e.g. `gpt-6-luna`, or a short name like `luna` that DevTool turns into the best fitting id, and an unknown name is refused with the list; Pi: `provider/model` from its config). Default: the agent\'s own default.' },
+        model: { type: 'string', description: 'The model it starts on, as that agent names it (Claude: an alias like `opus` or `sonnet`, or a full model id; Codex: a model id from its list, e.g. `gpt-6-luna`, or a short name like `luna` that DevTool turns into the best fitting id, and an unknown name is refused with the list; Pi: `provider/model` from its config; Gemini: a model id from its list, e.g. `gemini-4-neon-high`). Default: the agent\'s own default.' },
         autopilot: { type: 'boolean', description: 'Default true. False leaves the finished task open for the user (state `idle`) instead of landing it.' },
         codexReview: { type: 'boolean', description: 'Autopilot only, default false: a Codex review of its diff before landing, its findings sent back to the agent once.' },
         draft: { type: 'boolean', description: 'Default false. True proposes the task as a draft the user reviews and starts, instead of starting it now.' }

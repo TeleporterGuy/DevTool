@@ -1109,6 +1109,8 @@ export interface AppConfig {
   promptBoxAgent: PromptBoxAgent
   /** The permission mode the prompt box last started Claude with; '' leaves Claude's own default. */
   promptBoxMode: string
+  /** The Gemini mode (GEMINI_CHAT_MODES) the prompt boxes last started Gemini in; '' is its own default. */
+  promptBoxGeminiMode: string
   /** Settings → AI: the agent the sidebar's quick task (and the ⌘K bar) starts. */
   deskAgent: PromptBoxAgent
   /** Settings → AI: a quick task fired on Autopilot (⌘↵) has Codex review it before it lands. */
@@ -1418,6 +1420,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   autoWorktreeSetup: true,
   promptBoxAgent: 'claude-chat',
   promptBoxMode: '',
+  promptBoxGeminiMode: '',
   deskAgent: 'claude-chat',
   autopilotReview: false,
   leaveTaskOnSend: true,

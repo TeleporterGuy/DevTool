@@ -226,12 +226,13 @@ export function acpAutoAllows(mode: string, kind: string | undefined): boolean {
 
 /**
  * The agent's mode ids for each DevTool mode, most likely first: Gemini CLI says
- * `autoEdit`/`yolo`, Antigravity `accept-edits`. Antigravity has no YOLO over
+ * `autoEdit`/`yolo`, Antigravity `accept-edits` and `auto`. Antigravity has no YOLO over
  * ACP: it stays in `default` and DevTool allows every request itself.
  */
 const AGENT_MODE_IDS: Record<string, string[]> = {
   default: ['default'],
   autoEdit: ['autoEdit', 'accept-edits', 'auto_edit'],
+  auto: ['auto'],
   yolo: ['yolo'],
   plan: ['plan']
 }
@@ -241,6 +242,17 @@ export function acpAgentMode(mode: string, available: string[]): string | undefi
   const wanted = AGENT_MODE_IDS[mode] ?? [mode]
   // A mode the agent lacks falls back to its ask-first `default`, never leaving a laxer one in place.
   return wanted.find((id) => available.includes(id)) ?? (available.includes('default') ? 'default' : undefined)
+}
+
+/**
+ * The DevTool mode a session really runs in once the agent took `modeId` (undefined:
+ * it took none). YOLO and Auto edit hold whatever the agent sits in, since DevTool
+ * answers those permission requests itself; any other mode the agent lacks (Auto on
+ * Gemini CLI) is Ask, so it is never reported, or delegated, as looser than it is.
+ */
+export function acpEffectiveMode(mode: string, modeId: string | undefined): string {
+  if (mode === 'yolo' || mode === 'autoEdit') return mode
+  return modeId && acpDevtoolMode(modeId) === mode ? mode : 'default'
 }
 
 /** DevTool's mode for an agent's mode id, or undefined for one DevTool has no name for. */
@@ -268,5 +280,45 @@ export function acpPermissionPrompt(promptId: string, toolCall: Json, row?: Chat
     ...(str(toolCall.toolCallId) ? { toolUseId: str(toolCall.toolCallId) } : {}),
     input: tool.input,
     ...(title && title !== tool.name ? { title } : {})
+  }
+}
+
+/**
+ * A Gemini terminal's args with DevTool's `--mode <mode>` (what the prompt boxes
+ * pass, `initialPromptArgs`) turned into the flags of the CLI that runs:
+ * Antigravity's `--mode accept-edits|auto|plan` and `--dangerously-skip-permissions`,
+ * Gemini CLI's `--approval-mode auto_edit|plan|yolo`. Ask (`default`), and a mode
+ * the CLI lacks (Auto on Gemini CLI), leave it on its own ask-first default. A
+ * `--mode` value DevTool has no name for (the project's own args) stays as written.
+ */
+export function geminiTerminalArgs(flavor: AcpFlavor, args: readonly string[]): string[] {
+  const out: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    const value = arg === '--mode' ? args[i + 1] : undefined
+    const flags = value !== undefined ? geminiModeFlags(flavor, value) : null
+    if (!flags) { out.push(arg); continue }
+    out.push(...flags)
+    i++
+  }
+  return out
+}
+
+function geminiModeFlags(flavor: AcpFlavor, mode: string): string[] | null {
+  if (!(mode in AGENT_MODE_IDS)) return null
+  if (flavor === 'agy') {
+    switch (mode) {
+      case 'autoEdit': return ['--mode', 'accept-edits']
+      case 'auto': return ['--mode', 'auto']
+      case 'plan': return ['--mode', 'plan']
+      case 'yolo': return ['--dangerously-skip-permissions']
+      default: return []
+    }
+  }
+  switch (mode) {
+    case 'autoEdit': return ['--approval-mode', 'auto_edit']
+    case 'plan': return ['--approval-mode', 'plan']
+    case 'yolo': return ['--approval-mode', 'yolo']
+    default: return []
   }
 }

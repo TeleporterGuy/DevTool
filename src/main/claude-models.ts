@@ -1,23 +1,23 @@
 import fs from 'node:fs'
-import type { ChatEvent, ChatModelOption, ChatState } from '../shared/claude-chat'
+import type { ChatAgent, ChatEvent, ChatModelOption, ChatState } from '../shared/claude-chat'
 import { atomicWriteFileSync } from './atomic-write'
 
 /**
  * The models Claude Code last offered (`supportedModels()`, carried by a Claude
  * chat's `meta` event), kept on disk so the New task box can list them all before
- * any chat of this run has started. Codex and Pi chats report their own lists and
- * don't count.
+ * any chat of this run has started. Other agents' chats don't count: one per agent
+ * (`agent`), so Gemini's list is kept by an instance of its own.
  */
 export class ClaudeModels {
   private models: ChatModelOption[]
   private readonly listeners = new Set<() => void>()
 
-  constructor(private readonly file: string) {
+  constructor(private readonly file: string, private readonly agent: ChatAgent = 'claude') {
     this.models = readModels(file)
   }
 
   observe(_tabId: string, event: ChatEvent, state: ChatState): void {
-    if (event.t !== 'meta' || !event.models?.length || (state.info.agent ?? 'claude') !== 'claude') return
+    if (event.t !== 'meta' || !event.models?.length || (state.info.agent ?? 'claude') !== this.agent) return
     const next = event.models.map(clean)
     if (JSON.stringify(next) === JSON.stringify(this.models)) return
     this.models = next

@@ -66,6 +66,12 @@ describe('initialPromptArgs', () => {
     expect(initialPromptArgs('pi', { text: 'a "quoted" & piped | thing' }, [])).toEqual(['a "quoted" & piped | thing'])
   })
 
+  it('starts Gemini in the picked mode and model unless the project sets its own', () => {
+    expect(initialPromptArgs('gemini', { text: 'fix it', mode: 'yolo', model: 'gemini-4-neon-high' }, [])).toEqual(['--mode', 'yolo', '--model', 'gemini-4-neon-high', '-i', 'fix it'])
+    expect(initialPromptArgs('gemini', { text: 'fix it', mode: 'default' }, [])).toEqual(['-i', 'fix it'])
+    expect(initialPromptArgs('gemini', { text: 'fix it', mode: 'auto', model: 'm' }, ['--approval-mode=yolo', '-m', 'x'])).toEqual(['-i', 'fix it'])
+  })
+
   it('keeps a leading dash from reading as a flag', () => {
     expect(initialPromptArgs('claude', { text: '-v is broken' }, [])).toEqual([' -v is broken'])
   })

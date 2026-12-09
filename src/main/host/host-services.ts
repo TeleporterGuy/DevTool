@@ -155,7 +155,7 @@ import { renameTaskIfStill } from '../../shared/task-name'
 import { registerTaskNameHandlers } from '../ipc/task-names'
 import { registerTokenUsageHandlers } from '../ipc/token-usage'
 import { TokenUsageIndex } from '../token-usage-index'
-import { readCodexModels } from '../agent-models'
+import { readCodexModels, type AgentModel } from '../agent-models'
 import type { TokenUsageReport } from '../../shared/token-usage'
 import { closeTask, findClosableTab, landTask, removeTabFromData } from '../mobile/close-task'
 import { setPinInData } from '../mobile/pin'
@@ -418,6 +418,7 @@ export class HostServices {
   readonly planLimits: PlanLimits
   /** The models Claude Code last offered, for the New task box's model chip. */
   private readonly claudeModels: ClaudeModels
+  private readonly geminiModels: ClaudeModels
 
   constructor({ env, clients, onTaskArchived, relayRole, projects, terminalStatus, remoteClients, phones }: HostServicesOptions) {
     this.env = env
@@ -433,6 +434,7 @@ export class HostServices {
     this.onTaskArchived = onTaskArchived ?? (() => {})
     const configDir = env.configDir
     this.claudeModels = new ClaudeModels(path.join(configDir, 'claude-models.json'))
+    this.geminiModels = new ClaudeModels(path.join(configDir, 'gemini-models.json'), 'gemini')
     const identity = new IdentityStore(path.join(configDir, 'mobile'), env.secrets, (message) => this.logDebug(message))
     this.identity = identity
     this.projectSecrets = new ProjectSecretStore(
@@ -827,6 +829,8 @@ export class HostServices {
     this.chatManager.watch((tabId, event, state) => this.planLimits.observe(tabId, event, state))
     this.chatManager.watch((tabId, event, state) => this.claudeModels.observe(tabId, event, state))
     this.claudeModels.subscribe(() => this.clients.broadcast('claude-models-changed', this.claudeModels.list()))
+    this.chatManager.watch((tabId, event, state) => this.geminiModels.observe(tabId, event, state))
+    this.geminiModels.subscribe(() => this.clients.broadcast('gemini-models-changed', this.geminiModels.list()))
     this.planLimits.subscribe(() => {
       this.clients.broadcast(this.isServer ? SERVER_PLAN_LIMITS_CHANNEL : 'plan-limits-changed', this.isServer ? this.planLimits.own() : this.planLimits.accounts())
     })
@@ -1527,8 +1531,8 @@ export class HostServices {
     const task = findTaskInProject(project, taskId)
     const tab = task ? taskTabs(task).find(t => t.id === tabId) : undefined
     if (!project || !task || !tab) throw new Error('The task is gone')
-    // The permission mode the New task composer last used, as a window's first prompt carries it (a Claude mode).
-    const mode = permissionMode ?? (tab.type === 'claude-chat' ? this.config.promptBoxMode : undefined)
+    // The permission mode the New task composer last used for this agent, as a window's first prompt carries it.
+    const mode = permissionMode ?? (tab.type === 'claude-chat' ? this.config.promptBoxMode : tab.type === 'gemini-chat' ? this.config.promptBoxGeminiMode : undefined)
     // Pi has no permission modes.
     const setMode = mode && tab.type !== 'pi-chat'
     if ((setMode || model) && tab.sessionId && isChatTabType(tab.type)) {
@@ -1738,9 +1742,19 @@ export class HostServices {
       redact: (text) => redactSecrets(text, this.secretRequests.redactionList()),
       reported: (taskIds) => this.delegation.reported(taskIds),
       landTask: (tabId, endpoint, summary) => this.landForAgent(endpoint, tabId, summary),
-      modelsFor: (agent) => (agent === 'codex' ? readCodexModels() : null),
+      modelsFor: (agent) => this.modelsFor(agent),
       saveLoopShots: (taskId, round, by, shots, base) => this.loopEvidence.save(taskId, round, by, shots, base)
     }
+  }
+
+  /** The models start_task checks a named one against: Codex's cache, the list Gemini last offered; null where DevTool can't tell. */
+  private modelsFor(agent: AiTabType): AgentModel[] | null {
+    if (agent === 'codex') return readCodexModels()
+    if (agent === 'gemini') {
+      const models = this.geminiModels.list().map(m => ({ id: m.value }))
+      return models.length > 0 ? models : null
+    }
+    return null
   }
 
   /** What Settings → MCP access's tools (`external-mcp.ts`) reach: the same task reads as an agent's, all projects. */
@@ -1759,7 +1773,7 @@ export class HostServices {
       startTask: (input) => this.startTaskForExternal(input),
       sendToTask: (project, task, tab, text) => this.sendToAgentTab(project, task, tab, text),
       mode: () => this.externalMcp?.getMode() ?? 'default',
-      modelsFor: (agent) => (agent === 'codex' ? readCodexModels() : null),
+      modelsFor: (agent) => this.modelsFor(agent),
       servers: () => this.externalMcpServers
     }
   }
@@ -1905,7 +1919,7 @@ export class HostServices {
     const mode = agentModeFor(input.agent, claudeMode)
     // Pi asks no permissions at all: only a caller that runs with none either can start one.
     if (input.agent === 'pi' && !unrestrictedCaller(callerType, callerMode)) {
-      return { ok: false, error: 'Pi asks no permissions, so only an agent that runs with none either (Claude bypassing permissions, Codex full access) can start a Pi task.' }
+      return { ok: false, error: 'Pi asks no permissions, so only an agent that runs with none either (Claude bypassing permissions, Codex full access, Gemini YOLO) can start a Pi task.' }
     }
     const autopilot = input.autopilot && claudeMode === 'auto' && autopilotSupported(project)
     if (input.draft) {
@@ -2923,7 +2937,7 @@ export class HostServices {
     registerTokenUsageHandlers(ipc, { projectUsage: (projectId) => this.projectTokenUsage(projectId) })
     // A server answers its own logins (its desktop merges them); a desktop every one it knows.
     registerPlanLimitsHandlers(ipc, { accounts: () => this.isServer ? this.planLimits.own() : this.planLimits.accounts() })
-    registerClaudeModelsHandlers(ipc, { list: () => this.claudeModels.list() })
+    registerClaudeModelsHandlers(ipc, { list: () => this.claudeModels.list(), geminiList: () => this.geminiModels.list() })
     // A server answers its own machine (its desktop merges it); a desktop every host it knows.
     registerTaskUsageHandlers(ipc, { snapshot: () => this.isServer ? this.taskUsage.own() : this.taskUsage.snapshot() })
     ipc.handle('loop-shot-read', [v.string({ max: 80 }), v.string({ max: 120 })], (_ctx, taskId, file) => this.loopEvidence.read(taskId, file))

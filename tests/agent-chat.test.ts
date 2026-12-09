@@ -9,7 +9,7 @@ import { codexConfigArgs } from '../src/main/agent-chat/codex-session'
 import { piHistoryRows, piModels, piTool, piUsage } from '../src/main/agent-chat/pi-translate'
 import { piExtraArgs } from '../src/main/agent-chat/pi-session'
 import { JsonlReader } from '../src/main/agent-chat/session'
-import { acpAgentMode, acpAutoAllows, acpDevtoolMode, acpFlavor, acpPickOption, acpTool } from '../src/main/agent-chat/acp-translate'
+import { acpAgentMode, acpAutoAllows, acpDevtoolMode, acpEffectiveMode, acpFlavor, acpPickOption, acpTool, geminiTerminalArgs } from '../src/main/agent-chat/acp-translate'
 import { acpLaunchArgs } from '../src/main/agent-chat/acp-session'
 
 function fold(events: ChatEvent[], start: ChatState = emptyChatState()): ChatState {
@@ -378,8 +378,32 @@ describe('acp translation', () => {
     expect(acpAgentMode('plan', agy)).toBe('plan')
     expect(acpAgentMode('yolo', ['default', 'autoEdit', 'yolo'])).toBe('yolo')
     expect(acpAgentMode('plan', ['default', 'autoEdit', 'yolo'])).toBe('default')
+    expect(acpAgentMode('auto', agy)).toBe('auto')
+    // Gemini CLI has no Auto: it asks instead.
+    expect(acpAgentMode('auto', ['default', 'autoEdit', 'yolo', 'plan'])).toBe('default')
     expect(acpDevtoolMode('accept-edits')).toBe('autoEdit')
-    expect(acpDevtoolMode('auto')).toBeUndefined()
+    expect(acpDevtoolMode('auto')).toBe('auto')
+  })
+
+  it('reports a mode the agent lacks as Ask, never looser', () => {
+    expect(acpEffectiveMode('auto', 'auto')).toBe('auto')
+    expect(acpEffectiveMode('auto', 'default')).toBe('default')
+    expect(acpEffectiveMode('auto', undefined)).toBe('default')
+    expect(acpEffectiveMode('plan', 'default')).toBe('default')
+    // DevTool answers these itself.
+    expect(acpEffectiveMode('yolo', 'default')).toBe('yolo')
+    expect(acpEffectiveMode('autoEdit', undefined)).toBe('autoEdit')
+  })
+
+  it('turns a terminal\'s DevTool mode into the CLI\'s own flags', () => {
+    expect(geminiTerminalArgs('agy', ['--mode', 'yolo', '-i', 'fix it'])).toEqual(['--dangerously-skip-permissions', '-i', 'fix it'])
+    expect(geminiTerminalArgs('agy', ['--mode', 'autoEdit', '--model', 'gemini-4-neon-high'])).toEqual(['--mode', 'accept-edits', '--model', 'gemini-4-neon-high'])
+    expect(geminiTerminalArgs('agy', ['--mode', 'auto'])).toEqual(['--mode', 'auto'])
+    expect(geminiTerminalArgs('gemini', ['--mode', 'yolo'])).toEqual(['--approval-mode', 'yolo'])
+    expect(geminiTerminalArgs('gemini', ['--mode', 'autoEdit'])).toEqual(['--approval-mode', 'auto_edit'])
+    expect(geminiTerminalArgs('gemini', ['--mode', 'auto', '-i', 'x'])).toEqual(['-i', 'x'])
+    // The project's own value stays as written.
+    expect(geminiTerminalArgs('agy', ['--mode', 'accept-edits'])).toEqual(['--mode', 'accept-edits'])
   })
 })
 

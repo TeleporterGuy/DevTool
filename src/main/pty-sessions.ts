@@ -9,6 +9,7 @@ import type { TabActivityRegistry } from './tab-activity-registry'
 import { TAB_OWNER_ENV } from './tab-processes'
 import { conptySpawnArgv, isAiAgentCommand, resolveAgentCommand } from './resolve-agent-command'
 import { agentCommandFor } from './agent-clis'
+import { acpFlavor, geminiTerminalArgs } from './agent-chat/acp-translate'
 import { getShellEnv } from './shell-env'
 import { isLocalInteractiveTerminal, resolveLocalTerminalSpawn } from './resolve-local-terminal'
 import { wrapInteractiveShellWithCondaActivate } from './conda-env'
@@ -453,6 +454,10 @@ export class PtySessions {
         }
       }
 
+      // Gemini's mode in the remote CLI's flags: the one Settings names, else Gemini CLI.
+      if (shell === AI_TAB_META.gemini.command && remoteArgs) {
+        remoteArgs = geminiTerminalArgs(acpFlavor(deps.getConfig().geminiCommand.trim() || shell), remoteArgs)
+      }
       const sshArgs = sshManager.buildSpawnArgs(projectId, sshConfig, shell, remoteArgs, remoteEnv, hookInjectPrefix, remoteCwd)
       // Same binary as ControlMaster. On Windows that is Git ssh.exe (native
       // OpenSSH cannot own the mux socket). ConPTY needs an absolute path.
@@ -497,7 +502,9 @@ export class PtySessions {
       const config = deps.getConfig()
       if (isAiAgentCommand(shell)) {
         const agent = AI_TAB_TYPES.find(type => AI_TAB_META[type].command === shell)
-        spawnFile = resolveAgentCommand(agent ? agentCommandFor(agent, config, getShellEnv()) : shell)
+        const command = agent ? agentCommandFor(agent, config, getShellEnv()) : shell
+        if (agent === 'gemini') spawnArgs = geminiTerminalArgs(acpFlavor(command), spawnArgs)
+        spawnFile = resolveAgentCommand(command)
         const wrapped = conptySpawnArgv(spawnFile, spawnArgs)
         spawnFile = wrapped.file
         spawnArgs = wrapped.args

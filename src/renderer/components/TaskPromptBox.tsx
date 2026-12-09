@@ -4,10 +4,11 @@ import { useApp } from '../context/AppContext'
 import { isChatTabType, type Project, type PromptBoxAgent, type TabType } from '../../shared/types'
 import ChipMenu from './claude-chat/ChipMenu'
 import { AttachmentStrip, toChatImages, useImageAttachments } from './claude-chat/imageAttachments'
-import { AgentMenu, EFFORT_OPTIONS, MODE_OPTIONS, modeLabel, nextMode, useModelOptions } from './promptChips'
+import { AgentMenu, EFFORT_OPTIONS, modeFamily, modeLabel, modeOptions, nextMode, rememberModePatch, rememberedMode, useModelOptions, type ModeFamily } from './promptChips'
 import {
   PROMPT_BOX_AGENT_LABEL,
   agentTakesMode,
+  agentTakesModel,
   availablePromptAgents,
   pickPromptAgent,
   setPendingPrompt,
@@ -40,10 +41,15 @@ export default function TaskPromptBox({ project, taskId, taskName, projectDir, v
   const agents = useMemo(() => (config ? availablePromptAgents(config, project) : []), [config, project])
   const [picked, setPicked] = useState<PromptBoxAgent | null>(null)
   const agent = pickPromptAgent(picked ?? config?.promptBoxAgent, agents)
-  const [mode, setMode] = useState<string | null>(null)
-  const currentMode = mode ?? config?.promptBoxMode ?? ''
-  const modelOptions = useModelOptions()
-  const [model, setModel] = useState('')
+  // Claude's and Gemini's picks are kept apart: their modes and models differ.
+  const family: ModeFamily = modeFamily(agent) ?? 'claude'
+  const [modes, setModes] = useState<Partial<Record<ModeFamily, string>>>({})
+  const currentMode = modes[family] ?? rememberedMode(config, family)
+  const setMode = (value: string): void => setModes((prev) => ({ ...prev, [family]: value }))
+  const modelOptions = useModelOptions(family)
+  const [models, setModels] = useState<Partial<Record<ModeFamily, string>>>({})
+  const model = models[family] ?? ''
+  const setModel = (value: string): void => setModels((prev) => ({ ...prev, [family]: value }))
   const [effort, setEffort] = useState('')
   const [draft, setDraft] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -90,6 +96,7 @@ export default function TaskPromptBox({ project, taskId, taskName, projectDir, v
   }
 
   const takesMode = agentTakesMode(agent)
+  const takesModel = agentTakesModel(agent) && modelOptions.length > 1
   const canSend = draft.trim().length > 0 && !frozen
 
   const send = (): void => {
@@ -100,7 +107,7 @@ export default function TaskPromptBox({ project, taskId, taskName, projectDir, v
     setPendingPrompt(tab.id, {
       text,
       ...(takesMode && currentMode ? { mode: currentMode } : {}),
-      ...(agent === 'claude-chat' && model ? { model } : {}),
+      ...(takesModel && model ? { model } : {}),
       ...(agent === 'claude-chat' && effort ? { effort } : {}),
       ...(images.length > 0 ? { images: toChatImages(images) } : {})
     })
@@ -109,7 +116,7 @@ export default function TaskPromptBox({ project, taskId, taskName, projectDir, v
       renameTask(project.id, taskId, placeholder)
       titleTaskFromPrompt(taskId, placeholder, text)
     }
-    updateConfig({ promptBoxAgent: agent, ...(takesMode ? { promptBoxMode: currentMode } : {}) })
+    updateConfig({ promptBoxAgent: agent, ...(takesMode ? rememberModePatch(family, currentMode) : {}) })
     setDraft('')
     attachments.clear()
   }
@@ -120,7 +127,7 @@ export default function TaskPromptBox({ project, taskId, taskName, projectDir, v
       send()
     } else if (e.key === 'Tab' && e.shiftKey && takesMode) {
       e.preventDefault()
-      setMode(nextMode(currentMode))
+      setMode(nextMode(currentMode, family))
     }
   }
 
@@ -150,11 +157,11 @@ export default function TaskPromptBox({ project, taskId, taskName, projectDir, v
           />
           <div className="flex items-center gap-0.5 px-1.5 pb-1.5 flex-wrap">
             <AgentMenu agents={agents} value={agent} onChange={pick(setPicked)} />
-            {agent === 'claude-chat' && (
+            {takesModel && (
               <ChipMenu label={`Model: ${modelOptions.find((m) => m.value === model)?.label ?? model}`} title="Model" options={modelOptions} value={model} onChange={pick(setModel)} />
             )}
             {takesMode && (
-              <ChipMenu label={`Mode: ${modeLabel(currentMode)}`} title="Permission mode (Shift+Tab cycles)" options={MODE_OPTIONS} value={currentMode} onChange={pick(setMode)} />
+              <ChipMenu label={`Mode: ${modeLabel(currentMode, family)}`} title="Permission mode (Shift+Tab cycles)" options={modeOptions(family)} value={currentMode} onChange={pick(setMode)} />
             )}
             {agent === 'claude-chat' && (
               <ChipMenu

@@ -74,7 +74,7 @@ const MODE_CYCLE: Record<ChatAgent, string[]> = {
   claude: ['default', 'acceptEdits', 'plan', 'auto'],
   codex: ['read-only', 'ask', 'auto', 'full-access'],
   pi: [],
-  gemini: ['default', 'autoEdit', 'plan', 'yolo']
+  gemini: ['default', 'autoEdit', 'auto', 'plan', 'yolo']
 }
 const DEFAULT_MODE: Record<ChatAgent, string> = { claude: 'default', codex: DEFAULT_CODEX_MODE, pi: '', gemini: DEFAULT_GEMINI_MODE }
 
@@ -358,7 +358,7 @@ export default function Composer(props: Props): React.ReactElement {
   const defaultEffort = info.effort ? undefined : info.applied?.effort ?? undefined
   const modeValue = info.permissionMode ?? DEFAULT_MODE[agent]
   const modeLabel = features.modes.find((m) => m.value === modeValue)?.label ?? 'Ask'
-  const modeHelp = isClaude ? MODE_HELP : CODEX_MODE_HELP
+  const modeHelp: Record<string, string | undefined> = isClaude ? MODE_HELP : agent === 'codex' ? CODEX_MODE_HELP : Object.fromEntries(features.modes.map((m) => [m.value, m.description]))
   const canSend = !disabled && (text.trim().length > 0 || images.length > 0)
   const bashMode = text.trimStart().startsWith('!')
   const keywords = isClaude && !bashMode ? chatPromptKeywords(text) : []
