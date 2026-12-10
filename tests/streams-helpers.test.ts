@@ -19,6 +19,7 @@ import {
   findStreamOfTask,
   findTaskInProject,
   taskMoveBlocker,
+  movesOwnWorktree,
   waitsForTaskWorktree,
   reopensInOwnWorktree,
   taskWorkPlace
@@ -160,16 +161,20 @@ describe('task worktrees', () => {
     expect(makeStreamWithId('s', 'bugfixes')).toEqual({ id: 's', name: 'bugfixes', tasks: [] })
   })
 
-  it('keeps a task with its own worktree in its stream, with a reason', () => {
+  it('holds a task with its own worktree in its stream only while it lands', () => {
     const p = project()
     const [main, ownStream, wsStream] = [p.streams[0], findStreamOfTask(p, 'own')!, findStreamOfTask(p, 'ws')!]
     const own = findTaskInProject(p, 'own')!
-    expect(taskMoveBlocker(own, ownStream, main)).toContain('x--fix')
-    expect(taskMoveBlocker(own, ownStream, wsStream)).not.toBeNull()
+    // Whether its worktree holds work takes git: the move asks main.
+    expect(taskMoveBlocker(own, ownStream, main)).toBeNull()
+    expect(movesOwnWorktree(own, ownStream, main)).toBe(true)
+    const landing = { ...own, landing: { state: 'conflict' as const, intent: 'close' as const, files: [] } }
+    expect(taskMoveBlocker(landing, ownStream, wsStream)).toContain('landing')
     // Reordering inside its stream is fine, and so is moving a task without one.
-    expect(taskMoveBlocker(own, ownStream, ownStream)).toBeNull()
+    expect(taskMoveBlocker(landing, ownStream, ownStream)).toBeNull()
+    expect(movesOwnWorktree(own, ownStream, ownStream)).toBe(false)
     expect(taskMoveBlocker(findTaskInProject(p, 'ws')!, wsStream, main)).toBeNull()
-    expect(taskMoveBlocker(findTaskInProject(p, 'plain')!, main, wsStream)).toBeNull()
+    expect(movesOwnWorktree(findTaskInProject(p, 'plain')!, main, wsStream)).toBe(false)
   })
 
   it('makes the tabs that work in the task\'s folder wait for its worktree', () => {

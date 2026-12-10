@@ -1,7 +1,7 @@
 import { useCallback, useEffect } from 'react'
 import { v4 as uuid } from 'uuid'
 import { isEphemeralProject } from '../../../shared/types'
-import type { PendingWorktreeSetup, Project, ProjectsData, RunCommand, Stream, Tab, Task, WorkspaceConfig } from '../../../shared/types'
+import type { PendingWorktreeSetup, Project, ProjectsData, RunCommand, Stream, Tab, Task, TaskLandingResult, WorkspaceConfig } from '../../../shared/types'
 import type { AppStateCore } from './useAppStateCore'
 import {
   findStreamOfTask,
@@ -14,6 +14,7 @@ import {
   streamDirectory,
   taskDirectory,
   taskMoveBlocker,
+  movesOwnWorktree,
   taskTabIds,
   taskTabs,
   waitsForTaskWorktree
@@ -88,8 +89,11 @@ export interface TasksActions {
    * there, its agents and terminals stop (in every window) and start again in
    * the new one (asks first about unsaved editors). Into a worktree stream
    * where the task gets a worktree of its own, that worktree is made first and
-   * the sessions go there. Resolves false when that question was cancelled, or
-   * the task may not leave its stream (`taskMoveBlocker`).
+   * the sessions go there. A task leaving the stream its own worktree came
+   * from has main remove that worktree first, which it does only when it holds
+   * no work (`taskWorktreeRelease`), and then works where a task new to the
+   * other stream would. Resolves false when that question was cancelled, main
+   * refused, or the task may not leave its stream (`taskMoveBlocker`).
    */
   moveTask: (projectId: string, taskId: string, toStreamId: string, toIndex: number, options?: { restart?: boolean }) => Promise<boolean>
   /**
@@ -279,6 +283,43 @@ export function useTasks(
         window.dispatchEvent(new CustomEvent('tab-removed', { detail: { tabId } }))
       }
       if (restartTabIds.length > 0) await window.api.restartTabs(restartTabIds).catch(() => {})
+    }
+
+    if (movesOwnWorktree(task, from, to)) {
+      if (await confirmDiscardDirty(tabIdsOfTask(task)) === 'cancel') return false
+      // Main removes the old worktree (and stops the tabs) only when it holds no
+      // work; then the task moves and works where a task new to `to` would.
+      const release = holdTaskSpawn(taskId)
+      try {
+        const released = await window.api.taskWorktreeRelease(projectId, taskId)
+          .catch((err: unknown): TaskLandingResult => ({ status: 'failed', error: err instanceof Error ? err.message : String(err) }))
+        if (released.status !== 'removed') {
+          window.alert(released.status === 'failed' ? released.error : `"${task.name}" stays in ${from.name}.`)
+          return false
+        }
+        await endSessions()
+        const cleared: Task = { ...task, workspace: undefined, landing: undefined }
+        mutateProjects(prev => mapTask(
+          moveTaskInData(prev, projectId, taskId, toStreamId, toIndex),
+          projectId,
+          taskId,
+          ({ workspace: _workspace, landing: _landing, ...rest }) => rest
+        ))
+        let toDir: string | null = streamDirectory(project, to)
+        if (needsTaskWorktree(project, to, cleared)) {
+          const made = await ensureTaskWorktree(projectId, taskId, { name: task.name, streamId: toStreamId })
+          toDir = made.status === 'ready' || made.status === 'needs-approval'
+            ? joinWorkspaceDir(made.workspace.worktreePath, made.workspace.relativeProjectPath)
+            : null
+        }
+        if (toDir) {
+          const cwds = await carry(toDir)
+          if (cwds.length > 0) mutateProjects(withCwds(cwds))
+        }
+      } finally {
+        release()
+      }
+      return true
     }
 
     if (options.restart && from.id !== to.id && needsTaskWorktree(project, to, task)) {

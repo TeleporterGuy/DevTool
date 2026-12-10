@@ -117,7 +117,7 @@ export default function TaskHeader({
         return {
           label: other.name,
           disabled: !!blocked,
-          hint: blocked ? 'has its own worktree' : other.workspace ? `⎇ ${other.workspace.branchName}` : undefined,
+          hint: blocked ? 'landing' : other.workspace ? `⎇ ${other.workspace.branchName}` : undefined,
           onSelect: () => moveTask(project.id, task.id, other.id)
         }
       })

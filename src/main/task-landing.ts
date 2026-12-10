@@ -136,6 +136,15 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/** Why a task with work can't leave its stream: that work lands into the stream its branch was cut from. */
+function hasWorkText(at: Located, work: TaskLandingPreview): string {
+  const parts = [
+    work.commits > 0 ? `${work.commits} commit${work.commits === 1 ? '' : 's'}` : '',
+    work.uncommitted > 0 ? `${work.uncommitted} uncommitted change${work.uncommitted === 1 ? '' : 's'}` : ''
+  ].filter(Boolean)
+  return `"${at.task.name}" has work in its worktree (${parts.join(' and ')}) that lands into ${at.stream.name}, so it can't move to another stream. Land or close it first.`
+}
+
 function failed(error: string): TaskLandingResult {
   return { status: 'failed', error }
 }
@@ -491,18 +500,7 @@ export class TaskLandingManager {
   async preview(projectId: string, taskId: string): Promise<TaskLandingPreview | null> {
     const at = this.locate(projectId, taskId)
     if (typeof at === 'string') return null
-    const root = at.own.worktreePath
-    try {
-      const count = Number.parseInt(await this.git(root, ['rev-list', '--count', `refs/heads/${at.target.branchName}..HEAD`]), 10)
-      const artifacts = readSetupArtifacts(await absoluteGitDir(this.deps.runner, root))
-      // Every file, not collapsed folders: a new `.claude/` holding only the hooks file is nothing.
-      const uncommitted = porcelainEntries(await this.git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']))
-        .map(entry => entry.path)
-        .filter(file => !isHookFile(file) && !artifacts.some(entry => file === entry || file.startsWith(`${entry}/`)))
-      return Number.isFinite(count) ? { commits: count, uncommitted: uncommitted.length } : null
-    } catch {
-      return null
-    }
+    return this.work(at)
   }
 
   /**
@@ -529,6 +527,25 @@ export class TaskLandingManager {
         await this.autoCommit(at)
       }
       await this.remove(at, { keepBranch: mode === 'keep', archive: options.archive !== false })
+      return { status: 'removed' }
+    })
+  }
+
+  /**
+   * A task with no work of its own moving to another stream: its worktree and
+   * branch go and `Task.workspace` is cleared, so the move makes a new one from
+   * the other stream's branch. Refused (`failed`, nothing touched) while the
+   * task has commits its stream lacks, uncommitted changes, or a stopped rebase,
+   * or when that can't be told.
+   */
+  releaseWorktree(projectId: string, taskId: string): Promise<TaskLandingResult> {
+    return this.enqueue(projectId, taskId, async at => {
+      if (at.task.landing || await this.rebaseInProgress(at.own.worktreePath)) return failed(`"${at.task.name}" is in the middle of landing`)
+      const work = await this.work(at)
+      if (!work) return failed(`Couldn't tell whether "${at.task.name}" has work in its worktree`)
+      if (work.commits > 0 || work.uncommitted > 0) return failed(hasWorkText(at, work))
+      this.stopWatching(taskId)
+      await this.remove(at, { keepBranch: false, archive: false, keepRecord: false })
       return { status: 'removed' }
     })
   }
@@ -766,7 +783,7 @@ export class TaskLandingManager {
    * would make it a new one. `archive: false` leaves the task in place with
    * `Task.workspace` kept as the record of its worktree (its stream closes next).
    */
-  private async remove(at: Located, options: { keepBranch: boolean; archive: boolean }): Promise<void> {
+  private async remove(at: Located, options: { keepBranch: boolean; archive: boolean; keepRecord?: boolean }): Promise<void> {
     const dir = joinWorkspaceDir(at.own.worktreePath, at.own.relativeProjectPath)
     await this.deps.stopTabs?.(at.project, at.task)
     const removed = await this.deps.git.delete({
@@ -780,7 +797,7 @@ export class TaskLandingManager {
     if (removed.status !== 'ok') throw new Error(removed.reason ?? `Couldn't remove the task's worktree (${removed.status})`)
     await this.deps.runner.run(['worktree', 'prune'], { cwd: at.project.directory })
     this.deps.forgetWorktree?.(at.task.id)
-    const keepRecord = options.keepBranch || !options.archive
+    const keepRecord = options.keepRecord ?? (options.keepBranch || !options.archive)
     const closed = (task: Task): Task => {
       const { landing: _landing, workspace, ...rest } = task
       return keepRecord && workspace ? { ...rest, workspace } : rest
@@ -920,6 +937,22 @@ export class TaskLandingManager {
   }
 
   /** The task with both worktrees, or why it can't land. */
+  /** The task's commits its stream lacks and its uncommitted paths (hooks file and setup leftovers aside); null when unknown. */
+  private async work(at: Located): Promise<TaskLandingPreview | null> {
+    const root = at.own.worktreePath
+    try {
+      const count = Number.parseInt(await this.git(root, ['rev-list', '--count', `refs/heads/${at.target.branchName}..HEAD`]), 10)
+      const artifacts = readSetupArtifacts(await absoluteGitDir(this.deps.runner, root))
+      // Every file, not collapsed folders: a new `.claude/` holding only the hooks file is nothing.
+      const uncommitted = porcelainEntries(await this.git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']))
+        .map(entry => entry.path)
+        .filter(file => !isHookFile(file) && !artifacts.some(entry => file === entry || file.startsWith(`${entry}/`)))
+      return Number.isFinite(count) ? { commits: count, uncommitted: uncommitted.length } : null
+    } catch {
+      return null
+    }
+  }
+
   private locate(projectId: string, taskId: string): Located | string {
     const project = this.deps.projects.peek().projects.find(p => p.id === projectId)
     const stream = findStreamOfTask(project, taskId)

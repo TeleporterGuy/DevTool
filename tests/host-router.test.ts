@@ -134,7 +134,7 @@ describe('step 7 routes (files, editor, Git panel, chat, conda, notebooks, agent
 describe('step 8 routes (streams, task worktrees, landing)', () => {
   it('sends every stream, task worktree and landing call to the host of the project or task it names', () => {
     for (const channel of ['task-worktree-ensure', 'stream-worktree-setup-run', 'task-land', 'task-landing-retry', 'task-landing-abort',
-      'task-landing-fix', 'task-update-from-stream', 'task-stream-ahead', 'task-landing-preview', 'task-worktree-close']) {
+      'task-landing-fix', 'task-update-from-stream', 'task-stream-ahead', 'task-landing-preview', 'task-worktree-close', 'task-worktree-release']) {
       expect(HOST_ROUTES[channel], channel).toEqual({ by: [{ project: 0 }] })
     }
     // The setup approval and a dismissed error name only the task.

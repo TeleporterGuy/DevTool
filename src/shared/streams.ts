@@ -390,13 +390,22 @@ export interface TaskMovePlan {
 }
 
 /**
- * Why `task` may not move from stream `from` to `to`, or null when it may. A
- * task with its own worktree stays in its stream: its branch forks off that
- * stream's and lands back into it. Reordering within the stream is fine.
+ * Why `task` may not move from stream `from` to `to`, or null when it may.
+ * Reordering within the stream is always fine. A task with its own worktree may
+ * leave only with no work in it ({@link movesOwnWorktree}), which needs git, so
+ * here it is held back only while a landing of it is under way.
  */
 export function taskMoveBlocker(task: Task, from: Stream, to: Stream): string | null {
-  if (from.id === to.id || !task.workspace) return null
-  return `"${task.name}" has its own worktree (branch ${task.workspace.branchName}), which lands into ${from.name}, so it can't move to another stream.`
+  if (from.id === to.id || !task.workspace || !task.landing) return null
+  return `"${task.name}" is landing into ${from.name}, so it can't move to another stream until that is done.`
+}
+
+/**
+ * A move that takes the task out of the stream its own worktree's branch was
+ * cut from: that worktree must hold no work, and is replaced by one from `to`.
+ */
+export function movesOwnWorktree(task: Task, from: Stream, to: Stream): boolean {
+  return from.id !== to.id && !!task.workspace
 }
 
 export function planTaskMove(task: Task, fromDir: string, toDir: string): TaskMovePlan {

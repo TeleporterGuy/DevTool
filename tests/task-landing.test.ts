@@ -752,6 +752,34 @@ describe('TaskLandingManager', () => {
     expect(taskOf('t1')?.workspace).toBeUndefined()
   })
 
+  it('releases an empty worktree for a move: worktree, branch and record go, the task stays', async () => {
+    const ws = taskWorktree('t1')
+    // DevTool's hooks file is not work.
+    write(ws.worktreePath, '.claude/settings.local.json', '{"hooks":{}}\n')
+    setTasks([task('t1', 'Empty', ws)])
+
+    expect(await manager.releaseWorktree('p1', 't1')).toEqual({ status: 'removed' })
+    expect(fs.existsSync(ws.worktreePath)).toBe(false)
+    expect(branches(repo)).not.toContain('release--t1')
+    expect(taskOf('t1')?.workspace).toBeUndefined()
+  })
+
+  it('refuses to release a worktree with commits or uncommitted changes, and touches nothing', async () => {
+    const ws = taskWorktree('t1')
+    write(ws.worktreePath, 'c.txt', 'mine\n')
+    setTasks([task('t1', 'Busy', ws)])
+    const dirty = await manager.releaseWorktree('p1', 't1')
+    expect(dirty.status).toBe('failed')
+    expect(dirty.status === 'failed' && dirty.error).toContain('1 uncommitted change')
+
+    commitAll(ws.worktreePath, 'Mine')
+    const committed = await manager.releaseWorktree('p1', 't1')
+    expect(committed.status === 'failed' && committed.error).toContain('1 commit')
+    expect(fs.existsSync(ws.worktreePath)).toBe(true)
+    expect(branches(repo)).toContain('release--t1')
+    expect(taskOf('t1')?.workspace).toEqual(ws)
+  })
+
   describe('closing ends the task\'s tabs, then archives it in main', () => {
     /** What app-runtime's `stopTabs` / `archiveTask` see, in order. */
     let log: string[]

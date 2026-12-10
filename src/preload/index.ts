@@ -673,6 +673,13 @@ const api = {
   taskWorktreeClose: (projectId: string, taskId: string, mode: 'keep' | 'discard', options?: { archive?: boolean }): Promise<TaskLandingResult> =>
     ipcRenderer.invoke('task-worktree-close', projectId, taskId, mode, options),
   /**
+   * A task moving to another stream: remove its worktree and branch, which must
+   * hold no work (`removed`; otherwise `failed`, saying why), so the move makes
+   * a new one from the other stream's branch.
+   */
+  taskWorktreeRelease: (projectId: string, taskId: string): Promise<TaskLandingResult> =>
+    ipcRenderer.invoke('task-worktree-release', projectId, taskId),
+  /**
    * Closing a task that started others: `stop` stops and closes every open
    * task under it (branches kept, nothing landed), `keep` lets them run on as
    * top-level tasks. Resolves how many were stopped.

@@ -325,8 +325,8 @@ function ProjectMenuBody({ project, onDone, folderMissing, onRenameInline }: Pro
 
 /**
  * "Move to stream": the project's other streams, the menu's version of
- * dragging a task in the tree. A task with a worktree of its own can't leave
- * its stream; its rows say why.
+ * dragging a task in the tree. A task that is landing can't leave its
+ * stream until that is done; its rows say why.
  */
 export function MoveToStreamItems({ project, taskId, onDone }: { project: Project; taskId: string; onDone: () => void }): React.ReactElement {
   const moveTask = useMoveTask()

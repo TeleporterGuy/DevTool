@@ -61,6 +61,9 @@ export function registerTaskLandingHandlers(ipc: IpcRegistrar, deps: TaskLanding
   ipc.handle('task-worktree-close', [safeId, safeId, v.literal('keep', 'discard'), v.optional(closeOptions)], (_event, projectId, taskId, mode, options) =>
     deps.taskLanding.closeWorktree(projectId, taskId, mode, options ?? {}))
 
+  ipc.handle('task-worktree-release', [safeId, safeId], (_event, projectId, taskId) =>
+    deps.taskLanding.releaseWorktree(projectId, taskId))
+
   ipc.handle('task-close-children', [safeId, safeId, v.literal('stop', 'keep')], (_event, projectId, taskId, action) =>
     deps.closeChildTasks(projectId, taskId, action))
 
