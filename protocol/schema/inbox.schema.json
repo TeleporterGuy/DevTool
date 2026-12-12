@@ -18,6 +18,7 @@
     "projects": { "type": "array", "items": { "$ref": "#/$defs/project" } },
     "pinned": { "type": "array", "items": { "$ref": "#/$defs/pin" }, "description": "The desktop sidebar's Pinned list, in its order (SPEC.md §4.4). Absent when nothing is pinned." },
     "limits": { "type": "array", "items": { "$ref": "#/$defs/planLimit" }, "description": "Claude plan windows per claude.ai login, sorted by account (SPEC.md §4.4). Absent when none is known." },
+    "codexLimits": { "type": "array", "items": { "$ref": "#/$defs/planLimit" }, "description": "Codex's ChatGPT plan windows per ChatGPT login, sorted by account (SPEC.md §4.4). Absent when none is known." },
     "moves": { "type": "array", "items": { "$ref": "#/$defs/move" }, "description": "Project moves the desktop drives, oldest first (SPEC.md §8.30). Absent when there are none." },
     "secrets": { "type": "array", "items": { "$ref": "#/$defs/secretRequest" }, "description": "Open secret prompts of this host's tasks, oldest first (SPEC.md §8.32). Absent when there are none." }
   },

@@ -32,6 +32,12 @@ describe('chat /login', () => {
     expect(listed.find((command) => command.name === 'login')).toEqual({ name: 'login', description: 'Sign in', terminalOnly: true })
   })
 
+  it("keeps Codex's /login and /logout off the phone too, but not /usage", () => {
+    expect(chatCommands(emptyChatState(), 'codex').commands).toEqual([
+      { name: 'usage', description: 'Show your ChatGPT account, plan limits and token usage' }
+    ])
+  })
+
   it('finds the sign-in page and the account', () => {
     expect(loginUrlFrom(CLI_OUTPUT)).toBe('https://claude.com/cai/oauth/authorize?code=true&client_id=x&state=y')
     expect(loginUrlFrom('Opening browser to sign in…')).toBeNull()

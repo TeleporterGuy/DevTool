@@ -74,6 +74,28 @@ import Testing
         #expect(InboxPlanLimit.merged([inbox(1, nil)]).isEmpty)
     }
 
+    /// §4.4 `codexLimits`: ChatGPT logins in their own list, marked Codex by both decoders, kept apart from a Claude login with the same email.
+    @Test func decodesCodexLimits() throws {
+        let json = #"""
+        { "desktop": { "id": "d", "name": "n" }, "generatedAt": 1, "projects": [],
+          "limits": [{ "account": "me@x.dev", "plan": "max", "fiveHour": { "used": 40 } }],
+          "codexLimits": [{ "account": "me@x.dev", "plan": "plus", "sevenDay": { "used": 7, "resetsAt": 1793700000000 } }, { "account": "" }] }
+        """#
+        let codex = InboxPlanLimit(account: "me@x.dev", plan: "plus", sevenDay: ChatLimitWindow(used: 7, resetsAt: 1_793_700_000_000)).asCodex()
+        #expect(try decode(json).codexLimits == [codex])
+        let wire = try Inbox.parse(try JSONValue.parse(json))
+        #expect(wire.codexLimits == [codex])
+        #expect(wire.limits?.first?.isCodex == false)
+        #expect(try Inbox.parse(wire.json).codexLimits == [codex])
+        // Cached as Codable and read back, the mark comes from the list.
+        let cached = try JSONDecoder().decode(Inbox.self, from: try JSONEncoder().encode(wire))
+        #expect(cached.codexLimits == [codex])
+        let merged = InboxPlanLimit.merged([wire])
+        #expect(merged.map(\.key) == ["me@x.dev", "codex:me@x.dev"])
+        #expect(merged[1].shortName(among: merged) == "me")
+        #expect(merged[1].agentName == "Codex")
+    }
+
     /// The wire parser reads each task's `diff` too; malformed counts drop only the counts.
     @Test func wireTaskDiff() throws {
         let inbox = try Inbox.parse(try JSONValue.parse(#"""

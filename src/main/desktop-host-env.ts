@@ -48,6 +48,9 @@ export function createDesktopHostEnv(): HostEnv {
     powerSave: powerSaveBlocker,
     images: nativeImageCodec,
     trashItem: (fullPath) => shell.trashItem(fullPath),
+    openExternal: (url) => {
+      if (/^https:\/\//i.test(url)) void shell.openExternal(url).catch(() => {})
+    },
     log: logDebug
   }
 }

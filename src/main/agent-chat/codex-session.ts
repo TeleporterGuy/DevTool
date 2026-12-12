@@ -3,6 +3,7 @@ import {
   CHAT_AGENT_FEATURES,
   codexModePolicy,
   DEFAULT_CODEX_MODE,
+  type ChatAccount,
   type ChatImage,
   type ChatItem,
   type ChatPrompt,
@@ -19,9 +20,10 @@ import {
   codexHistoryRows,
   codexItemRows,
   codexModels,
-  codexRateLimits,
   unwrapShellCommand
 } from './codex-translate'
+import { codexLimitsUpdate, codexLoginStart, readCodexAccount, readCodexUsageReport } from './codex-account'
+import { LOGIN_TIMEOUT_MS, type LoginRun } from '../claude-chat/auth'
 
 type Json = Record<string, unknown>
 
@@ -103,6 +105,8 @@ export class CodexChatSession implements AgentChatSession {
   private mode: string
   private ended = false
   private closedByUs = false
+  /** A `/login` waiting on `account/login/completed`. */
+  private loginWaiter: ((params: Json | null) => void) | null = null
 
   constructor(private readonly options: AgentSessionOptions & { onSessionId?: (id: string) => void }) {
     this.model = options.model
@@ -174,6 +178,23 @@ export class CodexChatSession implements AgentChatSession {
       }
     })
     void this.loadModels()
+    void this.loadAccount()
+  }
+
+  /** The ChatGPT login and its windows (the status bar's Codex chip); again whenever the login changes. */
+  private async loadAccount(): Promise<void> {
+    try {
+      await this.refreshAccount()
+    } catch (err) {
+      this.options.log(`codexChat account error=${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  /** Read the login and its windows now, report them as `meta`, and return the login (null: none). */
+  async refreshAccount(): Promise<ChatAccount | null> {
+    const { account, usage } = await readCodexAccount((method, params) => this.request(method, params))
+    this.options.onEvent({ t: 'meta', info: { account: account ?? undefined }, ...(Object.keys(usage).length > 0 ? { usage } : {}) })
+    return account
   }
 
   private async loadModels(): Promise<void> {
@@ -334,8 +355,16 @@ export class CodexChatSession implements AgentChatSession {
       case 'thread/tokenUsage/updated':
         o.onEvent({ t: 'meta', usage: codexContextUsage(p.tokenUsage) })
         return
-      case 'account/rateLimits/updated':
-        o.onEvent({ t: 'meta', usage: codexRateLimits(p.rateLimits) })
+      case 'account/rateLimits/updated': {
+        const usage = codexLimitsUpdate(p.rateLimits)
+        if (usage) o.onEvent({ t: 'meta', usage })
+        return
+      }
+      case 'account/updated':
+        void this.loadAccount()
+        return
+      case 'account/login/completed':
+        this.loginWaiter?.(p)
         return
       case 'error': {
         const raw = str(obj(p.error)?.message)
@@ -548,6 +577,66 @@ export class CodexChatSession implements AgentChatSession {
     this.options.onEvent({ t: 'meta', info: { effort } })
   }
 
+  /**
+   * `/login`: a ChatGPT sign-in through app-server. `onStart` gets the page to
+   * open (and, for a device-code sign-in, the code to enter there); `done`
+   * settles on `account/login/completed`. The new login takes effect in this
+   * process at once (`account/updated` re-reads it).
+   */
+  login(method: 'chatgpt' | 'device', onStart: (url: string, code?: string) => void, timeoutMs = LOGIN_TIMEOUT_MS): LoginRun {
+    let loginId: string | undefined
+    let settle!: (result: { ok: boolean; output: string }) => void
+    let settled = false
+    const done = new Promise<{ ok: boolean; output: string }>((resolve) => { settle = resolve })
+    const finish = (ok: boolean, output: string): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (this.loginWaiter === waiter) this.loginWaiter = null
+      settle({ ok, output })
+    }
+    const cancel = (why = 'Cancelled.'): void => {
+      if (settled) return
+      if (loginId) void this.request('account/login/cancel', { loginId }).catch(() => {})
+      finish(false, why)
+    }
+    const waiter = (params: Json | null): void => {
+      if (params && loginId && str(params.loginId) && params.loginId !== loginId) return
+      finish(params?.success === true, str(params?.error) ?? (params ? '' : 'Codex stopped.'))
+    }
+    this.loginWaiter?.(null)
+    this.loginWaiter = waiter
+    const timer = setTimeout(() => cancel('Sign-in timed out.'), timeoutMs)
+    void (async () => {
+      try {
+        await this.ready
+        const start = codexLoginStart(await this.request('account/login/start', { type: method === 'device' ? 'chatgptDeviceCode' : 'chatgpt' }))
+        if (!start) throw new Error('Codex offered no ChatGPT sign-in.')
+        loginId = start.loginId
+        if (settled) {
+          void this.request('account/login/cancel', { loginId }).catch(() => {})
+          return
+        }
+        onStart(start.url, start.code)
+      } catch (err) {
+        finish(false, err instanceof Error ? err.message : String(err))
+      }
+    })()
+    return { submitCode: () => {}, cancel: () => cancel(), done }
+  }
+
+  /** `/logout`: sign Codex out of ChatGPT (every Codex on this machine shares the login). */
+  async logout(): Promise<void> {
+    await this.ready
+    await this.request('account/logout', undefined)
+  }
+
+  /** `/usage`: the login, its windows and token usage, as text. */
+  async usageReport(): Promise<string> {
+    await this.ready
+    return readCodexUsageReport((method, params) => this.request(method, params))
+  }
+
   isEnded(): boolean {
     return this.ended
   }
@@ -567,6 +656,7 @@ export class CodexChatSession implements AgentChatSession {
     this.pending.clear()
     for (const held of this.held.values()) this.options.onPromptResolved(held.prompt, false)
     this.held.clear()
+    this.loginWaiter?.(null)
     this.options.onEvent({ t: 'process', state: 'exited', at: Date.now(), ...(reason ? { error: reason } : {}) })
     this.options.onExit(reason)
   }

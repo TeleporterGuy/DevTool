@@ -1,17 +1,25 @@
 import React, { useEffect, useState } from 'react'
 import { menuCls } from '../ui'
 import { usePlanLimits } from '../../planLimits'
-import { busiestAccount, currentWindow, leadWindow, type PlanAccount } from '../../../shared/plan-limits'
+import { busiestAccount, currentWindow, leadWindow, planAccountKey, planAccountsOf, type PlanAccount, type PlanAgent } from '../../../shared/plan-limits'
 import type { ChatLimitWindow } from '../../../shared/claude-chat'
 import { formatResetAt, formatResetIn, limitTone } from '../claude-chat/UsageMeter'
 
 /**
  * The status bar's plan limits: one Claude chip for every claude.ai login the
- * Claude tabs run on (this Mac, its SSH boxes and its servers). It shows the
- * login nearest its limit: the 5-hour bar over the weekly one and the 5-hour
- * share used, plus the countdown once it runs hot. Hovering shows each login's
- * windows (per-model weekly ones such as Fable's too), their resets and the hosts on it.
+ * Claude tabs run on (this Mac, its SSH boxes and its servers), and one Codex
+ * chip for every ChatGPT login the Codex tabs run on. Each shows the login
+ * nearest its limit: the 5-hour bar over the weekly one and the share used of
+ * the window that stops work first, plus the countdown once it runs hot.
+ * Hovering shows each login's windows (per-model weekly ones such as Fable's
+ * too), their resets and the hosts on it.
  */
+
+/** The chips, in the bar's order: what each agent's chip is called. */
+const AGENTS: ReadonlyArray<{ agent: PlanAgent | undefined; label: string; testId: string }> = [
+  { agent: undefined, label: 'Claude', testId: 'desk-status-plan' },
+  { agent: 'codex', label: 'Codex', testId: 'desk-status-plan-codex' }
+]
 
 const TONE_TEXT = { success: 'text-success', warn: 'text-warn', danger: 'text-danger' } as const
 const TONE_BG = { success: 'bg-success', warn: 'bg-warn', danger: 'bg-danger' } as const
@@ -63,21 +71,31 @@ function WindowRow({ label, window, now }: { label: string; window: ChatLimitWin
 const CHIP = 'flex items-center gap-1.5 h-full px-2.5 border-r-[0.5px] border-hair text-xs text-text-muted whitespace-nowrap min-w-0 bg-transparent border-y-0 border-l-0 cursor-default hover:text-text hover:bg-sel transition-colors duration-(--motion-fast) tabular-nums'
 
 export default function PlanLimitChips(): React.ReactElement | null {
-  const accounts = usePlanLimits()
+  const all = usePlanLimits()
   const now = useNow()
-  const [hover, setHover] = useState<DOMRect | null>(null)
-  const lead = busiestAccount(accounts, now)
-  if (!lead) return null
+  const [hover, setHover] = useState<{ rect: DOMRect; label: string } | null>(null)
+  const chips = AGENTS.flatMap(({ agent, label, testId }) => {
+    const accounts = planAccountsOf(all, agent)
+    const lead = busiestAccount(accounts, now)
+    return lead ? [{ label, testId, accounts, lead }] : []
+  })
+  if (chips.length === 0) return null
+  const shown = hover && chips.find(chip => chip.label === hover.label)
   return (
     <>
-      <Chip
-        account={lead}
-        accounts={accounts}
-        now={now}
-        onShow={setHover}
-        onHide={() => setHover(null)}
-      />
-      {hover && <Details accounts={accounts} rect={hover} now={now} />}
+      {chips.map(({ label, testId, accounts, lead }) => (
+        <Chip
+          key={label}
+          label={label}
+          testId={testId}
+          account={lead}
+          accounts={accounts}
+          now={now}
+          onShow={rect => setHover({ rect, label })}
+          onHide={() => setHover(null)}
+        />
+      ))}
+      {hover && shown && <Details accounts={shown.accounts} rect={hover.rect} now={now} />}
     </>
   )
 }
@@ -102,8 +120,10 @@ function spoken(account: PlanAccount, now: number): string {
   return `${account.email}: ${parts.join(', ')}`
 }
 
-/** One chip for every login: the bars and share of the one nearest its limit; hovering shows each. */
-function Chip({ account, accounts, now, onShow, onHide }: {
+/** One chip for every login of an agent: the bars and share of the one nearest its limit; hovering shows each. */
+function Chip({ label, testId, account, accounts, now, onShow, onHide }: {
+  label: string
+  testId: string
   account: PlanAccount
   accounts: readonly PlanAccount[]
   now: number
@@ -120,18 +140,18 @@ function Chip({ account, accounts, now, onShow, onHide }: {
     <button
       type="button"
       className={CHIP}
-      aria-label={`Claude plan limits. ${accounts.map(each => spoken(each, now)).join('. ')}`}
+      aria-label={`${label} plan limits. ${accounts.map(each => spoken(each, now)).join('. ')}`}
       onMouseEnter={show}
       onFocus={show}
       onMouseLeave={onHide}
       onBlur={onHide}
-      data-testid="desk-status-plan"
+      data-testid={testId}
     >
       <span className="inline-flex flex-col justify-center gap-0.5 w-7 shrink-0">
         <Bar window={fiveHour} />
         <Bar window={sevenDay} />
       </span>
-      <span>Claude</span>
+      <span>{label}</span>
       {lead && (
         <span className={tone === 'success' ? '' : TONE_TEXT[tone]}>
           {Math.round(lead.utilization)}%{reset && reset !== 'now' ? ` · ↺ ${reset}` : ''}
@@ -153,7 +173,7 @@ function Details({ accounts, rect, now }: { accounts: readonly PlanAccount[]; re
         const fiveHour = currentWindow(account.fiveHour, now)
         const sevenDay = currentWindow(account.sevenDay, now)
         return (
-          <div key={account.email} className={`flex flex-col gap-2.5 ${index > 0 ? 'border-t-[0.5px] border-hair pt-3' : ''}`}>
+          <div key={planAccountKey(account)} className={`flex flex-col gap-2.5 ${index > 0 ? 'border-t-[0.5px] border-hair pt-3' : ''}`}>
             <div className="flex items-baseline justify-between gap-3">
               <span className="font-medium text-text truncate">{account.email}</span>
               {account.plan && <span className="text-text-muted capitalize shrink-0">{account.plan}</span>}

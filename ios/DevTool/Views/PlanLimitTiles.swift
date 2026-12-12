@@ -1,8 +1,11 @@
 import DevToolKit
 import SwiftUI
 
-/// The Inbox's top row (§4.4 `limits`): one tile per Claude account with its
-/// 5-hour and weekly windows (per-model weekly ones such as Fable's in the details). Two tiles share the width; more scroll sideways.
+/// The Inbox's top row (§4.4 `limits`, `codexLimits`): one tile per Claude
+/// account, then per ChatGPT account Codex runs on, with its 5-hour and weekly
+/// windows (per-model weekly ones such as Fable's in the details). Two tiles
+/// share the width; more scroll sideways. Once both agents have tiles, each
+/// tile names its agent.
 struct PlanLimitTiles: View {
     let limits: [InboxPlanLimit]
     let now: Date
@@ -10,12 +13,12 @@ struct PlanLimitTiles: View {
     var body: some View {
         if limits.count <= 2 {
             HStack(spacing: 10) {
-                ForEach(limits, id: \.account) { tile($0).frame(maxWidth: .infinity) }
+                ForEach(limits, id: \.key) { tile($0).frame(maxWidth: .infinity) }
             }
         } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    ForEach(limits, id: \.account) { tile($0).frame(width: 150) }
+                    ForEach(limits, id: \.key) { tile($0).frame(width: 150) }
                 }
             }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
@@ -23,7 +26,8 @@ struct PlanLimitTiles: View {
     }
 
     private func tile(_ limit: InboxPlanLimit) -> some View {
-        PlanLimitTile(limit: limit, name: limit.shortName(among: limits), now: now)
+        PlanLimitTile(limit: limit, name: limit.shortName(among: limits),
+                      showsAgent: limits.contains { $0.isCodex } , now: now)
     }
 }
 
@@ -32,6 +36,8 @@ struct PlanLimitTiles: View {
 private struct PlanLimitTile: View {
     let limit: InboxPlanLimit
     let name: String
+    /// Name the agent above the account: there are tiles of both.
+    let showsAgent: Bool
     let now: Date
 
     @State private var showingDetails = false
@@ -43,6 +49,12 @@ private struct PlanLimitTile: View {
         let reset = limit.nextReset(now: now)
         Button { showingDetails = true } label: {
             VStack(alignment: .leading, spacing: 6) {
+                if showsAgent {
+                    Text(limit.agentName)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.bottom, -4)
+                }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(name)
                         .font(.subheadline.weight(.medium))
@@ -79,7 +91,7 @@ private struct PlanLimitTile: View {
     }
 
     private func accessibilityText(five: ChatLimitWindow?, week: ChatLimitWindow?, reset: Int64?) -> String {
-        var parts = ["Claude limits for \(limit.account)"]
+        var parts = ["\(limit.agentName) limits for \(limit.account)"]
         if let five { parts.append("5-hour \(five.used)% used") }
         if let week { parts.append("weekly \(week.used)% used") }
         for model in limit.models { parts.append("\(model.name) weekly \(model.window.current(now: now).used)% used") }
@@ -99,7 +111,10 @@ private struct PlanLimitDetails: View {
                     Text(limit.account)
                         .font(.subheadline.weight(.semibold))
                     if let plan = limit.plan, !plan.isEmpty {
-                        Text("\(plan.capitalized) plan")
+                        Text(limit.isCodex ? "ChatGPT \(plan.capitalized) plan · Codex" : "\(plan.capitalized) plan")
+                            .foregroundStyle(.secondary)
+                    } else if limit.isCodex {
+                        Text("ChatGPT · Codex")
                             .foregroundStyle(.secondary)
                     }
                 }

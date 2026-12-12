@@ -211,7 +211,7 @@ export function registerAgentHandlers(ipc: IpcRegistrar, deps: AgentDeps): void 
   ipc.handle('chat-queue', [safeId, chatQueueOp], (_event, tabId, op) => deps.chatManager().queueOp(tabId, op))
   ipc.handle('chat-bash', [safeId, v.string({ nonEmpty: true, max: 20_000 })], (_event, tabId, command) =>
     deps.chatManager().runBash(tabId, command))
-  ipc.handle('chat-login', [safeId, v.literal('claudeai', 'console', 'sso')], (_event, tabId, method) =>
+  ipc.handle('chat-login', [safeId, v.literal('claudeai', 'console', 'sso', 'chatgpt', 'device')], (_event, tabId, method) =>
     deps.chatManager().login(tabId, method))
   ipc.handle('chat-login-code', [safeId, v.string({ nonEmpty: true, max: 4_000 })], (_event, tabId, code) =>
     deps.chatManager().submitLoginCode(tabId, code))

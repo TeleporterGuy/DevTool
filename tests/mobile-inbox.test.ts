@@ -5,6 +5,7 @@ import { findTaskInProject } from '../src/shared/streams'
 import { fixtureProject, fixtureTask, type FixtureTask, paneTabsAt } from './helpers/streams-fixtures'
 import { emptyActivity, type AgentActivity } from '../src/shared/agent-activity'
 import type { StreamRunState } from '../src/shared/stream-run'
+import { parseInbox } from '../protocol/ts/app-messages'
 
 const DESKTOP = { id: 'd'.repeat(32), name: 'join3r-mbp' }
 const NOW = 1_790_000_000_000
@@ -61,6 +62,22 @@ describe('buildInbox limits', () => {
     }])
     expect(buildInbox(data([]), lookup(), DESKTOP, NOW)).not.toHaveProperty('limits')
     expect(inboxContentKey(inbox)).not.toBe(inboxContentKey(buildInbox(data([]), lookup(), DESKTOP, NOW)))
+  })
+})
+
+describe('buildInbox codexLimits', () => {
+  it('sends ChatGPT logins apart from claude.ai ones, which older phones read alone', () => {
+    const accounts = [
+      { email: 'me@example.com', plan: 'max', readAt: NOW, hosts: ['This Mac'], fiveHour: { utilization: 10 } },
+      { agent: 'codex' as const, email: 'me@example.com', plan: 'plus', readAt: NOW, hosts: ['This Mac'], sevenDay: { utilization: 23.4 } }
+    ]
+    const inbox = buildInbox(data([]), lookup(), DESKTOP, NOW, new Set(), () => [], () => undefined, accounts)
+    expect(inbox.limits).toEqual([{ account: 'me@example.com', plan: 'max', fiveHour: { used: 10 } }])
+    expect(inbox.codexLimits).toEqual([{ account: 'me@example.com', plan: 'plus', sevenDay: { used: 23 } }])
+    const claudeOnly = buildInbox(data([]), lookup(), DESKTOP, NOW, new Set(), () => [], () => undefined, accounts.slice(0, 1))
+    expect(claudeOnly).not.toHaveProperty('codexLimits')
+    expect(inboxContentKey(inbox)).not.toBe(inboxContentKey(claudeOnly))
+    expect(parseInbox(JSON.parse(JSON.stringify(inbox))).codexLimits).toEqual(inbox.codexLimits)
   })
 })
 

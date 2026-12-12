@@ -298,8 +298,11 @@ export interface ChatState {
   wake?: string
 }
 
-/** How `/login` signs in: the `claude auth login` flags. */
-export type ChatLoginMethod = 'claudeai' | 'console' | 'sso'
+/**
+ * How `/login` signs in: the `claude auth login` flags, or for Codex a ChatGPT
+ * sign-in in the browser (`chatgpt`) or with a device code (`device`).
+ */
+export type ChatLoginMethod = 'claudeai' | 'console' | 'sso' | 'chatgpt' | 'device'
 
 export interface ChatLogin {
   /** running: waiting on the browser or a pasted code; verifying: code sent. */
@@ -307,8 +310,10 @@ export interface ChatLogin {
   method: ChatLoginMethod
   /** The project is on another host: its browser can't open, so the code has to be pasted. */
   remote?: boolean
-  /** The sign-in page that ends with a code to paste, once the CLI printed it. */
+  /** The sign-in page that ends with a code to paste, once the CLI printed it (Codex: the page to sign in on). */
   url?: string
+  /** Codex's device-code sign-in: the code to enter on `url`. */
+  code?: string
   /** On done: who is signed in now. */
   account?: string
   /** On failed: what the CLI said. */
@@ -1900,7 +1905,7 @@ export interface ChatAgentFeatures {
   modes: readonly { value: string; label: string; description?: string }[]
   /** `/btw` side questions. */
   sideQuestion: boolean
-  /** `/login` and `/logout` through the CLI. */
+  /** `/login` and `/logout`: through the CLI (Claude) or app-server (Codex). */
   login: boolean
   /** The `/permissions` rules editor. */
   permissionsEditor: boolean
@@ -1914,7 +1919,7 @@ export interface ChatAgentFeatures {
 
 export const CHAT_AGENT_FEATURES: Record<ChatAgent, ChatAgentFeatures> = {
   claude: { label: 'Claude', modes: CHAT_PERMISSION_MODES, sideQuestion: true, login: true, permissionsEditor: true, plugins: true, tasks: true, autoOffer: true },
-  codex: { label: 'Codex', modes: CODEX_CHAT_MODES, sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false },
+  codex: { label: 'Codex', modes: CODEX_CHAT_MODES, sideQuestion: false, login: true, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false },
   pi: { label: 'Pi', modes: [], sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false },
   gemini: { label: 'Gemini', modes: GEMINI_CHAT_MODES, sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false }
 }
@@ -2000,11 +2005,34 @@ export const LOGOUT_COMMAND: ChatCommand = {
   description: 'Sign out from your Anthropic account'
 }
 
-/** The method in `/login [console|sso]`, or null for anything else. */
-export function parseLoginCommand(text: string): ChatLoginMethod | null {
+/** Codex's `/login`, `/logout` and `/usage`: the chat tab runs them over app-server. */
+export const CODEX_LOGIN_COMMAND: ChatCommand = {
+  name: 'login',
+  description: 'Sign in with your ChatGPT account',
+  argumentHint: '[device]'
+}
+
+export const CODEX_LOGOUT_COMMAND: ChatCommand = {
+  name: 'logout',
+  description: 'Sign out of your ChatGPT account'
+}
+
+export const CODEX_USAGE_COMMAND: ChatCommand = {
+  name: 'usage',
+  description: 'Show your ChatGPT account, plan limits and token usage'
+}
+
+/** `/usage` or `/status` in a Codex chat: DevTool answers it, Codex never sees it. */
+export function isCodexUsageCommand(text: string): boolean {
+  return /^\/(?:usage|status)\s*$/i.test(text.trim())
+}
+
+/** The method in `/login [console|sso]` (Codex: `/login [device]`), or null for anything else. */
+export function parseLoginCommand(text: string, agent: ChatAgent = 'claude'): ChatLoginMethod | null {
   const match = /^\/login(?:\s+(\S+))?\s*$/i.exec(text.trim())
   if (!match) return null
   const arg = match[1]?.toLowerCase()
+  if (agent === 'codex') return arg === 'device' || arg === 'code' ? 'device' : 'chatgpt'
   if (arg === 'console' || arg === 'sso') return arg
   return 'claudeai'
 }
@@ -2022,6 +2050,10 @@ export const TERMINAL_ONLY_COMMANDS = new Set([
  * what the CLI reported. Codex and Pi chats list only their own commands.
  */
 export function composerCommands(commands: ChatCommand[], agent: ChatAgent = 'claude'): ChatCommand[] {
+  if (agent === 'codex') {
+    const codex = [CODEX_LOGIN_COMMAND, CODEX_LOGOUT_COMMAND, CODEX_USAGE_COMMAND].filter((command) => !commands.some((c) => c.name === command.name))
+    return codex.length > 0 ? [...commands, ...codex] : commands
+  }
   if (agent !== 'claude') return commands
   const own = [SIDE_QUESTION_COMMAND, PERMISSIONS_COMMAND, PLUGINS_COMMAND, LOGIN_COMMAND, LOGOUT_COMMAND].filter((command) => !commands.some((c) => c.name === command.name))
   return own.length > 0 ? [...own, ...commands] : commands

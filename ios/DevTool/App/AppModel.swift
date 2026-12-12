@@ -183,7 +183,8 @@ final class AppModel {
         projectRef(forProject: projectId).flatMap { inboxes[$0.desktopId]?.projects.first(where: { $0.id == projectId }) }
     }
 
-    /// Claude plan limits per account, across the desktops (§4.4 `limits`).
+    /// Claude plan limits per account, then Codex's per ChatGPT account,
+    /// across the desktops (§4.4 `limits`, `codexLimits`).
     func planLimits() -> [InboxPlanLimit] {
         InboxPlanLimit.merged(desktops.compactMap { inboxes[$0.id] })
     }

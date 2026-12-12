@@ -1822,6 +1822,11 @@ public enum MockInbox {
                                fiveHour: ChatLimitWindow(used: 88, resetsAt: ahead(47)),
                                sevenDay: ChatLimitWindow(used: 34, resetsAt: ahead(4 * 1440 + 600))),
             ],
+            // Codex's ChatGPT login (§4.4 `codexLimits`): a plan with a weekly window only.
+            codexLimits: [
+                InboxPlanLimit(account: "me@personal.dev", plan: "plus",
+                               sevenDay: ChatLimitWindow(used: 23, resetsAt: ahead(3 * 1440 + 200))),
+            ],
             // Project moves this desktop drives (§8.30): docs-site is on its way
             // to Lab, and *notes* moved there earlier (it left this inbox).
             moves: [

@@ -296,6 +296,8 @@ export interface Inbox {
   pinned?: InboxPin[]
   /** Claude plan windows per claude.ai login, sorted by `account`; absent when none is known (§4.4). */
   limits?: InboxPlanLimit[]
+  /** Codex's ChatGPT plan windows per ChatGPT login, in `limits`' shape, sorted by `account`; absent when none is known (§4.4). */
+  codexLimits?: InboxPlanLimit[]
   /** Project moves the desktop drives, oldest first; absent when there are none (§8.30). */
   moves?: InboxMove[]
   /** Open secret prompts of this host's tasks, oldest first; absent when there are none (§8.32). */
@@ -839,6 +841,10 @@ export function parseInbox(value: unknown): Inbox {
   if (o.limits !== undefined && o.limits !== null) {
     const limits = arr(o, 'limits').map(parsePlanLimit)
     if (limits.length > 0) inbox.limits = limits
+  }
+  if (o.codexLimits !== undefined && o.codexLimits !== null) {
+    const codexLimits = arr(o, 'codexLimits').map(parsePlanLimit)
+    if (codexLimits.length > 0) inbox.codexLimits = codexLimits
   }
   if (o.moves !== undefined && o.moves !== null) {
     const moves = arr(o, 'moves').map(parseMove)

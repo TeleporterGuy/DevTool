@@ -20,7 +20,8 @@ import {
   type ChatPromptResponse,
   type ChatSideAnswer,
   type ChatSnapshot,
-  type ChatState
+  type ChatState,
+  isCodexUsageCommand
 } from '../../shared/claude-chat'
 import { randomUUID } from 'crypto'
 import { ChatSendQueue, holdsSend, turnEnd, type ChatQueueOp, type ChatSendMode } from '../../shared/chat-send-queue'
@@ -98,6 +99,8 @@ export interface ChatManagerDeps {
    * code, as for an SSH project (the CLI's browser would open on the server).
    */
   loginRemote?: boolean
+  /** Open a sign-in page in this machine's browser (a desktop; a server has none). */
+  openExternal?: (url: string) => void
 }
 
 /** `claude auth login` turning down a pasted code (it then waits for another). */
@@ -250,6 +253,7 @@ export class ClaudeChatManager {
     const runtime = this.runtimes.get(tabId)
     if (!runtime) throw new Error('chat tab not attached')
     await runtime.ready
+    if (runtime.config.agent === 'codex' && images.length === 0 && isCodexUsageCommand(text)) return this.codexUsage(runtime)
     if (holdsSend(mode, runtime.state)) {
       if (!runtime.queue.add(text, images, Date.now())) throw new Error('The queue is full. Send or remove a queued message first.')
       this.emitQueue(runtime)
@@ -347,6 +351,7 @@ export class ClaudeChatManager {
     const runtime = this.runtimes.get(tabId)
     if (!runtime) throw new Error('chat tab not attached')
     await runtime.ready
+    if (runtime.config.agent === 'codex') return this.codexLogin(runtime, method)
     if (!this.claudeOnly(runtime, '/login')) return
     this.endLogin(runtime)
     const { config } = runtime
@@ -423,6 +428,7 @@ export class ClaudeChatManager {
     const runtime = this.runtimes.get(tabId)
     if (!runtime) throw new Error('chat tab not attached')
     await runtime.ready
+    if (runtime.config.agent === 'codex') return this.codexLogout(runtime)
     if (!this.claudeOnly(runtime, '/logout')) return
     this.endLogin(runtime)
     if (runtime.state.login) this.emit(runtime, { t: 'login', login: null })
@@ -437,6 +443,82 @@ export class ClaudeChatManager {
     }
     this.emit(runtime, { t: 'notice', text: 'Signed out. Use /login to sign in again.', tone: 'muted' })
     this.restartForAuth(runtime)
+  }
+
+  /** The tab's running Codex app-server, started if need be; null (and a notice) when it won't start. */
+  private async codexSession(runtime: ChatRuntime): Promise<CodexChatSession | null> {
+    if (!runtime.session || runtime.session.isEnded()) await this.startSession(runtime)
+    const session = runtime.session
+    return session instanceof CodexChatSession && !session.isEnded() ? session : null
+  }
+
+  /**
+   * Codex's `/login`: a ChatGPT sign-in through the tab's app-server. Locally the
+   * browser opens on the sign-in page and Codex finishes when it comes back; on a
+   * server (whose browser is elsewhere) it is a device code to enter on a page.
+   */
+  private async codexLogin(runtime: ChatRuntime, picked: ChatLoginMethod): Promise<void> {
+    this.endLogin(runtime)
+    const method = picked === 'device' || this.deps.loginRemote === true ? 'device' : 'chatgpt'
+    const login: ChatLogin = { status: 'running', method, ...(this.deps.loginRemote === true ? { remote: true } : {}) }
+    this.emit(runtime, { t: 'login', login })
+    const session = await this.codexSession(runtime)
+    if (this.runtimes.get(runtime.tabId) !== runtime || runtime.state.login?.method !== method) return
+    if (!session) {
+      this.emit(runtime, { t: 'login', login: { ...login, status: 'failed', error: 'Codex is not running.' } })
+      return
+    }
+    const run = session.login(method, (url, code) => {
+      const current = runtime.state.login
+      if (runtime.loginRun !== run || !current) return
+      this.emit(runtime, { t: 'login', login: { ...current, url, ...(code ? { code } : {}) } })
+      if (method === 'chatgpt') this.deps.openExternal?.(url)
+    })
+    runtime.loginRun = run
+    const result = await run.done
+    this.deps.log(`chatLogin tab=${runtime.tabId} agent=codex method=${method} ok=${result.ok}`)
+    if (runtime.loginRun !== run || this.runtimes.get(runtime.tabId) !== runtime) return
+    runtime.loginRun = undefined
+    const current = runtime.state.login ?? login
+    if (!result.ok) {
+      this.emit(runtime, { t: 'login', login: { ...current, status: 'failed', error: result.output || 'Sign-in failed.' } })
+      return
+    }
+    const { error: _error, code: _code, ...rest } = current
+    const account = (await session.refreshAccount().catch(() => null))?.email
+    if (runtime.loginRun !== undefined || this.runtimes.get(runtime.tabId) !== runtime || !runtime.state.login) return
+    this.emit(runtime, { t: 'login', login: { ...rest, status: 'done', ...(account ? { account } : {}) } })
+  }
+
+  /** Codex's `/logout`: sign app-server out of ChatGPT. */
+  private async codexLogout(runtime: ChatRuntime): Promise<void> {
+    this.endLogin(runtime)
+    if (runtime.state.login) this.emit(runtime, { t: 'login', login: null })
+    const session = await this.codexSession(runtime)
+    try {
+      if (!session) throw new Error('Codex is not running.')
+      await session.logout()
+    } catch (err) {
+      this.emit(runtime, { t: 'notice', text: `Couldn't sign out: ${err instanceof Error ? err.message : String(err)}`, tone: 'error' })
+      return
+    }
+    this.deps.log(`chatLogout tab=${runtime.tabId} agent=codex`)
+    this.emit(runtime, { t: 'notice', text: 'Signed out of ChatGPT. Use /login to sign in again.', tone: 'muted' })
+  }
+
+  /** Codex's `/usage` (or `/status`): the login, its plan windows and token usage, as a notice. */
+  private async codexUsage(runtime: ChatRuntime): Promise<void> {
+    const session = await this.codexSession(runtime)
+    let text: string
+    let tone: 'muted' | 'error' = 'muted'
+    try {
+      if (!session) throw new Error('Codex is not running.')
+      text = await session.usageReport()
+    } catch (err) {
+      text = `Couldn't read your ChatGPT usage: ${err instanceof Error ? err.message : String(err)}`
+      tone = 'error'
+    }
+    if (this.runtimes.get(runtime.tabId) === runtime) this.emit(runtime, { t: 'notice', text, tone })
   }
 
   /** Claude's own commands in another agent's chat: say so instead of running `claude`. */

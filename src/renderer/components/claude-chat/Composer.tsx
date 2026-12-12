@@ -233,7 +233,7 @@ export default function Composer(props: Props): React.ReactElement {
       onPlugins()
       return
     }
-    if (isClaude && suggest.kind === 'command' && value === LOGOUT_COMMAND.name) {
+    if (features.login && suggest.kind === 'command' && value === LOGOUT_COMMAND.name) {
       setSuggest(null)
       setText('')
       onLogout()
@@ -280,13 +280,13 @@ export default function Composer(props: Props): React.ReactElement {
       setSuggest(null)
       return
     }
-    if (command === LOGOUT_COMMAND.name) {
+    if (command === LOGOUT_COMMAND.name || (!isClaude && features.login && /^\/logout\s*$/i.test(trimmed))) {
       onLogout()
       setText('')
       setSuggest(null)
       return
     }
-    const login = isClaude ? parseLoginCommand(trimmed) : null
+    const login = features.login ? parseLoginCommand(trimmed, agent) : null
     if (login) {
       onLogin(login)
       setText('')

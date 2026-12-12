@@ -388,6 +388,7 @@ extension Inbox {
             pinned: o.isUnset("pinned") ? [] : try o.array("pinned").map { (v) throws(ProtocolError) in try parsePin(v) },
             // A malformed account is dropped, not the inbox.
             limits: o.isUnset("limits") ? nil : (try? o.array("limits"))?.compactMap { try? parsePlanLimit($0) },
+            codexLimits: o.isUnset("codexLimits") ? nil : (try? o.array("codexLimits"))?.compactMap { try? parsePlanLimit($0) },
             moves: o.isUnset("moves") ? [] : try o.array("moves").map { (v) throws(ProtocolError) in try parseMove(v) },
             secrets: o.isUnset("secrets") ? [] : try o.array("secrets").map { (v) throws(ProtocolError) in try parseSecretRequest(v) }
         )
@@ -578,6 +579,7 @@ extension Inbox {
         ]
         if !pinned.isEmpty { o["pinned"] = .array(pinned.map(\.json)) }
         if let limits, !limits.isEmpty { o["limits"] = .array(limits.map(\.json)) }
+        if let codexLimits, !codexLimits.isEmpty { o["codexLimits"] = .array(codexLimits.map(\.json)) }
         if !moves.isEmpty { o["moves"] = .array(moves.map(\.json)) }
         if !secrets.isEmpty { o["secrets"] = .array(secrets.map(\.json)) }
         return .object(o)

@@ -308,10 +308,13 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
     void window.api.chatLogin(tabId, method).catch(reportError)
   }, [tabId, reportError])
   const logout = useCallback(() => {
-    void confirmAction('Sign out of Claude?\n\nEvery Claude tab and terminal on this machine uses the same login.', { confirmLabel: 'Sign out' }).then(ok => {
+    const message = agent === 'codex'
+      ? 'Sign out of ChatGPT?\n\nEvery Codex tab and terminal on this machine uses the same login.'
+      : 'Sign out of Claude?\n\nEvery Claude tab and terminal on this machine uses the same login.'
+    void confirmAction(message, { confirmLabel: 'Sign out' }).then(ok => {
       if (ok) void window.api.chatLogout(tabId).catch(reportError)
     })
-  }, [tabId, reportError])
+  }, [tabId, agent, reportError])
 
   const respond = useCallback((promptId: string, response: ChatPromptResponse) => {
     markTaskInteracted(projectId, taskId)

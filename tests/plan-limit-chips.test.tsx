@@ -12,7 +12,13 @@ const account: PlanAccount = {
   models: [{ name: 'Fable', utilization: 22, resetsAt: '2999-01-01T00:00:00Z' }]
 }
 
-vi.mock('../src/renderer/planLimits', () => ({ usePlanLimits: () => [account] }))
+const codex: PlanAccount = {
+  agent: 'codex', email: 'me@example.com', plan: 'plus', readAt: 0, hosts: ['This Mac', 'hetzner'],
+  sevenDay: { utilization: 81, resetsAt: '2999-01-01T00:00:00Z' }
+}
+
+let accounts: PlanAccount[] = [account]
+vi.mock('../src/renderer/planLimits', () => ({ usePlanLimits: () => accounts }))
 
 afterEach(cleanup)
 
@@ -27,5 +33,30 @@ describe('PlanLimitChips', () => {
     expect(tip.textContent).toContain('5-hour limit')
     expect(tip.textContent).toContain('Weekly limit')
     expect(tip.textContent).toContain('Weekly · Fable22% used')
+  })
+
+  it('shows a Codex chip beside Claude\'s for the ChatGPT logins, with its own details', async () => {
+    accounts = [account, codex]
+    const { default: PlanLimitChips } = await import('../src/renderer/components/desk/PlanLimitChips')
+    render(<PlanLimitChips />)
+    const chip = screen.getByTestId('desk-status-plan-codex')
+    expect(chip.textContent).toContain('Codex')
+    expect(chip.textContent).toContain('81%')
+    expect(chip.getAttribute('aria-label')).toBe('Codex plan limits. me@example.com: weekly limit 81% used')
+    expect(screen.getByTestId('desk-status-plan').textContent).toContain('44%')
+    fireEvent.mouseEnter(chip)
+    const tip = screen.getByRole('tooltip')
+    expect(tip.textContent).toContain('plus')
+    expect(tip.textContent).toContain('Weekly limit81% used')
+    expect(tip.textContent).toContain('Used by This Mac, hetzner')
+    expect(tip.textContent).not.toContain('Fable')
+  })
+
+  it('shows only the Codex chip when no Claude login is known', async () => {
+    accounts = [codex]
+    const { default: PlanLimitChips } = await import('../src/renderer/components/desk/PlanLimitChips')
+    render(<PlanLimitChips />)
+    expect(screen.queryByTestId('desk-status-plan')).toBeNull()
+    expect(screen.getByTestId('desk-status-plan-codex')).toBeTruthy()
   })
 })

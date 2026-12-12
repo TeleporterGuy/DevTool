@@ -15,18 +15,22 @@ public struct Inbox: Codable, Sendable, Equatable {
     /// Claude plan limits per account, in the desktop's order (§4.4 `limits`);
     /// nil when the desktop knows no account or doesn't send them.
     public var limits: [InboxPlanLimit]?
+    /// Codex's ChatGPT plan limits per account (§4.4 `codexLimits`), each
+    /// with `isCodex` set; nil when the desktop knows none or doesn't send them.
+    public var codexLimits: [InboxPlanLimit]?
     /// Project moves the desktop drives, oldest first (§8.30 `moves`).
     public var moves: [InboxMove]
     /// The host's open secret prompts, oldest first (§8.32 `secrets`).
     public var secrets: [InboxSecretRequest]
 
     public init(desktop: InboxDesktop, generatedAt: Int64, projects: [InboxProject], pinned: [InboxPin] = [],
-                limits: [InboxPlanLimit]? = nil, moves: [InboxMove] = [], secrets: [InboxSecretRequest] = []) {
+                limits: [InboxPlanLimit]? = nil, codexLimits: [InboxPlanLimit]? = nil, moves: [InboxMove] = [], secrets: [InboxSecretRequest] = []) {
         self.desktop = desktop
         self.generatedAt = generatedAt
         self.projects = projects
         self.pinned = pinned
         self.limits = limits
+        self.codexLimits = codexLimits?.map { $0.asCodex() }
         self.moves = moves
         self.secrets = secrets
     }
@@ -39,6 +43,7 @@ public struct Inbox: Codable, Sendable, Equatable {
         pinned = try c.decodeIfPresent([InboxPin].self, forKey: .pinned) ?? []
         // A malformed account drops only itself.
         limits = (try? c.decodeIfPresent([LossyPlanLimit].self, forKey: .limits))?.compactMap(\.value)
+        codexLimits = (try? c.decodeIfPresent([LossyPlanLimit].self, forKey: .codexLimits))?.compactMap { $0.value?.asCodex() }
         moves = (try? c.decodeIfPresent([InboxMove].self, forKey: .moves)) ?? []
         secrets = (try? c.decodeIfPresent([InboxSecretRequest].self, forKey: .secrets)) ?? []
     }
@@ -143,10 +148,14 @@ public struct InboxMove: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-/// One Claude account's plan limits (§4.4 `limits`).
+/// One Claude account's plan limits (§4.4 `limits`), or one ChatGPT
+/// account's for Codex (`codexLimits`, `isCodex`).
 public struct InboxPlanLimit: Codable, Sendable, Equatable {
-    /// The Claude login email.
+    /// The Claude (or ChatGPT) login email.
     public var account: String
+    /// A ChatGPT login (Codex), from `codexLimits`. Not on the wire: the
+    /// list it came in says it.
+    public var isCodex: Bool = false
     /// Subscription type: "max", "pro", "team"…
     public var plan: String?
     public var fiveHour: ChatLimitWindow?
@@ -186,11 +195,24 @@ public struct InboxPlanLimit: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey { case account, plan, fiveHour, sevenDay, models }
 
+    /// The same limit marked as a ChatGPT login (Codex).
+    public func asCodex() -> InboxPlanLimit {
+        var limit = self
+        limit.isCodex = true
+        return limit
+    }
+
+    /// Tells a Claude login from a ChatGPT one with the same email.
+    public var key: String { isCodex ? "codex:\(account)" : account }
+
+    /// Whose plan it is: "Claude" or "Codex".
+    public var agentName: String { isCodex ? "Codex" : "Claude" }
+
     /// The part of the email before "@", or the whole email when another
-    /// account in `all` shares that part.
+    /// account of the same agent in `all` shares that part.
     public func shortName(among all: [InboxPlanLimit]) -> String {
         let short = Self.short(account)
-        let clash = all.contains { $0.account != account && Self.short($0.account) == short }
+        let clash = all.contains { $0.isCodex == isCodex && $0.account != account && Self.short($0.account) == short }
         return clash ? account : short
     }
 
@@ -208,18 +230,20 @@ public struct InboxPlanLimit: Codable, Sendable, Equatable {
 }
 
 extension InboxPlanLimit {
-    /// Every desktop's accounts in one list: first seen first, an account two
-    /// desktops send taken from the newer inbox.
+    /// Every desktop's accounts in one list: Claude's, then Codex's, each
+    /// first seen first, an account two desktops send taken from the newer inbox.
     public static func merged(_ inboxes: [Inbox]) -> [InboxPlanLimit] {
         var order: [String] = []
         var newest: [String: (at: Int64, limit: InboxPlanLimit)] = [:]
-        for inbox in inboxes {
-            for limit in inbox.limits ?? [] {
-                if let held = newest[limit.account] {
-                    if inbox.generatedAt > held.at { newest[limit.account] = (inbox.generatedAt, limit) }
-                } else {
-                    order.append(limit.account)
-                    newest[limit.account] = (inbox.generatedAt, limit)
+        for codex in [false, true] {
+            for inbox in inboxes {
+                for limit in (codex ? inbox.codexLimits : inbox.limits) ?? [] {
+                    if let held = newest[limit.key] {
+                        if inbox.generatedAt > held.at { newest[limit.key] = (inbox.generatedAt, limit) }
+                    } else {
+                        order.append(limit.key)
+                        newest[limit.key] = (inbox.generatedAt, limit)
+                    }
                 }
             }
         }

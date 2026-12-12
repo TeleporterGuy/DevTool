@@ -68,6 +68,8 @@ import { registerFileBrowserHandlers } from '../ipc/file-browser'
 import { registerGitHandlers } from '../ipc/git'
 import { TaskDiffWatch } from '../task-diff-watch'
 import { PlanLimits } from '../plan-limits'
+import { CodexLimitsPoller } from '../codex-limits'
+import { probeCodexAccount } from '../agent-chat/codex-account'
 import { registerPlanLimitsHandlers } from '../ipc/plan-limits'
 import { ClaudeModels } from '../claude-models'
 import { registerClaudeModelsHandlers } from '../ipc/claude-models'
@@ -416,6 +418,8 @@ export class HostServices {
   private readonly phones: HostServicesOptions['phones']
   /** Plan windows per claude.ai login, for the status bar and the phone's inbox; a desktop adds its servers'. */
   readonly planLimits: PlanLimits
+  /** Reads the ChatGPT login's windows now and then while no Codex chat does. */
+  private readonly codexLimits: CodexLimitsPoller
   /** The models Claude Code last offered, for the New task box's model chip. */
   private readonly claudeModels: ClaudeModels
   private readonly geminiModels: ClaudeModels
@@ -430,6 +434,20 @@ export class HostServices {
       // A server's own chats are named by its desktop, which knows what it calls it.
       selfLabel: this.isServer ? '' : 'This Mac',
       hostOfTab: (tabId) => this.sshHostOfTab(tabId)
+    })
+    this.codexLimits = new CodexLimitsPoller({
+      probe: async () => {
+        const executable = findAgentCli(agentCommandOverride('codex', this.config).trim() || 'codex', getShellEnv())
+        if (!executable) return null
+        return probeCodexAccount({
+          executable,
+          env: getShellEnv(),
+          wrap: (file, args) => conptySpawnArgv(file, args, { env: getShellEnv() }),
+          log: (message) => this.logDebug(message)
+        })
+      },
+      report: (account, usage) => this.planLimits.report('codex', account, usage),
+      lastRead: () => this.planLimits.lastRead('codex')
     })
     this.onTaskArchived = onTaskArchived ?? (() => {})
     const configDir = env.configDir
@@ -832,8 +850,11 @@ export class HostServices {
     this.chatManager.watch((tabId, event, state) => this.geminiModels.observe(tabId, event, state))
     this.geminiModels.subscribe(() => this.clients.broadcast('gemini-models-changed', this.geminiModels.list()))
     this.planLimits.subscribe(() => {
-      this.clients.broadcast(this.isServer ? SERVER_PLAN_LIMITS_CHANNEL : 'plan-limits-changed', this.isServer ? this.planLimits.own() : this.planLimits.accounts())
+      // A server's Claude logins first (all an older desktop reads), its ChatGPT ones second.
+      if (this.isServer) this.clients.broadcast(SERVER_PLAN_LIMITS_CHANNEL, this.planLimits.own('claude'), this.planLimits.own('codex'))
+      else this.clients.broadcast('plan-limits-changed', this.planLimits.accounts())
     })
+    this.codexLimits.start()
     this.mobileService = this.createMobileService()
     this.registerEventForwarders()
     void this.taskLanding.reconcile()
@@ -1638,6 +1659,7 @@ export class HostServices {
     this.mobileService?.stop()
     await this.externalMcp?.stop()
     this.taskUsage.stop()
+    this.codexLimits.stop()
     this.missingFoldersUnsub?.()
     this.missingFolders.stop()
     this.taskDiffs.stop()
@@ -2787,7 +2809,8 @@ export class HostServices {
         this.broadcastAgentActivity(tabId)
       },
       log: (message) => this.logDebug(message),
-      loginRemote: this.remoteClients
+      loginRemote: this.remoteClients,
+      ...(this.remoteClients || !this.env.openExternal ? {} : { openExternal: (url: string) => this.env.openExternal?.(url) })
     })
   }
 
@@ -2936,7 +2959,11 @@ export class HostServices {
     registerProjectSecretHandlers(projectIpc, this.projectSecretsIpcDeps())
     registerTokenUsageHandlers(ipc, { projectUsage: (projectId) => this.projectTokenUsage(projectId) })
     // A server answers its own logins (its desktop merges them); a desktop every one it knows.
-    registerPlanLimitsHandlers(ipc, { accounts: () => this.isServer ? this.planLimits.own() : this.planLimits.accounts() })
+    // A server keeps its ChatGPT logins to their own channel: an older desktop would take them for Claude's.
+    registerPlanLimitsHandlers(ipc, {
+      accounts: () => this.isServer ? this.planLimits.own('claude') : this.planLimits.accounts(),
+      ...(this.isServer ? { codexAccounts: () => this.planLimits.own('codex') } : {})
+    })
     registerClaudeModelsHandlers(ipc, { list: () => this.claudeModels.list(), geminiList: () => this.geminiModels.list() })
     // A server answers its own machine (its desktop merges it); a desktop every host it knows.
     registerTaskUsageHandlers(ipc, { snapshot: () => this.isServer ? this.taskUsage.own() : this.taskUsage.snapshot() })

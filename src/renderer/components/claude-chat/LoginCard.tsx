@@ -6,7 +6,14 @@ import { primaryBtn, quietBtn, secondaryBtn } from './PromptCards'
 const METHOD_LABELS: Record<ChatLoginMethod, string> = {
   claudeai: 'Claude account',
   console: 'Anthropic Console',
-  sso: 'SSO'
+  sso: 'SSO',
+  chatgpt: 'ChatGPT account',
+  device: 'ChatGPT with a device code'
+}
+
+/** The methods that sign in the same agent as `method`: Claude's three, or Codex's two. */
+function siblings(method: ChatLoginMethod): ChatLoginMethod[] {
+  return method === 'chatgpt' || method === 'device' ? ['chatgpt', 'device'] : ['claudeai', 'console', 'sso']
 }
 
 interface Props {
@@ -21,11 +28,13 @@ interface Props {
  * `/login`, above the composer: `claude auth login` running in main. Locally the
  * CLI opens the browser and finishes by itself; the pasted code is the way
  * through when it can't (a remote project, a browser that didn't open).
+ * Codex signs in through its app-server instead: in the browser, which opened
+ * on its own, or with a device code to enter on a page.
  */
 export default function LoginCard({ login, onSubmitCode, onRetry, onOpenUrl, onDismiss }: Props): React.ReactElement {
   const [code, setCode] = useState('')
   const running = login.status === 'running' || login.status === 'verifying'
-  const others = (Object.keys(METHOD_LABELS) as ChatLoginMethod[]).filter((method) => method !== login.method)
+  const others = siblings(login.method).filter((method) => method !== login.method)
 
   let body: React.ReactNode
   if (login.status === 'done') {
@@ -41,6 +50,29 @@ export default function LoginCard({ login, onSubmitCode, onRetry, onOpenUrl, onD
     )
   } else if (!login.url) {
     body = <div className="text-sm text-text-subtle italic">Starting sign-in…</div>
+  } else if (login.method === 'device') {
+    const url = login.url
+    body = (
+      <>
+        <div className="text-sm text-text-muted">Open the sign-in page, sign in to ChatGPT and enter this code:</div>
+        <div className="flex items-center gap-1.5">
+          <span className="font-mono text-base text-text tracking-wider select-all" aria-label="Device code">{login.code}</span>
+          <span className="flex-1" />
+          {login.code && <button type="button" className={quietBtn} onClick={() => { void navigator.clipboard?.writeText(login.code ?? '').catch(() => {}) }}>Copy code</button>}
+          <button type="button" className={primaryBtn} onClick={() => onOpenUrl(url)}>Open sign-in page</button>
+        </div>
+      </>
+    )
+  } else if (login.method === 'chatgpt') {
+    const url = login.url
+    body = (
+      <>
+        <div className="text-sm text-text-muted">Finish signing in in the browser window that opened. If it didn't open, open the sign-in page.</div>
+        <div className="flex gap-1.5">
+          <button type="button" className={secondaryBtn} onClick={() => onOpenUrl(url)}>Open sign-in page</button>
+        </div>
+      </>
+    )
   } else {
     const url = login.url
     body = (

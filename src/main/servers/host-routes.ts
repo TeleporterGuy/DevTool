@@ -238,6 +238,7 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   'token-usage-project': project0,
   // This desktop's tracker already holds its servers' logins.
   'plan-limits-get': 'local',
+  'codex-limits-get': 'local',
   // the models Claude Code last offered here (ipc/claude-models.ts): the New task box's list
   'claude-models-get': 'local',
   'gemini-models-get': 'local',
@@ -376,6 +377,8 @@ export const SERVER_PRIVATE_EVENTS: readonly string[] = [
   'external-mcp-state-changed',
   // DesktopRouting folds it into this desktop's own list.
   'server-plan-limits-changed',
+  // A desktop's own windows' list; a server sends its logins as server-plan-limits-changed.
+  'plan-limits-changed',
   // A desktop lists the models its own Claude offers.
   'claude-models-changed',
   'gemini-models-changed',

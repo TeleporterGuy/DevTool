@@ -3,6 +3,9 @@ import {
   composerCommands,
   LOGIN_COMMAND,
   LOGOUT_COMMAND,
+  CODEX_LOGIN_COMMAND,
+  CODEX_LOGOUT_COMMAND,
+  type ChatCommand,
   PERMISSIONS_COMMAND,
   PLUGINS_COMMAND,
   TERMINAL_ONLY_COMMANDS,
@@ -699,6 +702,8 @@ export class ChatBridge {
 
 /** Desktop-only: the phone has no sign-in card yet, so it keeps these terminal only. */
 const DESKTOP_AUTH_COMMANDS = new Set([LOGIN_COMMAND.name, LOGOUT_COMMAND.name])
+/** The sign-in commands the chat tab adds (Claude's and Codex's): a phone's chat runs neither. */
+const DESKTOP_ONLY_COMMANDS: ReadonlySet<ChatCommand> = new Set([LOGIN_COMMAND, LOGOUT_COMMAND, CODEX_LOGIN_COMMAND, CODEX_LOGOUT_COMMAND])
 
 /**
  * `chat.search` (§8.23): which items match, in the whole chat (not only the
@@ -719,7 +724,7 @@ export function searchChat(chat: ChatState, query: string): ChatSearchResult {
 export function chatCommands(chat: ChatState, agent: ChatAgent = 'claude'): ChatCommandsResult {
   const claude = agent === 'claude'
   return {
-    commands: composerCommands(chat.commands, agent).filter((command) => command !== LOGIN_COMMAND && command !== LOGOUT_COMMAND).map((command) => {
+    commands: composerCommands(chat.commands, agent).filter((command) => !DESKTOP_ONLY_COMMANDS.has(command)).map((command) => {
       const entry: ChatCommandEntry = { name: command.name }
       if (command.description) entry.description = command.description
       if (command.argumentHint) entry.argumentHint = command.argumentHint

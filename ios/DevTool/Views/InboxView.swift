@@ -183,7 +183,7 @@ struct InboxView: View {
         }
     }
 
-    /// Claude plan limits, one tile per account (§4.4 `limits`); nothing
+    /// Claude and Codex plan limits, one tile per account (§4.4 `limits`, `codexLimits`); nothing
     /// when no desktop sends them.
     @ViewBuilder
     private func limitsSection(now: Date) -> some View {

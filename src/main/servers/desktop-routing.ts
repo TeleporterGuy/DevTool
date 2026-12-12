@@ -11,7 +11,7 @@ import { fitChatImagesForLink } from './link-chat-images'
 import { streamGivesTaskWorktrees } from '../../shared/streams'
 import { LinkError, LinkErrorCode } from '../host/link/errors'
 import { SERVER_PLAN_LIMITS_CHANNEL, SERVER_TASK_USAGE_CHANNEL } from '../../shared/servers'
-import type { PlanAccount } from '../../shared/plan-limits'
+import type { PlanAccount, PlanAgent } from '../../shared/plan-limits'
 import { parseMachineUsage, type MachineUsage } from '../../shared/task-usage'
 import { OUTPUT_STYLE_SET_CHANNEL, type OutputStyle } from '../../shared/output-style'
 import { parseSecretRequests, SERVER_SECRET_REQUESTS_CHANNEL, type SecretRequest } from '../../shared/secrets'
@@ -32,7 +32,7 @@ export interface RoutedHost {
   getProjectsData(): ProjectsData
   onProjectsChanged(listener: (data: ProjectsData) => void): () => void
   /** The plan windows per login, which hold each server's too. */
-  planLimits?: { setForeign(serverId: string, label: string, accounts: PlanAccount[] | null): void }
+  planLimits?: { setForeign(serverId: string, label: string, accounts: PlanAccount[] | null, agent?: PlanAgent): void }
   /** CPU and memory per tab, which holds each online server's too. */
   taskUsage?: { setForeign(serverId: string, label: string, usage: MachineUsage | null): void }
   /** The open `request_secret` prompts, which hold each online server's too. */
@@ -154,7 +154,11 @@ export class DesktopRouting {
   attachHub(hub: RoutingHub): void {
     this.hub = hub
     hub.onEvent((event) => {
-      if (event.ch === SERVER_PLAN_LIMITS_CHANNEL) this.setServerPlanLimits(event.serverId, event.args[0])
+      if (event.ch === SERVER_PLAN_LIMITS_CHANNEL) {
+        this.setServerPlanLimits(event.serverId, event.args[0])
+        // A server that knows Codex sends its ChatGPT logins second; an older one sends none.
+        if (event.args.length > 1) this.setServerPlanLimits(event.serverId, event.args[1], 'codex')
+      }
       if (event.ch === SERVER_TASK_USAGE_CHANNEL) this.setServerTaskUsage(event.serverId, event.args[0])
       if (event.ch === SERVER_SECRET_REQUESTS_CHANNEL) this.setServerSecretRequests(event.serverId, event.args[0])
       this.router.deliver(event)
@@ -206,16 +210,17 @@ export class DesktopRouting {
       if (this.serverNames.has(serverId)) continue
       this.planLimitServers.delete(serverId)
       this.host?.planLimits?.setForeign(serverId, '', null)
+      this.host?.planLimits?.setForeign(serverId, '', null, 'codex')
     }
   }
 
-  /** A server's own logins (its push or its answer), named for the status bar as the server is. */
-  private setServerPlanLimits(serverId: string, value: unknown): void {
+  /** A server's own logins of `agent` (its push or its answer), named for the status bar as the server is. */
+  private setServerPlanLimits(serverId: string, value: unknown, agent?: PlanAgent): void {
     if (!Array.isArray(value)) return
     const accounts = value.filter((a): a is PlanAccount =>
       typeof a === 'object' && a !== null && typeof a.email === 'string' && a.email !== '' && Array.isArray(a.hosts))
     this.planLimitServers.add(serverId)
-    this.host?.planLimits?.setForeign(serverId, this.serverNames.get(serverId) ?? `server ${serverId.slice(0, 6)}`, accounts)
+    this.host?.planLimits?.setForeign(serverId, this.serverNames.get(serverId) ?? `server ${serverId.slice(0, 6)}`, accounts, agent)
   }
 
   /** A server's own machine (its push or its answer); only while it is online. */
@@ -318,6 +323,12 @@ export class DesktopRouting {
     } catch (err) {
       // An older server has no such channel: it shows no logins.
       this.deps.log(`servers planLimitsRefresh server=${serverId} error=${err instanceof Error ? err.message : String(err)}`)
+    }
+    try {
+      this.setServerPlanLimits(serverId, await hub.call(serverId, MAIN_CLIENT_ID, 'codex-limits-get'), 'codex')
+    } catch (err) {
+      // A server older than Codex's logins: it shows none.
+      this.deps.log(`servers codexLimitsRefresh server=${serverId} error=${err instanceof Error ? err.message : String(err)}`)
     }
   }
 

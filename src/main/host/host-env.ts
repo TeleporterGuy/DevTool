@@ -27,6 +27,8 @@ export interface HostEnv {
   images: ImageCodec
   /** Moves a file or folder to the system Trash. Absent: the freedesktop.org Trash in the home folder. */
   trashItem?(fullPath: string): Promise<void>
+  /** Opens a web page in this machine's browser (a desktop; a server has none). */
+  openExternal?(url: string): void
   /** The debug log (`<configDir>/debug.log`). */
   log(message: string): void
 }

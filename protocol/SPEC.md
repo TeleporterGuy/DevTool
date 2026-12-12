@@ -244,6 +244,9 @@ Desktop rules (a server follows them too):
                "fiveHour": { "used": 42, "resetsAt": 1793412000000 },
                "sevenDay": { "used": 61, "resetsAt": 1793700000000 },
                "models": [{ "name": "Fable", "used": 22, "resetsAt": 1793700000000 }] }],
+  "codexLimits": [{ "account": "me@example.com", "plan": "plus",
+                    "fiveHour": { "used": 12, "resetsAt": 1793412000000 },
+                    "sevenDay": { "used": 30, "resetsAt": 1793700000000 } }],
   "moves": [{ "id": "…", "projectId": "…", "projectName": "web-dashboard", "from": "This Mac", "to": "Lab",
               "state": "sending", "percent": 45, "updatedAt": 1790000000000 }]
 }
@@ -272,6 +275,7 @@ Desktop rules (a server follows them too):
 - Archived streams and tasks are never sent, nor is anything inside an archived stream. Ephemeral-but-spent projects (no open task left) and projects with `hideFromMobile: true` are excluded. Filtering happens before encryption.
 - `projects` follows the desktop's `projectOrder`.
 - `limits` is the Claude plan windows of every claude.ai login the desktop's Claude chats run on (this machine, its SSH boxes and its DevTool servers), one entry per login, sorted by `account` (the login's email). `plan` is the subscription as Claude Code names it (`max`, `pro`, `team`…). `fiveHour` and `sevenDay` have the chat meter's shape (§6.2): `used` in percent, `resetsAt` in Unix ms; each is absent until a chat on that login has read it. `models` lists the plan's per-model weekly windows (`name` as claude.ai labels the model, e.g. `Fable`, then the same `used`/`resetsAt`), in claude.ai's order; absent when the plan has none. A desktop reads them from its running chats, so they are as of the last read; a window whose `resetsAt` has passed has reset, and a phone shows it as unused. The field is absent when no login is known (API-key and cloud-provider sessions have none). A chat's own `usage` (§6.2) keeps its windows too.
+- `codexLimits` is the same for Codex: the ChatGPT plan windows of every ChatGPT login the desktop's Codex chats run on (this machine and its DevTool servers), in `limits`' shape. `account` is the ChatGPT login's email and `plan` the ChatGPT plan as Codex names it (`plus`, `pro`, `team`…). A plan may have only some of the windows (a weekly one only, say). A desktop also reads them now and then while no Codex chat is open. It is a separate field so that a phone that doesn't know it never mistakes a ChatGPT login for a claude.ai one; such a phone shows Claude's tiles only. The field is absent when no ChatGPT login is known.
 - `pinned` is the desktop sidebar's Pinned list in its order: a project, a stream when `streamId` is set, or a task when `taskId` is set (its `streamId` is then the stream holding the task now). A pin whose project, stream or task isn't in `projects` (hidden, spent, archived, gone) is left out, and the field is absent when nothing is left. A phone ignores a pin it can't resolve. A pinned stream shows its tasks under it; its tasks are not pinned by themselves.
 
 ## 5. Test vectors (`protocol/vectors/`)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { PlanLimits } from '../src/main/plan-limits'
-import { accountLabel, busiestAccount, currentWindow, mergePlanAccounts, type PlanAccount } from '../src/shared/plan-limits'
+import { accountLabel, busiestAccount, currentWindow, mergePlanAccounts, planAccountKey, planAccountsOf, type PlanAccount } from '../src/shared/plan-limits'
 import { emptyChatState, reduceChat, type ChatEvent, type ChatState } from '../src/shared/claude-chat'
 
 function tracker(now = 1000, ssh: Record<string, string> = {}): PlanLimits {
@@ -76,7 +76,72 @@ describe('PlanLimits', () => {
   })
 })
 
+describe('PlanLimits with Codex', () => {
+  const codexState = (): ChatState => reduceChat(emptyChatState(), { t: 'meta', info: { agent: 'codex' } })
+  const codexMeta = (email: string, sevenDay: number): ChatEvent => ({
+    t: 'meta', info: { account: { email, plan: 'plus' } }, usage: { sevenDay: { utilization: sevenDay } }
+  })
+
+  it("keeps a ChatGPT login apart from a claude.ai login with the same email", () => {
+    const limits = tracker(1000)
+    feed(limits, 'claude', emptyChatState(), meta('me@example.com', 40))
+    feed(limits, 'codex', codexState(), codexMeta('me@example.com', 7))
+    expect(limits.accounts().map(a => [a.agent, a.email, a.plan, a.hosts])).toEqual([
+      [undefined, 'me@example.com', 'max', ['This Mac']],
+      ['codex', 'me@example.com', 'plus', ['This Mac']]
+    ])
+    expect(limits.own('claude').map(a => a.agent)).toEqual([undefined])
+    expect(limits.own('codex').map(a => a.sevenDay?.utilization)).toEqual([7])
+    expect(limits.lastRead('codex')).toBe(1000)
+    expect(limits.lastRead(undefined)).toBe(1000)
+  })
+
+  it('takes a host off its ChatGPT login when Codex signs out', () => {
+    const limits = tracker(1000)
+    const state = feed(limits, 'codex', codexState(), codexMeta('me@example.com', 7))
+    feed(limits, 'codex', state, { t: 'meta', info: { account: undefined } })
+    expect(limits.accounts()[0].hosts).toEqual([])
+    expect(limits.lastRead('codex')).toBe(0)
+  })
+
+  it('ignores Pi and Gemini chats', () => {
+    const limits = tracker(1000)
+    const pi = reduceChat(emptyChatState(), { t: 'meta', info: { agent: 'pi' } })
+    feed(limits, 'pi', pi, codexMeta('me@example.com', 7))
+    expect(limits.accounts()).toEqual([])
+  })
+
+  it('takes a background read for this host', () => {
+    const limits = tracker(5000)
+    limits.report('codex', { email: 'me@example.com', plan: 'pro' }, { fiveHour: { utilization: 3 } })
+    expect(limits.accounts()).toEqual([
+      { agent: 'codex', email: 'me@example.com', plan: 'pro', fiveHour: { utilization: 3 }, readAt: 5000, hosts: ['This Mac'] }
+    ])
+  })
+
+  it("keeps a server's ChatGPT logins in a list of their own", () => {
+    const limits = tracker(1000)
+    limits.setForeign('srv', 'hetzner', [{ email: 'me@example.com', fiveHour: { utilization: 5 }, readAt: 2000, hosts: [''] }])
+    limits.setForeign('srv', 'hetzner', [{ email: 'me@example.com', sevenDay: { utilization: 9 }, readAt: 2000, hosts: [''] }], 'codex')
+    expect(limits.accounts().map(a => [a.agent, a.hosts])).toEqual([[undefined, ['hetzner']], ['codex', ['hetzner']]])
+    // An entry claiming to be Codex's on the Claude list is Claude's there.
+    limits.setForeign('old', 'box', [{ agent: 'codex', email: 'x@y', fiveHour: { utilization: 1 }, readAt: 1, hosts: [''] }])
+    expect(limits.accounts().find(a => a.email === 'x@y')?.agent).toBeUndefined()
+    limits.setForeign('srv', '', null, 'codex')
+    expect(limits.accounts().map(a => a.agent)).toEqual([undefined, undefined])
+  })
+})
+
 describe('plan-limits helpers', () => {
+  it('merges a claude.ai and a ChatGPT login with the same email as two, Claude first', () => {
+    const codex: PlanAccount = { agent: 'codex', email: 'a@y', readAt: 1, hosts: ['A'] }
+    const claude: PlanAccount = { email: 'b@y', readAt: 1, hosts: ['A'] }
+    const sameEmail: PlanAccount = { email: 'a@y', readAt: 1, hosts: ['B'] }
+    expect(mergePlanAccounts([[codex, claude], [sameEmail]])).toEqual([sameEmail, claude, codex])
+    expect(planAccountsOf([codex, claude], 'codex')).toEqual([codex])
+    expect(planAccountKey(codex)).toBe('codex:a@y')
+  })
+
   it('lets the latest read win when merging', () => {
     const a: PlanAccount = { email: 'x@y', fiveHour: { utilization: 1 }, readAt: 5, hosts: ['A'] }
     const b: PlanAccount = { email: 'x@y', fiveHour: { utilization: 2 }, readAt: 3, hosts: ['B', 'A'] }

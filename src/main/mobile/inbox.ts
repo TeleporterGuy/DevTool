@@ -365,7 +365,7 @@ export function buildInbox(
   runs: StreamRunLookup = () => [],
   /** Tasks' lines added and removed (§4.4 `diff`). */
   diffs: TaskDiffLookup = () => undefined,
-  /** Plan windows per claude.ai login (§4.4 `limits`). */
+  /** Plan windows per claude.ai login (§4.4 `limits`) and per ChatGPT login (`codexLimits`). */
   planAccounts: readonly PlanAccount[] = [],
   /** Project moves (§8.30): this host's projects moving away, and the moves a desktop drives. */
   moves: { moving: ReadonlySet<string>; list: readonly MobileMove[] } = { moving: new Set(), list: [] },
@@ -380,8 +380,11 @@ export function buildInbox(
   }
   const pinned = buildPinned(data, visible)
   if (pinned.length > 0) inbox.pinned = pinned
-  const limits = planAccounts.map(wirePlanLimit)
+  // ChatGPT logins (Codex) go in a field of their own: an older phone would take them for claude.ai ones.
+  const limits = planAccounts.filter((account) => !account.agent).map(wirePlanLimit)
   if (limits.length > 0) inbox.limits = limits
+  const codexLimits = planAccounts.filter((account) => account.agent === 'codex').map(wirePlanLimit)
+  if (codexLimits.length > 0) inbox.codexLimits = codexLimits
   if (moves.list.length > 0) inbox.moves = [...moves.list]
   const visibleIds = new Set(visible.map((project) => project.id))
   const secrets = secretRequests.filter((request) => visibleIds.has(request.projectId)).map(wireSecretRequest)
@@ -425,5 +428,5 @@ export function wirePlanLimit(account: PlanAccount): MobileInboxPlanLimit {
 
 /** Everything but `generatedAt`: equal keys mean the phone would see nothing new. */
 export function inboxContentKey(inbox: MobileInbox): string {
-  return JSON.stringify({ desktop: inbox.desktop, projects: inbox.projects, pinned: inbox.pinned, limits: inbox.limits, secrets: inbox.secrets })
+  return JSON.stringify({ desktop: inbox.desktop, projects: inbox.projects, pinned: inbox.pinned, limits: inbox.limits, codexLimits: inbox.codexLimits, secrets: inbox.secrets })
 }

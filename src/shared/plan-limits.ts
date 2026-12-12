@@ -7,10 +7,15 @@ import type { ChatLimitWindow, ChatModelLimitWindow } from './claude-chat'
  * hosts show once.
  */
 
-/** One claude.ai login's plan windows, as the hosts that use it last read them. */
+/** Whose plan a login is: absent for a claude.ai login, `codex` for a ChatGPT one (Codex chats). */
+export type PlanAgent = 'codex'
+
+/** One claude.ai (or ChatGPT) login's plan windows, as the hosts that use it last read them. */
 export interface PlanAccount {
+  /** Absent: a claude.ai login (older hosts send only those). `codex`: a ChatGPT login. */
+  agent?: PlanAgent
   email: string
-  /** `max`, `pro`, `team`… as the CLI reports it. */
+  /** `max`, `pro`, `team`… as the CLI reports it (`plus`, `pro`… for ChatGPT). */
   plan?: string
   fiveHour?: ChatLimitWindow
   sevenDay?: ChatLimitWindow
@@ -27,19 +32,31 @@ export interface PlanAccount {
  * windows win and the hosts add up.
  */
 export function mergePlanAccounts(lists: ReadonlyArray<readonly PlanAccount[]>): PlanAccount[] {
-  const byEmail = new Map<string, PlanAccount>()
+  const byKey = new Map<string, PlanAccount>()
   for (const list of lists) {
     for (const account of list) {
-      const seen = byEmail.get(account.email)
+      const key = planAccountKey(account)
+      const seen = byKey.get(key)
       if (!seen) {
-        byEmail.set(account.email, { ...account, hosts: [...account.hosts] })
+        byKey.set(key, { ...account, hosts: [...account.hosts] })
         continue
       }
       const hosts = [...seen.hosts, ...account.hosts.filter(host => !seen.hosts.includes(host))]
-      byEmail.set(account.email, account.readAt > seen.readAt ? { ...account, hosts } : { ...seen, hosts })
+      byKey.set(key, account.readAt > seen.readAt ? { ...account, hosts } : { ...seen, hosts })
     }
   }
-  return [...byEmail.values()].sort((a, b) => a.email.localeCompare(b.email))
+  // Claude's logins first, then ChatGPT's; by email within each.
+  return [...byKey.values()].sort((a, b) => (a.agent ?? '').localeCompare(b.agent ?? '') || a.email.localeCompare(b.email))
+}
+
+/** What tells two logins apart: the same email can be a claude.ai and a ChatGPT login. */
+export function planAccountKey(account: Pick<PlanAccount, 'agent' | 'email'>): string {
+  return account.agent ? `${account.agent}:${account.email}` : account.email
+}
+
+/** The logins of one agent: Claude's (`undefined`) or Codex's. */
+export function planAccountsOf(accounts: readonly PlanAccount[], agent: PlanAgent | undefined): PlanAccount[] {
+  return accounts.filter(account => account.agent === agent)
 }
 
 /** A window as it stands at `now`: once its reset has passed, none of the new one is used yet. */
