@@ -26,6 +26,7 @@
         "defaultEffort": { "type": "string" },
         "efforts": { "type": "array", "items": { "type": "string" } },
         "effortLabel": { "type": "string", "description": "The effort picker's name when not \"Effort\" (Pi: \"Thinking\")" },
+        "fast": { "type": "boolean", "description": "Codex's Fast switch: present when the running model has a Fast tier, true while on (desktops that list chat.fast)" },
         "modes": {
           "description": "The agent's mode picker (Codex's presets); [] = no modes (Pi); absent = the task.new modes",
           "type": "array",

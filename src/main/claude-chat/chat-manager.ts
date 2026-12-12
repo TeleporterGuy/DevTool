@@ -131,6 +131,8 @@ interface ChatRuntime {
   model?: string
   permissionMode?: string
   effort?: string
+  /** Codex: the service tier (Fast) its turns ask for. */
+  serviceTier?: string
   /** Finished `!command`s whose output goes to Claude with the next message. */
   bashContext: { id: string; blocks: string[] }[]
   /** Messages sent with `queue` mid-turn, waiting for the turn to end. */
@@ -644,6 +646,15 @@ export class ClaudeChatManager {
     else this.emit(runtime, { t: 'meta', info: { effort } })
   }
 
+  /** Codex's Fast: the service tier its turns ask for, live when it is running. */
+  async setServiceTier(tabId: string, tier: string | undefined): Promise<void> {
+    const runtime = this.runtimes.get(tabId)
+    if (!runtime) return
+    runtime.serviceTier = tier
+    if (runtime.session?.setServiceTier && !runtime.session.isEnded()) await runtime.session.setServiceTier(tier)
+    else this.emit(runtime, { t: 'meta', info: { serviceTier: tier } })
+  }
+
   /** `/plugins`: what the user's own `claude` has installed and can install, seen from `cwd`. */
   listPlugins(cwd: string): Promise<PluginCatalog> {
     return listPlugins(this.pluginCli(), cwd)
@@ -836,6 +847,7 @@ export class ClaudeChatManager {
       model: runtime.model,
       permissionMode: runtime.permissionMode,
       effort: runtime.effort,
+      serviceTier: runtime.serviceTier,
       wrap: this.deps.wrapSpawn,
       onEvent: (event: ChatEvent): void => {
         if (runtime.session === session) this.emit(runtime, event)

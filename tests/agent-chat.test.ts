@@ -107,6 +107,8 @@ describe('codex translation', () => {
       .toEqual([{ kind: 'user', id: 'u', text: 'q', images: 1 }, { kind: 'notice', id: 't:end', text: 'Interrupted', tone: 'muted' }])
     expect(codexModels([{ id: 'a', displayName: 'A', hidden: false, supportedReasoningEfforts: [{ reasoningEffort: 'low' }] }, { id: 'b', hidden: true }]))
       .toEqual([{ value: 'a', displayName: 'A', supportedEffortLevels: ['low'] }])
+    expect(codexModels([{ id: 'f', displayName: 'F', isDefault: true, defaultReasoningEffort: 'low', serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x' }, { id: '' }] }]))
+      .toEqual([{ value: 'f', displayName: 'F', defaultEffort: 'low', isDefault: true, serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x' }] }])
     expect(codexContextUsage({ last: { inputTokens: 100, outputTokens: 5 }, modelContextWindow: 1000 })).toEqual({ contextTokens: 105, contextMax: 1000 })
     expect(codexRateLimits({ primary: { usedPercent: 49, windowDurationMins: 10080, resetsAt: 0 }, secondary: null }))
       .toEqual({ sevenDay: { utilization: 49, resetsAt: '1970-01-01T00:00:00.000Z' } })
@@ -203,7 +205,10 @@ describe('codex chat session', () => {
     await expect.poll(() => chats.snapshot('tab')?.state.process).toBe('running')
     const ready = chats.snapshot('tab')?.state
     expect(ready?.info).toMatchObject({ agent: 'codex', sessionId: 'thread-new', permissionMode: 'ask' })
-    expect(ready?.models).toEqual([{ value: 'gpt-x', displayName: 'GPT X', description: 'fast', supportedEffortLevels: ['low', 'high'] }])
+    expect(ready?.models).toEqual([{
+      value: 'gpt-x', displayName: 'GPT X', description: 'fast', supportedEffortLevels: ['low', 'high'],
+      defaultEffort: 'medium', isDefault: true, serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x speed' }]
+    }])
     expect(hooks).toContain('SessionStart')
 
     await chats.send('tab', 'list files')
@@ -244,6 +249,20 @@ describe('codex chat session', () => {
     await expect.poll(() => bodies.find((b) => b.hook_event_name === 'StopFailure')).toMatchObject({ error: 'bad_request', error_message: message })
     expect(bodies.some((b) => b.hook_event_name === 'Stop')).toBe(false)
     expect(chats.snapshot('tab')!.state.items).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'notice', text: message, tone: 'error' })]))
+  }, 20_000)
+
+  it('starts on the picked service tier and switches it live', async () => {
+    const { chats } = manager()
+    await chats.attach('win', 'tab', config('codex', 'fresh-id'))
+    await chats.setServiceTier('tab', 'priority')
+    expect(chats.snapshot('tab')?.state.info.serviceTier).toBe('priority')
+    await chats.send('tab', 'list files')
+    await expect.poll(() => chats.snapshot('tab')?.state.pending.length).toBe(1)
+    chats.respond('tab', chats.snapshot('tab')!.state.pending[0].id, { behavior: 'allow' })
+    await expect.poll(() => chats.snapshot('tab')?.state.items.find((item) => item.id === 'msg-1')).toMatchObject({ text: 'Done (priority).' })
+    // Off: Codex's standard tier, sent to the running thread.
+    await chats.setServiceTier('tab', 'default')
+    expect(chats.snapshot('tab')?.state.info.serviceTier).toBe('default')
   }, 20_000)
 
   it('resumes a known thread with its history', async () => {

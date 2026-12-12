@@ -410,8 +410,10 @@ struct ChatScreen: View {
             if model.showingCache {
                 cachedNote
             } else if let status = model.view?.status, status.settings != nil || status.usage != nil {
-                ChatControlsBar(status: status, editable: canChangeSettings) { mode, model, effort in
+                ChatControlsBar(status: status, editable: canChangeSettings, fastEditable: canChangeFast) { mode, model, effort in
                     Task { await self.model.updateSettings(mode: mode, model: model, effort: effort) }
+                } setFast: { fast in
+                    Task { await self.model.updateSettings(fast: fast) }
                 }
             }
             if let suggestions {
@@ -506,6 +508,11 @@ struct ChatScreen: View {
     /// The desktop answers `chat.settings` and is reachable.
     private var canChangeSettings: Bool {
         !readOnly && app.supports(DesktopFeature.chatSettings, on: route.desktopId)
+    }
+
+    /// The desktop's `chat.settings` also takes `fast` (`chat.fast`).
+    private var canChangeFast: Bool {
+        canChangeSettings && app.supports(DesktopFeature.chatFast, on: route.desktopId)
     }
 
     private var canSend: Bool {

@@ -298,12 +298,14 @@ public struct ChatSettings: Sendable, Equatable {
     public var efforts: [String]
     /// The effort picker's name when it isn't "Effort" (Pi: "Thinking").
     public var effortLabel: String?
+    /// Codex's Fast switch (`chat.fast`): nil = the model has no Fast tier; true while on.
+    public var fast: Bool?
     /// The agent's own mode picker rows; empty = no modes (Pi); nil = Claude's (`TaskOp.modes`).
     public var modes: [ChatModelOption]?
 
     public init(model: String? = nil, modelName: String? = nil, models: [ChatModelOption] = [],
                 effort: String? = nil, defaultEffort: String? = nil, efforts: [String] = [],
-                effortLabel: String? = nil, modes: [ChatModelOption]? = nil) {
+                effortLabel: String? = nil, fast: Bool? = nil, modes: [ChatModelOption]? = nil) {
         self.model = model
         self.modelName = modelName
         self.models = models
@@ -311,6 +313,7 @@ public struct ChatSettings: Sendable, Equatable {
         self.defaultEffort = defaultEffort
         self.efforts = efforts
         self.effortLabel = effortLabel
+        self.fast = fast
         self.modes = modes
     }
 }
@@ -837,12 +840,15 @@ public struct ChatSettingsParams: Sendable, Equatable {
     public var mode: String?
     public var model: String?
     public var effort: String?
+    /// Codex's Fast tier on or off (desktops that list `chat.fast`).
+    public var fast: Bool?
 
-    public init(tabId: String, mode: String? = nil, model: String? = nil, effort: String? = nil) {
+    public init(tabId: String, mode: String? = nil, model: String? = nil, effort: String? = nil, fast: Bool? = nil) {
         self.tabId = tabId
         self.mode = mode
         self.model = model
         self.effort = effort
+        self.fast = fast
     }
 }
 
@@ -1057,6 +1063,7 @@ extension ChatSettings {
                 return s
             },
             effortLabel: try f.optStr("effortLabel"),
+            fast: f.isUnset("fast") ? nil : try f.bool("fast"),
             modes: f.isUnset("modes") ? nil : try f.array("modes").map { (v) throws(ProtocolError) -> ChatModelOption in
                 let m = try Fields(v, "mode")
                 return ChatModelOption(value: try m.str("value"), label: try m.str("label"), description: try m.optStr("description"))
@@ -1077,6 +1084,7 @@ extension ChatSettings {
         if let defaultEffort { o["defaultEffort"] = .string(defaultEffort) }
         o["efforts"] = .array(efforts.map { .string($0) })
         if let effortLabel { o["effortLabel"] = .string(effortLabel) }
+        if let fast { o["fast"] = .bool(fast) }
         if let modes {
             o["modes"] = .array(modes.map { m in
                 var row: JSONObject = ["value": .string(m.value), "label": .string(m.label)]
@@ -1777,9 +1785,10 @@ extension ChatSettingsParams {
     public static func parse(_ value: JSONValue?) throws(ProtocolError) -> ChatSettingsParams {
         let o = try Fields(value, "params")
         let params = ChatSettingsParams(tabId: try o.str("tabId"), mode: try o.optStr("mode"),
-                                        model: try o.optStr("model"), effort: try o.optStr("effort"))
+                                        model: try o.optStr("model"), effort: try o.optStr("effort"),
+                                        fast: o.isUnset("fast") ? nil : try o.bool("fast"))
         if let mode = params.mode, !TaskOp.settingsModes.contains(mode) { throw ProtocolError("unknown mode \(mode)") }
-        if params.mode == nil && params.model == nil && params.effort == nil { throw ProtocolError("nothing to change") }
+        if params.mode == nil && params.model == nil && params.effort == nil && params.fast == nil { throw ProtocolError("nothing to change") }
         return params
     }
 
@@ -1788,6 +1797,7 @@ extension ChatSettingsParams {
         if let mode { fields["mode"] = .string(mode) }
         if let model { fields["model"] = .string(model) }
         if let effort { fields["effort"] = .string(effort) }
+        if let fast { fields["fast"] = .bool(fast) }
         return .object(fields)
     }
 }

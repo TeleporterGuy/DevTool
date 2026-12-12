@@ -3,7 +3,9 @@ import { isChatTabType } from '../../../shared/types'
 import type { ChatImage } from '../../../shared/claude-chat'
 import { canHaveMainTaskWorktrees, findMainStream, streamDirectory, streamGivesTaskWorktrees, taskDirectory, taskWorktreesSupported } from '../../../shared/streams'
 import { isTaskWorking, type StatusOf } from '../sidebar/closeRules'
-import { availablePromptAgents, pickPromptAgent } from '../promptBox'
+import { availablePromptAgents, isCodexAgent, pickPromptAgent } from '../promptBox'
+import { codexStartPrompt, rememberedCodexPicks, resolveCodexPicks } from '../../../shared/codex-options'
+import type { ChatModelOption } from '../../../shared/claude-chat'
 import type { NewTaskSubmission } from '../newTask'
 import { autopilotSupported } from '../../../shared/autopilot'
 import { fuzzyMatch } from '../../palette/fuzzy'
@@ -126,6 +128,22 @@ export function deskSubmission(
         } } }
       : { terminal: { command: prompt } })
   }
+}
+
+/**
+ * A Codex task from the desk's box or the ⌘K bar starts on the picks the prompt
+ * boxes remember: model, effort, Fast, and the mode (Autopilot's auto wins).
+ */
+export function withCodexPicks(
+  submission: NewTaskSubmission,
+  config: Partial<Pick<AppConfig, 'promptBoxCodexMode' | 'promptBoxCodexModel' | 'promptBoxCodexEffort' | 'promptBoxCodexFast'>>,
+  models: readonly ChatModelOption[]
+): NewTaskSubmission {
+  const start = submission.start
+  if (!start || !isCodexAgent(start.agent)) return submission
+  const mode = start.prompt.mode ?? (config.promptBoxCodexMode || undefined)
+  const picks = codexStartPrompt(models, resolveCodexPicks(models, rememberedCodexPicks(config)))
+  return { ...submission, start: { ...start, prompt: { ...start.prompt, ...(mode ? { mode } : {}), ...picks } } }
 }
 
 /** Whether a new task in `stream` gets a worktree of its own (a task-worktree stream in a project that has them). */

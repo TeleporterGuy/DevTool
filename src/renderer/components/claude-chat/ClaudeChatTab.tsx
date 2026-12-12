@@ -192,6 +192,7 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
         if (first.mode) await window.api.chatSetMode(tabId, first.mode)
         if (first.model) await window.api.chatSetModel(tabId, first.model)
         if (first.effort) await window.api.chatSetEffort(tabId, first.effort)
+        if (first.serviceTier) await window.api.chatSetServiceTier(tabId, first.serviceTier)
         await window.api.chatSend(tabId, first.text, first.images)
         leaveAfterSend(projectId, taskId)
       })().catch((err: unknown) => {

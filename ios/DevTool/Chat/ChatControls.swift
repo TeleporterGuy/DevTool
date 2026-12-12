@@ -14,14 +14,18 @@ enum PermissionModes {
 
 /// The desktop composer's pickers and meter above the phone's composer: permission
 /// mode (the agent's own when the desktop sends them; none for Pi), model and
-/// effort menus, then the plan limits. Tapping the meter shows the
+/// effort menus, Codex's Fast switch, then the plan limits. Tapping the meter shows the
 /// details, with when each window resets.
 struct ChatControlsBar: View {
     let status: ChatStatus
     /// False on a desktop without `chat.settings`, or while offline: the chips only show.
     let editable: Bool
+    /// False also on a desktop without `chat.fast`: the Fast chip only shows.
+    let fastEditable: Bool
     /// One of mode, model or effort; "" for model or effort is the default.
     let change: (_ mode: String?, _ model: String?, _ effort: String?) -> Void
+    /// Turns Codex's Fast tier on or off.
+    let setFast: (Bool) -> Void
 
     @State private var showingUsage = false
 
@@ -33,6 +37,7 @@ struct ChatControlsBar: View {
                     if let settings = status.settings {
                         modelMenu(settings)
                         if !settings.efforts.isEmpty { effortMenu(settings) }
+                        if let fast = settings.fast { fastToggle(fast) }
                     }
                 }
             }
@@ -125,6 +130,28 @@ struct ChatControlsBar: View {
         }
         .disabled(!editable)
         .accessibilityLabel("\(name): \(label)")
+    }
+
+    /// Codex's Fast speed tier: a chip that flips it, lit while on.
+    private func fastToggle(_ on: Bool) -> some View {
+        Button { setFast(!on) } label: {
+            HStack(spacing: 4) {
+                Image(systemName: on ? "bolt.fill" : "bolt")
+                    .imageScale(.small)
+                Text("Fast")
+                    .lineLimit(1)
+            }
+            .foregroundStyle(on ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(on ? AnyShapeStyle(Color.orange.opacity(0.15)) : AnyShapeStyle(Color(.secondarySystemBackground)), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!fastEditable)
+        .accessibilityLabel("Fast")
+        .accessibilityValue(on ? "On" : "Off")
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// A picker binding that reads the current value and sends a change; the

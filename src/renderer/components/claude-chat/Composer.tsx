@@ -24,6 +24,7 @@ import {
   type ChatUsage
 } from '../../../shared/claude-chat'
 import ChipMenu from './ChipMenu'
+import { CodexFastChip } from './FastChip'
 import UsageMeter from './UsageMeter'
 import { menuCls } from '../ui'
 import { onAgentInsert } from '../../agentLink/linkToAgent'
@@ -450,6 +451,7 @@ export default function Composer(props: Props): React.ReactElement {
           value={info.effort ?? ''}
           onChange={(value) => onSetEffort(value || undefined)}
         />
+        {agent === 'codex' && tabId && <CodexFastChip tabId={tabId} info={info} models={models} />}
         <div className="flex-1" />
         <UsageMeter usage={usage ?? {}} />
         <button

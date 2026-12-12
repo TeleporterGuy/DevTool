@@ -8,6 +8,8 @@ const notify = (method, params) => send({ method, params })
 const THREAD = 'thread-new'
 let approvalId = 100
 let pendingTurn = null
+// The service tier asked for (`thread/settings/update`, `turn/start`): the reply names it.
+let serviceTier = null
 
 function runTurn(threadId, turnId, input) {
   notify('turn/started', { threadId, turn: { id: turnId, items: [], status: 'inProgress' } })
@@ -32,8 +34,9 @@ function finishTurn(decision) {
   notify('item/commandExecution/outputDelta', { threadId, turnId, itemId: 'exec-1', delta: 'a.txt\n' })
   notify('item/completed', { threadId, turnId, item: { ...command, status: accepted ? 'completed' : 'declined', aggregatedOutput: accepted ? 'a.txt\n' : '', exitCode: accepted ? 0 : null } })
   notify('item/agentMessage/delta', { threadId, turnId, itemId: 'msg-1', delta: 'Done' })
-  notify('item/agentMessage/delta', { threadId, turnId, itemId: 'msg-1', delta: '.' })
-  notify('item/completed', { threadId, turnId, item: { type: 'agentMessage', id: 'msg-1', text: 'Done.' } })
+  const tail = serviceTier ? ` (${serviceTier}).` : '.'
+  notify('item/agentMessage/delta', { threadId, turnId, itemId: 'msg-1', delta: tail })
+  notify('item/completed', { threadId, turnId, item: { type: 'agentMessage', id: 'msg-1', text: `Done${tail}` } })
   notify('thread/tokenUsage/updated', { threadId, turnId, tokenUsage: { last: { inputTokens: 1000, outputTokens: 20 }, total: {}, modelContextWindow: 200000 } })
   notify('account/rateLimits/updated', { rateLimits: { primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: 1800000000 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: null } } })
   notify('turn/completed', { threadId, turn: { id: turnId, items: [], status: 'completed', error: null } })
@@ -53,10 +56,15 @@ function handle(message) {
       ] }] }, model: 'gpt-x', reasoningEffort: 'medium', cwd: params.cwd } })
     case 'thread/start':
       process.stderr.write(`start sandbox=${params.sandbox} approval=${params.approvalPolicy}\n`)
-      return send({ id, result: { thread: { id: THREAD, turns: [] }, model: 'gpt-x', reasoningEffort: 'medium', cwd: params.cwd } })
+      if (params.serviceTier !== undefined) serviceTier = params.serviceTier
+      return send({ id, result: { thread: { id: THREAD, turns: [] }, model: 'gpt-x', reasoningEffort: 'medium', serviceTier, cwd: params.cwd } })
     case 'model/list':
-      return send({ id, result: { data: [{ id: 'gpt-x', displayName: 'GPT X', description: 'fast', hidden: false, isDefault: true, defaultReasoningEffort: 'medium', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }] }] } })
+      return send({ id, result: { data: [{ id: 'gpt-x', displayName: 'GPT X', description: 'fast', hidden: false, isDefault: true, defaultReasoningEffort: 'medium', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }], serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x speed' }] }] } })
+    case 'thread/settings/update':
+      if (params.serviceTier !== undefined) serviceTier = params.serviceTier
+      return send({ id, result: {} })
     case 'turn/start':
+      if (params.serviceTier !== undefined) serviceTier = params.serviceTier
       send({ id, result: { turn: { id: 'turn-1', status: 'inProgress' } } })
       return runTurn(params.threadId, 'turn-1', params)
     case 'turn/interrupt':

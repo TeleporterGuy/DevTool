@@ -4,6 +4,7 @@ import { canAlwaysAllow, planText, promptQuestions } from '../../shared/chat-pro
 import { CHAT_EFFORT_LEVELS, chatAgentFeatures, findModelOption, PI_THINKING_LEVELS, visibleTasks } from '../../shared/claude-chat'
 import type { ChatImage, ChatItem, ChatTask, ChatWorkflow, ChatWorkflowAgent, ChatLimitWindow, ChatModelLimitWindow, ChatModelOption, ChatPrompt, ChatSessionInfo, ChatState, ChatUsage } from '../../shared/claude-chat'
 import { ChatLimits, capText } from '../../../protocol/ts/index.ts'
+import { codexChatFast } from '../../shared/codex-options'
 import type {
   ChatDetailResult,
   ChatEarlierResult,
@@ -250,6 +251,7 @@ export function viewSettings(info: ChatSessionInfo, models: ChatModelOption[]): 
   const modelName = running ? findModelOption(pickable, running)?.displayName ?? running.replace(/^claude-/, '') : undefined
   // `applied.effort` is null when no effort is sent (a model without effort levels).
   const defaultEffort = info.effort ? undefined : info.applied?.effort ?? undefined
+  const fast = agent === 'codex' ? codexChatFast(info, pickable) : null
   // Keys in the order the protocol's parser gives them.
   return {
     ...(model !== undefined ? { model } : {}),
@@ -259,6 +261,7 @@ export function viewSettings(info: ChatSessionInfo, models: ChatModelOption[]): 
     ...(defaultEffort ? { defaultEffort } : {}),
     efforts: current?.supportedEffortLevels?.length ? current.supportedEffortLevels : agent === 'pi' ? PI_THINKING_LEVELS : CHAT_EFFORT_LEVELS,
     ...(agent === 'pi' ? { effortLabel: 'Thinking' } : {}),
+    ...(fast ? { fast: fast.on } : {}),
     ...(agent !== 'claude' ? { modes: chatAgentFeatures(agent).modes.map((m) => ({ value: m.value, label: m.label, ...(m.description ? { description: m.description } : {}) })) } : {})
   }
 }

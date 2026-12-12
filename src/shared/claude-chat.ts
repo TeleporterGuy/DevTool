@@ -187,6 +187,19 @@ export interface ChatModelOption {
   displayName: string
   description?: string
   supportedEffortLevels?: string[]
+  /** Codex: the effort the model runs at when none is picked. */
+  defaultEffort?: string
+  /** Codex: the model a thread starts on when none is picked. */
+  isDefault?: boolean
+  /** Codex: the speed tiers the model offers (Fast is `priority`); see `shared/codex-options.ts`. */
+  serviceTiers?: ChatServiceTier[]
+}
+
+/** One speed tier a Codex model offers (`model/list`'s `serviceTiers`). */
+export interface ChatServiceTier {
+  id: string
+  name: string
+  description?: string
 }
 
 export interface ChatCommand {
@@ -207,6 +220,8 @@ export interface ChatSessionInfo {
   effort?: string
   /** The model was picked in this tab; otherwise `model` is whatever the settings default resolved to. */
   modelPicked?: boolean
+  /** Codex: the service tier its turns ask for (`priority` is Fast, `default` standard); absent = Codex's config. */
+  serviceTier?: string
   /** What the CLI sends next (`get_settings`'s `applied`): the defaults resolved, once read. */
   applied?: { model?: string; effort?: string | null }
   cwd?: string

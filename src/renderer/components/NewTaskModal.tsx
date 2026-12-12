@@ -8,9 +8,9 @@ import ChipMenu from './claude-chat/ChipMenu'
 import { AttachmentStrip, toChatImages, useImageAttachments, type Attachment } from './claude-chat/imageAttachments'
 import { isNewTaskDraftValid, matchProjects } from './newTask'
 import type { NewTaskKind, NewTaskSubmission, NewTaskTarget } from './newTask'
-import { PROMPT_BOX_AGENT_LABEL, agentTakesMode, agentTakesModel, availablePromptAgents, pickPromptAgent } from './promptBox'
+import { PROMPT_BOX_AGENT_LABEL, agentTakesMode, agentTakesModel, availablePromptAgents, isCodexAgent, pickPromptAgent } from './promptBox'
 import { currentStreamId } from '../../shared/streams'
-import { AgentMenu, EFFORT_OPTIONS, modeFamily, modeLabel, modeOptions, nextMode, rememberedMode, useModelOptions, type ModeFamily } from './promptChips'
+import { AgentMenu, CodexChips, EFFORT_OPTIONS, useCodexPicks, modeFamily, modeLabel, modeOptions, nextMode, rememberedMode, useModelOptions, type ModeFamily } from './promptChips'
 import AutopilotChips from './desk/AutopilotChips'
 import { normalizeLoopSettings } from '../../shared/loop'
 import { AUTOPILOT_OFF, autopilotAvailable, loopAvailable, startsInOwnWorktree, busyChoices, busyInSameFolder, canQueueStart, effectiveBusyChoice, type BusyChoice, type DeskAutopilot } from './desk/deskStart'
@@ -38,7 +38,7 @@ interface Props {
   initialImages?: Attachment[]
   getProjectDir: (project: Project) => string
   /** Which agents are switched on, and the last agent and mode a prompt went to. */
-  config: Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini' | 'promptBoxAgent' | 'promptBoxMode'> & Partial<Pick<AppConfig, 'autopilotReview' | 'promptBoxGeminiMode'>>
+  config: Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini' | 'promptBoxAgent' | 'promptBoxMode'> & Partial<Pick<AppConfig, 'autopilotReview' | 'promptBoxGeminiMode' | 'promptBoxCodexMode' | 'promptBoxCodexModel' | 'promptBoxCodexEffort' | 'promptBoxCodexFast'>>
   allTags: readonly Tag[]
   onEnsureTag: (name: string) => string
   onAddProject: (name: string, directory: string, tagIds?: string[]) => Project
@@ -71,10 +71,12 @@ interface UnsentDraft {
   streamId: string | null
   kind: NewTaskKind
   picked: PromptBoxAgent | null
-  /** Claude's and Gemini's, kept apart: their modes and models differ. */
+  /** Each agent's, kept apart: their modes and models differ. */
   modes: Record<ModeFamily, string>
   models: Record<ModeFamily, string>
   effort: string
+  /** Codex's model, effort and Fast. */
+  codex: { model: string; effort: string; fast: boolean }
   inStreamFolder: boolean
 }
 /** One kept draft per destination: project or directory, and stream. */
@@ -135,8 +137,9 @@ export default function NewTaskModal({
   const [prompt, setPrompt] = useState(() => initialPrompt || kept?.prompt || '')
   const [restored, setRestored] = useState(() => kept !== null)
   const [picked, setPicked] = useState<PromptBoxAgent | null>(kept?.picked ?? null)
-  const [modes, setModes] = useState<Record<ModeFamily, string>>(() => kept?.modes ?? { claude: rememberedMode(config, 'claude'), gemini: rememberedMode(config, 'gemini') })
-  const [models, setModels] = useState<Record<ModeFamily, string>>(() => kept?.models ?? { claude: '', gemini: '' })
+  const [modes, setModes] = useState<Record<ModeFamily, string>>(() => kept?.modes ?? { claude: rememberedMode(config, 'claude'), gemini: rememberedMode(config, 'gemini'), codex: rememberedMode(config, 'codex') })
+  const [models, setModels] = useState<Record<ModeFamily, string>>(() => kept?.models ?? { claude: '', gemini: '', codex: '' })
+  const codex = useCodexPicks(config, kept?.codex)
   const [effort, setEffort] = useState(kept?.effort ?? '')
   const [kind, setKind] = useState<NewTaskKind>(kept?.kind ?? 'agent')
   // Skip the worktree the stream gives: work in its folder (deploys and the like).
@@ -222,8 +225,11 @@ export default function NewTaskModal({
   const setMode = (value: string): void => setModes((prev) => ({ ...prev, [family]: value }))
   const modelOptions = useModelOptions(family)
   const takesModel = !!agent && agentTakesModel(agent) && modelOptions.length > 1
-  const model = models[family]
-  const setModel = (value: string): void => setModels((prev) => ({ ...prev, [family]: value }))
+  const model = family === 'codex' ? codex.model : models[family]
+  const setModel = (value: string): void => {
+    if (family === 'codex') codex.setModel(value)
+    else setModels((prev) => ({ ...prev, [family]: value }))
+  }
   const canAutopilot = autopilotAvailable(project ?? undefined, agent ?? null)
   // A loop's checkpoints and resets need a worktree of its own.
   const canLoop = canAutopilot && target?.kind === 'project' && !inFolder && loopAvailable(project ?? undefined, stream)
@@ -278,7 +284,7 @@ export default function NewTaskModal({
   // Read at close time: the Escape listener below keeps the requestClose of the render it was bound in.
   const latest = useRef<UnsentDraft | null>(null)
   latest.current = target
-    ? { prompt, images: attachments.images, target, streamId: pickedStreamId, kind, picked, modes, models, effort, inStreamFolder }
+    ? { prompt, images: attachments.images, target, streamId: pickedStreamId, kind, picked, modes, models, effort, codex: { model: codex.model, effort: codex.effort, fast: codex.fast }, inStreamFolder }
     : null
   // Kept under where the dialog opened (that is where it looks next time), and
   // under where it ended up when the destination was changed in it.
@@ -355,10 +361,11 @@ export default function NewTaskModal({
             text: promptText,
             // Autopilot runs in auto mode unless you picked a mode yourself.
             ...(takesMode && (mode || run) ? { mode: mode || 'auto' } : {}),
-            // Codex on Autopilot works in its own auto preset, or its first question hands the task back.
-            ...(agent === 'codex-chat' && run ? { mode: 'auto' } : {}),
-            ...(takesModel && model ? { model } : {}),
+            // Codex on Autopilot works without asking (its auto preset, or full access when picked), or its first question hands the task back.
+            ...(agent === 'codex-chat' && run && mode !== 'full-access' ? { mode: 'auto' } : {}),
+            ...(takesModel && model && !isCodexAgent(agent) ? { model } : {}),
             ...(agent === 'claude-chat' && effort ? { effort } : {}),
+            ...(isCodexAgent(agent) ? codex.start() : {}),
             ...(images.length > 0 ? { images: toChatImages(images) } : {})
           }
         }
@@ -380,7 +387,7 @@ export default function NewTaskModal({
       target,
       ...(streamId ? { streamId } : {}),
       ...(inFolder ? { inStreamFolder: true } : {}),
-      start: { agent, prompt: { text: promptText, ...(takesMode && mode ? { mode } : {}) } },
+      start: { agent, prompt: { text: promptText, ...(takesMode && mode ? { mode } : {}), ...(isCodexAgent(agent) ? codex.start() : {}) } },
       queue: true
     })
   }
@@ -610,6 +617,14 @@ export default function NewTaskModal({
                 )}
                 {agent === 'claude-chat' && (
                   <ChipMenu label={`Effort: ${effort || 'Default'}`} title="Thinking effort" placement="down" options={EFFORT_OPTIONS} value={effort} onChange={(v) => { setEffort(v); focusPrompt() }} />
+                )}
+                {isCodexAgent(agent) && (
+                  <CodexChips
+                    models={codex.models} model={codex.model} effort={codex.effort} fast={codex.fast} showModel={false} placement="down"
+                    onModel={(v) => { codex.setModel(v); focusPrompt() }}
+                    onEffort={(v) => { codex.setEffort(v); focusPrompt() }}
+                    onFast={(v) => { codex.setFast(v); focusPrompt() }}
+                  />
                 )}
                 {offersFolder && (
                   <ChipMenu

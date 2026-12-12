@@ -1,5 +1,5 @@
 import { summarizeTool } from '../../shared/agent-activity'
-import { RESULT_TEXT_LIMIT, USER_IMAGE_LIMIT, imageBlock, type ChatImage, type ChatItem, type ChatLimitWindow, type ChatModelOption, type ChatToolItem, type ChatToolStatus, type ChatUsage } from '../../shared/claude-chat'
+import { RESULT_TEXT_LIMIT, USER_IMAGE_LIMIT, imageBlock, type ChatImage, type ChatItem, type ChatLimitWindow, type ChatModelOption, type ChatServiceTier, type ChatToolItem, type ChatToolStatus, type ChatUsage } from '../../shared/claude-chat'
 
 /**
  * `codex app-server` thread items as chat rows. Pure, and lenient on purpose: the
@@ -257,12 +257,28 @@ export function codexModels(data: unknown): ChatModelOption[] {
     const efforts = Array.isArray(model.supportedReasoningEfforts)
       ? model.supportedReasoningEfforts.map((e) => str(obj(e)?.reasoningEffort)).filter((e): e is string => !!e)
       : []
+    const tiers = codexServiceTiers(model.serviceTiers)
     return [{
       value,
       displayName: str(model.displayName) ?? value,
       ...(str(model.description) ? { description: str(model.description) } : {}),
-      ...(efforts.length ? { supportedEffortLevels: efforts } : {})
+      ...(efforts.length ? { supportedEffortLevels: efforts } : {}),
+      ...(str(model.defaultReasoningEffort) ? { defaultEffort: str(model.defaultReasoningEffort) } : {}),
+      ...(model.isDefault === true ? { isDefault: true } : {}),
+      ...(tiers.length ? { serviceTiers: tiers } : {})
     }]
+  })
+}
+
+/** A model's speed tiers (`serviceTiers`, or the cache's `service_tiers`): `{ id, name, description? }`. */
+export function codexServiceTiers(raw: unknown): ChatServiceTier[] {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((entry) => {
+    const tier = obj(entry)
+    const id = str(tier?.id)
+    if (!tier || !id) return []
+    const description = str(tier.description)
+    return [{ id, name: str(tier.name) ?? id, ...(description ? { description } : {}) }]
   })
 }
 

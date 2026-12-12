@@ -22,7 +22,8 @@ import { createTab } from '../newTaskTabs'
 import { inboxApps } from '../inbox'
 import { openBench } from './benchState'
 import { openRunLog } from './DeskRunDock'
-import { AUTOPILOT_OFF, autopilotAvailable, loopAvailable, busyChoices, busyInSameFolder, canQueueStart, deskAgents, startsInOwnWorktree, deskSubmission, readLastWhere, writeLastWhere, type DeskAutopilot } from './deskStart'
+import { AUTOPILOT_OFF, autopilotAvailable, loopAvailable, busyChoices, busyInSameFolder, canQueueStart, deskAgents, startsInOwnWorktree, deskSubmission, readLastWhere, withCodexPicks, writeLastWhere, type DeskAutopilot } from './deskStart'
+import { useCodexModels } from '../../claudeModels'
 import AutopilotChips from './AutopilotChips'
 import {
   barSections, completeToken, resolveBar, targetLabel,
@@ -123,6 +124,7 @@ export default function DeskCommandBar(): React.ReactElement | null {
     return () => { cancelled = true }
   }, [filesDir, files?.dir])
 
+  const codexModels = useCodexModels()
   const { agents, agent } = config && bar.target ? deskAgents(config, bar.target.project, agentOverride) : { agents: [], agent: null }
   const statuses = useAllTabStatuses()
   const busy = useMemo(
@@ -168,7 +170,7 @@ export default function DeskCommandBar(): React.ReactElement | null {
   /** `ownWorktree`: the busy folder's Own worktree (`Task.ownWorktree`). */
   const startTask = (target: BarTarget, prompt: string, ownWorktree = false): void => {
     writeLastWhere(target.project, target.stream)
-    const submission = deskSubmission(target.project, target.stream, agent, prompt, autopilot)
+    const submission = withCodexPicks(deskSubmission(target.project, target.stream, agent, prompt, autopilot), config ?? {}, codexModels)
     fileNewTask(ownWorktree ? { ...submission, ownWorktree: true } : submission)
     close()
   }
@@ -176,7 +178,7 @@ export default function DeskCommandBar(): React.ReactElement | null {
   /** Filed snoozed: main starts it once the agents in its folder finish. */
   const queueTask = (target: BarTarget, prompt: string): void => {
     writeLastWhere(target.project, target.stream)
-    fileNewTask({ ...deskSubmission(target.project, target.stream, agent, prompt), queue: true })
+    fileNewTask({ ...withCodexPicks(deskSubmission(target.project, target.stream, agent, prompt), config ?? {}, codexModels), queue: true })
     showToast(`Queued in ${targetLabel(target)}: it starts when the other agents there finish`)
     close()
   }

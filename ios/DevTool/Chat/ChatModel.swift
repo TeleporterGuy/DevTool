@@ -449,12 +449,12 @@ final class ChatModel {
         }
     }
 
-    /// `chat.settings`: one of mode, model or effort; "" for model or effort is
-    /// the default. The new values come back in the next chat event.
-    func updateSettings(mode: String? = nil, model: String? = nil, effort: String? = nil) async {
+    /// `chat.settings`: one of mode, model, effort or Fast; "" for model or effort
+    /// is the default. The new values come back in the next chat event.
+    func updateSettings(mode: String? = nil, model: String? = nil, effort: String? = nil, fast: Bool? = nil) async {
         guard !showingCache, let connection = connection() else { return }
         do {
-            try await connection.updateChatSettings(tabId: route.tabId, mode: mode, model: model, effort: effort)
+            try await connection.updateChatSettings(tabId: route.tabId, mode: mode, model: model, effort: effort, fast: fast)
         } catch {
             show(error)
         }

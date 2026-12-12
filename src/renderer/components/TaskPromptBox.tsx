@@ -4,12 +4,13 @@ import { useApp } from '../context/AppContext'
 import { isChatTabType, type Project, type PromptBoxAgent, type TabType } from '../../shared/types'
 import ChipMenu from './claude-chat/ChipMenu'
 import { AttachmentStrip, toChatImages, useImageAttachments } from './claude-chat/imageAttachments'
-import { AgentMenu, EFFORT_OPTIONS, modeFamily, modeLabel, modeOptions, nextMode, rememberModePatch, rememberedMode, useModelOptions, type ModeFamily } from './promptChips'
+import { AgentMenu, CodexChips, EFFORT_OPTIONS, modeFamily, modeLabel, modeOptions, nextMode, rememberModePatch, rememberedMode, useCodexPicks, useModelOptions, type ModeFamily } from './promptChips'
 import {
   PROMPT_BOX_AGENT_LABEL,
   agentTakesMode,
   agentTakesModel,
   availablePromptAgents,
+  isCodexAgent,
   pickPromptAgent,
   setPendingPrompt,
   shouldNameTask,
@@ -41,15 +42,19 @@ export default function TaskPromptBox({ project, taskId, taskName, projectDir, v
   const agents = useMemo(() => (config ? availablePromptAgents(config, project) : []), [config, project])
   const [picked, setPicked] = useState<PromptBoxAgent | null>(null)
   const agent = pickPromptAgent(picked ?? config?.promptBoxAgent, agents)
-  // Claude's and Gemini's picks are kept apart: their modes and models differ.
+  // Each agent's picks are kept apart: their modes and models differ.
+  const codex = useCodexPicks(config)
   const family: ModeFamily = modeFamily(agent) ?? 'claude'
   const [modes, setModes] = useState<Partial<Record<ModeFamily, string>>>({})
   const currentMode = modes[family] ?? rememberedMode(config, family)
   const setMode = (value: string): void => setModes((prev) => ({ ...prev, [family]: value }))
   const modelOptions = useModelOptions(family)
   const [models, setModels] = useState<Partial<Record<ModeFamily, string>>>({})
-  const model = models[family] ?? ''
-  const setModel = (value: string): void => setModels((prev) => ({ ...prev, [family]: value }))
+  const model = family === 'codex' ? codex.model : models[family] ?? ''
+  const setModel = (value: string): void => {
+    if (family === 'codex') codex.setModel(value)
+    else setModels((prev) => ({ ...prev, [family]: value }))
+  }
   const [effort, setEffort] = useState('')
   const [draft, setDraft] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -107,8 +112,9 @@ export default function TaskPromptBox({ project, taskId, taskName, projectDir, v
     setPendingPrompt(tab.id, {
       text,
       ...(takesMode && currentMode ? { mode: currentMode } : {}),
-      ...(takesModel && model ? { model } : {}),
+      ...(takesModel && model && !isCodexAgent(agent) ? { model } : {}),
       ...(agent === 'claude-chat' && effort ? { effort } : {}),
+      ...(isCodexAgent(agent) ? codex.start() : {}),
       ...(images.length > 0 ? { images: toChatImages(images) } : {})
     })
     if (shouldNameTask(taskName)) {
@@ -116,7 +122,7 @@ export default function TaskPromptBox({ project, taskId, taskName, projectDir, v
       renameTask(project.id, taskId, placeholder)
       titleTaskFromPrompt(taskId, placeholder, text)
     }
-    updateConfig({ promptBoxAgent: agent, ...(takesMode ? rememberModePatch(family, currentMode) : {}) })
+    updateConfig({ promptBoxAgent: agent, ...(takesMode ? rememberModePatch(family, currentMode) : {}), ...(isCodexAgent(agent) ? codex.remember() : {}) })
     setDraft('')
     attachments.clear()
   }
@@ -171,6 +177,9 @@ export default function TaskPromptBox({ project, taskId, taskName, projectDir, v
                 value={effort}
                 onChange={pick(setEffort)}
               />
+            )}
+            {isCodexAgent(agent) && (
+              <CodexChips models={codex.models} model={codex.model} effort={codex.effort} fast={codex.fast} showModel={false} onModel={pick(codex.setModel)} onEffort={pick(codex.setEffort)} onFast={pick(codex.setFast)} />
             )}
             <div className="flex-1" />
             <button

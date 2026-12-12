@@ -204,6 +204,8 @@ public enum DesktopFeature {
     public static let taskNew = "task.new"
     /// The desktop answers `chat.settings` (§8.5).
     public static let chatSettings = "chat.settings"
+    /// `chat.settings` takes `fast`, and the chat view's `settings` carries it (§8.5).
+    public static let chatFast = "chat.fast"
     /// The desktop answers `task.close` (§8.7).
     public static let taskClose = "task.close"
     /// `task.close` takes `ask` and `mode`: the desktop's close question, with

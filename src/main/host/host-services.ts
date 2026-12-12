@@ -157,7 +157,9 @@ import { renameTaskIfStill } from '../../shared/task-name'
 import { registerTaskNameHandlers } from '../ipc/task-names'
 import { registerTokenUsageHandlers } from '../ipc/token-usage'
 import { TokenUsageIndex } from '../token-usage-index'
-import { readCodexModels, type AgentModel } from '../agent-models'
+import { readCodexModelOptions, readCodexModels, type AgentModel } from '../agent-models'
+import { codexEffortFor, codexStartTier } from '../../shared/codex-options'
+import type { ChatModelOption } from '../../shared/claude-chat'
 import type { TokenUsageReport } from '../../shared/token-usage'
 import { closeTask, findClosableTab, landTask, removeTabFromData } from '../mobile/close-task'
 import { setPinInData } from '../mobile/pin'
@@ -183,6 +185,7 @@ import {
   TASK_BUSY_FEATURE,
   TASK_FOLDER_FEATURE,
   CHAT_SETTINGS_FEATURE,
+  CHAT_FAST_FEATURE,
   PIN_FEATURE,
   STREAM_NEW_FEATURE,
   STREAM_RUN_FEATURE,
@@ -423,6 +426,8 @@ export class HostServices {
   /** The models Claude Code last offered, for the New task box's model chip. */
   private readonly claudeModels: ClaudeModels
   private readonly geminiModels: ClaudeModels
+  /** What a Codex chat last listed, for when its models cache can't be read. */
+  private readonly codexModels: ClaudeModels
 
   constructor({ env, clients, onTaskArchived, relayRole, projects, terminalStatus, remoteClients, phones }: HostServicesOptions) {
     this.env = env
@@ -453,6 +458,7 @@ export class HostServices {
     const configDir = env.configDir
     this.claudeModels = new ClaudeModels(path.join(configDir, 'claude-models.json'))
     this.geminiModels = new ClaudeModels(path.join(configDir, 'gemini-models.json'), 'gemini')
+    this.codexModels = new ClaudeModels(path.join(configDir, 'codex-models.json'), 'codex')
     const identity = new IdentityStore(path.join(configDir, 'mobile'), env.secrets, (message) => this.logDebug(message))
     this.identity = identity
     this.projectSecrets = new ProjectSecretStore(
@@ -849,6 +855,8 @@ export class HostServices {
     this.claudeModels.subscribe(() => this.clients.broadcast('claude-models-changed', this.claudeModels.list()))
     this.chatManager.watch((tabId, event, state) => this.geminiModels.observe(tabId, event, state))
     this.geminiModels.subscribe(() => this.clients.broadcast('gemini-models-changed', this.geminiModels.list()))
+    this.chatManager.watch((tabId, event, state) => this.codexModels.observe(tabId, event, state))
+    this.codexModels.subscribe(() => this.clients.broadcast('codex-models-changed', this.codexModelOptions()))
     this.planLimits.subscribe(() => {
       // A server's Claude logins first (all an older desktop reads), its ChatGPT ones second.
       if (this.isServer) this.clients.broadcast(SERVER_PLAN_LIMITS_CHANNEL, this.planLimits.own('claude'), this.planLimits.own('codex'))
@@ -940,7 +948,7 @@ export class HostServices {
         // A phone shows a server as one (SPEC.md §4.3).
         app: `${this.isServer ? SERVER_APP_NAME : 'devtool'}/${this.env.appVersion}`,
         desktopName,
-        features: () => [TASK_NEW_FEATURE, CHAT_SETTINGS_FEATURE, TASK_CLOSE_FEATURE, TASK_CLOSE_CHOICE_FEATURE, TAB_CLOSE_FEATURE, CHAT_IMAGE_FEATURE, CHAT_IMAGE_USER_FEATURE, PIN_FEATURE, TASK_TRIAGE_FEATURE, STREAM_NEW_FEATURE, PROJECT_NEW_FEATURE, BRANCHES_LIST_FEATURE, CHAT_COMMANDS_FEATURE, TASK_LAND_FEATURE, SEND_IMAGES_FEATURE, TASK_BUSY_FEATURE, TASK_FOLDER_FEATURE, QUEUE_FEATURE, CHAT_BASH_FEATURE, CHAT_QUEUE_FEATURE, CHAT_SEARCH_FEATURE, STREAM_RUN_FEATURE, STREAM_RUN_TASK_FEATURE, STREAM_RUN_COMMANDS_FEATURE, STREAM_PUSH_FEATURE, STREAM_COMMANDS_FEATURE, CHAT_TASKS_FEATURE, TOKENS_USAGE_FEATURE, SCHEDULES_FEATURE, TASK_CHILDREN_FEATURE, TASK_DRAFT_FEATURE, CHAT_FORK_FEATURE, CHAT_PLUGINS_FEATURE, PROJECT_MOVE_FEATURE, PROJECT_SECRETS_FEATURE, SECRET_ANSWER_FEATURE],
+        features: () => [TASK_NEW_FEATURE, CHAT_SETTINGS_FEATURE, CHAT_FAST_FEATURE, TASK_CLOSE_FEATURE, TASK_CLOSE_CHOICE_FEATURE, TAB_CLOSE_FEATURE, CHAT_IMAGE_FEATURE, CHAT_IMAGE_USER_FEATURE, PIN_FEATURE, TASK_TRIAGE_FEATURE, STREAM_NEW_FEATURE, PROJECT_NEW_FEATURE, BRANCHES_LIST_FEATURE, CHAT_COMMANDS_FEATURE, TASK_LAND_FEATURE, SEND_IMAGES_FEATURE, TASK_BUSY_FEATURE, TASK_FOLDER_FEATURE, QUEUE_FEATURE, CHAT_BASH_FEATURE, CHAT_QUEUE_FEATURE, CHAT_SEARCH_FEATURE, STREAM_RUN_FEATURE, STREAM_RUN_TASK_FEATURE, STREAM_RUN_COMMANDS_FEATURE, STREAM_PUSH_FEATURE, STREAM_COMMANDS_FEATURE, CHAT_TASKS_FEATURE, TOKENS_USAGE_FEATURE, SCHEDULES_FEATURE, TASK_CHILDREN_FEATURE, TASK_DRAFT_FEATURE, CHAT_FORK_FEATURE, CHAT_PLUGINS_FEATURE, PROJECT_MOVE_FEATURE, PROJECT_SECRETS_FEATURE, SECRET_ANSWER_FEATURE],
         log
       }),
       createInvite: (options) => createInvite(identity.get(), options),
@@ -1553,18 +1561,32 @@ export class HostServices {
     const tab = task ? taskTabs(task).find(t => t.id === tabId) : undefined
     if (!project || !task || !tab) throw new Error('The task is gone')
     // The permission mode the New task composer last used for this agent, as a window's first prompt carries it.
-    const mode = permissionMode ?? (tab.type === 'claude-chat' ? this.config.promptBoxMode : tab.type === 'gemini-chat' ? this.config.promptBoxGeminiMode : undefined)
+    const mode = permissionMode ?? (tab.type === 'claude-chat' ? this.config.promptBoxMode : tab.type === 'gemini-chat' ? this.config.promptBoxGeminiMode : tab.type === 'codex-chat' ? this.config.promptBoxCodexMode : undefined)
     // Pi has no permission modes.
     const setMode = mode && tab.type !== 'pi-chat'
-    if ((setMode || model) && tab.sessionId && isChatTabType(tab.type)) {
+    // Codex also starts on the model, effort and Fast the prompt boxes last picked.
+    const codex = tab.type === 'codex-chat' ? this.codexStartPicks(model) : {}
+    const startModel = model ?? codex.model
+    if ((setMode || startModel || codex.effort || codex.serviceTier) && tab.sessionId && isChatTabType(tab.type)) {
       if (!this.chatManager.snapshot(tab.id)) {
         const { stop } = await this.chatManager.listen(tab.id, chatTabConfig(project, task, tab.sessionId, chatTabAgent(tab.type)), () => {})
         stop()
       }
       if (setMode) await this.chatManager.setPermissionMode(tab.id, mode)
-      if (model) await this.chatManager.setModel(tab.id, model)
+      if (startModel) await this.chatManager.setModel(tab.id, startModel)
+      if (codex.effort) await this.chatManager.setEffort(tab.id, codex.effort)
+      if (codex.serviceTier) await this.chatManager.setServiceTier(tab.id, codex.serviceTier)
     }
     await this.sendToAgentTab(project, task, tab, prompt)
+  }
+
+  /** The Codex picks a task started without a window takes: the remembered ones, a named model winning over the remembered one. */
+  private codexStartPicks(named: string | undefined): { model?: string; effort?: string; serviceTier?: string } {
+    const models = this.codexModelOptions()
+    const model = named ?? (this.config.promptBoxCodexModel || undefined)
+    const effort = codexEffortFor(models, model, this.config.promptBoxCodexEffort) || undefined
+    const serviceTier = codexStartTier(models, model, this.config.promptBoxCodexFast)
+    return { ...(named ? {} : model ? { model } : {}), ...(effort ? { effort } : {}), ...(serviceTier ? { serviceTier } : {}) }
   }
 
   private async sendToAgentTab(project: Project, task: Task, tab: Tab, text: string): Promise<void> {
@@ -1767,6 +1789,11 @@ export class HostServices {
       modelsFor: (agent) => this.modelsFor(agent),
       saveLoopShots: (taskId, round, by, shots, base) => this.loopEvidence.save(taskId, round, by, shots, base)
     }
+  }
+
+  /** Codex's models for the prompt boxes: its models cache (fresh each time), else what a Codex chat last listed. */
+  private codexModelOptions(): ChatModelOption[] {
+    return readCodexModelOptions() ?? this.codexModels.list()
   }
 
   /** The models start_task checks a named one against: Codex's cache, the list Gemini last offered; null where DevTool can't tell. */
@@ -2964,7 +2991,7 @@ export class HostServices {
       accounts: () => this.isServer ? this.planLimits.own('claude') : this.planLimits.accounts(),
       ...(this.isServer ? { codexAccounts: () => this.planLimits.own('codex') } : {})
     })
-    registerClaudeModelsHandlers(ipc, { list: () => this.claudeModels.list(), geminiList: () => this.geminiModels.list() })
+    registerClaudeModelsHandlers(ipc, { list: () => this.claudeModels.list(), geminiList: () => this.geminiModels.list(), codexList: () => this.codexModelOptions() })
     // A server answers its own machine (its desktop merges it); a desktop every host it knows.
     registerTaskUsageHandlers(ipc, { snapshot: () => this.isServer ? this.taskUsage.own() : this.taskUsage.snapshot() })
     ipc.handle('loop-shot-read', [v.string({ max: 80 }), v.string({ max: 120 })], (_ctx, taskId, file) => this.loopEvidence.read(taskId, file))

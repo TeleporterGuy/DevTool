@@ -620,7 +620,7 @@ import Testing
         let events = EventRecorder(mock)
         await mock.start()
         try await events.waitFor { $0 == .features([
-            DesktopFeature.taskNew, DesktopFeature.chatSettings,
+            DesktopFeature.taskNew, DesktopFeature.chatSettings, DesktopFeature.chatFast,
             DesktopFeature.taskClose, DesktopFeature.taskCloseChoice, DesktopFeature.tabClose, DesktopFeature.chatImage,
             DesktopFeature.pin, DesktopFeature.taskTriage,
             DesktopFeature.streamNew, DesktopFeature.branchesList, DesktopFeature.chatCommands,

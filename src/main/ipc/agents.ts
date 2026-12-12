@@ -235,6 +235,7 @@ export function registerAgentHandlers(ipc: IpcRegistrar, deps: AgentDeps): void 
   ipc.handle('chat-set-model', [safeId, optStr], (_event, tabId, model) => deps.chatManager().setModel(tabId, model))
   ipc.handle('chat-set-mode', [safeId, str], (_event, tabId, mode) => deps.chatManager().setPermissionMode(tabId, mode))
   ipc.handle('chat-set-effort', [safeId, optStr], (_event, tabId, effort) => deps.chatManager().setEffort(tabId, effort))
+  ipc.handle('chat-set-service-tier', [safeId, optStr], (_event, tabId, tier) => deps.chatManager().setServiceTier(tabId, tier))
   // Stop keeps the timeline (a tab turning into a terminal); close forgets the tab.
   ipc.handle('chat-stop', [safeId], (_event, tabId) => deps.chatManager().stop(tabId))
   ipc.on('chat-close', [safeId], (_event, tabId) => {

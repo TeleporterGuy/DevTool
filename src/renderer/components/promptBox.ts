@@ -9,6 +9,7 @@ import type { AiTabType, AppConfig, Project, PromptBoxAgent } from '../../shared
 import type { ChatImage } from '../../shared/claude-chat'
 import { taskNameFromPrompt } from '../../shared/task-name'
 import { featureAvailable } from '../../shared/project-features'
+import { codexTerminalArgs } from '../../shared/codex-options'
 
 export { taskNameFromPrompt }
 
@@ -26,12 +27,14 @@ export const PROMPT_BOX_AGENT_LABEL: Record<PromptBoxAgent, string> = {
 /** What the first spawn or first send of an agent tab carries. */
 export interface PendingPrompt {
   text: string
-  /** Claude and Gemini: a permission mode; '' or undefined leaves the agent's own default. */
+  /** Claude, Gemini and Codex: a permission mode; '' or undefined leaves the agent's own default. */
   mode?: string
-  /** Claude chat, and Gemini in both views. */
+  /** Claude chat, and Gemini and Codex in both views. */
   model?: string
-  /** Claude chat only. */
+  /** Claude chat, and Codex in both views. */
   effort?: string
+  /** Codex only: the service tier to start on (its Fast tier). */
+  serviceTier?: string
   /** Chat tabs only: images sent along with the text. */
   images?: ChatImage[]
 }
@@ -71,14 +74,19 @@ export function pickPromptAgent(saved: PromptBoxAgent | undefined, available: re
   return available[0] ?? null
 }
 
-/** Claude and Gemini take a permission mode in both views; Codex and Pi keep their own config. */
+/** Claude, Gemini and Codex take a permission mode in both views; Pi keeps its own config. */
 export function agentTakesMode(agent: PromptBoxAgent): boolean {
-  return agent === 'claude-chat' || agent === 'claude' || agent === 'gemini-chat' || agent === 'gemini'
+  return agent !== 'pi-chat' && agent !== 'pi'
 }
 
-/** The model chip: Claude's chat, and Gemini in both views (its terminal takes `--model`). */
+/** The model chip: Claude's chat, and Gemini and Codex in both views (their terminals take `--model` / `-m`). */
 export function agentTakesModel(agent: PromptBoxAgent): boolean {
-  return agent === 'claude-chat' || agent === 'gemini-chat' || agent === 'gemini'
+  return agent === 'claude-chat' || agent === 'gemini-chat' || agent === 'gemini' || agent === 'codex-chat' || agent === 'codex'
+}
+
+/** Codex in either view: its own model, effort and Fast chips. */
+export function isCodexAgent(agent: PromptBoxAgent | null | undefined): agent is 'codex-chat' | 'codex' {
+  return agent === 'codex-chat' || agent === 'codex'
 }
 
 const PERMISSION_FLAGS = ['--permission-mode', '--dangerously-skip-permissions']
@@ -99,6 +107,7 @@ function hasFlag(args: readonly string[], flags: readonly string[]): boolean {
  * into the TUI instead. Gemini's goes after `-i` (`--prompt-interactive`).
  * Gemini's mode goes as `--mode <DevTool's mode>`, which main turns into the
  * flags of the CLI it runs (`geminiTerminalArgs`); its model as `--model`.
+ * Codex's picks go as its own flags (`codexTerminalArgs`).
  */
 export function initialPromptArgs(
   toolType: AiTabType,
@@ -114,6 +123,7 @@ export function initialPromptArgs(
     if (prompt.mode && prompt.mode !== 'default' && !hasFlag(projectArgs, GEMINI_MODE_FLAGS)) args.push('--mode', prompt.mode)
     if (prompt.model && !hasFlag(projectArgs, GEMINI_MODEL_FLAGS)) args.push('--model', prompt.model)
   }
+  if (toolType === 'codex') args.push(...codexTerminalArgs(prompt, projectArgs))
   const text = prompt.text.trim()
   if (!withPrompt || !text) return args
   // Antigravity's agy refuses a bare prompt argument; it and Gemini CLI both take `-i`.

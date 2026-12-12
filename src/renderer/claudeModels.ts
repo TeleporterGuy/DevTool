@@ -46,6 +46,7 @@ function modelStore(
 
 const claude = modelStore((api) => api.claudeModelsGet, (api) => api.onClaudeModelsChanged)
 const gemini = modelStore((api) => api.geminiModelsGet, (api) => api.onGeminiModelsChanged)
+const codex = modelStore((api) => api.codexModelsGet, (api) => api.onCodexModelsChanged)
 
 export function useClaudeModels(): ChatModelOption[] {
   return useSyncExternalStore(claude.subscribe, claude.getModels)
@@ -53,4 +54,9 @@ export function useClaudeModels(): ChatModelOption[] {
 
 export function useGeminiModels(): ChatModelOption[] {
   return useSyncExternalStore(gemini.subscribe, gemini.getModels)
+}
+
+/** Codex's models, from its models cache: there before any Codex chat has run. */
+export function useCodexModels(): ChatModelOption[] {
+  return useSyncExternalStore(codex.subscribe, codex.getModels)
 }

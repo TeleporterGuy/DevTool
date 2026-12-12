@@ -470,12 +470,14 @@ extension DesktopConnection {
         return try decode(result, BranchesListResult.parse)
     }
 
-    /// `chat.settings` (§8.5): change the chat's permission mode, model or
-    /// effort as the desktop's pickers do. Nil leaves a field as it is; ""
-    /// for `model` or `effort` goes back to the default. The new values come
-    /// back in the next `evt chat`.
-    public func updateChatSettings(tabId: String, mode: String? = nil, model: String? = nil, effort: String? = nil) async throws {
-        let params = ChatSettingsParams(tabId: tabId, mode: mode, model: model, effort: effort)
+    /// `chat.settings` (§8.5): change the chat's permission mode, model,
+    /// effort or Fast tier as the desktop's pickers do. Nil leaves a field as
+    /// it is; "" for `model` or `effort` goes back to the default. `fast` only
+    /// for a desktop that lists `chat.fast`. The new values come back in the
+    /// next `evt chat`.
+    public func updateChatSettings(tabId: String, mode: String? = nil, model: String? = nil, effort: String? = nil,
+                                   fast: Bool? = nil) async throws {
+        let params = ChatSettingsParams(tabId: tabId, mode: mode, model: model, effort: effort, fast: fast)
         _ = try await request(ChatOp.settings, params: params.json)
     }
 

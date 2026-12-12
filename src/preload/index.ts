@@ -339,6 +339,8 @@ const api = {
   chatSetModel: (tabId: string, model?: string): Promise<void> => ipcRenderer.invoke('chat-set-model', tabId, model),
   chatSetMode: (tabId: string, mode: string): Promise<void> => ipcRenderer.invoke('chat-set-mode', tabId, mode),
   chatSetEffort: (tabId: string, effort?: string): Promise<void> => ipcRenderer.invoke('chat-set-effort', tabId, effort),
+  /** Codex's Fast: the service tier its turns ask for (`priority`, or `default` for standard speed). */
+  chatSetServiceTier: (tabId: string, tier?: string): Promise<void> => ipcRenderer.invoke('chat-set-service-tier', tabId, tier),
   chatStop: (tabId: string): Promise<void> => ipcRenderer.invoke('chat-stop', tabId),
   chatClose: (tabId: string): void => ipcRenderer.send('chat-close', tabId),
   chatListFiles: (cwd: string, projectId?: string, sshConfig?: SshConfig): Promise<string[]> =>
@@ -821,6 +823,13 @@ const api = {
     const handler = (_event: Electron.IpcRendererEvent, models: ChatModelOption[]) => callback(models)
     ipcRenderer.on('gemini-models-changed', handler)
     return () => ipcRenderer.removeListener('gemini-models-changed', handler)
+  },
+  /** The models Codex offers on this machine (its models cache, else what a Codex chat last listed). */
+  codexModelsGet: (): Promise<ChatModelOption[]> => ipcRenderer.invoke('codex-models-get'),
+  onCodexModelsChanged: (callback: (models: ChatModelOption[]) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, models: ChatModelOption[]) => callback(models)
+    ipcRenderer.on('codex-models-changed', handler)
+    return () => ipcRenderer.removeListener('codex-models-changed', handler)
   },
   /** An Autopilot loop's saved screenshot as a data URL; null when it is gone. */
   loopShotRead: (taskId: string, file: string): Promise<string | null> => ipcRenderer.invoke('loop-shot-read', taskId, file),

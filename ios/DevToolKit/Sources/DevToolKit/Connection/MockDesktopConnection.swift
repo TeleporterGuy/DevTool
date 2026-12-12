@@ -484,6 +484,8 @@ public actor MockDesktopConnection: DesktopConnection {
                     settings.effort = effort.isEmpty ? nil : effort
                     settings.defaultEffort = effort.isEmpty ? "medium" : nil
                 }
+                // Only a model with a Fast tier takes it (the desktop answers bad-request).
+                if let fast = parsed.fast, settings.fast != nil { settings.fast = fast }
                 chat.status.settings = settings
             }
             return .object([:])
@@ -1531,7 +1533,7 @@ public actor MockDesktopConnection: DesktopConnection {
 
         continuation.yield(.hostKind(hostKind))
         continuation.yield(.features([
-            DesktopFeature.taskNew, DesktopFeature.chatSettings,
+            DesktopFeature.taskNew, DesktopFeature.chatSettings, DesktopFeature.chatFast,
             DesktopFeature.taskClose, DesktopFeature.taskCloseChoice, DesktopFeature.tabClose, DesktopFeature.chatImage,
             DesktopFeature.pin, DesktopFeature.taskTriage,
             DesktopFeature.streamNew, DesktopFeature.branchesList, DesktopFeature.chatCommands,

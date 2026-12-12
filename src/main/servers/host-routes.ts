@@ -109,6 +109,7 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   'chat-set-model': tab0,
   'chat-set-mode': tab0,
   'chat-set-effort': tab0,
+  'chat-set-service-tier': tab0,
   'chat-stop': tab0,
   'chat-close': { by: [{ tab: 0 }], pin: 'clear' },
   'chat-list-files': projectAt(1),
@@ -242,6 +243,7 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   // the models Claude Code last offered here (ipc/claude-models.ts): the New task box's list
   'claude-models-get': 'local',
   'gemini-models-get': 'local',
+  'codex-models-get': 'local',
   // CPU and memory per tab (ipc/task-usage.ts): this desktop's usage already holds its servers'.
   'task-usage-get': 'local',
   'loop-shot-read': task0,
@@ -382,6 +384,7 @@ export const SERVER_PRIVATE_EVENTS: readonly string[] = [
   // A desktop lists the models its own Claude offers.
   'claude-models-changed',
   'gemini-models-changed',
+  'codex-models-changed',
   // A desktop's own windows' view; a server sends its machine as server-task-usage-changed.
   'task-usage-changed',
   // DesktopRouting folds it into this desktop's usage.

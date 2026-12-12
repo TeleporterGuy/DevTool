@@ -230,7 +230,7 @@ enum MockChats {
         let settings = ChatSettings(modelName: "GPT-6.1-Sol", models: [
             ChatModelOption(value: "gpt-6.1-sol", label: "GPT-6.1-Sol"),
             ChatModelOption(value: "gpt-6-luna", label: "GPT-6-Luna"),
-        ], defaultEffort: "medium", efforts: ["low", "medium", "high", "xhigh"], modes: [
+        ], defaultEffort: "medium", efforts: ["low", "medium", "high", "xhigh"], fast: true, modes: [
             ChatModelOption(value: "read-only", label: "Read only", description: "Read files and answer; ask before any edit or command that changes something"),
             ChatModelOption(value: "ask", label: "Ask", description: "Work in the project folder; ask before going outside it or using the network"),
             ChatModelOption(value: "auto", label: "Auto", description: "Work in the project folder without asking"),

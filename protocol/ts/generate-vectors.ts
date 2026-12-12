@@ -624,7 +624,7 @@ function chatMessages(): unknown {
   const codexView = {
     ...view, usage, tabId: 'tab-codex', title: 'Codex', agent: 'codex', permissionMode: 'ask', model: 'gpt-6.1-sol',
     settings: {
-      modelName: 'GPT-6.1-Sol', models: [{ value: 'gpt-6.1-sol', label: 'GPT-6.1-Sol' }], efforts: ['low', 'high'],
+      modelName: 'GPT-6.1-Sol', models: [{ value: 'gpt-6.1-sol', label: 'GPT-6.1-Sol' }], efforts: ['low', 'high'], fast: true,
       modes: [{ value: 'read-only', label: 'Read only', description: 'Ask before any change' }, { value: 'ask', label: 'Ask' }]
     }
   }
@@ -1214,7 +1214,10 @@ function chatMessages(): unknown {
         text({ tabId: 'tab-chat', model: '', effort: '' }),
         text({ tabId: 'tab-chat', mode: null, effort: 'max', extra: true }),
         // A Codex chat's presets.
-        text({ tabId: 'tab-codex', mode: 'full-access' })
+        text({ tabId: 'tab-codex', mode: 'full-access' }),
+        // Codex's Fast (`chat.fast`), alone or with a model.
+        text({ tabId: 'tab-codex', fast: true }),
+        text({ tabId: 'tab-codex', model: 'gpt-6.1-sol', fast: false })
       ].map((json) => ({ json, expected: parseChatSettingsParams(JSON.parse(json)) })),
       invalid: {
         params: [
@@ -1222,6 +1225,7 @@ function chatMessages(): unknown {
           text({ tabId: 'tab-chat' }),
           text({ tabId: 'tab-chat', mode: 'yolo' }),
           text({ tabId: 'tab-chat', model: 4 }),
+          text({ tabId: 'tab-codex', fast: 'yes' }),
           'null'
         ]
       }

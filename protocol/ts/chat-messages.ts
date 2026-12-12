@@ -523,7 +523,13 @@ export const CHAT_SETTINGS_OP = 'chat.settings'
 /** The handshake feature (§8.1) a desktop lists when it answers `chat.settings`. */
 export const CHAT_SETTINGS_FEATURE = 'chat.settings'
 
-export interface ChatSettingsParams { tabId: string; mode?: ChatSettingsMode; model?: string; effort?: string }
+/**
+ * The handshake feature a desktop lists when `chat.settings` takes `fast` and the
+ * chat view's `settings` carries it (Codex's Fast speed tier).
+ */
+export const CHAT_FAST_FEATURE = 'chat.fast'
+
+export interface ChatSettingsParams { tabId: string; mode?: ChatSettingsMode; model?: string; effort?: string; fast?: boolean }
 
 /**
  * `chat.image` (SPEC.md §8.9): one image a tool result carried (a Read of a PNG, a
@@ -869,6 +875,11 @@ export interface ChatViewSettings {
   /** The picker's name when it isn't "Effort" (Pi: "Thinking"). */
   effortLabel?: string
   /**
+   * Codex's Fast switch (§8.5, desktops that list `chat.fast`): present when the
+   * model the chat runs has a Fast tier, true while the chat asks for it.
+   */
+  fast?: boolean
+  /**
    * The mode picker's rows, when the agent's differ from Claude's (`task.new`'s);
    * an empty list means the agent has no modes (Pi). Absent: Claude's.
    */
@@ -1209,6 +1220,7 @@ function parseSettings(value: unknown): ChatViewSettings {
   const effort = optStr(o, 'effort')
   const defaultEffort = optStr(o, 'defaultEffort')
   const effortLabel = optStr(o, 'effortLabel')
+  const fast = absent(o, 'fast') ? undefined : bool(o, 'fast')
   return {
     ...(model !== undefined ? { model } : {}),
     ...(modelName !== undefined ? { modelName } : {}),
@@ -1221,6 +1233,7 @@ function parseSettings(value: unknown): ChatViewSettings {
     ...(defaultEffort !== undefined ? { defaultEffort } : {}),
     efforts: strings(o, 'efforts'),
     ...(effortLabel !== undefined ? { effortLabel } : {}),
+    ...(fast !== undefined ? { fast } : {}),
     ...(absent(o, 'modes') ? {} : {
       modes: arr(o, 'modes').map((raw) => {
         const m = obj(raw, 'mode')
@@ -1761,7 +1774,8 @@ export function parseChatSettingsParams(params: unknown): ChatSettingsParams {
   if (model !== undefined) out.model = model
   const effort = optStr(o, 'effort')
   if (effort !== undefined) out.effort = effort
-  if (out.mode === undefined && out.model === undefined && out.effort === undefined) fail('nothing to change')
+  if (!absent(o, 'fast')) out.fast = bool(o, 'fast')
+  if (out.mode === undefined && out.model === undefined && out.effort === undefined && out.fast === undefined) fail('nothing to change')
   return out
 }
 

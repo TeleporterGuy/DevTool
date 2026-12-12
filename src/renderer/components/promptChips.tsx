@@ -1,8 +1,11 @@
-import React, { useMemo } from 'react'
-import { CHAT_PERMISSION_MODES, GEMINI_CHAT_MODES, type ChatModelOption } from '../../shared/claude-chat'
-import { useClaudeModels, useGeminiModels } from '../claudeModels'
+import React, { useMemo, useState } from 'react'
+import { CHAT_PERMISSION_MODES, CODEX_CHAT_MODES, GEMINI_CHAT_MODES, type ChatModelOption } from '../../shared/claude-chat'
+import { codexDefaultModelOption, codexEffortLevels, codexFastTier, codexModelOption, codexStartPrompt, rememberCodexPatch, rememberedCodexPicks, resolveCodexPicks, type CodexPickState } from '../../shared/codex-options'
+export { rememberCodexPatch, rememberedCodexPicks }
+import { useClaudeModels, useCodexModels, useGeminiModels } from '../claudeModels'
 import { isChatTabType, type AppConfig, type PromptBoxAgent } from '../../shared/types'
 import ChipMenu from './claude-chat/ChipMenu'
+import { FastChip } from './claude-chat/FastChip'
 import { MODE_HELP } from './claude-chat/Composer'
 import { PROMPT_BOX_AGENT_LABEL } from './promptBox'
 
@@ -36,10 +39,32 @@ export function geminiModelOptions(models: ChatModelOption[]): { value: string; 
   ]
 }
 
+/** Codex's model chip: Default (naming the model it runs), then the models its cache lists. */
+export function codexModelOptions(models: ChatModelOption[]): { value: string; label: string; description?: string }[] {
+  const fallback = codexDefaultModelOption(models)
+  return [
+    { value: '', label: 'Default', description: fallback ? `${fallback.displayName}, as your Codex config picks` : 'What your Codex config picks' },
+    ...models.map((m) => ({ value: m.value, label: m.displayName, ...(m.description ? { description: m.description } : {}) }))
+  ]
+}
+
 export function useModelOptions(family: ModeFamily = 'claude'): { value: string; label: string; description?: string }[] {
   const claude = useClaudeModels()
   const gemini = useGeminiModels()
-  return useMemo(() => family === 'gemini' ? geminiModelOptions(gemini) : modelOptions(claude), [family, claude, gemini])
+  const codex = useCodexModels()
+  return useMemo(
+    () => family === 'gemini' ? geminiModelOptions(gemini) : family === 'codex' ? codexModelOptions(codex) : modelOptions(claude),
+    [family, claude, gemini, codex]
+  )
+}
+
+/** Codex's effort chip for a model pick: Default (its own level), then the levels the model takes. */
+export function codexEffortOptions(models: ChatModelOption[], picked: string): { value: string; label: string }[] {
+  const fallback = codexModelOption(models, picked)?.defaultEffort
+  return [
+    { value: '', label: fallback ? `Default (${fallback})` : 'Default' },
+    ...codexEffortLevels(models, picked).map((level) => ({ value: level, label: level }))
+  ]
 }
 export const EFFORT_OPTIONS = [
   { value: '', label: 'Default' },
@@ -53,25 +78,31 @@ export const GEMINI_MODE_OPTIONS = [
   { value: '', label: 'Default', description: 'Ask before edits and commands' },
   ...GEMINI_CHAT_MODES.filter((m) => m.value !== 'default').map((m) => ({ value: m.value, label: m.label, description: m.description }))
 ]
+export const CODEX_MODE_OPTIONS = [
+  { value: '', label: 'Default', description: 'Ask: work in the project folder; ask before going outside it or using the network' },
+  ...CODEX_CHAT_MODES.filter((m) => m.value !== 'ask').map((m) => ({ value: m.value, label: m.label, description: m.description }))
+]
 const MODE_CYCLE = ['', 'default', 'acceptEdits', 'plan', 'auto']
 const GEMINI_MODE_CYCLE = ['', 'autoEdit', 'auto', 'plan', 'yolo']
+const CODEX_MODE_CYCLE = ['', 'read-only', 'auto', 'full-access']
 
-/** Whose permission modes an agent takes in the prompt boxes: Claude's or Gemini's; Codex and Pi keep their own config. */
-export type ModeFamily = 'claude' | 'gemini'
+/** Whose permission modes an agent takes in the prompt boxes: Claude's, Gemini's or Codex's; Pi has none. */
+export type ModeFamily = 'claude' | 'gemini' | 'codex'
 
 export function modeFamily(agent: PromptBoxAgent | null | undefined): ModeFamily | null {
   if (agent === 'claude-chat' || agent === 'claude') return 'claude'
   if (agent === 'gemini-chat' || agent === 'gemini') return 'gemini'
+  if (agent === 'codex-chat' || agent === 'codex') return 'codex'
   return null
 }
 
 export function modeOptions(family: ModeFamily): { value: string; label: string; description?: string }[] {
-  return family === 'gemini' ? GEMINI_MODE_OPTIONS : MODE_OPTIONS
+  return family === 'gemini' ? GEMINI_MODE_OPTIONS : family === 'codex' ? CODEX_MODE_OPTIONS : MODE_OPTIONS
 }
 
 /** Shift+Tab's next permission mode. */
 export function nextMode(mode: string, family: ModeFamily = 'claude'): string {
-  const cycle = family === 'gemini' ? GEMINI_MODE_CYCLE : MODE_CYCLE
+  const cycle = family === 'gemini' ? GEMINI_MODE_CYCLE : family === 'codex' ? CODEX_MODE_CYCLE : MODE_CYCLE
   return cycle[(cycle.indexOf(mode) + 1) % cycle.length]
 }
 
@@ -79,14 +110,78 @@ export function modeLabel(mode: string, family: ModeFamily = 'claude'): string {
   return modeOptions(family).find((m) => m.value === mode)?.label ?? 'Default'
 }
 
+type RememberedModes = Pick<AppConfig, 'promptBoxMode' | 'promptBoxGeminiMode' | 'promptBoxCodexMode'>
+
 /** The mode the prompt boxes last started this family's agent in. */
-export function rememberedMode(config: Partial<Pick<AppConfig, 'promptBoxMode' | 'promptBoxGeminiMode'>> | null | undefined, family: ModeFamily): string {
-  return (family === 'gemini' ? config?.promptBoxGeminiMode : config?.promptBoxMode) ?? ''
+export function rememberedMode(config: Partial<RememberedModes> | null | undefined, family: ModeFamily): string {
+  return (family === 'gemini' ? config?.promptBoxGeminiMode : family === 'codex' ? config?.promptBoxCodexMode : config?.promptBoxMode) ?? ''
 }
 
 /** The config change that remembers a family's mode for next time. */
-export function rememberModePatch(family: ModeFamily, mode: string): Partial<Pick<AppConfig, 'promptBoxMode' | 'promptBoxGeminiMode'>> {
-  return family === 'gemini' ? { promptBoxGeminiMode: mode } : { promptBoxMode: mode }
+export function rememberModePatch(family: ModeFamily, mode: string): Partial<RememberedModes> {
+  return family === 'gemini' ? { promptBoxGeminiMode: mode } : family === 'codex' ? { promptBoxCodexMode: mode } : { promptBoxMode: mode }
+}
+
+export interface CodexPicks extends CodexPickState {
+  models: ChatModelOption[]
+  setModel: (model: string) => void
+  setEffort: (effort: string) => void
+  setFast: (fast: boolean) => void
+  /** The PendingPrompt fields that start a task on these picks. */
+  start: () => { model?: string; effort?: string; serviceTier?: string }
+  /** The config change that remembers them for next time. */
+  remember: () => Pick<AppConfig, 'promptBoxCodexModel' | 'promptBoxCodexEffort' | 'promptBoxCodexFast'>
+}
+
+/** A prompt box's Codex picks: the remembered ones until changed here. */
+export function useCodexPicks(
+  config: Partial<Pick<AppConfig, 'promptBoxCodexModel' | 'promptBoxCodexEffort' | 'promptBoxCodexFast'>> | null | undefined,
+  initial?: CodexPickState | null
+): CodexPicks {
+  const models = useCodexModels()
+  const [own, setOwn] = useState<Partial<CodexPickState>>(() => initial ?? {})
+  const remembered = rememberedCodexPicks(config)
+  const picks = resolveCodexPicks(models, { ...remembered, ...own })
+  return {
+    models,
+    ...picks,
+    setModel: (model) => setOwn((prev) => ({ ...prev, model })),
+    setEffort: (effort) => setOwn((prev) => ({ ...prev, effort })),
+    setFast: (fast) => setOwn((prev) => ({ ...prev, fast })),
+    start: () => codexStartPrompt(models, picks),
+    remember: () => rememberCodexPatch(picks)
+  }
+}
+
+/**
+ * Codex's model, effort and Fast chips. Effort lists what the picked model takes;
+ * Fast shows only for a model with a Fast tier.
+ */
+export function CodexChips({ models, model, effort, fast, onModel, onEffort, onFast, placement, showModel = true }: {
+  models: ChatModelOption[]
+  model: string
+  effort: string
+  fast: boolean
+  onModel: (model: string) => void
+  onEffort: (effort: string) => void
+  onFast: (fast: boolean) => void
+  placement?: 'up' | 'down'
+  showModel?: boolean
+}): React.ReactElement {
+  const modelChoices = codexModelOptions(models)
+  const effortChoices = codexEffortOptions(models, model)
+  const tier = codexFastTier(codexModelOption(models, model))
+  return (
+    <>
+      {showModel && models.length > 0 && (
+        <ChipMenu label={`Model: ${modelChoices.find((m) => m.value === model)?.label ?? model}`} title="Model" placement={placement} options={modelChoices} value={model} onChange={onModel} />
+      )}
+      {effortChoices.length > 1 && (
+        <ChipMenu label={`Effort: ${effortChoices.find((e) => e.value === effort)?.label ?? effort}`} title="Reasoning effort" placement={placement} options={effortChoices} value={effort} onChange={onEffort} />
+      )}
+      {tier && <FastChip on={fast} description={tier.description} onChange={onFast} />}
+    </>
+  )
 }
 
 /** The agent chip: like ChipMenu, but it stands out, since it decides what Enter starts. */

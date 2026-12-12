@@ -1,3 +1,4 @@
+import { codexChatFast, codexTierFor } from '../../shared/codex-options'
 import {
   chatAgentFeatures,
   composerCommands,
@@ -121,6 +122,8 @@ export interface ChatBridgeChats {
   /** `chat.settings`; undefined goes back to Claude's settings default. */
   setModel?(tabId: string, model: string | undefined): Promise<void>
   setEffort?(tabId: string, effort: string | undefined): Promise<void>
+  /** `chat.settings`'s `fast` (Codex's service tier). */
+  setServiceTier?(tabId: string, tier: string | undefined): Promise<void>
   interrupt(tabId: string): Promise<void>
   /** `/btw` (`chat.btw`, §8.14); starts the process when it isn't running. */
   askSideQuestion?(tabId: string, question: string): Promise<ChatSideAnswer>
@@ -525,7 +528,7 @@ export class ChatBridge {
   }
 
   /** `chat.settings` (SPEC.md §8.5): what the composer's pickers do, in their order. */
-  private async applySettings(resolved: ResolvedTab, { tabId, mode, model, effort }: ChatSettingsParams): Promise<unknown> {
+  private async applySettings(resolved: ResolvedTab, { tabId, mode, model, effort, fast }: ChatSettingsParams): Promise<unknown> {
     const { chats } = this.deps
     if (!chats.setPermissionMode || !chats.setModel || !chats.setEffort) {
       throw new OpError(AppErrorCode.Unsupported, 'This desktop cannot change chat settings')
@@ -548,6 +551,13 @@ export class ChatBridge {
       const efforts = viewSettings(chats.snapshot(tabId)?.state.info ?? chat.info, chat.models).efforts
       if (effort && !efforts.includes(effort)) throw new OpError(AppErrorCode.BadRequest, `Unknown effort ${effort}`)
       await chats.setEffort(tabId, effort || undefined)
+    }
+    if (fast !== undefined) {
+      // Codex's Fast tier of the model now running, after a model change above.
+      const info = chats.snapshot(tabId)?.state.info ?? chat.info
+      const offered = resolved.config.agent === 'codex' ? codexChatFast(info, chats.snapshot(tabId)?.state.models ?? chat.models) : null
+      if (!offered || !chats.setServiceTier) throw new OpError(AppErrorCode.BadRequest, 'This chat has no Fast mode')
+      await chats.setServiceTier(tabId, codexTierFor(fast, offered.tier))
     }
     return {}
   }

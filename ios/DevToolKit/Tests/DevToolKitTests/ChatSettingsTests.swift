@@ -39,6 +39,44 @@ import Testing
         #expect(old.status.settings == nil && old.status.usage == nil)
     }
 
+    @Test func fastRoundTrips() throws {
+        let params = try ChatSettingsParams.parse(try JSONValue.parse(#"{"tabId":"t","fast":false}"#))
+        #expect(params == ChatSettingsParams(tabId: "t", fast: false))
+        #expect(params.json == .object(["tabId": "t", "fast": .bool(false)]))
+        #expect(throws: ProtocolError.self) { _ = try ChatSettingsParams.parse(try JSONValue.parse(#"{"tabId":"t","fast":"yes"}"#)) }
+
+        let view = try ChatView.parse(try JSONValue.parse(#"""
+        {"tabId":"t","title":"Codex","busy":false,"process":"idle","items":[],"hasEarlier":false,"prompts":[],
+         "settings":{"models":[],"efforts":[],"fast":true,"modes":[]}}
+        """#))
+        #expect(view.status.settings?.fast == true)
+        #expect(try ChatView.parse(view.json) == view)
+        #expect(ChatSettings(efforts: [], fast: false).json == .object(["models": .array([]), "efforts": .array([]), "fast": .bool(false)]))
+        #expect(try ChatSettings.parse(.object(["models": .array([]), "efforts": .array([])])).fast == nil)
+        #expect(throws: ProtocolError.self) {
+            _ = try ChatSettings.parse(.object(["models": .array([]), "efforts": .array([]), "fast": "yes"]))
+        }
+    }
+
+    @Test func mockDesktopTogglesFast() async throws {
+        let mock = MockDesktopConnection(desktopId: "d", desktopName: "desk", flipInterval: .seconds(60), streamStep: .milliseconds(1))
+        let events = EventRecorder(mock)
+        await mock.start()
+        try await events.waitFor(RelayConnectionTests.isInbox)
+        let tabId = "tab-13"
+        let opened = try await mock.openChat(tabId: tabId)
+        #expect(opened.view.status.settings?.fast == true)
+        let stream = await mock.chatEvents()
+        try await mock.updateChatSettings(tabId: tabId, fast: false)
+        var iterator = stream.makeAsyncIterator()
+        var status: ChatStatus?
+        while let event = await iterator.next() {
+            if case .chat(let chat) = event, chat.tabId == tabId { status = chat.status; break }
+        }
+        #expect(status?.settings?.fast == false)
+        await mock.stop()
+    }
+
     @Test func mockDesktopAppliesSettings() async throws {
         let mock = MockDesktopConnection(desktopId: "d", desktopName: "desk", flipInterval: .seconds(60), streamStep: .milliseconds(1))
         let events = EventRecorder(mock)

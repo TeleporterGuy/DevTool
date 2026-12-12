@@ -338,6 +338,7 @@ ChatViewSettings = {
   defaultEffort?: string,              // what the default effort resolves to, once known
   efforts: string[],                   // the levels the current model takes
   effortLabel?: string,                // the picker's name when not "Effort" (Pi: "Thinking")
+  fast?: boolean,                      // Codex's Fast switch (desktops that list chat.fast): present when the running model has a Fast tier, true while on
   modes?: [{ value, label, description? }]    // the agent's mode picker (Codex's presets; [] = none, Pi); absent = the §8.4 modes
 }
 ChatViewUsage = {                      // each part once the desktop has read it
@@ -487,7 +488,7 @@ Only chat tabs (`claude-chat`, and Codex/Pi chats flagged `chat`, §4.4) in proj
 
 ### 8.1 Features in the handshake
 
-The `features` array of both hellos (§4.3) names optional ops a side supports, so a newer phone can hide what an older desktop can't do. A desktop that implements §8.4 sends `"task.new"`, and one that implements §8.5 adds `"chat.settings"`. §8.7 adds `"task.close"` and `"task.close.choice"`, §8.8 `"tab.close"`, §8.9 `"chat.image"` (and `"chat.image.user"` when it serves user items' images), §8.10 `"pin"`, §8.11 `"task.triage"`, §8.12 `"stream.new"`, §8.13 `"branches.list"`, §8.14 `"chat.commands"`, §8.15 `"task.land"`, §8.16 `"queue"`, §8.17 `"chat.bash"`, §8.18 `"project.new"`, §8.19 `"stream.run"` (and `"stream.run.task"` when it takes `taskId`, `"stream.run.commands"` when streams have named commands) §8.20 `"chat.tasks"`, §8.21 `"stream.commands"`, §8.22 `"tokens.usage"`, §8.23 `"chat.search"`, §8.24 `"chat.queue"`, §8.25 `"schedules"`, §8.26 `"task.children"`, §8.27 `"chat.fork"`, §8.28 `"chat.plugins"`, §8.29 `"stream.push"`, §8.30 `"project.move"`, §8.31 `"task.draft"` and §8.32 `"project.secrets"` and `"secret.answer"`. `"send.images"` marks a desktop whose `chat.send` and `task.new` take `images` (§8.4), `"task.busy"` one whose `task.new` takes `start` (§8.4), and `"task.folder"` one whose `task.new` takes `streamFolder` (§8.4). (Version 1's `"task.workspace"`, §8.6, is gone, and so is `"chat.new"`, §8.2: a current desktop doesn't list it.) A phone shows "New task" only for a desktop that lists `task.new`, "New stream" only for one that lists `stream.new`, and the close actions only for one that lists the matching op. A desktop answers an op it doesn't know `unsupported` anyway. Unknown feature strings are ignored.
+The `features` array of both hellos (§4.3) names optional ops a side supports, so a newer phone can hide what an older desktop can't do. A desktop that implements §8.4 sends `"task.new"`, and one that implements §8.5 adds `"chat.settings"`. §8.7 adds `"task.close"` and `"task.close.choice"`, §8.8 `"tab.close"`, §8.9 `"chat.image"` (and `"chat.image.user"` when it serves user items' images), §8.10 `"pin"`, §8.11 `"task.triage"`, §8.12 `"stream.new"`, §8.13 `"branches.list"`, §8.14 `"chat.commands"`, §8.15 `"task.land"`, §8.16 `"queue"`, §8.17 `"chat.bash"`, §8.18 `"project.new"`, §8.19 `"stream.run"` (and `"stream.run.task"` when it takes `taskId`, `"stream.run.commands"` when streams have named commands) §8.20 `"chat.tasks"`, §8.21 `"stream.commands"`, §8.22 `"tokens.usage"`, §8.23 `"chat.search"`, §8.24 `"chat.queue"`, §8.25 `"schedules"`, §8.26 `"task.children"`, §8.27 `"chat.fork"`, §8.28 `"chat.plugins"`, §8.29 `"stream.push"`, §8.30 `"project.move"`, §8.31 `"task.draft"` and §8.32 `"project.secrets"` and `"secret.answer"`. `"chat.fast"` marks a desktop whose `chat.settings` takes `fast` (§8.5). `"send.images"` marks a desktop whose `chat.send` and `task.new` take `images` (§8.4), `"task.busy"` one whose `task.new` takes `start` (§8.4), and `"task.folder"` one whose `task.new` takes `streamFolder` (§8.4). (Version 1's `"task.workspace"`, §8.6, is gone, and so is `"chat.new"`, §8.2: a current desktop doesn't list it.) A phone shows "New task" only for a desktop that lists `task.new`, "New stream" only for one that lists `stream.new`, and the close actions only for one that lists the matching op. A desktop answers an op it doesn't know `unsupported` anyway. Unknown feature strings are ignored.
 
 ### 8.2 `chat.new` (retired)
 
@@ -538,12 +539,13 @@ The `features` array of both hellos (§4.3) names optional ops a side supports, 
 
 | op | params | result |
 |---|---|---|
-| `chat.settings` | `{ tabId, mode?, model?, effort? }` | `{}` |
+| `chat.settings` | `{ tabId, mode?, model?, effort?, fast? }` | `{}` |
 
 - Changes the chat's permission mode, model or effort, as the desktop composer's pickers do. An absent field stays as it is; at least one must be present. `mode` is one of the chat's modes: `settings.modes` when sent, else the §8.4 modes. `model` is a `settings.models[].value` and `effort` one of `settings.efforts`; `""` for either goes back to Claude's settings default.
+- `fast` (a desktop that lists `"chat.fast"`) turns a Codex chat's Fast speed tier on or off, for the running turn too; the phone offers it only while `settings.fast` is present. A desktop applies it after the effort.
 - The desktop applies them in that order (mode, model, effort), so an effort is checked against the model just picked. It answers `{}` once they are applied; the new values arrive in the next `evt chat`. The chat need not be open on this phone. A chat without a live process keeps the values for its next start, as the desktop does.
 - A desktop that implements this op lists `"chat.settings"` in its features (§8.1) and sends `settings` and `usage` in the chat view (§6.2). The phone shows the pickers read-only for a desktop that sends `settings` without listing the feature.
-- Errors: unknown tab, as §6.3 → `not-found`. No field, an unknown `mode`, `model` or `effort` → `bad-request`.
+- Errors: unknown tab, as §6.3 → `not-found`. No field, an unknown `mode`, `model` or `effort`, or `fast` for a chat whose model has no Fast tier → `bad-request`.
 
 ### 8.6 Workspaces with `task.new` (version 1 only)
 

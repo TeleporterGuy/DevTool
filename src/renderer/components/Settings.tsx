@@ -450,6 +450,24 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
               />
             </Group>
 
+            <GrpHead>New task</GrpHead>
+            <FormGroup>
+              <SetBlock label="Agent">
+                <Select
+                  value={config.promptBoxAgent}
+                  onChange={(e) => updateConfig({ promptBoxAgent: e.target.value as PromptBoxAgent })}
+                  data-testid="settings-new-task-agent"
+                >
+                  {PROMPT_BOX_AGENTS.filter(agent => (agent.startsWith('codex') ? config.enableCodex : agent.startsWith('pi') ? config.enablePi : agent.startsWith('gemini') ? config.enableGemini : config.enableClaude) || agent === config.promptBoxAgent).map(agent => (
+                    <option key={agent} value={agent}>{agent.endsWith('-chat') ? `${PROMPT_BOX_AGENT_LABEL[agent]} (chat)` : PROMPT_BOX_AGENT_LABEL[agent]}</option>
+                  ))}
+                </Select>
+                <HelperText>
+                  What the New task form and an empty task&apos;s prompt box start with. Picking another agent there makes it the new default.
+                </HelperText>
+              </SetBlock>
+            </FormGroup>
+
             <GrpHead>Quick task</GrpHead>
             <FormGroup>
               <SetBlock label="Agent">

@@ -1111,6 +1111,12 @@ export interface AppConfig {
   promptBoxMode: string
   /** The Gemini mode (GEMINI_CHAT_MODES) the prompt boxes last started Gemini in; '' is its own default. */
   promptBoxGeminiMode: string
+  /** The Codex mode (CODEX_CHAT_MODES) the prompt boxes last started Codex in; '' is its own default (Ask). */
+  promptBoxCodexMode: string
+  /** The Codex model, effort and Fast the prompt boxes last started Codex on; '' and false are Codex's own defaults. */
+  promptBoxCodexModel: string
+  promptBoxCodexEffort: string
+  promptBoxCodexFast: boolean
   /** Settings → AI: the agent the sidebar's quick task (and the ⌘K bar) starts. */
   deskAgent: PromptBoxAgent
   /** Settings → AI: a quick task fired on Autopilot (⌘↵) has Codex review it before it lands. */
@@ -1421,6 +1427,10 @@ export const DEFAULT_CONFIG: AppConfig = {
   promptBoxAgent: 'claude-chat',
   promptBoxMode: '',
   promptBoxGeminiMode: '',
+  promptBoxCodexMode: '',
+  promptBoxCodexModel: '',
+  promptBoxCodexEffort: '',
+  promptBoxCodexFast: false,
   deskAgent: 'claude-chat',
   autopilotReview: false,
   leaveTaskOnSend: true,

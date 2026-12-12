@@ -102,6 +102,8 @@ export class CodexChatSession implements AgentChatSession {
   private turnError: string | undefined
   private model: string | undefined
   private effort: string | undefined
+  /** Asked for by DevTool (Fast); undefined leaves Codex's config. */
+  private serviceTier: string | undefined
   private mode: string
   private ended = false
   private closedByUs = false
@@ -111,13 +113,14 @@ export class CodexChatSession implements AgentChatSession {
   constructor(private readonly options: AgentSessionOptions & { onSessionId?: (id: string) => void }) {
     this.model = options.model
     this.effort = options.effort
+    this.serviceTier = options.serviceTier
     this.mode = options.permissionMode ?? DEFAULT_CODEX_MODE
   }
 
   async start(): Promise<void> {
     const o = this.options
     o.onEvent({ t: 'process', state: 'starting' })
-    o.onEvent({ t: 'meta', info: { agent: 'codex', permissionMode: this.mode, modelPicked: Boolean(this.model), ...(this.model ? { model: this.model } : {}), ...(this.effort ? { effort: this.effort } : {}) } })
+    o.onEvent({ t: 'meta', info: { agent: 'codex', permissionMode: this.mode, modelPicked: Boolean(this.model), ...(this.model ? { model: this.model } : {}), ...(this.effort ? { effort: this.effort } : {}), ...(this.serviceTier ? { serviceTier: this.serviceTier } : {}) } })
     this.child = spawnJsonl(o, ['app-server', ...codexConfigArgs(o.extraArgs ?? [])], {
       onRecord: (record) => this.onRecord(record),
       onExit: (error) => this.finish(error)
@@ -142,7 +145,7 @@ export class CodexChatSession implements AgentChatSession {
     })
     this.notify('initialized')
     const policy = codexModePolicy(this.mode)
-    const settings = { cwd: o.cwd, approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox, ...(this.model ? { model: this.model } : {}) }
+    const settings = { cwd: o.cwd, approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox, ...(this.model ? { model: this.model } : {}), ...(this.serviceTier ? { serviceTier: this.serviceTier } : {}) }
     let result: Json | undefined
     let resumed = false
     if (o.sessionId) {
@@ -174,6 +177,8 @@ export class CodexChatSession implements AgentChatSession {
         agent: 'codex',
         sessionId: threadId,
         cwd: str(result?.cwd) ?? o.cwd,
+        // Codex's config may ask for a tier of its own (Fast shows as on).
+        ...(!this.serviceTier && str(result?.serviceTier) ? { serviceTier: str(result?.serviceTier) } : {}),
         applied: { model: str(result?.model), effort: str(result?.reasoningEffort) ?? null }
       }
     })
@@ -508,7 +513,8 @@ export class CodexChatSession implements AgentChatSession {
         approvalPolicy: policy.approvalPolicy,
         sandboxPolicy: sandboxPolicy(this.mode, this.options.cwd),
         ...(this.model ? { model: this.model } : {}),
-        ...(this.effort ? { effort: this.effort } : {})
+        ...(this.effort ? { effort: this.effort } : {}),
+        ...(this.serviceTier ? { serviceTier: this.serviceTier } : {})
       })
     } catch (err) {
       this.turnStarting = false
@@ -565,6 +571,20 @@ export class CodexChatSession implements AgentChatSession {
   async setModel(model: string | undefined): Promise<void> {
     this.model = model
     this.options.onEvent({ t: 'meta', info: { model, modelPicked: model !== undefined } })
+  }
+
+  /** Fast on or off: for later turns, and for the running one where Codex takes it. */
+  async setServiceTier(tier: string | undefined): Promise<void> {
+    this.serviceTier = tier
+    this.options.onEvent({ t: 'meta', info: { serviceTier: tier } })
+    if (!this.threadId || this.ended) return
+    const serviceTier = tier ?? null
+    await this.request('thread/settings/update', { threadId: this.threadId, serviceTier })
+      .catch((err) => this.options.log(`codexChat serviceTier error=${String(err)}`))
+    if (this.activeTurn) {
+      await this.request('turn/settings/update', { threadId: this.threadId, turnId: this.activeTurn, serviceTier })
+        .catch((err) => this.options.log(`codexChat turn serviceTier error=${String(err)}`))
+    }
   }
 
   async setPermissionMode(mode: string): Promise<void> {

@@ -20,6 +20,8 @@ export interface AgentChatSession {
   setModel(model: string | undefined): Promise<void>
   setPermissionMode(mode: string): Promise<void>
   setEffort(effort: string | undefined): Promise<void>
+  /** Codex only: the service tier (`priority` is Fast, `default` standard) for this and later turns. */
+  setServiceTier?(tier: string | undefined): Promise<void>
   isEnded(): boolean
   close(): void
 }
@@ -36,6 +38,8 @@ export interface AgentSessionOptions {
   model?: string
   permissionMode?: string
   effort?: string
+  /** Codex only: the service tier its turns ask for. */
+  serviceTier?: string
   /** Windows: a `.cmd` shim runs through cmd.exe. */
   wrap?: (file: string, args: string[]) => { file: string; args: string[] }
   onEvent: (event: ChatEvent) => void

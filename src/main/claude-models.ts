@@ -41,7 +41,10 @@ function clean(m: ChatModelOption): ChatModelOption {
     displayName: m.displayName,
     ...(m.resolvedModel ? { resolvedModel: m.resolvedModel } : {}),
     ...(m.description ? { description: m.description } : {}),
-    ...(m.supportedEffortLevels?.length ? { supportedEffortLevels: m.supportedEffortLevels } : {})
+    ...(m.supportedEffortLevels?.length ? { supportedEffortLevels: m.supportedEffortLevels } : {}),
+    ...(m.defaultEffort ? { defaultEffort: m.defaultEffort } : {}),
+    ...(m.isDefault ? { isDefault: true } : {}),
+    ...(m.serviceTiers?.length ? { serviceTiers: m.serviceTiers } : {})
   }
 }
 

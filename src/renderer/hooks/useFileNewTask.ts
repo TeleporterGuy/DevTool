@@ -4,8 +4,8 @@ import { useApp } from '../context/AppContext'
 import { terminalTaskName, type NewTaskSubmission } from '../components/newTask'
 import { setPendingCommand } from '../components/terminalStartup'
 import { createTab } from '../components/newTaskTabs'
-import { agentTakesMode, setPendingPrompt, taskNameFromPrompt } from '../components/promptBox'
-import { modeFamily, rememberModePatch } from '../components/promptChips'
+import { agentTakesMode, isCodexAgent, setPendingPrompt, taskNameFromPrompt } from '../components/promptBox'
+import { modeFamily, rememberCodexPatch, rememberModePatch } from '../components/promptChips'
 import { newLoop } from '../../shared/loop'
 
 /**
@@ -25,6 +25,13 @@ export function useFileNewTask(): (submission: NewTaskSubmission) => Task {
         prompt: start.prompt.text,
         ...(start.agent === 'claude-chat' && start.prompt.mode ? { mode: start.prompt.mode } : {}),
         at: Date.now()
+      }
+      // Main starts a queued Codex chat on the remembered picks: remember these.
+      if (isCodexAgent(start.agent)) {
+        updateConfig({
+          ...rememberModePatch('codex', start.prompt.mode ?? ''),
+          ...rememberCodexPatch({ model: start.prompt.model ?? '', effort: start.prompt.effort ?? '', fast: !!start.prompt.serviceTier })
+        })
       }
       const task = addTask(target.projectId, name, [tab], streamId, { queued, ...(inStreamFolder ? { sharesStreamWorktree: true } : {}) })
       titleTaskFromPrompt(task.id, name, start.prompt.text)
@@ -52,7 +59,9 @@ export function useFileNewTask(): (submission: NewTaskSubmission) => Task {
       setPendingPrompt(tab.id, start.prompt)
       updateConfig({
         promptBoxAgent: start.agent,
-        ...(agentTakesMode(start.agent) ? rememberModePatch(modeFamily(start.agent) ?? 'claude', start.prompt.mode ?? '') : {})
+        ...(agentTakesMode(start.agent) ? rememberModePatch(modeFamily(start.agent) ?? 'claude', start.prompt.mode ?? '') : {}),
+        // Codex's model, effort and Fast: what the desk's box and the next form start on.
+        ...(isCodexAgent(start.agent) ? rememberCodexPatch({ model: start.prompt.model ?? '', effort: start.prompt.effort ?? '', fast: !!start.prompt.serviceTier }) : {})
       })
       tabs = [tab]
       name = taskNameFromPrompt(start.prompt.text)
