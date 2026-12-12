@@ -19,6 +19,7 @@ struct ChatScreen: View {
     @State private var sideQuestion: SideQuestion?
     @State private var showingPermissions = false
     @State private var showingPlugins = false
+    @State private var showingCodexPermissions = false
     @State private var showingTasks = false
     /// A workflow the task sheet opens on (demo launches only).
     @State private var tasksWorkflow: String?
@@ -78,6 +79,8 @@ struct ChatScreen: View {
     }
     /// /btw and /permissions are Claude's; a Codex or Pi chat sends them as text.
     private var isClaude: Bool { agentName == "Claude" }
+    /// A Codex chat has its own /permissions and /plugins on a desktop with §8.33.
+    private var isCodex: Bool { agentName == "Codex" }
 
     var body: some View {
         content
@@ -134,7 +137,16 @@ struct ChatScreen: View {
                 PluginsSheet(
                     editable: !readOnly,
                     load: { [model] query in try await model.plugins(query: query) },
-                    change: { [model] action, pluginId, scope in try await model.changePlugin(action, pluginId, scope: scope) }
+                    change: { [model] action, pluginId, scope in try await model.changePlugin(action, pluginId, scope: scope) },
+                    scoped: !isCodex
+                )
+                .presentationDetents([.large])
+            }
+            .sheet(isPresented: $showingCodexPermissions) {
+                CodexPermissionsSheet(
+                    editable: !readOnly,
+                    load: { [model] in try await model.codexPermissions() },
+                    update: { [model] change in try await model.updateCodexPermissions(change) }
                 )
                 .presentationDetents([.large])
             }
@@ -720,15 +732,22 @@ extension ChatScreen {
         let runnable = commands.map { command in
             var command = command
             if runsPlugins, ChatCommandMenu.isPlugins(command.name) { command.terminalOnly = false }
+            if runsCodexPermissions, command.name == ChatCommandMenu.permissions { command.terminalOnly = false }
             return command
         }
         let matches = ChatCommandMenu.matches(runnable, query: query)
         return matches.isEmpty ? nil : matches
     }
 
-    /// The desktop lists `chat.plugins` (§8.28), and this is a Claude chat.
+    /// The desktop lists `chat.plugins` (§8.28), and this is a Claude chat, or a Codex one it answers for (§8.33).
     private var runsPlugins: Bool {
-        isClaude && app.supports(DesktopFeature.chatPlugins, on: route.desktopId)
+        (isClaude || (isCodex && app.supports(DesktopFeature.chatPluginsCodex, on: route.desktopId)))
+            && app.supports(DesktopFeature.chatPlugins, on: route.desktopId)
+    }
+
+    /// A Codex chat on a desktop with `chat.codex.permissions` (§8.33).
+    private var runsCodexPermissions: Bool {
+        isCodex && app.supports(DesktopFeature.chatCodexPermissions, on: route.desktopId)
     }
 
     private func pick(_ command: ChatCommand) {
@@ -736,6 +755,12 @@ extension ChatScreen {
             draft = ""
             composerFocused = false
             showingPlugins = true
+            return
+        }
+        if runsCodexPermissions, command.name == ChatCommandMenu.permissions {
+            draft = ""
+            composerFocused = false
+            showingCodexPermissions = true
             return
         }
         guard !command.terminalOnly else { return }
@@ -752,6 +777,12 @@ extension ChatScreen {
     /// composer handles itself rather than sending. True when `text` was one.
     private func runCommand(_ text: String) -> Bool {
         let command = ChatCommandMenu.command(in: text)
+        if runsCodexPermissions, command == ChatCommandMenu.permissions {
+            draft = ""
+            composerFocused = false
+            showingCodexPermissions = true
+            return true
+        }
         if isClaude, command == ChatCommandMenu.permissions {
             draft = ""
             composerFocused = false

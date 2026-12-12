@@ -33,6 +33,8 @@ interface Props {
   onFork?: (uuid: string) => void
   /** The message a fork is being made from: its button waits. */
   forking?: string | null
+  /** The agent's name, for lines such as "Codex picks it up when it finishes". */
+  agentLabel?: string
 }
 
 export interface TimelineFocus {
@@ -48,6 +50,7 @@ interface TimelineContextValue {
   reveal: TimelineReveal | null
   onFork?: (uuid: string) => void
   forking?: string | null
+  agentLabel?: string
 }
 
 const NO_TOOLS: ReadonlySet<string> = new Set()
@@ -58,7 +61,7 @@ const FLASH_MS = 1400
 
 export default function Timeline({
   items, busy, compacting, waiting, turnStartedAt, onOpenLink, taskTools = NO_TOOLS, focus = null, folded = false,
-  backgroundTasks = NO_TASKS, onStopTask, reveal = null, onFork, forking = null
+  backgroundTasks = NO_TASKS, onStopTask, reveal = null, onFork, forking = null, agentLabel = 'Claude'
 }: Props): React.ReactElement {
   const rows = useMemo(() => folded ? [] : buildTimeline(items, busy), [items, busy, folded])
   const inBackground = backgroundTasks.length > 0
@@ -74,8 +77,9 @@ export default function Timeline({
     },
     reveal,
     onFork,
-    forking
-  }), [taskTools, focus, reveal, onFork, forking])
+    forking,
+    agentLabel
+  }), [taskTools, focus, reveal, onFork, forking, agentLabel])
   const activeTool = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i--) {
       const item = items[i]
@@ -620,10 +624,11 @@ function ProgressCard({ turnKey, turn, compacting, waiting, since, backgroundTas
   // Only hooks left (a Stop hook's security review, say): the answer is in, but the agent isn't done.
   const onlyHooks = background && backgroundTasks.every((task) => task.kind === 'hook')
   const label = waiting ? 'Waiting for you' : compacting ? 'Compacting context' : onlyHooks ? 'Waiting for hooks' : background ? 'Background' : 'Working'
+  const agent = useContext(TimelineContext).agentLabel ?? 'Claude'
   const hint = waiting
     ? 'Answer below'
-    : onlyHooks ? 'Claude picks up anything they find'
-    : background ? 'Claude picks it up when it finishes' : "Folds into the answer when it's done · esc to stop"
+    : onlyHooks ? `${agent} picks up anything they find`
+    : background ? `${agent} picks it up when it finishes` : "Folds into the answer when it's done · esc to stop"
   return (
     <div className="rounded-lg border-[0.5px] border-border bg-surface-2 px-3 py-2.5 text-sm" data-testid="progress-card" data-background={background || undefined} data-chat-item={`card:${turnKey}`}>
       <div className="flex items-center gap-2" data-find-skip>

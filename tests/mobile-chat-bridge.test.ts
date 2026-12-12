@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { CodexPermissions, CodexPermissionsChange } from '../src/shared/codex-permissions'
 import { ChatBridge, CHAT_EVENT_INTERVAL_MS, type ChatPhone } from '../src/main/mobile/chat-bridge'
 import type { ProjectsData, Tab, WorkspaceConfig } from '../src/shared/types'
 import type { ChatItem, ChatPrompt, ChatState, ChatTask } from '../src/shared/claude-chat'
@@ -648,6 +649,43 @@ describe('ChatBridge', () => {
 
     data.projects[0].ssh = { host: 'box', remoteDir: '/srv/api' } as NonNullable<ProjectsData['projects'][number]['ssh']>
     expect(await req('chat.plugins', { tabId: 'tab-chat' })).toMatchObject({ ok: false, error: { code: 'unsupported', message: expect.stringContaining('remote host') } })
+  })
+
+  it('answers /permissions and /plugins for a Codex chat (§8.33)', async () => {
+    data = projects({ tabs: [{ id: 'tab-codex', type: 'codex-chat', title: 'Codex', sessionId: 'thread-1' }] })
+    const calls: unknown[] = []
+    const perms: CodexPermissions = {
+      mode: 'ask', reviewer: 'user', networkAccess: false, writableRoots: [], profiles: [],
+      defaults: { networkAccess: false, writableRoots: [], locked: [] }, cwd: '/wt/fix/pkg'
+    }
+    Object.assign(chats, {
+      codexPermissions: async (tabId: string) => { calls.push(['read', tabId]); return perms },
+      changeCodexPermissions: async (tabId: string, change: CodexPermissionsChange) => {
+        calls.push(['change', tabId, change])
+        if (change.kind === 'network') perms.networkAccess = change.enabled
+        return perms
+      },
+      codexPlugins: async () => ({ installed: [{ id: 'gh@openai-curated', name: 'GitHub', marketplace: 'openai-curated', scope: 'user', enabled: true }], available: [{ id: 'a@m', name: 'A', marketplace: 'm' }], marketplaces: [], featured: [], loadErrors: [] }),
+      searchCodexPlugins: async (_tabId: string, query: string) => { calls.push(['search', query]); return [{ id: 'a@m', name: 'A', marketplace: 'm', installed: false }] },
+      changeCodexPlugin: async (tabId: string, change: unknown) => { calls.push(['plugin', tabId, change]); return {} }
+    })
+    expect(await req('chat.codex.permissions', { tabId: 'tab-codex' })).toMatchObject({ ok: true, result: { mode: 'ask', reviewer: 'user', networkAccess: false, cwd: '/wt/fix/pkg', locked: [] } })
+    expect(await req('chat.codex.permissions.update', { tabId: 'tab-codex', change: { kind: 'network', enabled: true } } as ChatParams))
+      .toMatchObject({ ok: true, result: { networkAccess: true } })
+    expect(await req('chat.codex.permissions.update', { tabId: 'tab-codex', change: { kind: 'mode', mode: 'yolo' } } as ChatParams))
+      .toMatchObject({ ok: false, error: { code: 'bad-request' } })
+    // Claude's rules don't exist for Codex, and Codex's permissions don't for Claude.
+    expect(await req('chat.permissions', { tabId: 'tab-codex' })).toMatchObject({ ok: false, error: { code: 'unsupported' } })
+    expect(await req('chat.plugins', { tabId: 'tab-codex', query: 'a' })).toMatchObject({
+      ok: true, result: { installed: [{ id: 'gh@openai-curated', scope: 'user' }], available: [{ id: 'a@m', name: 'A' }], availableCount: 1 }
+    })
+    expect(await req('chat.plugins.change', { tabId: 'tab-codex', action: 'install', pluginId: 'a@m', scope: 'local' })).toMatchObject({ ok: true, result: {} })
+    expect(calls).toEqual([
+      ['read', 'tab-codex'],
+      ['change', 'tab-codex', { kind: 'network', enabled: true }],
+      ['search', 'a'],
+      ['plugin', 'tab-codex', { kind: 'plugin', action: 'install', id: 'a@m' }]
+    ])
   })
 
   it('sends the task pill\'s rows on the item throttle, and stops a task (§8.20)', async () => {

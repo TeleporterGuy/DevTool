@@ -224,13 +224,13 @@ export default function Composer(props: Props): React.ReactElement {
     if (!suggest) return
     const el = textareaRef.current
     const caret = el?.selectionStart ?? text.length
-    if (isClaude && suggest.kind === 'command' && value === PERMISSIONS_COMMAND.name) {
+    if (features.permissionsEditor && suggest.kind === 'command' && value === PERMISSIONS_COMMAND.name) {
       setSuggest(null)
       setText('')
       onPermissions()
       return
     }
-    if (isClaude && suggest.kind === 'command' && isPluginsCommand(value)) {
+    if (features.plugins && suggest.kind === 'command' && isPluginsCommand(value)) {
       setSuggest(null)
       setText('')
       onPlugins()
@@ -284,6 +284,20 @@ export default function Composer(props: Props): React.ReactElement {
       return
     }
     const command = isClaude ? /^\/(\S+)/.exec(trimmed)?.[1] : undefined
+    // A Codex chat runs its own /permissions and /plugins dialogs too.
+    const own = !isClaude && (features.permissionsEditor || features.plugins) ? /^\/(\S+)\s*$/.exec(trimmed)?.[1] : undefined
+    if (own === PERMISSIONS_COMMAND.name && features.permissionsEditor) {
+      onPermissions()
+      setText('')
+      setSuggest(null)
+      return
+    }
+    if (isPluginsCommand(own) && features.plugins) {
+      onPlugins()
+      setText('')
+      setSuggest(null)
+      return
+    }
     if (command === PERMISSIONS_COMMAND.name) {
       onPermissions()
       setText('')

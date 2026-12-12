@@ -27,6 +27,8 @@ import CodexSkillsDialog from './CodexSkillsDialog'
 import CodexImportDialog from './CodexImportDialog'
 import { queueAgentInsert } from '../../agentLink/linkToAgent'
 import { codexCommandStartsWork, parseCodexCommand } from '../../../shared/codex-commands'
+import CodexPermissionsDialog from './CodexPermissionsDialog'
+import CodexPluginsDialog from './CodexPluginsDialog'
 import Composer from './Composer'
 import ChatFindBar from './ChatFindBar'
 import { useChatFind } from './useChatFind'
@@ -530,6 +532,7 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
                 reveal={find.reveal}
                 onFork={canFork ? forkAt : undefined}
                 forking={forking}
+                agentLabel={features.label}
               />
               </>
             )}
@@ -617,7 +620,9 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
       {serverId && cliEntry && cliGate.state === 'missing' && (
         <AgentCliMissing serverId={serverId} agent={agent} entry={cliEntry} projectId={projectId} taskId={taskId} tabId={tabId} />
       )}
-      {permissionsOpen && features.permissionsEditor && (
+      {permissionsOpen && agent === 'codex' && <CodexPermissionsDialog tabId={tabId} onClose={() => setPermissionsOpen(false)} />}
+      {pluginsOpen && agent === 'codex' && <CodexPluginsDialog tabId={tabId} onClose={() => setPluginsOpen(false)} />}
+      {permissionsOpen && agent === 'claude' && features.permissionsEditor && (
         <PermissionsDialog
           cwd={sshConfig ? null : projectDir}
           projectId={projectId}
@@ -630,7 +635,7 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
         <CodexSkillsDialog tabId={tabId} onPick={(mention) => queueAgentInsert(tabId, mention)} onClose={() => setCodexDialog(null)} />
       )}
       {codexDialog === 'import' && agent === 'codex' && <CodexImportDialog tabId={tabId} onClose={() => setCodexDialog(null)} />}
-      {pluginsOpen && features.plugins && (
+      {pluginsOpen && agent === 'claude' && features.plugins && (
         <PluginsDialog
           tabId={tabId}
           cwd={sshConfig ? null : projectDir}

@@ -19,7 +19,9 @@ import {
   type ChatState
 } from '../../shared/claude-chat'
 import type { PermissionBehavior, PermissionSettingsSource, PermissionSourceKind } from '../../shared/chat-permissions'
-import { isPluginId, searchCatalog, type PluginAction, type PluginCatalog } from '../../shared/claude-plugins'
+import { isPluginId, searchCatalog, type AvailablePlugin, type PluginAction, type PluginCatalog } from '../../shared/claude-plugins'
+import { describeApproval, describeSandbox, type CodexPermissions, type CodexPermissionsChange } from '../../shared/codex-permissions'
+import type { CodexPluginCatalog, CodexPluginChange, CodexPluginChangeResult } from '../../shared/codex-plugins'
 import {
   dismissQuestionResponse,
   planApprovalResponse,
@@ -65,6 +67,8 @@ import {
   CHAT_PERMISSIONS_UPDATE_OP,
   CHAT_PLUGINS_CHANGE_OP,
   CHAT_PLUGINS_OP,
+  CHAT_CODEX_PERMISSIONS_OP,
+  CHAT_CODEX_PERMISSIONS_UPDATE_OP,
   CHAT_SETTINGS_OP,
   ChatLimits,
   ChatOp
@@ -89,6 +93,8 @@ import type {
   ChatPermissionsResult,
   ChatPermissionsUpdateParams,
   ChatPluginsChangeParams,
+  ChatCodexPermissionsResult,
+  ChatCodexPermissionsUpdateParams,
   ChatPluginsChangeResult,
   ChatPluginsParams,
   ChatPluginsResult,
@@ -134,6 +140,13 @@ export interface ChatBridgeChats {
   reloadPlugins?(tabId: string): Promise<{ reloaded: boolean; errorCount: number }>
   /** A task's Stop (`chat.task.stop`, §8.20); false when it couldn't (a notice says why). */
   stopTask?(tabId: string, taskId: string): Promise<boolean>
+  /** A Codex chat's `/permissions` (`chat.codex.permissions`, §8.33). */
+  codexPermissions?(tabId: string): Promise<CodexPermissions>
+  changeCodexPermissions?(tabId: string, change: CodexPermissionsChange): Promise<CodexPermissions>
+  /** A Codex chat's `/plugins` (`chat.plugins`, §8.28 and §8.33). */
+  codexPlugins?(tabId: string): Promise<CodexPluginCatalog>
+  searchCodexPlugins?(tabId: string, query: string, limit?: number): Promise<(AvailablePlugin & { installed: boolean })[]>
+  changeCodexPlugin?(tabId: string, change: CodexPluginChange): Promise<CodexPluginChangeResult>
   respond(tabId: string, promptId: string, response: ChatPromptResponse): boolean
 }
 
@@ -432,6 +445,10 @@ export class ChatBridge {
         return this.listPlugins(resolved, (params as ChatPluginsParams).query ?? '')
       case CHAT_PLUGINS_CHANGE_OP:
         return this.changePlugin(resolved, params as ChatPluginsChangeParams)
+      case CHAT_CODEX_PERMISSIONS_OP:
+        return this.codexPermissions(resolved, params.tabId)
+      case CHAT_CODEX_PERMISSIONS_UPDATE_OP:
+        return this.codexPermissions(resolved, params.tabId, (params as ChatCodexPermissionsUpdateParams).change)
       default:
         throw new OpError(AppErrorCode.Unsupported, `Unknown op ${op}`)
     }
@@ -447,7 +464,9 @@ export class ChatBridge {
   private permissionsFor(resolved: ResolvedTab): { permissions: NonNullable<ChatBridgeDeps['permissions']>; cwd: string } {
     const permissions = this.deps.permissions
     if (!permissions) throw new OpError(AppErrorCode.Unsupported, 'This desktop cannot edit permission rules')
-    this.claudeOnly(resolved, 'permissionsEditor', 'permission rules')
+    const agent = resolved.config.agent ?? 'claude'
+    // Codex's permissions are no rules: chat.codex.permissions (§8.33).
+    if (agent !== 'claude') throw new OpError(AppErrorCode.Unsupported, `${chatAgentFeatures(agent).label} chats have no permission rules`)
     if (resolved.project.ssh) {
       throw new OpError(AppErrorCode.Unsupported, "This project's Claude settings live on the remote host. Run /permissions in a terminal there.")
     }
@@ -484,34 +503,68 @@ export class ChatBridge {
     return catalog
   }
 
+  /** A Codex chat's own permissions and plugins: only for a local, running Codex chat. */
+  private codexChat(resolved: ResolvedTab, what: string): void {
+    if (resolved.config.agent !== 'codex') throw new OpError(AppErrorCode.Unsupported, `Only Codex chats have ${what} here`)
+    if (resolved.project.ssh) throw new OpError(AppErrorCode.Unsupported, `This project's Codex ${what} live on the remote host. Use a terminal there.`)
+  }
+
+  /** `chat.codex.permissions` and `.update` (SPEC.md §8.33): what the desktop's dialog shows and does. */
+  private async codexPermissions(resolved: ResolvedTab, tabId: string, change?: CodexPermissionsChange): Promise<ChatCodexPermissionsResult> {
+    const { chats } = this.deps
+    if (!chats.codexPermissions || !chats.changeCodexPermissions) throw new OpError(AppErrorCode.Unsupported, 'This desktop cannot change Codex permissions')
+    this.codexChat(resolved, 'permissions')
+    if (change?.kind === 'mode' && !chatAgentFeatures('codex').modes.some((m) => m.value === change.mode)) {
+      throw new OpError(AppErrorCode.BadRequest, `Unknown mode ${change.mode}`)
+    }
+    await this.ensureRuntime(resolved)
+    try {
+      return codexPermissionsView(change ? await chats.changeCodexPermissions(tabId, change) : await chats.codexPermissions(tabId))
+    } catch (err) {
+      throw new OpError(AppErrorCode.Internal, err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  /** `chat.plugins` for a Codex chat (§8.33): Codex's plugins in §8.28's shapes. */
+  private async listCodexPlugins(resolved: ResolvedTab, query: string): Promise<ChatPluginsResult> {
+    const { chats } = this.deps
+    if (!chats.codexPlugins || !chats.searchCodexPlugins) throw new OpError(AppErrorCode.Unsupported, 'This desktop cannot manage Codex plugins')
+    this.codexChat(resolved, 'plugins')
+    await this.ensureRuntime(resolved)
+    const tabId = resolved.tab.id
+    try {
+      const catalog = await chats.codexPlugins(tabId)
+      const matches = await chats.searchCodexPlugins(tabId, query, ChatLimits.pluginMatches)
+      return pluginsView(catalog, matches)
+    } catch (err) {
+      throw new OpError(AppErrorCode.Internal, err instanceof Error ? err.message : String(err))
+    }
+  }
+
   /** `chat.plugins` (SPEC.md §8.28): what the desktop's sheet shows, the search done here. */
   private async listPlugins(resolved: ResolvedTab, query: string): Promise<ChatPluginsResult> {
+    if (resolved.config.agent === 'codex') return this.listCodexPlugins(resolved, query)
     const { plugins, cwd } = this.pluginsFor(resolved)
     const catalog = await this.pluginCatalog(plugins, cwd)
-    return {
-      installed: catalog.installed.map((p) => ({
-        id: p.id,
-        name: p.name,
-        marketplace: p.marketplace,
-        ...(p.version ? { version: p.version } : {}),
-        scope: p.scope,
-        enabled: p.enabled,
-        ...(p.notes?.length ? { notes: p.notes } : {})
-      })),
-      available: searchCatalog(catalog, query, ChatLimits.pluginMatches).map((p) => ({
-        id: p.id,
-        name: p.name,
-        marketplace: p.marketplace,
-        ...(p.description ? { description: p.description.length > ChatLimits.pluginDescription ? `${p.description.slice(0, ChatLimits.pluginDescription - 1)}…` : p.description } : {}),
-        ...(p.installCount !== undefined ? { installCount: p.installCount } : {}),
-        ...(p.installed ? { installed: true as const } : {})
-      })),
-      availableCount: catalog.available.length
-    }
+    return pluginsView(catalog, searchCatalog(catalog, query, ChatLimits.pluginMatches))
   }
 
   /** `chat.plugins.change` (SPEC.md §8.28): as the sheet's buttons, then a reload into the running session. */
   private async changePlugin(resolved: ResolvedTab, params: ChatPluginsChangeParams): Promise<ChatPluginsChangeResult> {
+    if (resolved.config.agent === 'codex') {
+      const { chats } = this.deps
+      if (!chats.changeCodexPlugin) throw new OpError(AppErrorCode.Unsupported, 'This desktop cannot manage Codex plugins')
+      this.codexChat(resolved, 'plugins')
+      if (!isPluginId(params.pluginId)) throw new OpError(AppErrorCode.BadRequest, `Not a plugin id: ${params.pluginId}`)
+      await this.ensureRuntime(resolved)
+      try {
+        // Codex installs per user: the scope means nothing to it. The change applies from the next message.
+        await chats.changeCodexPlugin(params.tabId, { kind: 'plugin', action: params.action, id: params.pluginId })
+      } catch (err) {
+        throw new OpError(AppErrorCode.Internal, err instanceof Error ? err.message : String(err))
+      }
+      return {}
+    }
     const { plugins, cwd } = this.pluginsFor(resolved)
     if (!isPluginId(params.pluginId)) throw new OpError(AppErrorCode.BadRequest, `Not a plugin id: ${params.pluginId}`)
     this.pluginCatalogs.delete(cwd)
@@ -746,8 +799,51 @@ export function chatCommands(chat: ChatState, agent: ChatAgent = 'claude'): Chat
         entry.terminalOnly = true
         entry.desktopOnly = true
       }
+      // A phone without §8.33 would send these to Codex as text; one with it runs them itself.
+      if (agent === 'codex' && (command.name === PERMISSIONS_COMMAND.name || command.name === PLUGINS_COMMAND.name)) entry.terminalOnly = true
       return entry
     })
+  }
+}
+
+/** A plugin catalog and its search as `chat.plugins`' result (§8.28). */
+function pluginsView(catalog: PluginCatalog, matches: (AvailablePlugin & { installed: boolean })[]): ChatPluginsResult {
+  return {
+    installed: catalog.installed.map((p) => ({
+      id: p.id,
+      name: p.name,
+      marketplace: p.marketplace,
+      ...(p.version ? { version: p.version } : {}),
+      scope: p.scope,
+      enabled: p.enabled,
+      ...(p.notes?.length ? { notes: p.notes } : {})
+    })),
+    available: matches.map((p) => ({
+      id: p.id,
+      name: p.name,
+      marketplace: p.marketplace,
+      ...(p.description ? { description: p.description.length > ChatLimits.pluginDescription ? `${p.description.slice(0, ChatLimits.pluginDescription - 1)}…` : p.description } : {}),
+      ...(p.installCount !== undefined ? { installCount: p.installCount } : {}),
+      ...(p.installed ? { installed: true as const } : {})
+    })),
+    availableCount: catalog.available.length
+  }
+}
+
+/** A Codex chat's permissions as `chat.codex.permissions`' result (§8.33). */
+export function codexPermissionsView(p: CodexPermissions): ChatCodexPermissionsResult {
+  const summary = [describeSandbox(p.effective, p.cwd), describeApproval(p.effective?.approvalPolicy)].filter(Boolean).join(' · ')
+  return {
+    mode: p.mode,
+    reviewer: p.reviewer,
+    networkAccess: p.networkAccess,
+    writableRoots: p.writableRoots,
+    cwd: p.cwd,
+    ...(p.profile ? { profile: p.profile } : {}),
+    profiles: p.profiles.map((profile) => ({ id: profile.id, ...(profile.description ? { description: profile.description } : {}), allowed: profile.allowed })),
+    locked: p.defaults.locked,
+    ...(summary ? { summary } : {}),
+    ...(p.defaults.configPath ? { configPath: p.defaults.configPath } : {})
   }
 }
 

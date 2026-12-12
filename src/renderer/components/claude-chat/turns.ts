@@ -231,7 +231,8 @@ export function summarizeWork(tools: ChatToolItem[]): string {
   let edits = 0
   for (const tool of tools) {
     const name = tool.name
-    if (name === 'TodoWrite') continue
+    // Codex's calls to agents it already runs (wait, send input) are part of running them.
+    if (name === 'TodoWrite' || name === 'Agents') continue
     if (name === 'Read' || name === 'NotebookRead' || name === 'ReadMcpResourceTool') reads++
     else if (name === 'Grep' || name === 'Glob' || name === 'LS' || name === 'ToolSearch') searches++
     else if (name === 'WebFetch' || name === 'WebSearch') fetches++

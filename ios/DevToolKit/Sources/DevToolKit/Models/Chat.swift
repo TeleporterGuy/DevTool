@@ -967,6 +967,9 @@ public enum ChatOp {
     /// `/plugins` (§8.28); parsed by `ChatPluginsParams` and `ChatPluginsChangeParams`.
     public static let plugins = "chat.plugins"
     public static let pluginsChange = "chat.plugins.change"
+    /// `/permissions` in a Codex chat (§8.33); behind `DesktopFeature.chatCodexPermissions`.
+    public static let codexPermissions = "chat.codex.permissions"
+    public static let codexPermissionsUpdate = "chat.codex.permissions.update"
     /// `!command` (§8.17); parsed by `ChatBashParams`, not `ChatParams`.
     public static let bash = "chat.bash"
     /// Fork the chat at an agent reply (§8.27); parsed by `ChatForkParams`, not `ChatParams`.

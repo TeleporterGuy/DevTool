@@ -656,6 +656,54 @@ export interface ChatPluginsChangeResult {
 }
 
 /**
+ * The handshake feature (§8.1) a desktop lists when `chat.plugins` and
+ * `chat.plugins.change` also answer for a Codex chat (SPEC.md §8.33): Codex's own
+ * plugins, in the same shapes.
+ */
+export const CHAT_PLUGINS_CODEX_FEATURE = 'chat.plugins.codex'
+
+/**
+ * `/permissions` in a Codex chat (SPEC.md §8.33): the chat's mode, who reviews
+ * Codex's approval requests, and the workspace sandbox's network access and
+ * extra writable folders. Changes apply to the running thread.
+ */
+export const CHAT_CODEX_PERMISSIONS_OP = 'chat.codex.permissions'
+export const CHAT_CODEX_PERMISSIONS_UPDATE_OP = 'chat.codex.permissions.update'
+/** The handshake feature (§8.1) a desktop lists when it answers the two ops above. */
+export const CHAT_CODEX_PERMISSIONS_FEATURE = 'chat.codex.permissions'
+export const CHAT_CODEX_REVIEWERS = ['user', 'auto_review'] as const
+export type ChatCodexReviewer = (typeof CHAT_CODEX_REVIEWERS)[number]
+
+export interface ChatCodexProfile { id: string; description?: string; allowed: boolean }
+export interface ChatCodexPermissionsResult {
+  /** The chat's mode (one of `chat.settings`' Codex modes). */
+  mode: string
+  reviewer: ChatCodexReviewer
+  networkAccess: boolean
+  /** Folders writable besides `cwd`, absolute. */
+  writableRoots: string[]
+  /** The chat's folder: always writable in the workspace sandbox. */
+  cwd: string
+  /** A named profile in use instead of the mode's sandbox. */
+  profile?: string
+  profiles: ChatCodexProfile[]
+  /** Settings an admin fixes (`approvals_reviewer`, `sandbox_workspace_write.network_access`, `sandbox_workspace_write.writable_roots`). */
+  locked: string[]
+  /** What Codex reports the thread runs with, as one line to show. */
+  summary?: string
+  /** The config file "save as default" writes. */
+  configPath?: string
+}
+export type ChatCodexPermissionsChange =
+  | { kind: 'mode'; mode: string }
+  | { kind: 'reviewer'; reviewer: ChatCodexReviewer }
+  | { kind: 'network'; enabled: boolean }
+  | { kind: 'writable-root'; path: string; action: 'add' | 'remove' }
+  | { kind: 'profile'; profile: string | null }
+  | { kind: 'save-defaults' }
+export interface ChatCodexPermissionsUpdateParams { tabId: string; change: ChatCodexPermissionsChange }
+
+/**
  * Find in a chat thread (SPEC.md §8.23): the desktop searches every item of the
  * chat, not only the phone's window, and says which items match and how often.
  */
@@ -1033,6 +1081,7 @@ export type ChatParams =
   | ChatPermissionsUpdateParams
   | ChatPluginsParams
   | ChatPluginsChangeParams
+  | ChatCodexPermissionsUpdateParams
 
 export interface ChatOpenResult { seq: number; view: ChatView }
 export interface ChatEarlierResult { items: ChatViewItem[]; hasEarlier: boolean }
@@ -2042,6 +2091,76 @@ export function parseChatPluginsChangeResult(value: unknown): ChatPluginsChangeR
   if (flag(o, 'reloaded')) out.reloaded = true
   const errors = optInt(o, 'pluginErrors')
   if (errors !== undefined) out.pluginErrors = errors
+  return out
+}
+
+/** `chat.codex.permissions` params (the desktop's side): only `tabId`. */
+export const parseChatCodexPermissionsParams = parseChatCommandsParams
+
+/**
+ * `chat.codex.permissions.update` params (the desktop's side). Throws ProtocolError —
+ * `bad-request` — on a missing `tabId`, an unknown change `kind`, `reviewer` or
+ * `action`, or a folder that is blank or over 4096 characters.
+ */
+export function parseChatCodexPermissionsUpdateParams(params: unknown): ChatCodexPermissionsUpdateParams {
+  const o = obj(params, 'params')
+  const tabId = str(o, 'tabId')
+  const c = obj(o.change, 'change')
+  const kind = str(c, 'kind')
+  switch (kind) {
+    case 'mode': {
+      const mode = str(c, 'mode')
+      if (!mode) fail('mode is empty')
+      return { tabId, change: { kind, mode } }
+    }
+    case 'reviewer':
+      return { tabId, change: { kind, reviewer: oneOf(c, 'reviewer', CHAT_CODEX_REVIEWERS) } }
+    case 'network':
+      return { tabId, change: { kind, enabled: bool(c, 'enabled') } }
+    case 'writable-root': {
+      const path = str(c, 'path')
+      if (!path.trim()) fail('path is empty')
+      if (path.length > 4096) fail('path over 4096 characters')
+      return { tabId, change: { kind, path, action: oneOf(c, 'action', CHAT_PERMISSION_ACTIONS) } }
+    }
+    case 'profile': {
+      if (c.profile === null || absent(c, 'profile')) return { tabId, change: { kind, profile: null } }
+      const profile = str(c, 'profile')
+      if (profile.length > 200) fail('profile over 200 characters')
+      return { tabId, change: { kind, profile } }
+    }
+    case 'save-defaults':
+      return { tabId, change: { kind } }
+    default:
+      return fail(`unknown change kind ${kind}`)
+  }
+}
+
+/** `chat.codex.permissions` and `.update` result (the phone's side). An unknown `reviewer` reads as `user`. */
+export function parseChatCodexPermissionsResult(value: unknown): ChatCodexPermissionsResult {
+  const o = obj(value, 'result')
+  const reviewer = str(o, 'reviewer')
+  const out: ChatCodexPermissionsResult = {
+    mode: str(o, 'mode'),
+    reviewer: (CHAT_CODEX_REVIEWERS as readonly string[]).includes(reviewer) ? reviewer as ChatCodexReviewer : 'user',
+    networkAccess: bool(o, 'networkAccess'),
+    writableRoots: strings(o, 'writableRoots'),
+    cwd: str(o, 'cwd'),
+    profiles: arr(o, 'profiles').map((raw): ChatCodexProfile => {
+      const p = obj(raw, 'profile')
+      const profile: ChatCodexProfile = { id: str(p, 'id'), allowed: bool(p, 'allowed') }
+      const description = optStr(p, 'description')
+      if (description !== undefined) profile.description = description
+      return profile
+    }),
+    locked: absent(o, 'locked') ? [] : strings(o, 'locked')
+  }
+  const profile = optStr(o, 'profile')
+  if (profile !== undefined) out.profile = profile
+  const summary = optStr(o, 'summary')
+  if (summary !== undefined) out.summary = summary
+  const configPath = optStr(o, 'configPath')
+  if (configPath !== undefined) out.configPath = configPath
   return out
 }
 

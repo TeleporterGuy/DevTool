@@ -665,6 +665,8 @@ var CHAT_BASH_OP = "chat.bash";
 var CHAT_FORK_OP = "chat.fork";
 var CHAT_PLUGINS_OP = "chat.plugins";
 var CHAT_PLUGINS_CHANGE_OP = "chat.plugins.change";
+var CHAT_CODEX_PERMISSIONS_OP = "chat.codex.permissions";
+var CHAT_CODEX_PERMISSIONS_UPDATE_OP = "chat.codex.permissions.update";
 var CHAT_SEARCH_OP = "chat.search";
 var CHAT_QUEUE_OP = "chat.queue";
 var CHAT_TASK_STOP_OP = "chat.task.stop";
@@ -722,6 +724,8 @@ var AppOp = {
   ChatPermissionsUpdate: CHAT_PERMISSIONS_UPDATE_OP,
   ChatPlugins: CHAT_PLUGINS_OP,
   ChatPluginsChange: CHAT_PLUGINS_CHANGE_OP,
+  ChatCodexPermissions: CHAT_CODEX_PERMISSIONS_OP,
+  ChatCodexPermissionsUpdate: CHAT_CODEX_PERMISSIONS_UPDATE_OP,
   PushRegister: PushOp.Register,
   PushUnregister: PushOp.Unregister
 };

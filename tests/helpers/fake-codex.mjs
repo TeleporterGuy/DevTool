@@ -22,6 +22,27 @@ function quickTurn(threadId, items) {
   notify('turn/completed', { threadId, turn: { id: turnId, items: [], status: 'completed', error: null } })
 }
 
+/** What `thread/backgroundTerminals/list` reports. */
+let terminals = []
+const CHILD = 'child-1'
+
+// "spawn": one sub-agent that runs a command and reports, and a command left running in the background.
+function runSpawnTurn(threadId, turnId, input) {
+  notify('turn/started', { threadId, turn: { id: turnId, items: [], status: 'inProgress' } })
+  notify('item/started', { threadId, turnId, item: { type: 'userMessage', id: 'u-1', clientId: input.clientUserMessageId, content: input.input } })
+  notify('item/started', { threadId, turnId, item: { type: 'subAgentActivity', id: 'call-spawn', kind: 'started', agentThreadId: CHILD, agentPath: '/root/scout' } })
+  notify('item/completed', { threadId, turnId, item: { type: 'subAgentActivity', id: 'call-spawn', kind: 'started', agentThreadId: CHILD, agentPath: '/root/scout' } })
+  notify('turn/started', { threadId: CHILD, turn: { id: 'ct-1', items: [], status: 'inProgress' } })
+  notify('item/started', { threadId: CHILD, turnId: 'ct-1', item: { type: 'commandExecution', id: 'c-exec', command: '/bin/zsh -lc ls', status: 'inProgress' } })
+  notify('item/completed', { threadId: CHILD, turnId: 'ct-1', item: { type: 'commandExecution', id: 'c-exec', command: '/bin/zsh -lc ls', status: 'completed', aggregatedOutput: 'a b c' } })
+  notify('item/completed', { threadId: CHILD, turnId: 'ct-1', item: { type: 'agentMessage', id: 'c-msg', text: 'Found 3 files' } })
+  notify('thread/tokenUsage/updated', { threadId: CHILD, tokenUsage: { total: { totalTokens: 4200 }, last: {}, modelContextWindow: 1000 } })
+  notify('item/started', { threadId, turnId, item: { type: 'commandExecution', id: 'exec-bg', command: "/bin/zsh -lc 'sleep 45'", status: 'inProgress', processId: '77' } })
+  terminals = [{ itemId: 'exec-bg', processId: '77', command: 'sleep 45', cwd: '/tmp', osPid: null, cpuPercent: null, rssKb: null }]
+  notify('item/completed', { threadId, turnId, item: { type: 'agentMessage', id: 'msg-s', text: 'Started.' } })
+  notify('turn/completed', { threadId, turn: { id: turnId, items: [], status: 'completed', error: null } })
+}
+
 function runTurn(threadId, turnId, input) {
   const skills = input.input.filter((i) => i.type === 'skill')
   if (skills.length > 0) {
@@ -79,8 +100,14 @@ function handle(message) {
       if (process.env.FAKE_CODEX_NO_REVIEWER && params.approvalsReviewer === 'auto_review') return send({ id, error: { code: -32600, message: 'no reviewer' } })
       if (params.serviceTier !== undefined) serviceTier = params.serviceTier
       if (params.approvalsReviewer) reviewer = params.approvalsReviewer
-      send({ id, result: {} })
-      return notify('thread/settings/updated', { threadId: params.threadId, threadSettings: { approvalsReviewer: reviewer } })
+      // The settings first, so a client reading them right after the reply sees them.
+      notify('thread/settings/updated', { threadId: params.threadId, threadSettings: {
+        approvalsReviewer: reviewer,
+        ...(params.approvalPolicy ? { approvalPolicy: params.approvalPolicy } : {}),
+        sandboxPolicy: params.sandboxPolicy ?? { type: 'workspaceWrite', writableRoots: [], networkAccess: false },
+        activePermissionProfile: params.permissions ? { id: params.permissions, extends: null } : null
+      } })
+      return send({ id, result: {} })
     case 'thread/goal/get':
       return send({ id, result: { goal } })
     case 'thread/goal/set':
@@ -129,9 +156,35 @@ function handle(message) {
     case 'turn/start':
       if (params.serviceTier !== undefined) serviceTier = params.serviceTier
       send({ id, result: { turn: { id: 'turn-1', status: 'inProgress' } } })
+      if (params.input?.[0]?.text === 'spawn') return runSpawnTurn(params.threadId, 'turn-1', params)
       return runTurn(params.threadId, 'turn-1', params)
     case 'turn/interrupt':
+      send({ id, result: {} })
+      if (params.threadId === CHILD) notify('turn/completed', { threadId: CHILD, turn: { id: params.turnId, items: [], status: 'interrupted', error: null } })
+      return
+    case 'thread/backgroundTerminals/clean':
+      process.stderr.write(`clean ${params.threadId}\n`)
       return send({ id, result: {} })
+    case 'thread/read':
+      return send({ id, result: { thread: { id: params.threadId, agentNickname: 'Scout', agentRole: 'explorer', preview: 'Look around' } } })
+    case 'thread/backgroundTerminals/list':
+      return send({ id, result: { data: terminals, nextCursor: null } })
+    case 'thread/backgroundTerminals/terminate': {
+      const had = terminals.some((t) => t.processId === params.processId)
+      terminals = terminals.filter((t) => t.processId !== params.processId)
+      return send({ id, result: { terminated: had } })
+    }
+    case 'config/read':
+      return send({ id, result: {
+        config: { approvals_reviewer: 'guardian_subagent', approval_policy: 'on-request', sandbox_workspace_write: { network_access: true, writable_roots: ['/extra'] } },
+        origins: { approval_policy: { name: { type: 'mdm', domain: 'x', key: 'y' }, version: '1' } },
+        layers: [{ name: { type: 'user', file: '/home/u/.codex/config.toml', profile: null }, version: '1', config: {}, disabledReason: null }]
+      } })
+    case 'permissionProfile/list':
+      return send({ id, result: { data: [{ id: ':workspace', description: null, allowed: true }, { id: 'locked-down', description: 'No writes', allowed: true }], nextCursor: null } })
+    case 'config/batchWrite':
+      process.stderr.write(`batchWrite ${JSON.stringify(params.edits)}\n`)
+      return send({ id, result: { status: 'ok', version: '2', filePath: '/home/u/.codex/config.toml', overriddenMetadata: null } })
     default:
       if (id !== undefined) send({ id, error: { code: -32601, message: `unknown ${method}` } })
   }

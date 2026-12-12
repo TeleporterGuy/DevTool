@@ -8,6 +8,8 @@ struct PluginsSheet: View {
     let editable: Bool
     let load: (_ query: String?) async throws -> ChatPluginsResult
     let change: (ChatPluginAction, String, ChatPluginScope?) async throws -> ChatPluginsChangeResult
+    /// Claude's plugins install per scope; Codex's (§8.33) per user, so there is no scope to pick.
+    var scoped = true
 
     private enum Page: Hashable { case installed, marketplace }
 
@@ -111,7 +113,7 @@ struct PluginsSheet: View {
             }
         } footer: {
             if !plugins.isEmpty {
-                Text("Swipe a plugin to uninstall it. Managed and claude.ai plugins can't be changed here.")
+                Text(scoped ? "Swipe a plugin to uninstall it. Managed and claude.ai plugins can't be changed here." : "Swipe a plugin to uninstall it.")
             }
         }
     }
@@ -131,12 +133,14 @@ struct PluginsSheet: View {
                         .accessibilityLabel("Clear search")
                 }
             }
-            Picker("Install for", selection: $scope) {
-                Text("User — all your projects").tag(ChatPluginScope.user)
-                Text("Project — shared in git").tag(ChatPluginScope.project)
-                Text("Local — this project, only you").tag(ChatPluginScope.local)
+            if scoped {
+                Picker("Install for", selection: $scope) {
+                    Text("User — all your projects").tag(ChatPluginScope.user)
+                    Text("Project — shared in git").tag(ChatPluginScope.project)
+                    Text("Local — this project, only you").tag(ChatPluginScope.local)
+                }
+                .disabled(!editable)
             }
-            .disabled(!editable)
         }
         Section {
             if result.available.isEmpty {
@@ -148,7 +152,7 @@ struct PluginsSheet: View {
                     plugin: plugin,
                     installing: busy == plugin.id,
                     disabled: !editable || busy != nil,
-                    install: { run(.install, plugin.id, plugin.name, scope) }
+                    install: { run(.install, plugin.id, plugin.name, scoped ? scope : nil) }
                 )
             }
         }

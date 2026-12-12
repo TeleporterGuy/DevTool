@@ -9,6 +9,7 @@ import {
   type ChatPrompt,
   type ChatPromptResponse,
   type ChatSideAnswer,
+  type ChatTask,
   type ChatToolItem
 } from '../../shared/claude-chat'
 import {
@@ -27,6 +28,22 @@ import {
   type CodexImportOutcome,
   type CodexSkill
 } from '../../shared/codex-commands'
+import {
+  applyExtrasChange,
+  codexDefaultEdits,
+  codexEffectivePermissions,
+  codexPermissionDefaults,
+  codexPermissionParams,
+  codexProfiles,
+  normalizeReviewer,
+  type CodexEffectivePermissions,
+  type CodexPermissionDefaults,
+  type CodexPermissionExtras,
+  type CodexPermissions,
+  type CodexPermissionsChange
+} from '../../shared/codex-permissions'
+import { CodexWork, type CodexWorkUpdate } from './codex-tasks'
+import { CodexPlugins } from './codex-plugins'
 import { spawnJsonl, withContext, type AgentChatSession, type AgentSessionOptions, type JsonlChild } from './session'
 import {
   autoReviewNotice,
@@ -70,13 +87,8 @@ export function codexConfigArgs(args: string[]): string[] {
   return out
 }
 
-/** The per-turn sandbox a mode stands for (`turn/start` takes the policy, not the mode). */
-function sandboxPolicy(mode: string | undefined, cwd: string): Json {
-  const { sandbox } = codexModePolicy(mode)
-  if (sandbox === 'read-only') return { type: 'readOnly', networkAccess: false }
-  if (sandbox === 'danger-full-access') return { type: 'dangerFullAccess' }
-  return { type: 'workspaceWrite', writableRoots: [cwd], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false }
-}
+/** How often background terminals are listed while some run. */
+const TERMINAL_POLL_MS = 5000
 
 /** One request to a fresh `codex app-server`, which then exits. */
 export async function codexOneShot(options: AgentSessionOptions, method: string, params: unknown, timeoutMs = 60_000): Promise<unknown> {
@@ -191,6 +203,15 @@ export class CodexChatSession implements AgentChatSession {
   private closedByUs = false
   /** A `/login` waiting on `account/login/completed`. */
   private loginWaiter: ((params: Json | null) => void) | null = null
+  /** Sub-agents and background terminals: the task panel's rows. */
+  private readonly work = new CodexWork(() => this.threadId)
+  private terminalTimer: ReturnType<typeof setTimeout> | null = null
+  private reportedAgents = '[]'
+  /** `/permissions` beyond the mode: reviewer, network, extra folders, profile. */
+  private extras: CodexPermissionExtras = { networkAccess: false, writableRoots: [] }
+  private permissionDefaults: CodexPermissionDefaults | null = null
+  private effective: CodexEffectivePermissions | undefined
+  private pluginManager: CodexPlugins | null = null
 
   constructor(private readonly options: AgentSessionOptions & { onSessionId?: (id: string) => void }) {
     this.model = options.model
@@ -226,6 +247,7 @@ export class CodexChatSession implements AgentChatSession {
       capabilities: { experimentalApi: true, requestAttestation: false }
     })
     this.notify('initialized')
+    await this.loadPermissionDefaults()
     const policy = codexModePolicy(this.mode)
     const settings = {
       cwd: o.cwd,
@@ -251,6 +273,7 @@ export class CodexChatSession implements AgentChatSession {
     const threadId = str(thread?.id)
     if (!threadId) throw new Error('Codex started no thread')
     this.threadId = threadId
+    this.effective = codexEffectivePermissions(result)
     if (threadId !== o.sessionId) {
       o.onSessionId?.(threadId)
       try { o.onHook({ hook_event_name: 'SessionStart', session_id: threadId }) } catch { /* status is best-effort */ }
@@ -383,8 +406,15 @@ export class CodexChatSession implements AgentChatSession {
 
   private onNotification(method: string, p: Json): void {
     const o = this.options
-    if (p.threadId !== undefined && this.threadId && p.threadId !== this.threadId) return
+    if (p.threadId !== undefined && this.threadId && p.threadId !== this.threadId) {
+      // A sub-agent's own thread: it counts on its task and row, not in the timeline.
+      this.applyWork(this.work.child(method, p, Date.now()))
+      return
+    }
     switch (method) {
+      case 'thread/started':
+        this.applyWork(this.work.child(method, p, Date.now()))
+        return
       case 'turn/started': {
         this.activeTurn = str(obj(p.turn)?.id) ?? null
         this.turnStarting = false
@@ -409,6 +439,8 @@ export class CodexChatSession implements AgentChatSession {
         this.turnReply = undefined
         this.turnError = undefined
         o.onEvent({ t: 'turn', state: 'end', interrupted: status === 'interrupted', ...(status === 'failed' ? { error: error ?? 'The turn failed.' } : {}), at: Date.now() })
+        // What it left running shows in the task panel.
+        this.pollTerminals(300)
         if (status === 'failed') {
           this.hook({ hook_event_name: 'StopFailure', session_id: this.threadId, error: codexErrorCode(turnError?.codexErrorInfo), error_message: error ?? 'The turn failed.', ...(reply ? { last_assistant_message: reply } : {}) })
         } else {
@@ -428,6 +460,13 @@ export class CodexChatSession implements AgentChatSession {
         if (method === 'item/started' && (item.type === 'agentMessage' || item.type === 'reasoning')) return
         if (item.type === 'exitedReviewMode' && method === 'item/completed') this.reviewText = str(item.review)?.trim()
         else if (item.type === 'agentMessage' && this.reviewText && str(item.text)?.trim() === this.reviewText) return
+        const work = this.work.mainItem(item, Date.now())
+        if (work) {
+          this.applyWork(work)
+          return
+        }
+        // A command still running a while later may be one Codex keeps in the background.
+        if (method === 'item/started' && item.type === 'commandExecution') this.pollTerminals(3000)
         const itemId = str(item.id)
         if (method === 'item/completed' && item.type === 'commandExecution' && itemId && !item.aggregatedOutput && this.output.has(itemId)) {
           item.aggregatedOutput = this.output.get(itemId)
@@ -511,10 +550,14 @@ export class CodexChatSession implements AgentChatSession {
         this.setGoal(null)
         return
       case 'thread/settings/updated': {
+        this.effective = codexEffectivePermissions(p.threadSettings)
         const reviewer = str(obj(p.threadSettings)?.approvalsReviewer)
         if (reviewer && reviewer !== this.reviewer) {
           this.reviewer = reviewer
           o.onEvent({ t: 'meta', info: { autoReview: reviewer !== 'user' } })
+          // /permissions' reviewer follows, so a later turn doesn't send an older one.
+          const known = normalizeReviewer(reviewer)
+          if (this.extras.reviewer && known) this.extras = { ...this.extras, reviewer: known }
         }
         return
       }
@@ -671,13 +714,11 @@ export class CodexChatSession implements AgentChatSession {
       const startsTurn = !this.turnStarting
       this.turnStarting = true
       if (startsTurn) this.hook({ hook_event_name: 'UserPromptSubmit', session_id: this.threadId })
-      const policy = codexModePolicy(this.mode)
       await this.request('turn/start', {
         threadId: this.threadId,
         input,
         clientUserMessageId: uuid,
-        approvalPolicy: policy.approvalPolicy,
-        sandboxPolicy: sandboxPolicy(this.mode, this.options.cwd),
+        ...codexPermissionParams(this.mode, this.options.cwd, this.extras),
         ...(this.model ? { model: this.model } : {}),
         ...(this.effort ? { effort: this.effort } : {}),
         ...(this.serviceTier ? { serviceTier: this.serviceTier } : {})
@@ -766,6 +807,7 @@ export class CodexChatSession implements AgentChatSession {
       return { permissionMode: 'auto' }
     }
     this.reviewer = reviewer
+    if (this.extras.reviewer) this.extras = { ...this.extras, reviewer }
     this.options.onEvent({ t: 'meta', info: { autoReview: on } })
     const asks = codexModePolicy(this.mode).approvalPolicy !== 'never'
     this.notice(on
@@ -853,8 +895,32 @@ export class CodexChatSession implements AgentChatSession {
     return Promise.reject(new Error(`${CHAT_AGENT_FEATURES.codex.label} has no side questions.`))
   }
 
-  async stopTask(): Promise<boolean> {
-    return false
+  /** Stop a sub-agent (interrupt its turn) or a background terminal. */
+  async stopTask(taskId: string): Promise<boolean> {
+    const target = this.work.stopTarget(taskId)
+    const failed = (reason: string): false => {
+      this.options.onEvent({ t: 'notice', text: `Couldn't stop the task: ${reason}`, tone: 'warning' })
+      return false
+    }
+    if (!target) return failed('Codex no longer lists it.')
+    try {
+      if (target.kind === 'agent') {
+        if (target.turnId) await this.request('turn/interrupt', { threadId: target.threadId, turnId: target.turnId })
+        // An interrupted command keeps running as the agent's background terminal: end those too.
+        const threadId = target.threadId
+        const clean = (): Promise<unknown> => this.request('thread/backgroundTerminals/clean', { threadId }).catch(() => undefined)
+        await clean()
+        setTimeout(() => { void clean() }, 1000).unref?.()
+        return true
+      }
+      const result = obj(await this.request('thread/backgroundTerminals/terminate', { threadId: this.threadId, processId: target.processId }))
+      if (result?.terminated === false) return failed('it had already ended.')
+      const stopped = this.work.terminalStopped(target.processId, Date.now())
+      if (stopped) this.emitTask(stopped)
+      return true
+    } catch (err) {
+      return failed(err instanceof Error ? err.message : String(err))
+    }
   }
 
   async backgroundTask(): Promise<boolean> {
@@ -910,6 +976,7 @@ export class CodexChatSession implements AgentChatSession {
   async setPermissionMode(mode: string): Promise<void> {
     this.mode = mode
     this.options.onEvent({ t: 'meta', info: { permissionMode: mode } })
+    await this.applyThreadPermissions()
   }
 
   async setEffort(effort: string | undefined): Promise<void> {
@@ -981,6 +1048,138 @@ export class CodexChatSession implements AgentChatSession {
     return this.ended
   }
 
+  // --- Running work (sub-agents, background terminals) -------------------------
+
+  private emitTask(task: ChatTask): void {
+    this.options.onEvent({ t: 'task', task, at: Date.now() })
+  }
+
+  private applyWork(update: CodexWorkUpdate | null): void {
+    if (!update) return
+    if (update.rows.length > 0) this.emitRows(update.rows)
+    for (const task of update.tasks) this.emitTask(task)
+    for (const threadId of this.work.takeUndescribed()) void this.describeAgent(threadId)
+    this.reportAgents()
+  }
+
+  /** A sub-agent's thread names it and says what it was asked. */
+  private async describeAgent(threadId: string): Promise<void> {
+    try {
+      const thread = obj(obj(await this.request('thread/read', { threadId }))?.thread)
+      if (thread) this.applyWork(this.work.describe(threadId, thread))
+    } catch {
+      // It keeps the name from its path.
+    }
+  }
+
+  /** Running sub-agents keep the chat working after its turn, as Claude's background agents do. */
+  private reportAgents(): void {
+    const tasks = this.work.runningAgents()
+    const key = JSON.stringify(tasks)
+    if (key === this.reportedAgents) return
+    this.reportedAgents = key
+    this.hook({ hook_event_name: 'DevtoolBackgroundTasks', count: tasks.length, tasks })
+  }
+
+  /** List the background terminals in `delay` ms, and every few seconds while some run. */
+  private pollTerminals(delay: number): void {
+    if (this.ended || !this.threadId) return
+    if (this.terminalTimer) clearTimeout(this.terminalTimer)
+    this.terminalTimer = setTimeout(() => {
+      this.terminalTimer = null
+      void this.listTerminals()
+    }, delay)
+    this.terminalTimer.unref?.()
+  }
+
+  private async listTerminals(): Promise<void> {
+    if (this.ended || !this.threadId) return
+    try {
+      const result = obj(await this.request('thread/backgroundTerminals/list', { threadId: this.threadId }))
+      for (const task of this.work.terminalsLevel(result?.data, Date.now())) this.emitTask(task)
+    } catch {
+      // An older Codex without background terminals: nothing to list.
+      return
+    }
+    if (this.work.hasRunningTerminals()) this.pollTerminals(TERMINAL_POLL_MS)
+  }
+
+  // --- /permissions ----------------------------------------------------------
+
+  private async loadPermissionDefaults(): Promise<CodexPermissionDefaults> {
+    try {
+      const defaults = codexPermissionDefaults(await this.request('config/read', { includeLayers: true, cwd: this.options.cwd }))
+      if (!this.permissionDefaults) this.extras = { ...this.extras, networkAccess: defaults.networkAccess, writableRoots: defaults.writableRoots }
+      this.permissionDefaults = defaults
+    } catch (err) {
+      this.options.log(`codexChat config/read error=${err instanceof Error ? err.message : String(err)}`)
+      this.permissionDefaults ??= { networkAccess: false, writableRoots: [], locked: [] }
+    }
+    return this.permissionDefaults
+  }
+
+  /** The thread takes the permissions now, not only from the next turn. */
+  private async applyThreadPermissions(): Promise<void> {
+    if (!this.threadId || this.ended) return
+    try {
+      await this.ready
+      await this.request('thread/settings/update', { threadId: this.threadId, ...codexPermissionParams(this.mode, this.options.cwd, this.extras) })
+    } catch (err) {
+      this.options.log(`codexChat thread/settings/update error=${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  /** What `/permissions` shows: this chat's settings, what the thread reports, and the config defaults. */
+  async codexPermissions(): Promise<CodexPermissions> {
+    await this.ready
+    const [defaults, profiles] = await Promise.all([
+      this.loadPermissionDefaults(),
+      this.request('permissionProfile/list', { cwd: this.options.cwd }).then(codexProfiles).catch(() => [])
+    ])
+    return {
+      mode: this.mode,
+      reviewer: normalizeReviewer(this.reviewer) ?? this.extras.reviewer ?? defaults.reviewer ?? 'user',
+      networkAccess: this.extras.networkAccess,
+      writableRoots: this.extras.writableRoots,
+      ...(this.extras.profile ? { profile: this.extras.profile } : {}),
+      profiles,
+      ...(this.effective ? { effective: this.effective } : {}),
+      defaults,
+      cwd: this.options.cwd
+    }
+  }
+
+  async changeCodexPermissions(change: CodexPermissionsChange): Promise<CodexPermissions> {
+    await this.ready
+    if (change.kind === 'mode') {
+      await this.setPermissionMode(change.mode)
+    } else if (change.kind === 'save-defaults') {
+      const current = await this.codexPermissions()
+      await this.request('config/batchWrite', { edits: codexDefaultEdits(this.extras, current.reviewer) })
+      this.permissionDefaults = null
+    } else {
+      const next = applyExtrasChange(this.extras, change)
+      if (next) {
+        this.extras = next
+        await this.applyThreadPermissions()
+      }
+      if (change.kind === 'reviewer' && change.reviewer !== this.reviewer) {
+        this.reviewer = change.reviewer
+        this.options.onEvent({ t: 'meta', info: { autoReview: change.reviewer !== 'user' } })
+      }
+    }
+    return this.codexPermissions()
+  }
+
+  // --- /plugins ----------------------------------------------------------------
+
+  /** The chat's plugin manager, over its own app-server. */
+  async codexPlugins(): Promise<CodexPlugins> {
+    await this.ready
+    this.pluginManager ??= new CodexPlugins((method, params) => this.request(method, params), this.options.cwd)
+    return this.pluginManager
+  }
+
   close(): void {
     if (this.ended) return
     this.closedByUs = true
@@ -991,6 +1190,9 @@ export class CodexChatSession implements AgentChatSession {
   private finish(error?: string): void {
     if (this.ended) return
     this.ended = true
+    if (this.terminalTimer) clearTimeout(this.terminalTimer)
+    this.terminalTimer = null
+    this.work.clear()
     const reason = this.closedByUs ? undefined : error
     for (const waiter of this.pending.values()) waiter.reject(new Error(reason ?? 'Codex stopped.'))
     this.pending.clear()

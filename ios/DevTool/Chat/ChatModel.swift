@@ -525,6 +525,16 @@ final class ChatModel {
         return try await connection.changeChatPlugin(.init(tabId: route.tabId, action: action, pluginId: pluginId, scope: scope))
     }
 
+    func codexPermissions() async throws -> ChatCodexPermissions {
+        guard let connection = connection() else { throw DesktopConnectionError.notConnected }
+        return try await connection.chatCodexPermissions(tabId: route.tabId)
+    }
+
+    func updateCodexPermissions(_ change: ChatCodexPermissionsChange) async throws -> ChatCodexPermissions {
+        guard let connection = connection() else { throw DesktopConnectionError.notConnected }
+        return try await connection.updateChatCodexPermissions(.init(tabId: route.tabId, change: change))
+    }
+
     func detail(for itemId: String) async throws -> ChatDetail {
         guard let connection = connection() else { throw DesktopConnectionError.notConnected }
         return try await connection.chatDetail(tabId: route.tabId, itemId: itemId)

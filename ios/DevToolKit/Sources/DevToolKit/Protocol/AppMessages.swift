@@ -247,6 +247,10 @@ public enum DesktopFeature {
     public static let chatFork = "chat.fork"
     /// The desktop answers `chat.plugins` and `chat.plugins.change` (§8.28).
     public static let chatPlugins = "chat.plugins"
+    /// `chat.plugins` and `chat.plugins.change` also answer for Codex chats (§8.33).
+    public static let chatPluginsCodex = "chat.plugins.codex"
+    /// The desktop answers `chat.codex.permissions` and `.update` (§8.33).
+    public static let chatCodexPermissions = "chat.codex.permissions"
     /// The desktop answers `chat.search` (§8.23).
     public static let chatSearch = "chat.search"
     /// The desktop's `chat.send` takes `mode`, its chats carry `queue`, and it

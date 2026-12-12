@@ -8,6 +8,8 @@ import type { ClaudeChatManager } from '../claude-chat/chat-manager'
 import { readPermissionSettings, updatePermissionRule } from '../claude-chat/permission-settings'
 import { PERMISSION_BEHAVIORS } from '../../shared/chat-permissions'
 import { isPluginId, PLUGIN_ACTIONS, PLUGIN_SCOPES } from '../../shared/claude-plugins'
+import { parseCodexPermissionsChange } from '../../shared/codex-permissions'
+import { parseCodexPluginChange } from '../../shared/codex-plugins'
 import type { CodexSessionManager } from '../codex-session-manager'
 import type { HookInjector } from '../hook-injector'
 import { spawnCdCommand, type SshConnectionManager } from '../ssh-connection-manager'
@@ -28,10 +30,24 @@ import {
   str,
   stringList
 } from './schemas'
-import { v } from './validate'
+import { IpcValidationError, v, type Validator } from './validate'
 import { buildRemoteSessionCopyScript, copyLocalSession } from '../agent-session-move'
 
 const execFileAsync = promisify(execFile)
+
+/** A wire parser as an IPC validator: its message on failure. */
+function parsed<T>(parse: (value: unknown) => T): Validator<T> {
+  return (value, path) => {
+    try {
+      return parse(value)
+    } catch (err) {
+      throw new IpcValidationError(`${path}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+}
+
+const codexPermissionsChange = parsed(parseCodexPermissionsChange)
+const codexPluginChange = parsed(parseCodexPluginChange)
 
 /** Claude derives a project's session dir name by replacing non-alphanumerics with '-'. */
 export function claudeProjectSlug(cwd: string): string {
@@ -275,4 +291,13 @@ export function registerAgentHandlers(ipc: IpcRegistrar, deps: AgentDeps): void 
   ipc.handle('chat-plugins-reload', [safeId], (_event, tabId) => deps.chatManager().reloadPlugins(tabId))
   // `/skills` and `/import` in a Codex chat.
   ipc.handle('chat-codex', [safeId, codexChatOp], (_event, tabId, op) => deps.chatManager().codexOp(tabId, op))
+  // A Codex chat's /permissions and /plugins go through its own app-server.
+  ipc.handle('chat-codex-permissions', [safeId], (_event, tabId) => deps.chatManager().codexPermissions(tabId))
+  ipc.handle('chat-codex-permissions-change', [safeId, codexPermissionsChange], (_event, tabId, change) =>
+    deps.chatManager().changeCodexPermissions(tabId, change))
+  ipc.handle('chat-codex-plugins', [safeId, v.optional(v.boolean())], (_event, tabId, fresh) => deps.chatManager().codexPlugins(tabId, fresh === true))
+  ipc.handle('chat-codex-plugins-search', [safeId, v.string({ max: 200 })], (_event, tabId, query) =>
+    deps.chatManager().searchCodexPlugins(tabId, query))
+  ipc.handle('chat-codex-plugins-change', [safeId, codexPluginChange], (_event, tabId, change) =>
+    deps.chatManager().changeCodexPlugin(tabId, change))
 }

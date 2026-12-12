@@ -155,6 +155,18 @@ export function fileChangeRows(id: string, changes: unknown, status: ChatToolSta
   })
 }
 
+/** What a collab call other than a spawn does, as its row says it. */
+const COLLAB_LABELS: Record<string, string> = {
+  wait: 'Waiting for agents',
+  sendInput: 'Message to an agent',
+  sendMessage: 'Message to an agent',
+  followupTask: 'Follow-up for an agent',
+  resumeAgent: 'Resumed an agent',
+  closeAgent: 'Closed an agent',
+  interruptAgent: 'Interrupted an agent',
+  listAgents: 'Listing agents'
+}
+
 /** A thread item as zero or more rows. */
 export function codexItemRows(raw: unknown): ChatItem[] {
   const item = obj(raw)
@@ -217,7 +229,16 @@ export function codexItemRows(raw: unknown): ChatItem[] {
       return [tool(id, 'Read', { file_path: str(item.path) ?? '' }, 'done')]
     case 'collabAgentToolCall': {
       const prompt = str(item.prompt) ?? ''
-      return [tool(id, 'Agent', { description: str(item.tool) ?? 'agent', prompt }, codexStatus(item.status))]
+      if (item.tool === 'spawnAgent') return [tool(id, 'Agent', { description: 'Sub-agent', ...(prompt ? { prompt } : {}) }, codexStatus(item.status))]
+      // Talking to agents already running: a quiet row, not another agent.
+      const status = item.status === 'failed' ? 'error' : codexStatus(item.status)
+      return [{ kind: 'tool', id, name: 'Agents', label: COLLAB_LABELS[str(item.tool) ?? ''] ?? 'Agents', input: prompt ? { prompt } : {}, status }]
+    }
+    case 'subAgentActivity': {
+      // One row per agent, from its start; the rest only change its status.
+      if (item.kind !== 'started') return []
+      const name = str(item.agentPath)?.replace(/\/+$/u, '').split('/').pop()
+      return [tool(id, 'Agent', { description: name && name !== 'root' ? name : 'Sub-agent' }, 'done')]
     }
     case 'contextCompaction':
       return [{ kind: 'notice', id, text: 'Context compacted', tone: 'muted' }]

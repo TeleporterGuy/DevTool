@@ -372,6 +372,8 @@ export type ChatEvent =
   | { t: 'delivered'; uuid?: string }
   /** The conversation so far, read back from the agent's own session; ignored once the timeline has rows. */
   | { t: 'restore'; items: ChatItem[] }
+  /** Add a task, or replace the task with the same id (Codex's sub-agents and background terminals). */
+  | { t: 'task'; task: ChatTask; at?: number }
 
 /** A command hook still running: see the `hook` {@link ChatTaskKind}. */
 export interface ChatHook {
@@ -1791,6 +1793,8 @@ export function reduceChat(state: ChatState, event: ChatEvent): ChatState {
       draft.update(index, (item) => item.kind === 'user' ? { ...item, queued: false } : item)
       return draft.result({})
     }
+    case 'task':
+      return { ...state, tasks: { ...pruneTasks(state.tasks, event.at), [event.task.id]: event.task } }
     case 'restore': {
       if (state.items.length > 0 || event.items.length === 0) return state
       const draft = new Draft(state, 'h')
@@ -1927,9 +1931,9 @@ export interface ChatAgentFeatures {
   sideQuestion: boolean
   /** `/login` and `/logout`: through the CLI (Claude) or app-server (Codex). */
   login: boolean
-  /** The `/permissions` rules editor. */
+  /** `/permissions`: Claude's allow/ask/deny rules editor, Codex's sandbox and approvals dialog. */
   permissionsEditor: boolean
-  /** The `/plugins` manager. */
+  /** The `/plugins` manager (Claude Code's or Codex's plugins). */
   plugins: boolean
   /** Background tasks (subagents, shells) with Stop and Background. */
   tasks: boolean
@@ -1939,7 +1943,7 @@ export interface ChatAgentFeatures {
 
 export const CHAT_AGENT_FEATURES: Record<ChatAgent, ChatAgentFeatures> = {
   claude: { label: 'Claude', modes: CHAT_PERMISSION_MODES, sideQuestion: true, login: true, permissionsEditor: true, plugins: true, tasks: true, autoOffer: true },
-  codex: { label: 'Codex', modes: CODEX_CHAT_MODES, sideQuestion: false, login: true, permissionsEditor: false, plugins: false, tasks: false, autoOffer: true },
+  codex: { label: 'Codex', modes: CODEX_CHAT_MODES, sideQuestion: false, login: true, permissionsEditor: true, plugins: true, tasks: true, autoOffer: true },
   pi: { label: 'Pi', modes: [], sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false },
   gemini: { label: 'Gemini', modes: GEMINI_CHAT_MODES, sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false }
 }
@@ -2057,6 +2061,23 @@ export function parseLoginCommand(text: string, agent: ChatAgent = 'claude'): Ch
   return 'claudeai'
 }
 
+/** `/permissions` and `/plugins` in a Codex chat: DevTool's own dialogs, as the Codex TUI's menus. */
+export const CODEX_PERMISSIONS_COMMAND: ChatCommand = {
+  name: 'permissions',
+  description: 'Sandbox, approvals and who reviews them'
+}
+
+export const CODEX_PLUGINS_COMMAND: ChatCommand = {
+  name: 'plugins',
+  description: 'Browse, install and remove Codex plugins and marketplaces'
+}
+
+/** What Codex reported, less the commands DevTool's own `/permissions` and `/plugins` dialogs replace. */
+function withoutCodexDialogs(commands: ChatCommand[]): ChatCommand[] {
+  const replaced = new Set([CODEX_PERMISSIONS_COMMAND.name, CODEX_PLUGINS_COMMAND.name, 'plugin', 'approvals'])
+  return commands.filter((command) => !replaced.has(command.name))
+}
+
 /** Built-in commands that only make sense in the terminal UI. */
 export const TERMINAL_ONLY_COMMANDS = new Set([
   'config', 'settings', 'theme', 'terminal-setup', 'vim', 'doctor', 'ide',
@@ -2072,8 +2093,9 @@ export const TERMINAL_ONLY_COMMANDS = new Set([
  */
 export function composerCommands(commands: ChatCommand[], agent: ChatAgent = 'claude'): ChatCommand[] {
   if (agent === 'codex') {
-    const codex = [...CODEX_CHAT_COMMANDS, CODEX_LOGIN_COMMAND, CODEX_LOGOUT_COMMAND, CODEX_USAGE_COMMAND].filter((command) => !commands.some((c) => c.name === command.name))
-    return codex.length > 0 ? [...commands, ...codex] : commands
+    const reported = withoutCodexDialogs(commands)
+    const codex = [...CODEX_CHAT_COMMANDS, CODEX_PERMISSIONS_COMMAND, CODEX_PLUGINS_COMMAND, CODEX_LOGIN_COMMAND, CODEX_LOGOUT_COMMAND, CODEX_USAGE_COMMAND].filter((command) => !reported.some((c) => c.name === command.name))
+    return codex.length > 0 ? [...reported, ...codex] : reported
   }
   if (agent !== 'claude') return commands
   const own = [SIDE_QUESTION_COMMAND, PERMISSIONS_COMMAND, PLUGINS_COMMAND, LOGIN_COMMAND, LOGOUT_COMMAND].filter((command) => !commands.some((c) => c.name === command.name))

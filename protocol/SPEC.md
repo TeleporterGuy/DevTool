@@ -488,7 +488,7 @@ Only chat tabs (`claude-chat`, and Codex/Pi chats flagged `chat`, §4.4) in proj
 
 ### 8.1 Features in the handshake
 
-The `features` array of both hellos (§4.3) names optional ops a side supports, so a newer phone can hide what an older desktop can't do. A desktop that implements §8.4 sends `"task.new"`, and one that implements §8.5 adds `"chat.settings"`. §8.7 adds `"task.close"` and `"task.close.choice"`, §8.8 `"tab.close"`, §8.9 `"chat.image"` (and `"chat.image.user"` when it serves user items' images), §8.10 `"pin"`, §8.11 `"task.triage"`, §8.12 `"stream.new"`, §8.13 `"branches.list"`, §8.14 `"chat.commands"`, §8.15 `"task.land"`, §8.16 `"queue"`, §8.17 `"chat.bash"`, §8.18 `"project.new"`, §8.19 `"stream.run"` (and `"stream.run.task"` when it takes `taskId`, `"stream.run.commands"` when streams have named commands) §8.20 `"chat.tasks"`, §8.21 `"stream.commands"`, §8.22 `"tokens.usage"`, §8.23 `"chat.search"`, §8.24 `"chat.queue"`, §8.25 `"schedules"`, §8.26 `"task.children"`, §8.27 `"chat.fork"`, §8.28 `"chat.plugins"`, §8.29 `"stream.push"`, §8.30 `"project.move"`, §8.31 `"task.draft"` and §8.32 `"project.secrets"` and `"secret.answer"`. `"chat.fast"` marks a desktop whose `chat.settings` takes `fast` (§8.5). `"send.images"` marks a desktop whose `chat.send` and `task.new` take `images` (§8.4), `"task.busy"` one whose `task.new` takes `start` (§8.4), and `"task.folder"` one whose `task.new` takes `streamFolder` (§8.4). (Version 1's `"task.workspace"`, §8.6, is gone, and so is `"chat.new"`, §8.2: a current desktop doesn't list it.) A phone shows "New task" only for a desktop that lists `task.new`, "New stream" only for one that lists `stream.new`, and the close actions only for one that lists the matching op. A desktop answers an op it doesn't know `unsupported` anyway. Unknown feature strings are ignored.
+The `features` array of both hellos (§4.3) names optional ops a side supports, so a newer phone can hide what an older desktop can't do. A desktop that implements §8.4 sends `"task.new"`, and one that implements §8.5 adds `"chat.settings"`. §8.7 adds `"task.close"` and `"task.close.choice"`, §8.8 `"tab.close"`, §8.9 `"chat.image"` (and `"chat.image.user"` when it serves user items' images), §8.10 `"pin"`, §8.11 `"task.triage"`, §8.12 `"stream.new"`, §8.13 `"branches.list"`, §8.14 `"chat.commands"`, §8.15 `"task.land"`, §8.16 `"queue"`, §8.17 `"chat.bash"`, §8.18 `"project.new"`, §8.19 `"stream.run"` (and `"stream.run.task"` when it takes `taskId`, `"stream.run.commands"` when streams have named commands) §8.20 `"chat.tasks"`, §8.21 `"stream.commands"`, §8.22 `"tokens.usage"`, §8.23 `"chat.search"`, §8.24 `"chat.queue"`, §8.25 `"schedules"`, §8.26 `"task.children"`, §8.27 `"chat.fork"`, §8.28 `"chat.plugins"`, §8.29 `"stream.push"`, §8.30 `"project.move"`, §8.31 `"task.draft"`, §8.32 `"project.secrets"` and `"secret.answer"`, and §8.33 `"chat.codex.permissions"` and `"chat.plugins.codex"`. `"chat.fast"` marks a desktop whose `chat.settings` takes `fast` (§8.5). `"send.images"` marks a desktop whose `chat.send` and `task.new` take `images` (§8.4), `"task.busy"` one whose `task.new` takes `start` (§8.4), and `"task.folder"` one whose `task.new` takes `streamFolder` (§8.4). (Version 1's `"task.workspace"`, §8.6, is gone, and so is `"chat.new"`, §8.2: a current desktop doesn't list it.) A phone shows "New task" only for a desktop that lists `task.new`, "New stream" only for one that lists `stream.new`, and the close actions only for one that lists the matching op. A desktop answers an op it doesn't know `unsupported` anyway. Unknown feature strings are ignored.
 
 ### 8.2 `chat.new` (retired)
 
@@ -942,7 +942,7 @@ Fork a chat at one of its agent's messages, as the Fork button on a desktop chat
 - `chat.plugins.change` runs one `claude plugin` change: `action` is `install` (in `scope`: `user` when absent), `uninstall`, `enable` or `disable` (in `scope` when present, else the CLI picks). `pluginId` is not empty and at most 300 characters. The desktop answers once the change is done, which can take a minute for an install that clones a repository. A plugin that needs a marketplace command run to install is refused (`internal`): the CLI shows that command only in a terminal.
 - After a change the desktop reloads the plugins into the chat's running session. `reloaded: true` says it did, and `pluginErrors` counts plugins that failed to load in that reload. Without `reloaded` the chat isn't running, and the change applies from its next message.
 - A desktop that implements these ops lists `"chat.plugins"` in its features (§8.1). A phone against a desktop without it shows `/plugins` as terminal-only.
-- Errors: unknown tab, as §6.3 → `not-found`. A Codex or Pi chat, a remote (SSH) project, whose plugins live on the remote host, or a project with no local folder → `unsupported`, with a message to show. Missing or malformed params, a `query` over 200 characters, an unknown `action` or `scope`, or a `pluginId` that is empty, too long or not a plugin id → `bad-request`. `claude` failing (a plugin not found, a marketplace that can't be fetched, a list that doesn't parse) → `internal`, with its reason as the `message`.
+- Errors: unknown tab, as §6.3 → `not-found`. A Pi or Gemini chat, a Codex chat on a desktop without `"chat.plugins.codex"` (§8.33), a remote (SSH) project, whose plugins live on the remote host, or a project with no local folder → `unsupported`, with a message to show. Missing or malformed params, a `query` over 200 characters, an unknown `action` or `scope`, or a `pluginId` that is empty, too long or not a plugin id → `bad-request`. `claude` failing (a plugin not found, a marketplace that can't be fetched, a list that doesn't parse) → `internal`, with its reason as the `message`.
 
 ### 8.29 `stream.push.status`, `stream.push` (phone → desktop `req`)
 
@@ -1025,6 +1025,43 @@ A project's secrets are named **values** (each becomes an env var in every proce
 - Errors: unknown or already answered `requestId`, or one of a hidden project → `not-found`. An answer of the wrong kind (a value for an approval, Allow for a value) or a saved value that can't be read → `bad-request`; the prompt stays open.
 - A phone shows each prompt in its Inbox, leading with the project: an approval with **Allow** and **Deny**, a value prompt with **Enter…** (a masked field and **Remember**, on by default) and **Use saved** when `saved`. Against a host without `secret.answer` the task's activity still says "Needs secret NAME. Answer on desktop".
 - A host that answers the `project.secrets.*` ops lists `"project.secrets"` in its features (§8.1); one that sends `secrets` and answers `secret.answer` lists `"secret.answer"`.
+
+### 8.33 Codex chats: `chat.codex.permissions`, and `chat.plugins` for Codex (phone → desktop `req`)
+
+| op | params | result |
+|---|---|---|
+| `chat.codex.permissions` | `{ tabId }` | `CodexPermissions` |
+| `chat.codex.permissions.update` | `{ tabId, change }` | `CodexPermissions` |
+
+`/permissions` in a Codex chat, as the desktop's dialog has it. Codex has no allow/ask/deny rules (§8.14's `chat.permissions` answers `unsupported` for it): what it may do is the chat's mode (a sandbox and when Codex asks, `chat.settings`' Codex modes), who reviews its approval requests, and the workspace sandbox's network access and extra writable folders.
+
+```ts
+CodexPermissions = {
+  mode: string,                        // read-only | ask | auto | full-access
+  reviewer: 'user' | 'auto_review',    // who answers approval requests: you (cards) or Codex's review agent
+  networkAccess: boolean,              // in the workspace sandbox (ask, auto)
+  writableRoots: string[],             // writable besides cwd, absolute
+  cwd: string,                         // the chat's folder, always writable in the workspace sandbox
+  profile?: string,                    // a named permissions profile used instead of the mode's sandbox
+  profiles: [{ id, description?, allowed }],   // named profiles from the user's config.toml
+  locked: string[],                    // settings an admin fixes: approvals_reviewer, sandbox_workspace_write.network_access, sandbox_workspace_write.writable_roots
+  summary?: string,                    // one line: what Codex reports the thread runs with
+  configPath?: string                  // the config file save-defaults writes
+}
+change =
+  | { kind: 'mode', mode } | { kind: 'reviewer', reviewer } | { kind: 'network', enabled: boolean }
+  | { kind: 'writable-root', path, action: 'add' | 'remove' } | { kind: 'profile', profile: string | null }
+  | { kind: 'save-defaults' }
+```
+
+- Every change but `save-defaults` applies to the chat's running thread at once and to its later turns, and lasts while the chat's process runs; `mode` is the same as `chat.settings`' `mode`. `save-defaults` writes the reviewer, network access and writable folders to the user's Codex config for new chats. Both answer with the permissions read again. An unknown `reviewer` in a result reads as `user`; a phone ignores `locked` names it doesn't know.
+- `path` is absolute, not blank and at most 4096 characters; a relative one → `bad-request`. `profile: null` (or absent) goes back to the mode's sandbox.
+- `chat.plugins` and `chat.plugins.change` (§8.28) also answer for a Codex chat on a desktop that lists `"chat.plugins.codex"`: Codex's own plugins, in the same shapes. Every installed plugin's `scope` is `user` (Codex installs per user), `installCount` is absent, and `available` searches the local marketplaces and then OpenAI's plugin catalog. `chat.plugins.change` ignores `scope` and never answers `reloaded`: a change applies from the chat's next message.
+- `chat.commands` lists `permissions` and `plugins` first for a Codex chat, both `terminalOnly: true` so a phone without this section doesn't send them to Codex as text; a phone with it runs them itself.
+- The chat need not be open on this phone. When it has no runtime yet, the desktop attaches one (starting Codex) first.
+- Sub-agents and background terminals of a Codex chat come with §8.20's `tasks` (`subagent` and `shell`), and `chat.task.stop` stops them: a sub-agent's turn is interrupted and the commands it left running end; a terminal is terminated.
+- A desktop that implements these lists `"chat.codex.permissions"` and `"chat.plugins.codex"` in its features (§8.1). A phone shows the Codex sheets only for such a desktop.
+- Errors: unknown tab, as §6.3 → `not-found`. A chat that isn't Codex, or a remote (SSH) project → `unsupported`, with a message to show. Missing or malformed params, an unknown change `kind`, `reviewer`, `action` or mode → `bad-request`. Codex failing (a config that can't be written, a profile it refuses) → `internal`, with its reason as the `message`.
 
 ## 9. Version 2: streams
 

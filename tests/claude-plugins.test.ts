@@ -79,7 +79,8 @@ describe('claude plugins', () => {
     expect(isPluginsCommand('permissions')).toBe(false)
     expect(TERMINAL_ONLY_COMMANDS.has('plugin')).toBe(true)
     expect(composerCommands([]).some((c) => c.name === 'plugins')).toBe(true)
-    expect(composerCommands([], 'codex').some((c) => c.name === 'plugins')).toBe(false)
+    expect(composerCommands([], 'codex').some((c) => c.name === 'plugins')).toBe(true)
+    expect(composerCommands([], 'pi').some((c) => c.name === 'plugins')).toBe(false)
     // An older phone shows it greyed out; a phone with the chat.plugins sheet runs it itself.
     expect(chatCommands(emptyChatState()).commands.find((c) => c.name === 'plugins')).toEqual({ name: 'plugins', description: 'Install, enable and remove Claude Code plugins', terminalOnly: true })
   })

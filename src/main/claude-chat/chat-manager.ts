@@ -39,7 +39,9 @@ import { TAB_OWNER_ENV } from '../tab-processes'
 import { readLocalTranscript, readRemoteTranscript, SESSION_ID_RE } from './transcript'
 import { changePlugin, listPlugins } from './plugins'
 import { parseCodexCommand, type CodexChatOp, type CodexChatOpResult, type CodexCommand } from '../../shared/codex-commands'
-import type { PluginAction, PluginCatalog } from '../../shared/claude-plugins'
+import type { AvailablePlugin, PluginAction, PluginCatalog } from '../../shared/claude-plugins'
+import type { CodexPermissions, CodexPermissionsChange } from '../../shared/codex-permissions'
+import type { CodexPluginCatalog, CodexPluginChange, CodexPluginChangeResult } from '../../shared/codex-plugins'
 
 /** What a window tells main about the chat tab it mounts. */
 export interface ChatTabConfig {
@@ -725,6 +727,43 @@ export class ClaudeChatManager {
     // Codex and Pi chats have no Claude plugins.
     if (!(session instanceof ChatSession) || session.isEnded()) return { reloaded: false, errorCount: 0 }
     return session.reloadPlugins()
+  }
+
+  /** The tab's running Codex session, started (resuming) when it isn't running, as a send would. */
+  private async codexTabSession(tabId: string): Promise<CodexChatSession> {
+    const runtime = this.runtimes.get(tabId)
+    if (!runtime) throw new Error('chat tab not attached')
+    await runtime.ready
+    if (runtime.config.agent !== 'codex') throw new Error('This is not a Codex chat.')
+    if (!runtime.session || runtime.session.isEnded()) await this.startSession(runtime)
+    if (!(runtime.session instanceof CodexChatSession)) throw new Error('Codex is not running.')
+    return runtime.session
+  }
+
+  /** A Codex chat's `/permissions`: its sandbox, approvals and reviewer. */
+  async codexPermissions(tabId: string): Promise<CodexPermissions> {
+    return (await this.codexTabSession(tabId)).codexPermissions()
+  }
+
+  async changeCodexPermissions(tabId: string, change: CodexPermissionsChange): Promise<CodexPermissions> {
+    const runtime = this.runtimes.get(tabId)
+    const result = await (await this.codexTabSession(tabId)).changeCodexPermissions(change)
+    // A restarted process keeps the mode.
+    if (runtime && change.kind === 'mode') runtime.permissionMode = change.mode
+    return result
+  }
+
+  /** A Codex chat's `/plugins`: installed plugins, the local marketplaces and their plugins. */
+  async codexPlugins(tabId: string, fresh = false): Promise<CodexPluginCatalog> {
+    return (await (await this.codexTabSession(tabId)).codexPlugins()).catalog(fresh)
+  }
+
+  async searchCodexPlugins(tabId: string, query: string, limit?: number): Promise<(AvailablePlugin & { installed: boolean })[]> {
+    return (await (await this.codexTabSession(tabId)).codexPlugins()).search(query, limit)
+  }
+
+  async changeCodexPlugin(tabId: string, change: CodexPluginChange): Promise<CodexPluginChangeResult> {
+    return (await (await this.codexTabSession(tabId)).codexPlugins()).change(change)
   }
 
   private pluginCli(): { executable: () => string; env: () => Record<string, string | undefined> } {

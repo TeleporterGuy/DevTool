@@ -575,6 +575,18 @@ extension DesktopConnection {
         return try decode(result, ChatPluginsChangeResult.parse)
     }
 
+    /// `chat.codex.permissions` (§8.33): a Codex chat's mode, reviewer and sandbox.
+    public func chatCodexPermissions(tabId: String) async throws -> ChatCodexPermissions {
+        let result = try await request(ChatOp.codexPermissions, params: ChatTabParams(tabId: tabId).json, timeout: .seconds(60))
+        return try decode(result, ChatCodexPermissions.parse)
+    }
+
+    /// `chat.codex.permissions.update` (§8.33): one change, applied to the running thread; returns them read again.
+    public func updateChatCodexPermissions(_ params: ChatCodexPermissionsUpdateParams) async throws -> ChatCodexPermissions {
+        let result = try await request(ChatOp.codexPermissionsUpdate, params: params.json, timeout: .seconds(60))
+        return try decode(result, ChatCodexPermissions.parse)
+    }
+
     /// `chat.detail`: a tool's full input/result, or a truncated item's full text.
     public func chatDetail(tabId: String, itemId: String) async throws -> ChatDetail {
         let result = try await request(ChatOp.detail, params: .object(["tabId": .string(tabId), "itemId": .string(itemId)]))

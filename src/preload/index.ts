@@ -68,7 +68,9 @@ import type { ChatEvent, ChatImage, ChatLoginMethod, ChatModelOption, ChatPrompt
 import type { CodexChatOp, CodexChatOpResult } from '../shared/codex-commands'
 import type { ChatQueueOp, ChatSendMode } from '../shared/chat-send-queue'
 import type { PermissionBehavior, PermissionSettingsSource, PermissionSourceKind } from '../shared/chat-permissions'
-import type { PluginAction, PluginCatalog } from '../shared/claude-plugins'
+import type { CodexPermissions, CodexPermissionsChange } from '../shared/codex-permissions'
+import type { CodexPluginCatalog, CodexPluginChange, CodexPluginChangeResult } from '../shared/codex-plugins'
+import type { AvailablePlugin, PluginAction, PluginCatalog } from '../shared/claude-plugins'
 import type { ServerIdeConsent, ServerIdeState } from '../shared/server-ide'
 import type { SecretAnswer, SecretRequest } from '../shared/secrets'
 import type { ProjectSecretImportCandidate, ProjectSecretImportPick, ProjectSecretImportResult, ProjectSecretInfo, ProjectSecretsList, ProjectSecretsResult, ProjectSecretsSettings } from '../shared/project-secrets'
@@ -364,6 +366,15 @@ const api = {
     ipcRenderer.invoke('chat-plugins-change', cwd, action, id, scope, projectId),
   chatPluginsReload: (tabId: string): Promise<{ reloaded: boolean; errorCount: number }> =>
     ipcRenderer.invoke('chat-plugins-reload', tabId),
+  // A Codex chat's /permissions and /plugins (through the tab's own app-server).
+  chatCodexPermissions: (tabId: string): Promise<CodexPermissions> => ipcRenderer.invoke('chat-codex-permissions', tabId),
+  chatCodexPermissionsChange: (tabId: string, change: CodexPermissionsChange): Promise<CodexPermissions> =>
+    ipcRenderer.invoke('chat-codex-permissions-change', tabId, change),
+  chatCodexPlugins: (tabId: string, fresh?: boolean): Promise<CodexPluginCatalog> => ipcRenderer.invoke('chat-codex-plugins', tabId, fresh),
+  chatCodexPluginsSearch: (tabId: string, query: string): Promise<(AvailablePlugin & { installed: boolean })[]> =>
+    ipcRenderer.invoke('chat-codex-plugins-search', tabId, query),
+  chatCodexPluginsChange: (tabId: string, change: CodexPluginChange): Promise<CodexPluginChangeResult> =>
+    ipcRenderer.invoke('chat-codex-plugins-change', tabId, change),
   onChatEvent: (callback: (tabId: string, seq: number, event: ChatEvent) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, tabId: string, seq: number, event: ChatEvent) => callback(tabId, seq, event)
     ipcRenderer.on('chat-event', handler)
