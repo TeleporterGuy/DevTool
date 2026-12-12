@@ -1244,6 +1244,14 @@ function chatMessages(): unknown {
             { name: 'init', terminalOnly: false }
           ]
         }),
+        // A Codex chat's: its dialogs are the desktop's own.
+        text({
+          commands: [
+            { name: 'goal', description: 'Set, show or clear the goal Codex works toward', argumentHint: '[objective|clear|pause|resume]' },
+            { name: 'skills', description: 'Pick a skill to mention, or turn skills on and off', terminalOnly: true, desktopOnly: true },
+            { name: 'import', terminalOnly: true, desktopOnly: false }
+          ]
+        }),
         text({ commands: [] })
       ].map((json) => ({ json, expected: parseChatCommandsResult(JSON.parse(json)) })),
       invalid: {

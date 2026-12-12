@@ -24,6 +24,8 @@ interface Props {
   onRespond: (response: ChatPromptResponse) => void
   /** The session's permission mode, so a card doesn't offer the one already on. */
   permissionMode?: string
+  /** Codex: auto-review is already on, so the card doesn't offer it. */
+  autoReview?: boolean
 }
 
 const btn = 'inline-flex items-center h-(--ctl-h-sm) px-2.5 rounded-md border-[0.5px] text-sm cursor-pointer transition-colors duration-(--motion-fast) disabled:opacity-50 disabled:cursor-not-allowed'
@@ -67,10 +69,10 @@ function Card({ title, summary, children, footer }: CardProps): React.ReactEleme
   )
 }
 
-export default function PromptCard({ prompt, agent, onRespond, permissionMode }: Props): React.ReactElement {
+export default function PromptCard({ prompt, agent, onRespond, permissionMode, autoReview }: Props): React.ReactElement {
   if (prompt.kind === 'question') return <QuestionCard prompt={prompt} onRespond={onRespond} />
   if (prompt.kind === 'plan') return <PlanCard prompt={prompt} onRespond={onRespond} />
-  return <PermissionCard prompt={prompt} agent={agent} onRespond={onRespond} permissionMode={permissionMode} />
+  return <PermissionCard prompt={prompt} agent={agent} onRespond={onRespond} permissionMode={permissionMode} autoReview={autoReview} />
 }
 
 /**
@@ -85,15 +87,16 @@ function alwaysOffer(prompt: ChatPrompt, agent: ChatAgent): { can: boolean; text
 }
 
 /** Modes that already skip this prompt's kind of question: no point offering to switch to them. */
-const NO_AUTO_OFFER = new Set(['auto', 'bypassPermissions'])
+const NO_AUTO_OFFER = new Set(['auto', 'bypassPermissions', 'full-access'])
 
-function PermissionCard({ prompt, agent = 'claude', onRespond, permissionMode }: Props): React.ReactElement {
+function PermissionCard({ prompt, agent = 'claude', onRespond, permissionMode, autoReview }: Props): React.ReactElement {
   const [denying, setDenying] = useState(false)
   const [reason, setReason] = useState('')
   const input = prompt.input
   const pairs = editPairs(prompt.toolName, input)
   const { can: canAlways, text: always } = alwaysOffer(prompt, agent)
-  const offerAuto = chatAgentFeatures(agent).autoOffer && !NO_AUTO_OFFER.has(permissionMode ?? 'default')
+  // Codex's offer turns on its auto-review agent (`/auto`), unless that already decides.
+  const offerAuto = chatAgentFeatures(agent).autoOffer && !NO_AUTO_OFFER.has(permissionMode ?? 'default') && !(agent === 'codex' && autoReview)
   // Only Claude takes a reason with a denial.
   const askReason = agent === 'claude'
   const label = summarizeTool(prompt.toolName, input)
@@ -141,10 +144,12 @@ function PermissionCard({ prompt, agent = 'claude', onRespond, permissionMode }:
           <button
             type="button"
             className={secondaryBtn}
-            title="Allow this, then let Claude's classifier approve safe actions for the rest of this session"
+            title={agent === 'codex'
+              ? "Allow this, then let Codex's auto-review agent approve or deny requests for the rest of this chat (/auto turns it off)"
+              : "Allow this, then let Claude's classifier approve safe actions for the rest of this session"}
             onClick={() => onRespond({ behavior: 'allow', mode: 'auto' })}
           >
-            Allow, switch to Auto
+            {agent === 'codex' ? 'Allow, turn on auto-review' : 'Allow, switch to Auto'}
           </button>
         )}
         <button type="button" className={quietBtn} onClick={() => askReason ? setDenying(true) : onRespond({ behavior: 'deny' })}>{askReason ? 'Deny…' : 'Deny'}</button>

@@ -11,8 +11,25 @@ import {
   type ChatSideAnswer,
   type ChatToolItem
 } from '../../shared/claude-chat'
+import {
+  codexGoal,
+  codexImportItems,
+  codexImportOutcome,
+  codexSkills,
+  goalNotice,
+  importSummary,
+  mentionedSkills,
+  GOAL_STATUS_LABEL,
+  type ChatGoal,
+  type CodexChatOp,
+  type CodexChatOpResult,
+  type CodexCommand,
+  type CodexImportOutcome,
+  type CodexSkill
+} from '../../shared/codex-commands'
 import { spawnJsonl, withContext, type AgentChatSession, type AgentSessionOptions, type JsonlChild } from './session'
 import {
+  autoReviewNotice,
   codexContextUsage,
   codexDefaultModel,
   codexErrorCode,
@@ -61,6 +78,57 @@ function sandboxPolicy(mode: string | undefined, cwd: string): Json {
   return { type: 'workspaceWrite', writableRoots: [cwd], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false }
 }
 
+/** One request to a fresh `codex app-server`, which then exits. */
+export async function codexOneShot(options: AgentSessionOptions, method: string, params: unknown, timeoutMs = 60_000): Promise<unknown> {
+  let nextId = 1
+  const pending = new Map<number, Pending>()
+  let failed: string | undefined
+  let exited!: () => void
+  const exit = new Promise<void>((resolve) => { exited = resolve })
+  const child = spawnJsonl(options, ['app-server', ...codexConfigArgs(options.extraArgs ?? [])], {
+    onRecord: (record) => {
+      const m = obj(record)
+      if (!m || m.method !== undefined || typeof m.id !== 'number') return
+      const waiter = pending.get(m.id)
+      if (!waiter) return
+      pending.delete(m.id)
+      const error = obj(m.error)
+      if (error) waiter.reject(new Error(str(error.message) ?? 'Codex request failed'))
+      else waiter.resolve(m.result)
+    },
+    onExit: (error) => {
+      failed = error ?? 'Codex stopped.'
+      for (const waiter of pending.values()) waiter.reject(new Error(failed))
+      pending.clear()
+      exited()
+    }
+  })
+  const request = (m: string, p: unknown): Promise<unknown> => {
+    if (failed) return Promise.reject(new Error(failed))
+    const id = nextId++
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject })
+      child.write({ jsonrpc: '2.0', id, method: m, params: p })
+    })
+  }
+  let timer: NodeJS.Timeout | undefined
+  try {
+    return await Promise.race([
+      (async () => {
+        await request('initialize', { clientInfo: { name: 'devtool', title: 'DevTool', version: '1' }, capabilities: { experimentalApi: true, requestAttestation: false } })
+        child.write({ jsonrpc: '2.0', method: 'initialized' })
+        return request(method, params)
+      })(),
+      new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error(`Codex took too long to answer ${method}.`)), timeoutMs) })
+    ])
+  } finally {
+    clearTimeout(timer)
+    child.kill()
+    // Until it has exited it still holds the threads it touched.
+    await Promise.race([exit, new Promise((resolve) => setTimeout(resolve, 5000))])
+  }
+}
+
 interface HeldRequest {
   rpcId: number | string
   prompt: ChatPrompt
@@ -105,6 +173,20 @@ export class CodexChatSession implements AgentChatSession {
   /** Asked for by DevTool (Fast); undefined leaves Codex's config. */
   private serviceTier: string | undefined
   private mode: string
+  /** Who answers approvals (`approvalsReviewer`), as Codex last reported it. */
+  private reviewer: string | undefined
+  private goal: ChatGoal | null = null
+  /** `skills/list`, until `skills/changed` says it is stale. */
+  private skills: CodexSkill[] | null = null
+  /** The last `externalAgentConfig/detect` items, which `/import` picks from by index. */
+  private importCandidates: unknown[] = []
+  /** Imports finished, and imports waited on, by import id (either can come first). */
+  private readonly importsDone = new Map<string, CodexImportOutcome>()
+  private readonly importWaiters = new Map<string, (outcome: CodexImportOutcome) => void>()
+  /** The running turn's last reply row: where a fork can cut once the turn is over. */
+  private lastReply: ChatItem | undefined
+  /** The running turn's review findings, which Codex repeats as an agent message. */
+  private reviewText: string | undefined
   private ended = false
   private closedByUs = false
   /** A `/login` waiting on `account/login/completed`. */
@@ -145,7 +227,14 @@ export class CodexChatSession implements AgentChatSession {
     })
     this.notify('initialized')
     const policy = codexModePolicy(this.mode)
-    const settings = { cwd: o.cwd, approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox, ...(this.model ? { model: this.model } : {}), ...(this.serviceTier ? { serviceTier: this.serviceTier } : {}) }
+    const settings = {
+      cwd: o.cwd,
+      approvalPolicy: policy.approvalPolicy,
+      sandbox: policy.sandbox,
+      ...(this.model ? { model: this.model } : {}),
+      ...(this.serviceTier ? { serviceTier: this.serviceTier } : {}),
+      ...(o.autoReview !== undefined ? { approvalsReviewer: o.autoReview ? 'auto_review' : 'user' } : {})
+    }
     let result: Json | undefined
     let resumed = false
     if (o.sessionId) {
@@ -170,6 +259,7 @@ export class CodexChatSession implements AgentChatSession {
       const rows = codexHistoryRows(thread?.turns)
       if (rows.length > 0) o.onEvent({ t: 'restore', items: rows })
     }
+    this.reviewer = str(result?.approvalsReviewer)
     o.onEvent({ t: 'process', state: 'running' })
     o.onEvent({
       t: 'meta',
@@ -179,11 +269,13 @@ export class CodexChatSession implements AgentChatSession {
         cwd: str(result?.cwd) ?? o.cwd,
         // Codex's config may ask for a tier of its own (Fast shows as on).
         ...(!this.serviceTier && str(result?.serviceTier) ? { serviceTier: str(result?.serviceTier) } : {}),
-        applied: { model: str(result?.model), effort: str(result?.reasoningEffort) ?? null }
+        applied: { model: str(result?.model), effort: str(result?.reasoningEffort) ?? null },
+        ...(this.reviewer ? { autoReview: this.reviewer !== 'user' } : {})
       }
     })
     void this.loadModels()
     void this.loadAccount()
+    if (resumed) void this.loadGoal()
   }
 
   /** The ChatGPT login and its windows (the status bar's Codex chip); again whenever the login changes. */
@@ -211,6 +303,25 @@ export class CodexChatSession implements AgentChatSession {
       if (fallback.model) this.options.onEvent({ t: 'meta', info: { applied: { model: fallback.model, effort: fallback.effort ?? null } } })
     } catch {
       // The picker falls back to free text.
+    }
+  }
+
+  private async loadGoal(): Promise<void> {
+    try {
+      const result = obj(await this.request('thread/goal/get', { threadId: this.threadId }))
+      this.setGoal(codexGoal(result?.goal) ?? null)
+    } catch {
+      // No goal to show.
+    }
+  }
+
+  private setGoal(goal: ChatGoal | null): void {
+    const before = this.goal
+    this.goal = goal
+    this.options.onEvent({ t: 'meta', info: { goal } })
+    // A goal that stops on its own says so in the timeline (the phone shows no banner).
+    if (goal && before && before.objective === goal.objective && before.status !== goal.status && goal.status !== 'active' && goal.status !== 'paused') {
+      this.options.onEvent({ t: 'notice', text: `Goal ${GOAL_STATUS_LABEL[goal.status].toLowerCase()}: ${goal.objective}`, tone: goal.status === 'complete' ? 'muted' : 'warning' })
     }
   }
 
@@ -282,6 +393,11 @@ export class CodexChatSession implements AgentChatSession {
       }
       case 'turn/completed': {
         const turn = obj(p.turn)
+        const turnId = str(turn?.id)
+        // The turn's last reply is where a fork can cut now.
+        if (this.lastReply?.kind === 'text' && turnId) this.emitRows([{ ...this.lastReply, uuid: turnId }])
+        this.lastReply = undefined
+        this.reviewText = undefined
         this.activeTurn = null
         this.turnStarting = false
         this.output.clear()
@@ -310,6 +426,8 @@ export class CodexChatSession implements AgentChatSession {
         }
         // An empty message starting is what its deltas will fill.
         if (method === 'item/started' && (item.type === 'agentMessage' || item.type === 'reasoning')) return
+        if (item.type === 'exitedReviewMode' && method === 'item/completed') this.reviewText = str(item.review)?.trim()
+        else if (item.type === 'agentMessage' && this.reviewText && str(item.text)?.trim() === this.reviewText) return
         const itemId = str(item.id)
         if (method === 'item/completed' && item.type === 'commandExecution' && itemId && !item.aggregatedOutput && this.output.has(itemId)) {
           item.aggregatedOutput = this.output.get(itemId)
@@ -318,6 +436,11 @@ export class CodexChatSession implements AgentChatSession {
         if (method === 'item/completed' && item.type === 'agentMessage') {
           const text = str(item.text)?.trim()
           if (text) this.turnReply = text
+          if (rows[0]?.kind === 'text') this.lastReply = rows[0]
+        }
+        if (method === 'item/completed' && item.type === 'exitedReviewMode' && rows[0]?.kind === 'text') {
+          this.turnReply = rows[0].text
+          this.lastReply = rows[0]
         }
         this.emitRows(rows)
         for (const row of rows) {
@@ -377,6 +500,43 @@ export class CodexChatSession implements AgentChatSession {
         const message = codexErrorText(raw)
         if (p.willRetry !== true) this.turnError = message
         o.onEvent({ t: 'notice', text: p.willRetry === true ? `${message} — retrying` : message, tone: p.willRetry === true ? 'warning' : 'error' })
+        return
+      }
+      case 'thread/goal/updated': {
+        const goal = codexGoal(p.goal)
+        if (goal) this.setGoal(goal)
+        return
+      }
+      case 'thread/goal/cleared':
+        this.setGoal(null)
+        return
+      case 'thread/settings/updated': {
+        const reviewer = str(obj(p.threadSettings)?.approvalsReviewer)
+        if (reviewer && reviewer !== this.reviewer) {
+          this.reviewer = reviewer
+          o.onEvent({ t: 'meta', info: { autoReview: reviewer !== 'user' } })
+        }
+        return
+      }
+      case 'item/autoApprovalReview/completed': {
+        const notice = autoReviewNotice(p)
+        if (notice) o.onEvent({ t: 'notice', ...notice })
+        return
+      }
+      case 'skills/changed':
+        this.skills = null
+        return
+      case 'externalAgentConfig/import/completed': {
+        const importId = str(p.importId)
+        if (!importId) return
+        const outcome = codexImportOutcome(p.itemTypeResults)
+        const waiter = this.importWaiters.get(importId)
+        if (waiter) {
+          this.importWaiters.delete(importId)
+          waiter(outcome)
+        } else {
+          this.importsDone.set(importId, outcome)
+        }
         return
       }
       case 'model/rerouted': {
@@ -494,6 +654,12 @@ export class CodexChatSession implements AgentChatSession {
     try {
       await this.ready
       if (!this.threadId) throw new Error('Codex has no thread.')
+      // `$skill` mentions go along as skill inputs, as Codex's own composer sends them.
+      const text = str(input[0]?.text) ?? ''
+      if (text.includes('$')) {
+        const skills = await this.loadSkills().catch(() => [])
+        for (const skill of mentionedSkills(text, skills)) input.push({ type: 'skill', name: skill.name, path: skill.path })
+      }
       if (this.activeTurn) {
         try {
           await this.request('turn/steer', { threadId: this.threadId, input, expectedTurnId: this.activeTurn, clientUserMessageId: uuid })
@@ -524,6 +690,156 @@ export class CodexChatSession implements AgentChatSession {
       this.options.onEvent({ t: 'turn', state: 'end', at: Date.now() })
       this.hook({ hook_event_name: 'Stop', session_id: this.threadId })
     }
+  }
+
+  // --- Commands (`codex-commands.ts`) ---------------------------------------------
+
+  private notice(text: string, tone: 'muted' | 'warning' | 'error' = 'muted'): void {
+    this.options.onEvent({ t: 'notice', text, tone })
+  }
+
+  async command(command: CodexCommand): Promise<{ permissionMode?: string } | void> {
+    await this.ready
+    const threadId = this.threadId
+    if (!threadId) throw new Error('Codex has no thread.')
+    switch (command.name) {
+      case 'compact':
+        this.notice('Compacting the conversation…')
+        await this.request('thread/compact/start', { threadId })
+        return
+      case 'review':
+        await this.request('review/start', {
+          threadId,
+          target: command.instructions ? { type: 'custom', instructions: command.instructions } : { type: 'uncommittedChanges' }
+        })
+        return
+      case 'goal': {
+        if (command.action === 'show') {
+          await this.loadGoal()
+          this.notice(goalNotice(this.goal))
+          return
+        }
+        if (command.action === 'clear') {
+          const result = obj(await this.request('thread/goal/clear', { threadId }))
+          this.setGoal(null)
+          this.notice(result?.cleared === false ? 'There was no goal to clear.' : 'Goal cleared.')
+          return
+        }
+        if (command.action !== 'set' && !this.goal) await this.loadGoal()
+        if (command.action !== 'set' && !this.goal) {
+          this.notice(goalNotice(null))
+          return
+        }
+        const params = command.action === 'set'
+          ? { threadId, origin: 'user', objective: command.objective, status: 'active' }
+          : { threadId, origin: 'user', status: command.action === 'pause' ? 'paused' : 'active' }
+        const result = obj(await this.request('thread/goal/set', params))
+        const goal = codexGoal(result?.goal)
+        if (goal) this.setGoal(goal)
+        this.notice(command.action === 'set' ? `Goal set: ${command.objective}` : command.action === 'pause' ? 'Goal paused.' : 'Goal resumed.')
+        return
+      }
+      case 'auto':
+        // Typed `/auto` in Ask mode may fall back to Auto; Read only is never loosened.
+        return this.toggleAutoReview(this.mode === 'ask')
+
+      default:
+        throw new Error(`/${command.name} runs on the desktop only.`)
+    }
+  }
+
+  /**
+   * Auto-review on or off. When Codex has no reviewer for this account, `fallback`
+   * switches the chat to Auto mode instead (an explicit `/auto` from Ask);
+   * otherwise the failure is reported and the mode stays.
+   */
+  private async toggleAutoReview(fallback: boolean): Promise<{ permissionMode?: string } | void> {
+    const on = this.reviewer === undefined || this.reviewer === 'user'
+    const reviewer = on ? 'auto_review' : 'user'
+    try {
+      await this.request('thread/settings/update', { threadId: this.threadId, approvalsReviewer: reviewer })
+    } catch (err) {
+      if (!on || !fallback) throw err
+      this.options.log(`codexChat auto-review unavailable error=${err instanceof Error ? err.message : String(err)}`)
+      await this.setPermissionMode('auto')
+      this.notice('Auto-review isn\'t available here, so the chat switched to Auto: Codex works in the project folder without asking. Shift+Tab or the mode menu switches back.', 'warning')
+      return { permissionMode: 'auto' }
+    }
+    this.reviewer = reviewer
+    this.options.onEvent({ t: 'meta', info: { autoReview: on } })
+    const asks = codexModePolicy(this.mode).approvalPolicy !== 'never'
+    this.notice(on
+      ? `Auto-review on: Codex's reviewer agent approves or denies requests instead of asking you.${asks ? '' : ' This mode never asks, so it applies once you pick Ask or Read only.'}`
+      : 'Auto-review off: Codex asks you before it goes outside the sandbox.')
+  }
+
+  /**
+   * The fork is made by a second, short-lived `app-server`: a thread stays
+   * held by the process that made it ("already has an active writer"), and the
+   * fork's own tab has to resume it in its own process.
+   */
+  async forkThread(lastTurnId?: string): Promise<string> {
+    await this.ready
+    if (!this.threadId) throw new Error('Codex has no thread.')
+    const result = obj(await codexOneShot(this.options, 'thread/fork', { threadId: this.threadId, excludeTurns: true, ...(lastTurnId ? { lastTurnId } : {}) }))
+    const forkId = str(obj(result?.thread)?.id)
+    if (!forkId) throw new Error('Codex made no fork.')
+    return forkId
+  }
+
+  private async loadSkills(): Promise<CodexSkill[]> {
+    if (this.skills) return this.skills
+    const result = obj(await this.request('skills/list', { cwds: [this.options.cwd] }))
+    this.skills = codexSkills(result?.data)
+    return this.skills
+  }
+
+  async codexOp(op: CodexChatOp): Promise<CodexChatOpResult> {
+    await this.ready
+    switch (op.op) {
+      case 'skills':
+        this.skills = null
+        return { op: 'skills', skills: await this.loadSkills() }
+      case 'skill-enable':
+        await this.request('skills/config/write', { path: op.path, enabled: op.enabled })
+        this.skills = null
+        return { op: 'skill-enable' }
+      case 'import-detect': {
+        const result = obj(await this.request('externalAgentConfig/detect', { includeHome: true, cwds: [this.options.cwd] }))
+        this.importCandidates = Array.isArray(result?.items) ? result.items : []
+        return { op: 'import-detect', items: codexImportItems(this.importCandidates) }
+      }
+      case 'import': {
+        const migrationItems = [...new Set(op.indexes)].map((i) => this.importCandidates[i]).filter(Boolean)
+        if (migrationItems.length === 0) throw new Error('Nothing picked to import.')
+        const result = obj(await this.request('externalAgentConfig/import', { migrationItems }))
+        const importId = str(result?.importId)
+        if (!importId) throw new Error('Codex started no import.')
+        const outcome = await this.importOutcome(importId)
+        const summary = importSummary(outcome)
+        this.notice(summary, outcome.types.some((t) => t.failures.length > 0) ? 'warning' : 'muted')
+        this.skills = null
+        return { op: 'import', outcome, summary }
+      }
+    }
+  }
+
+  private importOutcome(importId: string): Promise<CodexImportOutcome> {
+    const done = this.importsDone.get(importId)
+    if (done) {
+      this.importsDone.delete(importId)
+      return Promise.resolve(done)
+    }
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.importWaiters.delete(importId)
+        reject(new Error('The import is still running; Codex will finish it in the background.'))
+      }, 10 * 60_000)
+      this.importWaiters.set(importId, (outcome) => {
+        clearTimeout(timer)
+        resolve(outcome)
+      })
+    })
   }
 
   async interrupt(): Promise<void> {
@@ -565,6 +881,10 @@ export class CodexChatSession implements AgentChatSession {
     }
     this.options.onEvent({ t: 'prompt-done', id: promptId, allowed })
     this.options.onPromptResolved(held.prompt, allowed)
+    // "Allow, turn on auto-review": the card's Auto offer, as `/auto` turns it on.
+    if (allowed && response.behavior === 'allow' && response.mode === 'auto' && (this.reviewer ?? 'user') === 'user') {
+      void this.toggleAutoReview(false).catch((err) => this.notice(`Couldn't turn on auto-review: ${err instanceof Error ? err.message : String(err)}`, 'error'))
+    }
     return true
   }
 

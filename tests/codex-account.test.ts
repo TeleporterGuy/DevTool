@@ -106,8 +106,12 @@ describe('codex account parsing', () => {
 
 describe('codex commands', () => {
   it('adds /login, /logout and /usage to a Codex chat only', () => {
-    expect(composerCommands([], 'codex').map(c => c.name)).toEqual(['login', 'logout', 'usage'])
-    expect(composerCommands([{ name: 'review', description: '' }], 'codex').map(c => c.name)).toEqual(['review', 'login', 'logout', 'usage'])
+    const account = ['login', 'logout', 'usage']
+    expect(composerCommands([], 'codex').map(c => c.name).filter(n => account.includes(n))).toEqual(account)
+    const names = composerCommands([{ name: 'review', description: '' }], 'codex').map(c => c.name)
+    expect(names[0]).toBe('review')
+    expect(names.filter(n => n === 'review')).toHaveLength(1)
+    expect(names.slice(-3)).toEqual(account)
     expect(composerCommands([], 'pi')).toEqual([])
     expect(parseLoginCommand('/login', 'codex')).toBe('chatgpt')
     expect(parseLoginCommand('/login device', 'codex')).toBe('device')

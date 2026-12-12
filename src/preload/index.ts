@@ -65,6 +65,7 @@ import type { TokenUsageReport } from '../shared/token-usage'
 import type { PlanAccount } from '../shared/plan-limits'
 import type { TaskUsageSnapshot } from '../shared/task-usage'
 import type { ChatEvent, ChatImage, ChatLoginMethod, ChatModelOption, ChatPromptResponse, ChatSideAnswer, ChatSnapshot } from '../shared/claude-chat'
+import type { CodexChatOp, CodexChatOpResult } from '../shared/codex-commands'
 import type { ChatQueueOp, ChatSendMode } from '../shared/chat-send-queue'
 import type { PermissionBehavior, PermissionSettingsSource, PermissionSourceKind } from '../shared/chat-permissions'
 import type { PluginAction, PluginCatalog } from '../shared/claude-plugins'
@@ -323,6 +324,8 @@ const api = {
   chatSideQuestion: (tabId: string, question: string): Promise<ChatSideAnswer> =>
     ipcRenderer.invoke('chat-side-question', tabId, question),
   chatInterrupt: (tabId: string): Promise<void> => ipcRenderer.invoke('chat-interrupt', tabId),
+  /** A Codex chat's `/skills` and `/import` (`shared/codex-commands.ts`). */
+  chatCodex: (tabId: string, op: CodexChatOp): Promise<CodexChatOpResult> => ipcRenderer.invoke('chat-codex', tabId, op),
   chatStopTask: (tabId: string, taskId: string): Promise<boolean> => ipcRenderer.invoke('chat-stop-task', tabId, taskId),
   chatBackgroundTask: (tabId: string, toolUseId: string): Promise<boolean> =>
     ipcRenderer.invoke('chat-background-task', tabId, toolUseId),

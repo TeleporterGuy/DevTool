@@ -1,5 +1,6 @@
 import { firstLine, summarizeTool } from './agent-activity'
 import type { ChatQueuedMessage } from './chat-send-queue'
+import { CODEX_CHAT_COMMANDS, type ChatGoal } from './codex-commands'
 
 /**
  * The Claude chat tab's model: what main streams to the windows and how both
@@ -228,6 +229,10 @@ export interface ChatSessionInfo {
   claudeVersion?: string
   /** The claude.ai login the plan windows belong to; absent for API-key and cloud-provider sessions. */
   account?: ChatAccount
+  /** Codex: the thread's goal (`/goal`); null once cleared. */
+  goal?: ChatGoal | null
+  /** Codex: approvals go to its auto-review agent rather than to you (`/auto`). */
+  autoReview?: boolean
 }
 
 /** A claude.ai login, as the CLI's `accountInfo` names it. */
@@ -1934,7 +1939,7 @@ export interface ChatAgentFeatures {
 
 export const CHAT_AGENT_FEATURES: Record<ChatAgent, ChatAgentFeatures> = {
   claude: { label: 'Claude', modes: CHAT_PERMISSION_MODES, sideQuestion: true, login: true, permissionsEditor: true, plugins: true, tasks: true, autoOffer: true },
-  codex: { label: 'Codex', modes: CODEX_CHAT_MODES, sideQuestion: false, login: true, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false },
+  codex: { label: 'Codex', modes: CODEX_CHAT_MODES, sideQuestion: false, login: true, permissionsEditor: false, plugins: false, tasks: false, autoOffer: true },
   pi: { label: 'Pi', modes: [], sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false },
   gemini: { label: 'Gemini', modes: GEMINI_CHAT_MODES, sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false }
 }
@@ -2062,11 +2067,12 @@ export const TERMINAL_ONLY_COMMANDS = new Set([
 /**
  * The composer's `/` menu: the CLI doesn't list /btw, /permissions, /plugins, /login or
  * /logout to SDK clients, so the chat tab adds them (it runs them itself), then
- * what the CLI reported. Codex and Pi chats list only their own commands.
+ * what the CLI reported. A Codex chat lists DevTool's Codex commands (`codex-commands.ts`)
+ * and what it reported; a Pi or Gemini chat only its own.
  */
 export function composerCommands(commands: ChatCommand[], agent: ChatAgent = 'claude'): ChatCommand[] {
   if (agent === 'codex') {
-    const codex = [CODEX_LOGIN_COMMAND, CODEX_LOGOUT_COMMAND, CODEX_USAGE_COMMAND].filter((command) => !commands.some((c) => c.name === command.name))
+    const codex = [...CODEX_CHAT_COMMANDS, CODEX_LOGIN_COMMAND, CODEX_LOGOUT_COMMAND, CODEX_USAGE_COMMAND].filter((command) => !commands.some((c) => c.name === command.name))
     return codex.length > 0 ? [...commands, ...codex] : commands
   }
   if (agent !== 'claude') return commands

@@ -260,7 +260,8 @@
               "name": { "type": "string", "description": "Without the leading /" },
               "description": { "type": "string" },
               "argumentHint": { "type": "string" },
-              "terminalOnly": { "const": true }
+              "terminalOnly": { "const": true },
+              "desktopOnly": { "const": true }
             }
           }
         }

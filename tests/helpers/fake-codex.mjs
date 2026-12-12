@@ -10,8 +10,24 @@ let approvalId = 100
 let pendingTurn = null
 // The service tier asked for (`thread/settings/update`, `turn/start`): the reply names it.
 let serviceTier = null
+let reviewer = 'user'
+let goal = null
+let turns = 0
+
+/** A turn with no command: the skills it was handed, or a compaction. */
+function quickTurn(threadId, items) {
+  const turnId = `turn-q${++turns}`
+  notify('turn/started', { threadId, turn: { id: turnId, items: [], status: 'inProgress' } })
+  for (const item of items) notify('item/completed', { threadId, turnId, item })
+  notify('turn/completed', { threadId, turn: { id: turnId, items: [], status: 'completed', error: null } })
+}
 
 function runTurn(threadId, turnId, input) {
+  const skills = input.input.filter((i) => i.type === 'skill')
+  if (skills.length > 0) {
+    notify('item/started', { threadId, turnId, item: { type: 'userMessage', id: 'u-s', clientId: input.clientUserMessageId, content: input.input } })
+    return quickTurn(threadId, [{ type: 'agentMessage', id: 'msg-s', text: `skills: ${skills.map((s) => `${s.name}@${s.path}`).join(', ')}` }])
+  }
   notify('turn/started', { threadId, turn: { id: turnId, items: [], status: 'inProgress' } })
   notify('item/started', { threadId, turnId, item: { type: 'userMessage', id: 'u-1', clientId: input.clientUserMessageId, content: input.input } })
   // A model the account can't use: the API's error body comes through as the message.
@@ -57,12 +73,59 @@ function handle(message) {
     case 'thread/start':
       process.stderr.write(`start sandbox=${params.sandbox} approval=${params.approvalPolicy}\n`)
       if (params.serviceTier !== undefined) serviceTier = params.serviceTier
-      return send({ id, result: { thread: { id: THREAD, turns: [] }, model: 'gpt-x', reasoningEffort: 'medium', serviceTier, cwd: params.cwd } })
+      if (params.approvalsReviewer) reviewer = params.approvalsReviewer
+      return send({ id, result: { thread: { id: THREAD, turns: [] }, model: 'gpt-x', reasoningEffort: 'medium', serviceTier, cwd: params.cwd, approvalsReviewer: reviewer } })
+    case 'thread/settings/update':
+      if (process.env.FAKE_CODEX_NO_REVIEWER && params.approvalsReviewer === 'auto_review') return send({ id, error: { code: -32600, message: 'no reviewer' } })
+      if (params.serviceTier !== undefined) serviceTier = params.serviceTier
+      if (params.approvalsReviewer) reviewer = params.approvalsReviewer
+      send({ id, result: {} })
+      return notify('thread/settings/updated', { threadId: params.threadId, threadSettings: { approvalsReviewer: reviewer } })
+    case 'thread/goal/get':
+      return send({ id, result: { goal } })
+    case 'thread/goal/set':
+      goal = { threadId: params.threadId, objective: params.objective ?? goal?.objective, status: params.status ?? 'active', tokenBudget: null, tokensUsed: 1500, timeUsedSeconds: 90, createdAt: 1, updatedAt: 2 }
+      send({ id, result: { goal } })
+      return notify('thread/goal/updated', { threadId: params.threadId, turnId: null, goal })
+    case 'thread/goal/clear':
+      goal = null
+      send({ id, result: { cleared: true } })
+      return notify('thread/goal/cleared', { threadId: params.threadId })
+    case 'thread/compact/start':
+      send({ id, result: {} })
+      return quickTurn(params.threadId, [{ type: 'contextCompaction', id: 'compact-1' }])
+    case 'review/start':
+      send({ id, result: { turn: { id: 'turn-r' }, reviewThreadId: params.threadId } })
+      return quickTurn(params.threadId, [
+        { type: 'exitedReviewMode', id: 'review-1', review: `reviewed ${params.target.type}${params.target.instructions ? `: ${params.target.instructions}` : ''}` },
+        // Codex repeats the findings as a message.
+        { type: 'agentMessage', id: 'review-msg', text: `reviewed ${params.target.type}${params.target.instructions ? `: ${params.target.instructions}` : ''}` }
+      ])
+    case 'thread/fork':
+      return send({ id, result: { thread: { id: `fork-of-${params.threadId}-${params.lastTurnId ?? 'all'}`, turns: [] } } })
+    case 'thread/unsubscribe':
+      return send({ id, result: { status: 'unsubscribed' } })
+    case 'skills/list':
+      return send({ id, result: { data: [{ cwd: params.cwds[0], errors: [], skills: [
+        { name: 'grill-me', description: 'Interview', path: '/s/grill/SKILL.md', scope: 'user', enabled: true, pluginId: null },
+        { name: 'docs:docs', description: 'Docs long', interface: { displayName: 'Docs', shortDescription: 'Make docs' }, path: '/s/docs/SKILL.md', scope: 'user', enabled: true, pluginId: 'docs' }
+      ] }] } })
+    case 'skills/config/write':
+      return send({ id, result: { effectiveEnabled: params.enabled } })
+    case 'externalAgentConfig/detect':
+      return send({ id, result: { connectors: [], items: [
+        { itemType: 'SKILLS', description: 'Migrate skills', cwd: null, details: { plugins: [], skills: [{ name: 'a' }, { name: 'b' }], sessions: [], mcpServers: [], hooks: [], subagents: [], commands: [] } },
+        { itemType: 'CONFIG', description: 'Migrate settings', cwd: null, details: null }
+      ] } })
+    case 'externalAgentConfig/import':
+      send({ id, result: { importId: 'imp-1' } })
+      return notify('externalAgentConfig/import/completed', { importId: 'imp-1', itemTypeResults: params.migrationItems.map((item) => ({
+        itemType: item.itemType,
+        successes: item.itemType === 'SKILLS' ? [{}, {}] : [],
+        failures: item.itemType === 'CONFIG' ? [{ message: 'bad toml' }] : []
+      })) })
     case 'model/list':
       return send({ id, result: { data: [{ id: 'gpt-x', displayName: 'GPT X', description: 'fast', hidden: false, isDefault: true, defaultReasoningEffort: 'medium', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }], serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x speed' }] }] } })
-    case 'thread/settings/update':
-      if (params.serviceTier !== undefined) serviceTier = params.serviceTier
-      return send({ id, result: {} })
     case 'turn/start':
       if (params.serviceTier !== undefined) serviceTier = params.serviceTier
       send({ id, result: { turn: { id: 'turn-1', status: 'inProgress' } } })

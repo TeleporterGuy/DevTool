@@ -22,6 +22,11 @@ import ColdCacheNotice from './ColdCacheNotice'
 import LoginCard from './LoginCard'
 import PermissionsDialog from './PermissionsDialog'
 import PluginsDialog from './PluginsDialog'
+import CodexStatusStrip from './CodexStatusStrip'
+import CodexSkillsDialog from './CodexSkillsDialog'
+import CodexImportDialog from './CodexImportDialog'
+import { queueAgentInsert } from '../../agentLink/linkToAgent'
+import { codexCommandStartsWork, parseCodexCommand } from '../../../shared/codex-commands'
 import Composer from './Composer'
 import ChatFindBar from './ChatFindBar'
 import { useChatFind } from './useChatFind'
@@ -268,10 +273,13 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
   const send = useCallback((text: string, images: ChatImage[], mode: ChatSendMode) => {
     markTaskInteracted(projectId, taskId)
     stickRef.current = true
-    void window.api.chatSend(tabId, text, images, mode).then(() => leaveAfterSend(projectId, taskId), (err: unknown) => {
+    // A Codex command that answers here (`/goal`, `/auto`, `/fork`) keeps the chat open.
+    const command = agent === 'codex' ? parseCodexCommand(text) : null
+    const leave = !command || codexCommandStartsWork(command)
+    void window.api.chatSend(tabId, text, images, mode).then(() => { if (leave) leaveAfterSend(projectId, taskId) }, (err: unknown) => {
       setAttachError(err instanceof Error ? err.message : String(err))
     })
-  }, [tabId, projectId, taskId, markTaskInteracted, leaveAfterSend])
+  }, [tabId, projectId, taskId, markTaskInteracted, leaveAfterSend, agent])
 
   // One side question at a time, like the CLI: a new one replaces the last, and a
   // dismissed one's late answer is dropped.
@@ -418,7 +426,8 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
   }, [artifacts, openArtifact, openLink])
   // Fork: a sibling task with the conversation up to that message; you stay here.
   const [forking, setForking] = useState<string | null>(null)
-  const canFork = agent === 'claude' && !sshConfig
+  const canFork = (agent === 'claude' || agent === 'codex') && !sshConfig
+  const [codexDialog, setCodexDialog] = useState<'skills' | 'import' | null>(null)
   const forkAt = useCallback((uuid: string) => {
     setForking(uuid)
     window.api.taskFork(projectId, taskId, tabId, uuid)
@@ -546,7 +555,7 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
         {state.pending.length > 0 && (
           <div className="min-h-0 flex flex-col gap-2">
             {state.pending.map((prompt) => (
-              <PromptCard key={prompt.id} prompt={prompt} agent={agent} permissionMode={state.info.permissionMode} onRespond={(response) => respond(prompt.id, response)} />
+              <PromptCard key={prompt.id} prompt={prompt} agent={agent} permissionMode={state.info.permissionMode} autoReview={state.info.autoReview} onRespond={(response) => respond(prompt.id, response)} />
             ))}
           </div>
         )}
@@ -569,8 +578,16 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
             onOp={(op) => { void window.api.chatQueue(tabId, op).catch(reportError) }}
           />
         )}
+        {agent === 'codex' && (
+          <CodexStatusStrip
+            goal={state.info.goal}
+            autoReview={state.info.autoReview}
+            onCommand={(text) => { void window.api.chatSend(tabId, text).catch(reportError) }}
+          />
+        )}
         <Composer
           agent={agent}
+          onCodexDialog={setCodexDialog}
           busy={state.busy}
           disabled={!!frozen}
           {...(frozen ? { disabledReason: `${frozen}. Prompts wait until it is there.` } : {})}
@@ -609,6 +626,10 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
           onOpenInTerminal={openInTerminal}
         />
       )}
+      {codexDialog === 'skills' && agent === 'codex' && (
+        <CodexSkillsDialog tabId={tabId} onPick={(mention) => queueAgentInsert(tabId, mention)} onClose={() => setCodexDialog(null)} />
+      )}
+      {codexDialog === 'import' && agent === 'codex' && <CodexImportDialog tabId={tabId} onClose={() => setCodexDialog(null)} />}
       {pluginsOpen && features.plugins && (
         <PluginsDialog
           tabId={tabId}

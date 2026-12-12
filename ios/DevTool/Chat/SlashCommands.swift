@@ -46,7 +46,7 @@ struct CommandSuggestions: View {
                         .lineLimit(1)
                 }
             }
-            if let description = command.terminalOnly ? "Terminal only — use the desktop" : command.description?.nonEmpty {
+            if let description = command.terminalOnly ? command.unavailableReason : command.description?.nonEmpty {
                 Text(description)
                     .font(.caption)
                     .foregroundStyle(.secondary)

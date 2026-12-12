@@ -33,7 +33,8 @@ describe('chat /login', () => {
   })
 
   it("keeps Codex's /login and /logout off the phone too, but not /usage", () => {
-    expect(chatCommands(emptyChatState(), 'codex').commands).toEqual([
+    const commands = chatCommands(emptyChatState(), 'codex').commands
+    expect(commands.filter(c => ['login', 'logout', 'usage'].includes(c.name))).toEqual([
       { name: 'usage', description: 'Show your ChatGPT account, plan limits and token usage' }
     ])
   })

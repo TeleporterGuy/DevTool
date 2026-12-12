@@ -565,6 +565,8 @@ export interface ChatCommandEntry {
   argumentHint?: string
   /** Only works in the terminal UI; the phone lists it greyed out. */
   terminalOnly?: true
+  /** Runs in the desktop's own composer (a dialog); sent with `terminalOnly`, which older phones read. */
+  desktopOnly?: true
 }
 export interface ChatCommandsResult { commands: ChatCommandEntry[] }
 
@@ -1821,6 +1823,7 @@ export function parseChatCommandsResult(value: unknown): ChatCommandsResult {
       const argumentHint = optStr(c, 'argumentHint')
       if (argumentHint !== undefined) command.argumentHint = argumentHint
       if (flag(c, 'terminalOnly')) command.terminalOnly = true
+      if (flag(c, 'desktopOnly')) command.desktopOnly = true
       return command
     })
   }

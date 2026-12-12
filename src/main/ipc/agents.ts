@@ -16,6 +16,7 @@ import {
   chatImages,
   chatPromptResponse,
   chatQueueOp,
+  codexChatOp,
   chatSendMode,
   chatTaskArgs,
   chatTabConfig,
@@ -272,4 +273,6 @@ export function registerAgentHandlers(ipc: IpcRegistrar, deps: AgentDeps): void 
     await deps.chatManager().changePlugin(await deps.assertAllowedDirectory(cwd), action, id, scope && (PLUGIN_SCOPES as readonly string[]).includes(scope) ? scope : undefined)
   })
   ipc.handle('chat-plugins-reload', [safeId], (_event, tabId) => deps.chatManager().reloadPlugins(tabId))
+  // `/skills` and `/import` in a Codex chat.
+  ipc.handle('chat-codex', [safeId, codexChatOp], (_event, tabId, op) => deps.chatManager().codexOp(tabId, op))
 }

@@ -11,14 +11,23 @@ public struct ChatCommand: Sendable, Equatable, Identifiable {
     public var argumentHint: String?
     /// Only works in Claude's terminal UI; shown disabled.
     public var terminalOnly: Bool
+    /// Opens a dialog in the desktop's own composer (Codex's `/skills`, `/import`);
+    /// sent along with `terminalOnly`, so it is shown disabled too.
+    public var desktopOnly: Bool
 
     public var id: String { name }
 
-    public init(name: String, description: String? = nil, argumentHint: String? = nil, terminalOnly: Bool = false) {
+    public init(name: String, description: String? = nil, argumentHint: String? = nil, terminalOnly: Bool = false, desktopOnly: Bool = false) {
         self.name = name
         self.description = description
         self.argumentHint = argumentHint
         self.terminalOnly = terminalOnly
+        self.desktopOnly = desktopOnly
+    }
+
+    /// Why a disabled row is disabled, for the menu and the composer's flash.
+    public var unavailableReason: String {
+        desktopOnly ? "Desktop only — use DevTool on your computer" : "Terminal only — use the desktop"
     }
 }
 
@@ -211,7 +220,8 @@ extension ChatCommandsResult {
         let commands = try o.array("commands").map { (raw: JSONValue) throws(ProtocolError) -> ChatCommand in
             let c = try Fields(raw, "command")
             return ChatCommand(name: try c.str("name"), description: try c.optStr("description"),
-                               argumentHint: try c.optStr("argumentHint"), terminalOnly: c.flag("terminalOnly"))
+                               argumentHint: try c.optStr("argumentHint"), terminalOnly: c.flag("terminalOnly"),
+                               desktopOnly: c.flag("desktopOnly"))
         }
         return ChatCommandsResult(commands: commands)
     }
@@ -222,6 +232,7 @@ extension ChatCommandsResult {
             if let description = command.description { fields["description"] = .string(description) }
             if let hint = command.argumentHint { fields["argumentHint"] = .string(hint) }
             if command.terminalOnly { fields["terminalOnly"] = .bool(true) }
+            if command.desktopOnly { fields["desktopOnly"] = .bool(true) }
             return .object(fields)
         })])
     }

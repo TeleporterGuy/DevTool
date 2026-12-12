@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'child_process'
 import type { ChatEvent, ChatImage, ChatPrompt, ChatPromptResponse, ChatSideAnswer } from '../../shared/claude-chat'
+import type { CodexChatOp, CodexChatOpResult, CodexCommand } from '../../shared/codex-commands'
 
 /**
  * One chat tab's agent process, whichever agent it is. `ChatSession` (Claude,
@@ -24,6 +25,12 @@ export interface AgentChatSession {
   setServiceTier?(tier: string | undefined): Promise<void>
   isEnded(): boolean
   close(): void
+  /** Codex: run a `/` command main recognised. `permissionMode` when it switched the mode. */
+  command?(command: CodexCommand): Promise<{ permissionMode?: string } | void>
+  /** Codex: a new thread holding this one through `lastTurnId` (all of it when absent); resolves its id. */
+  forkThread?(lastTurnId?: string): Promise<string>
+  /** Codex: skills and imports, outside any message. */
+  codexOp?(op: CodexChatOp): Promise<CodexChatOpResult>
 }
 
 /** What the Codex and Pi sessions are started with. */
@@ -40,6 +47,8 @@ export interface AgentSessionOptions {
   effort?: string
   /** Codex only: the service tier its turns ask for. */
   serviceTier?: string
+  /** Codex: approvals go to its auto-review agent (true) or to the tab (false); Codex's default when absent. */
+  autoReview?: boolean
   /** Windows: a `.cmd` shim runs through cmd.exe. */
   wrap?: (file: string, args: string[]) => { file: string; args: string[] }
   onEvent: (event: ChatEvent) => void

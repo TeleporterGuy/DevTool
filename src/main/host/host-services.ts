@@ -2211,15 +2211,18 @@ export class HostServices {
    * from the task's files as they are now (shared folder when it can't have
    * one), and the chat's model, mode and effort. The original is left alone.
    */
-  async forkTask(projectId: string, taskId: string, tabId: string, messageUuid: string): Promise<TaskForkResult> {
+  /** `messageUuid` null: the whole conversation (a Codex chat's `/fork`). */
+  async forkTask(projectId: string, taskId: string, tabId: string, messageUuid: string | null): Promise<TaskForkResult> {
     const data = this.projectsStore.peek()
     const project = data.projects.find(p => p.id === projectId)
     const task = findTaskInProject(project, taskId)
     const tab = task ? taskTabs(task).find(t => t.id === tabId) : undefined
     if (!project || !task || !tab) return { ok: false, error: 'The task is gone.' }
-    if (tab.type !== 'claude-chat' || !tab.sessionId) return { ok: false, error: 'Only Claude chats can be forked.' }
+    if ((tab.type !== 'claude-chat' && tab.type !== 'codex-chat') || !tab.sessionId) return { ok: false, error: 'Only Claude and Codex chats can be forked.' }
+    const agent = chatTabAgent(tab.type)
     if (project.ssh || project.host) return { ok: false, error: 'Forking works for projects on this machine only.' }
-    const blocked = this.chatTaskBlocker(project)
+    if (agent === 'claude' && messageUuid === null) return { ok: false, error: 'Pick the message to fork from.' }
+    const blocked = agent === 'claude' ? this.chatTaskBlocker(project) : this.agentTaskBlocker(project, agent)
     if (blocked) return { ok: false, error: blocked }
     if (this.missingFolders.peek().has(project.id)) return { ok: false, error: 'That project\'s folder is gone.' }
     const stream = findStreamOfTask(project, taskId)
@@ -2227,11 +2230,16 @@ export class HostServices {
 
     const sourceDir = taskDirectory(project, task)
     const source = this.chatManager.snapshot(tab.id)?.state
-    const message = source?.items.find(item => item.kind === 'text' && item.uuid === messageUuid)
+    // A Codex turn's replies share its id: the fork cuts after the last of them.
+    const message = source?.items.findLast(item => item.kind === 'text' && (messageUuid === null || item.uuid === messageUuid))
     const name = forkTaskName(task.name, project)
     let sessionId: string
+    // A Codex thread lives in Codex's own store, wherever the fork's worktree is.
+    const deleteForked = (id: string): void => { if (agent === 'claude') deleteForkedSession(id) }
     try {
-      sessionId = await forkClaudeSession(tab.sessionId, sourceDir, messageUuid, name)
+      sessionId = agent === 'claude'
+        ? await forkClaudeSession(tab.sessionId, sourceDir, messageUuid ?? '', name)
+        : await this.chatManager.forkCodexThread(tab.id, messageUuid ?? undefined)
     } catch (err) {
       return { ok: false, error: `Couldn't fork the conversation: ${err instanceof Error ? err.message : String(err)}` }
     }
@@ -2242,10 +2250,10 @@ export class HostServices {
     const latest = this.projectsStore.peek()
     const latestProject = latest.projects.find(p => p.id === projectId)
     if (!latestProject) {
-      deleteForkedSession(sessionId)
+      deleteForked(sessionId)
       return { ok: false, error: 'The project is gone.' }
     }
-    const added = addChatTaskToProject(latest, latestProject, name, stream.id, undefined, now, ownWorktree ? { ownWorktree: true } : undefined, 'claude')
+    const added = addChatTaskToProject(latest, latestProject, name, stream.id, undefined, now, ownWorktree ? { ownWorktree: true } : undefined, agent)
     this.taskWorktrees.forkFrom(added.taskId, sourceDir)
     this.commitProjects({
       ...added.data,
@@ -2261,7 +2269,7 @@ export class HostServices {
     const removeFork = (): void => {
       const after = this.projectsStore.peek()
       this.commitProjects({ ...after, projects: after.projects.map(p => (p.id === projectId ? removeTaskFromProject(p, added.taskId) : p)) })
-      deleteForkedSession(sessionId)
+      deleteForked(sessionId)
     }
     if (worktree.status === 'failed') {
       removeFork()
@@ -2270,12 +2278,12 @@ export class HostServices {
     const nowProject = this.projectsStore.peek().projects.find(p => p.id === projectId)
     const forked = findTaskInProject(nowProject, added.taskId)
     if (!nowProject || !forked) {
-      deleteForkedSession(sessionId)
+      deleteForked(sessionId)
       return { ok: false, error: 'The fork was closed while it was being made.' }
     }
     const targetDir = taskDirectory(nowProject, forked)
     try {
-      moveForkedSession(sessionId, sourceDir, targetDir)
+      if (agent === 'claude') moveForkedSession(sessionId, sourceDir, targetDir)
     } catch (err) {
       removeFork()
       return { ok: false, error: `Couldn't fork the conversation: ${err instanceof Error ? err.message : String(err)}` }
@@ -2284,7 +2292,7 @@ export class HostServices {
     // The original chat's settings, on the fork's runtime (kept until its tab closes).
     const info = source?.info
     try {
-      const { stop } = await this.chatManager.listen(added.tabId, chatTabConfig(nowProject, forked, sessionId, 'claude'), () => {})
+      const { stop } = await this.chatManager.listen(added.tabId, chatTabConfig(nowProject, forked, sessionId, agent), () => {})
       stop()
       if (info?.permissionMode) await this.chatManager.setPermissionMode(added.tabId, info.permissionMode)
       if (info?.modelPicked && info.model) await this.chatManager.setModel(added.tabId, info.model)
@@ -2837,7 +2845,14 @@ export class HostServices {
       },
       log: (message) => this.logDebug(message),
       loginRemote: this.remoteClients,
-      ...(this.remoteClients || !this.env.openExternal ? {} : { openExternal: (url: string) => this.env.openExternal?.(url) })
+      ...(this.remoteClients || !this.env.openExternal ? {} : { openExternal: (url: string) => this.env.openExternal?.(url) }),
+      forkChat: async (tabId) => {
+        const owner = this.projectsStore.peek().projects.flatMap(p => p.streams.flatMap(st => st.tasks.map(t => ({ p, t }))))
+          .find(({ t }) => taskTabs(t).some(tab => tab.id === tabId))
+        if (!owner) return { ok: false, error: 'This chat belongs to no task.' }
+        const forked = await this.forkTask(owner.p.id, owner.t.id, tabId, null)
+        return forked.ok ? { ok: true, name: forked.name } : forked
+      }
     })
   }
 

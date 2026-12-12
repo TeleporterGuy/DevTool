@@ -240,7 +240,21 @@ export function codexHistoryRows(turns: unknown): ChatItem[] {
     const turn = obj(raw)
     if (!turn) continue
     const items = Array.isArray(turn.items) ? turn.items : []
-    for (const item of items) rows.push(...codexItemRows(item))
+    let reply = -1
+    let review: string | undefined
+    for (const item of items) {
+      const type = obj(item)?.type
+      // Codex repeats a review's findings as an agent message: show them once.
+      if (type === 'exitedReviewMode') review = str(obj(item)?.review)?.trim()
+      else if (type === 'agentMessage' && review && str(obj(item)?.text)?.trim() === review) continue
+      const added = codexItemRows(item)
+      if ((type === 'agentMessage' || type === 'exitedReviewMode') && added.length > 0) reply = rows.length
+      rows.push(...added)
+    }
+    // A finished turn's last reply is where a fork can cut (`thread/fork` through that turn).
+    const turnId = str(turn.id)
+    const last = rows[reply]
+    if (turnId && turn.status !== 'inProgress' && last?.kind === 'text') rows[reply] = { ...last, uuid: turnId }
     const error = str(obj(turn.error)?.message)
     if (turn.status === 'interrupted') rows.push({ kind: 'notice', id: `${str(turn.id) ?? rows.length}:end`, text: 'Interrupted', tone: 'muted' })
     else if (turn.status === 'failed' && error) rows.push({ kind: 'notice', id: `${str(turn.id) ?? rows.length}:end`, text: error, tone: 'error' })
@@ -324,4 +338,36 @@ export function codexRateLimits(rateLimits: unknown): ChatUsage {
     else usage.sevenDay = window
   }
   return usage
+}
+
+/** What an auto-review decided about (`GuardianApprovalReviewAction`), in a few words. */
+function reviewedAction(action: Json | undefined): string {
+  switch (action?.type) {
+    case 'command': return unwrapShellCommand(str(action.command) ?? '')
+    case 'execve': return [str(action.program), ...(Array.isArray(action.argv) ? action.argv.slice(1).filter((a): a is string => typeof a === 'string') : [])].filter(Boolean).join(' ')
+    case 'applyPatch': return Array.isArray(action.files) ? `edit ${action.files.filter((f): f is string => typeof f === 'string').join(', ')}` : 'an edit'
+    case 'networkAccess': return `network access to ${str(action.host) ?? str(action.target) ?? 'a host'}`
+    case 'mcpToolCall': return `${str(action.connectorName) ?? str(action.server) ?? 'MCP'} ${str(action.toolTitle) ?? str(action.toolName) ?? 'tool'}`
+    case 'requestPermissions': return str(action.reason) ?? 'more permissions'
+    case 'writeStdin': return 'input to a running command'
+    default: return 'a request'
+  }
+}
+
+const REVIEW_VERDICT: Record<string, string> = { approved: 'approved', denied: 'denied', timedOut: 'timed out on', aborted: 'stopped reviewing' }
+
+/**
+ * `item/autoApprovalReview/completed` as a timeline line ("Auto-review approved:
+ * npm test — low risk"), or null for one still in progress.
+ */
+export function autoReviewNotice(params: unknown): { text: string; tone: 'muted' | 'warning' } | null {
+  const p = obj(params)
+  const review = obj(p?.review)
+  const status = str(review?.status)
+  if (!status || status === 'inProgress') return null
+  const what = reviewedAction(obj(p?.action)).trim() || 'a request'
+  const short = what.length > 120 ? `${what.slice(0, 119)}…` : what
+  const rationale = str(review?.rationale)?.trim()
+  const verdict = REVIEW_VERDICT[status] ?? status
+  return { text: `Auto-review ${verdict}: ${short}${rationale ? ` — ${rationale}` : ''}`, tone: status === 'approved' ? 'muted' : 'warning' }
 }

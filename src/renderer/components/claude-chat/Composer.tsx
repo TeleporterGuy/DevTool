@@ -59,6 +59,8 @@ interface Props {
   onLogin: (method: ChatLoginMethod) => void
   /** `/logout`: sign out through `claude auth logout`. */
   onLogout: () => void
+  /** Codex: `/skills` and `/import` open DevTool's dialogs (the other Codex commands are sent as text). */
+  onCodexDialog?: (dialog: 'skills' | 'import') => void
   onStop: () => void
   onSetModel: (model: string | undefined) => void
   onSetMode: (mode: string) => void
@@ -234,6 +236,12 @@ export default function Composer(props: Props): React.ReactElement {
       onPlugins()
       return
     }
+    if (agent === 'codex' && suggest.kind === 'command' && (value === 'skills' || value === 'import') && props.onCodexDialog) {
+      setSuggest(null)
+      setText('')
+      props.onCodexDialog(value)
+      return
+    }
     if (features.login && suggest.kind === 'command' && value === LOGOUT_COMMAND.name) {
       setSuggest(null)
       setText('')
@@ -264,6 +272,13 @@ export default function Composer(props: Props): React.ReactElement {
       const command = trimmed.slice(1).trim()
       if (!command) return
       onBash(command)
+      setText('')
+      setSuggest(null)
+      return
+    }
+    const codexDialog = agent === 'codex' ? /^\/(skills|import)\s*$/.exec(trimmed)?.[1] : undefined
+    if ((codexDialog === 'skills' || codexDialog === 'import') && props.onCodexDialog) {
+      props.onCodexDialog(codexDialog)
       setText('')
       setSuggest(null)
       return

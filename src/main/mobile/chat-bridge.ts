@@ -32,6 +32,7 @@ import type { ChatImage } from '../../shared/claude-chat'
 import type { ChatQueueOp, ChatSendMode } from '../../shared/chat-send-queue'
 import { chatTabConfig, type ChatTabConfigShape } from '../../shared/chat-tab-config'
 import { searchChatItems } from '../../shared/chat-search'
+import { CODEX_DESKTOP_ONLY_COMMANDS } from '../../shared/codex-commands'
 import { chatTabAgent, isChatTabType, type Project, type ProjectsData, type Tab, type Task, type TaskWorktreeResult } from '../../shared/types'
 import { findStreamOfTask, needsTaskWorktree, projectTasks, taskTabs } from '../../shared/streams'
 import { isVisibleOnMobile } from './inbox'
@@ -728,8 +729,9 @@ export function searchChat(chat: ChatState, query: string): ChatSearchResult {
 /**
  * `chat.commands` (§8.14): the composer's `/` menu, as ClaudeChatTab builds it,
  * less the desktop's own /login and /logout. `/plugins` is terminal-only for a
- * phone without the `chat.plugins` sheet; a phone with it runs it itself (§8.28). A Codex or Pi chat lists only its
- * own commands, none of them terminal-only.
+ * phone without the `chat.plugins` sheet; a phone with it runs it itself (§8.28). A Codex chat lists
+ * DevTool's Codex commands, which run when sent as text, except the desktop's dialogs (`/skills`,
+ * `/import`), marked desktop-only. A Pi or Gemini chat lists only its own commands.
  */
 export function chatCommands(chat: ChatState, agent: ChatAgent = 'claude'): ChatCommandsResult {
   const claude = agent === 'claude'
@@ -739,6 +741,11 @@ export function chatCommands(chat: ChatState, agent: ChatAgent = 'claude'): Chat
       if (command.description) entry.description = command.description
       if (command.argumentHint) entry.argumentHint = command.argumentHint
       if (claude && (TERMINAL_ONLY_COMMANDS.has(command.name) || DESKTOP_AUTH_COMMANDS.has(command.name) || command.name === PLUGINS_COMMAND.name) && command.name !== PERMISSIONS_COMMAND.name) entry.terminalOnly = true
+      // A Codex chat's dialogs are the desktop's; older phones read the terminal mark alone.
+      if (agent === 'codex' && CODEX_DESKTOP_ONLY_COMMANDS.has(command.name)) {
+        entry.terminalOnly = true
+        entry.desktopOnly = true
+      }
       return entry
     })
   }

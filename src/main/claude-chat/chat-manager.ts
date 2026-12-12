@@ -38,6 +38,7 @@ import { createRemoteSpawner, type RemoteCommand } from './remote-spawn'
 import { TAB_OWNER_ENV } from '../tab-processes'
 import { readLocalTranscript, readRemoteTranscript, SESSION_ID_RE } from './transcript'
 import { changePlugin, listPlugins } from './plugins'
+import { parseCodexCommand, type CodexChatOp, type CodexChatOpResult, type CodexCommand } from '../../shared/codex-commands'
 import type { PluginAction, PluginCatalog } from '../../shared/claude-plugins'
 
 /** What a window tells main about the chat tab it mounts. */
@@ -101,6 +102,11 @@ export interface ChatManagerDeps {
   loginRemote?: boolean
   /** Open a sign-in page in this machine's browser (a desktop; a server has none). */
   openExternal?: (url: string) => void
+  /**
+   * `/fork` in a Codex chat: a sibling task holding its conversation so far
+   * (`HostServices.forkTask`). A notice says why when it can't.
+   */
+  forkChat?: (tabId: string) => Promise<{ ok: true; name: string } | { ok: false; error: string }>
 }
 
 /** `claude auth login` turning down a pasted code (it then waits for another). */
@@ -256,12 +262,61 @@ export class ClaudeChatManager {
     if (!runtime) throw new Error('chat tab not attached')
     await runtime.ready
     if (runtime.config.agent === 'codex' && images.length === 0 && isCodexUsageCommand(text)) return this.codexUsage(runtime)
+    // A Codex `/` command runs now, mid-turn too; it is no message.
+    const command = runtime.config.agent === 'codex' && images.length === 0 ? parseCodexCommand(text) : null
+    if (command) return this.runCodexCommand(runtime, command)
     if (holdsSend(mode, runtime.state)) {
       if (!runtime.queue.add(text, images, Date.now())) throw new Error('The queue is full. Send or remove a queued message first.')
       this.emitQueue(runtime)
       return
     }
     await this.sendNow(runtime, text, images)
+  }
+
+  private async runCodexCommand(runtime: ChatRuntime, command: CodexCommand): Promise<void> {
+    const fail = (err: unknown): void => {
+      this.emit(runtime, { t: 'notice', text: `/${command.name} failed: ${err instanceof Error ? err.message : String(err)}`, tone: 'error' })
+    }
+    if (command.name === 'skills' || command.name === 'import') {
+      this.emit(runtime, { t: 'notice', text: `/${command.name} works in DevTool's desktop composer.`, tone: 'warning' })
+      return
+    }
+    if (command.name === 'fork') {
+      if (!this.deps.forkChat) return fail(new Error('This DevTool can\'t fork chats.'))
+      this.emit(runtime, { t: 'notice', text: 'Forking this conversation…', tone: 'muted' })
+      const forked = await this.deps.forkChat(runtime.tabId).catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }))
+      if (forked.ok) this.emit(runtime, { t: 'notice', text: `Forked into “${forked.name}”.`, tone: 'muted' })
+      else fail(new Error(forked.error))
+      return
+    }
+    try {
+      if (!runtime.session || runtime.session.isEnded()) await this.startSession(runtime)
+      if (!runtime.session?.command) throw new Error('Codex is not running.')
+      const outcome = await runtime.session.command(command)
+      if (outcome?.permissionMode) runtime.permissionMode = outcome.permissionMode
+    } catch (err) {
+      fail(err)
+    }
+  }
+
+  /** `/skills` and `/import` in a Codex chat. Starts the process when it isn't running. */
+  async codexOp(tabId: string, op: CodexChatOp): Promise<CodexChatOpResult> {
+    const runtime = this.runtimes.get(tabId)
+    if (!runtime) throw new Error('chat tab not attached')
+    await runtime.ready
+    if (!runtime.session || runtime.session.isEnded()) await this.startSession(runtime)
+    if (!runtime.session?.codexOp) throw new Error('Only Codex chats have this.')
+    return runtime.session.codexOp(op)
+  }
+
+  /** A Codex chat's thread forked through `lastTurnId` (all of it when absent): the new thread's id. */
+  async forkCodexThread(tabId: string, lastTurnId?: string): Promise<string> {
+    const runtime = this.runtimes.get(tabId)
+    if (!runtime) throw new Error('Open the chat, then fork it.')
+    await runtime.ready
+    if (!runtime.session || runtime.session.isEnded()) await this.startSession(runtime)
+    if (!runtime.session?.forkThread) throw new Error('Only Codex chats fork this way.')
+    return runtime.session.forkThread(lastTurnId)
   }
 
   /** Edit, remove, or send now one queued message. False when it is no longer queued. */
@@ -617,8 +672,8 @@ export class ClaudeChatManager {
   respond(tabId: string, promptId: string, response: ChatPromptResponse): boolean {
     const runtime = this.runtimes.get(tabId)
     const answered = runtime?.session?.respond(promptId, response) ?? false
-    // A restarted process keeps the mode the answer switched to.
-    if (answered && runtime && response.behavior === 'allow' && isChatPermissionMode(response.mode)) runtime.permissionMode = response.mode
+    // A restarted process keeps the mode the answer switched to (Codex's Auto offer turns on auto-review instead).
+    if (answered && runtime && (runtime.config.agent ?? 'claude') === 'claude' && response.behavior === 'allow' && isChatPermissionMode(response.mode)) runtime.permissionMode = response.mode
     return answered
   }
 
@@ -848,6 +903,8 @@ export class ClaudeChatManager {
       permissionMode: runtime.permissionMode,
       effort: runtime.effort,
       serviceTier: runtime.serviceTier,
+      // A restart keeps the reviewer `/auto` picked.
+      autoReview: runtime.state.info.autoReview,
       wrap: this.deps.wrapSpawn,
       onEvent: (event: ChatEvent): void => {
         if (runtime.session === session) this.emit(runtime, event)

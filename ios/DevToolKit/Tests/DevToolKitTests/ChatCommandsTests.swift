@@ -23,6 +23,18 @@ import Testing
         }
     }
 
+    @Test func desktopOnlyCommandsSayWhere() throws {
+        let result = try ChatCommandsResult.parse(try JSONValue.parse(
+            #"{"commands":[{"name":"skills","terminalOnly":true,"desktopOnly":true},{"name":"config","terminalOnly":true},{"name":"goal"}]}"#))
+        let skills = result.commands[0], config = result.commands[1], goal = result.commands[2]
+        #expect(skills.terminalOnly && skills.desktopOnly)
+        #expect(skills.unavailableReason.hasPrefix("Desktop only"))
+        #expect(config.terminalOnly && !config.desktopOnly)
+        #expect(config.unavailableReason.hasPrefix("Terminal only"))
+        #expect(!goal.terminalOnly && !goal.desktopOnly)
+        #expect(result.json == (try JSONValue.parse(#"{"commands":[{"name":"skills","terminalOnly":true,"desktopOnly":true},{"name":"config","terminalOnly":true},{"name":"goal"}]}"#)))
+    }
+
     @Test func btwVectors() throws {
         let btw = try #require(try Vectors.load("chat-messages.json")["btw"])
         #expect(!btw["params"].array.isEmpty && !btw["results"].array.isEmpty)

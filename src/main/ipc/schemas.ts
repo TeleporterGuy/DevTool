@@ -218,6 +218,13 @@ export const chatQueueOp = v.union(
   v.object({ op: v.literal('remove', 'send'), id: v.string({ nonEmpty: true, max: 256 }) })
 )
 
+/** `chat-codex`: a Codex chat's skills and imports (`CodexChatOp`). */
+export const codexChatOp = v.union(
+  v.object({ op: v.literal('skills', 'import-detect') }),
+  v.object({ op: v.literal('skill-enable'), path: v.string({ nonEmpty: true, max: 4096 }), enabled: v.boolean() }),
+  v.object({ op: v.literal('import'), indexes: v.array(v.number({ int: true, min: 0, max: 10_000 }), { max: 1000 }) })
+)
+
 export const chatTaskArgs = [safeId, v.string({ nonEmpty: true, max: 256 })] as const
 
 export const envRecord = v.optional(v.record(v.string()))

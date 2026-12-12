@@ -118,6 +118,7 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   'chat-plugins-list': projectAt(1),
   'chat-plugins-change': projectAt(4),
   'chat-plugins-reload': tab0,
+  'chat-codex': tab0,
 
   // terminals (ipc/terminals.ts)
   'scrollback-save': tab0,

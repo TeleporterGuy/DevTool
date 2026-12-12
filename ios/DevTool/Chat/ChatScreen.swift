@@ -765,7 +765,7 @@ extension ChatScreen {
             return true
         }
         if let command, model.isTerminalOnly(command) {
-            model.flash("/\(command) only works in a terminal on the desktop.")
+            model.flash(model.isDesktopOnly(command) ? "/\(command) works in DevTool on your computer." : "/\(command) only works in a terminal on the desktop.")
             return true
         }
         guard isClaude, let question = ChatCommandMenu.sideQuestion(in: text) else { return false }

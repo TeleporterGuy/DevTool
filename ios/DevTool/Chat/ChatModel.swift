@@ -493,6 +493,11 @@ final class ChatModel {
         commands?.first { $0.name == name }?.terminalOnly ?? false
     }
 
+    /// Whether the menu marks `name` as a desktop dialog (Codex's `/skills`, `/import`).
+    func isDesktopOnly(_ name: String) -> Bool {
+        commands?.first { $0.name == name }?.desktopOnly ?? false
+    }
+
     func askSideQuestion(_ question: String) async throws -> ChatBtwResult {
         guard let connection = connection() else { throw DesktopConnectionError.notConnected }
         return try await connection.askSideQuestion(tabId: route.tabId, question: question)
