@@ -5,7 +5,7 @@ import { useApp } from '../../context/AppContext'
 import { useTabStatusStore } from '../../context/TabStatusContext'
 import type { AiTabType, SshConfig } from '../../../shared/types'
 import { classifyNotification, nextAiStatus, type AiNotificationKind, type AiStatusDecision, type AiStatusEvent } from '../../../shared/ai-status'
-import { chatAgentFeatures, chatArtifacts, composerCommands, type ChatColdCache, type ChatImage, type ChatLoginMethod, type ChatPromptResponse } from '../../../shared/claude-chat'
+import { chatAgentFeatures, chatArtifacts, composerCommands, isCodexUsageCommand, type ChatColdCache, type ChatImage, type ChatLoginMethod, type ChatPromptResponse } from '../../../shared/claude-chat'
 import { parseExtraArgs } from '../aiToolTabUtils'
 import { ensureHookListeners, hookStatusCallbacks } from '../hookStatusListeners'
 import { normalizeBrowserUrl } from '../../browserUrl'
@@ -275,9 +275,10 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
   const send = useCallback((text: string, images: ChatImage[], mode: ChatSendMode) => {
     markTaskInteracted(projectId, taskId)
     stickRef.current = true
-    // A Codex command that answers here (`/goal`, `/auto`, `/fork`) keeps the chat open.
+    // A Codex command that answers here (`/goal`, `/auto`, `/fork`, `/usage`) keeps the chat open.
     const command = agent === 'codex' ? parseCodexCommand(text) : null
-    const leave = !command || codexCommandStartsWork(command)
+    const answersHere = agent === 'codex' && images.length === 0 && isCodexUsageCommand(text)
+    const leave = !answersHere && (!command || codexCommandStartsWork(command))
     void window.api.chatSend(tabId, text, images, mode).then(() => { if (leave) leaveAfterSend(projectId, taskId) }, (err: unknown) => {
       setAttachError(err instanceof Error ? err.message : String(err))
     })
