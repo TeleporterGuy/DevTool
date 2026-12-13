@@ -246,16 +246,11 @@ export function probeCodexAccount(options: CodexProbeOptions): Promise<{ account
     try {
       child = spawnJsonl({
         cwd: os.homedir(),
-        sessionId: '',
         executable: options.executable,
         env: options.env,
         wrap: options.wrap,
         log: options.log,
-        spawnProcess: options.spawnProcess,
-        onEvent: () => {},
-        onHook: () => {},
-        onPromptResolved: () => {},
-        onExit: () => {}
+        spawnProcess: options.spawnProcess
       }, ['app-server'], {
         onRecord: (record) => {
           const m = obj(record)

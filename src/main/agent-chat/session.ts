@@ -99,7 +99,7 @@ export interface JsonlChild {
  * the stderr tail when the process failed to start or died on its own.
  */
 export function spawnJsonl(
-  options: AgentSessionOptions,
+  options: Pick<AgentSessionOptions, 'cwd' | 'env' | 'executable' | 'wrap' | 'spawnProcess' | 'log'>,
   args: string[],
   handlers: { onRecord: (record: unknown) => void; onExit: (error?: string) => void }
 ): JsonlChild {

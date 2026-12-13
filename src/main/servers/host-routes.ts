@@ -155,6 +155,7 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   'archive-add-stream': project0,
   'archive-remove': project0,
   'archive-delete-tabs': { splitTabs: 0 },
+  'archive-codex-transcript': projectAt(1),
   'archive-transcript': projectAt(2),
 
   // file browser and git (ipc/file-browser.ts, ipc/git.ts): the project id is the last argument

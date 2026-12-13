@@ -1,3 +1,4 @@
+import type { ChatItem } from '../../shared/claude-chat'
 import type { SshConfig } from '../../shared/types'
 import {
   withArchivedStream,
@@ -18,6 +19,7 @@ export interface ArchiveDeps {
   broadcastChanged: (projectId: string) => void
   /** Scrollback of tabs deleted for good. */
   deleteScrollback: (tabId: string) => void
+  readCodexTranscript: (threadId: string) => Promise<ChatItem[]>
   /** A Claude session's messages, for the read-only view of an archived task. */
   readTranscript: (sessionId: string, cwd: string, projectId?: string, sshConfig?: SshConfig) => Promise<unknown[]>
 }
@@ -51,6 +53,8 @@ export function registerArchiveHandlers(ipc: IpcRegistrar, deps: ArchiveDeps): v
     for (const tabId of tabIds) deps.deleteScrollback(tabId)
     return undefined
   })
+
+  ipc.handle('archive-codex-transcript', [safeId, safeId], (_event, threadId, _projectId) => deps.readCodexTranscript(threadId))
 
   ipc.handle(
     'archive-transcript',

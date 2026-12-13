@@ -64,7 +64,7 @@ import type { ScheduleRunResult, ScheduleUpdateRequest } from '../shared/schedul
 import type { TokenUsageReport } from '../shared/token-usage'
 import type { PlanAccount } from '../shared/plan-limits'
 import type { TaskUsageSnapshot } from '../shared/task-usage'
-import type { ChatEvent, ChatImage, ChatLoginMethod, ChatModelOption, ChatPromptResponse, ChatSideAnswer, ChatSnapshot } from '../shared/claude-chat'
+import type { ChatEvent, ChatImage, ChatItem, ChatLoginMethod, ChatModelOption, ChatPromptResponse, ChatSideAnswer, ChatSnapshot } from '../shared/claude-chat'
 import type { CodexChatOp, CodexChatOpResult } from '../shared/codex-commands'
 import type { ChatQueueOp, ChatSendMode } from '../shared/chat-send-queue'
 import type { PermissionBehavior, PermissionSettingsSource, PermissionSourceKind } from '../shared/chat-permissions'
@@ -735,6 +735,8 @@ const api = {
     ipcRenderer.invoke('archive-remove', projectId, ids, deleted),
   /** Scrollback of archived tabs deleted for good. */
   archiveDeleteTabs: (tabIds: string[]): Promise<void> => ipcRenderer.invoke('archive-delete-tabs', tabIds),
+  archiveCodexTranscript: (threadId: string, projectId: string): Promise<ChatItem[]> =>
+    ipcRenderer.invoke('archive-codex-transcript', threadId, projectId),
   /** A Claude session's messages (the SDK's), for an archived task's read-only view. */
   archiveTranscript: (sessionId: string, cwd: string, projectId?: string, sshConfig?: SshConfig): Promise<unknown[]> =>
     ipcRenderer.invoke('archive-transcript', sessionId, cwd, projectId, sshConfig),

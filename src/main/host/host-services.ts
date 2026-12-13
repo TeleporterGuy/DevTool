@@ -69,6 +69,7 @@ import { registerGitHandlers } from '../ipc/git'
 import { TaskDiffWatch } from '../task-diff-watch'
 import { PlanLimits } from '../plan-limits'
 import { CodexLimitsPoller } from '../codex-limits'
+import { readCodexTranscript } from '../agent-chat/codex-session'
 import { probeCodexAccount } from '../agent-chat/codex-account'
 import { probeClaudeAccount } from '../claude-chat/claude-account'
 import { registerPlanLimitsHandlers } from '../ipc/plan-limits'
@@ -3005,6 +3006,18 @@ export class HostServices {
       archive: this.archiveStorage,
       broadcastChanged: (projectId) => this.clients.broadcast('archive-changed', projectId),
       deleteScrollback: (tabId) => this.scrollbackStorage.delete(tabId),
+      readCodexTranscript: async (threadId) => {
+        const env = getShellEnv()
+        const items = await readCodexTranscript({
+          // Codex stores threads by id. The archived worktree may already be gone.
+          cwd: os.homedir(),
+          executable: resolveAgentCommand(agentCommandFor('codex', this.config, env)),
+          env,
+          wrap: (file, args) => conptySpawnArgv(file, args, { env }),
+          log: (message) => this.logDebug(message)
+        }, threadId)
+        return redactDeep(items, this.secretRequests.redactionList())
+      },
       readTranscript: async (sessionId, cwd, projectId, sshConfig) => {
         if (projectId && sshConfig) {
           await this.ensureSshConnected(projectId, sshConfig)

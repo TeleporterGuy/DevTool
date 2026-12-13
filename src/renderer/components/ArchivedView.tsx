@@ -1,9 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Archive, ArrowLeft, RotateCcw } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { isAgentTabType, type Project, type Tab, type Task } from '../../shared/types'
 import { visibleArchive, type ArchivedTask } from '../../shared/archive'
-import { emptyChatState, reduceChat } from '../../shared/claude-chat'
+import { emptyChatState, reduceChat, type ChatItem } from '../../shared/claude-chat'
 import { taskTabs } from '../../shared/streams'
 import { useProjectArchive } from '../hooks/archiveStore'
 import type { ArchivedViewTarget } from './archivedViewTarget'
@@ -32,15 +32,18 @@ function formatDate(at: number): string {
   return at ? new Date(at).toLocaleString() : 'unknown'
 }
 
-/** The tab whose history the view shows: a Claude session, else the main terminal (or agent) tab. */
+/** The tab whose history the view shows: prefer the main agent's session. */
 function transcriptTab(task: Task): Tab | undefined {
   const tabs = taskTabs(task)
-  return tabs.find(tab => (tab.type === 'claude-chat' || tab.type === 'claude') && tab.sessionId)
-    ?? tabs.find(tab => tab.id === task.mainTabId)
+  const main = tabs.find(tab => tab.id === task.mainTabId)
+  const sessions = tabs.filter(tab => tab.sessionId && (
+    tab.type === 'claude-chat' || tab.type === 'claude' || tab.type === 'codex-chat' || tab.type === 'codex'
+  ))
+  return sessions.find(tab => tab === main) ?? sessions[0] ?? main
     ?? tabs.find(tab => tab.type === 'terminal')
 }
 
-/** A Claude transcript, or a terminal's saved scrollback, read-only. */
+/** An agent transcript, or a terminal's saved scrollback, read-only. */
 function TaskHistory({ project, task, dir }: { project: Project; task: Task; dir: string }): React.ReactElement {
   const tab = transcriptTab(task)
   const tabId = tab?.id
@@ -49,7 +52,7 @@ function TaskHistory({ project, task, dir }: { project: Project; task: Task; dir
   // Read when the history loads; a project edit must not load it again.
   const projectRef = useRef(project)
   projectRef.current = project
-  const [state, setState] = useState<{ kind: 'loading' } | { kind: 'chat'; messages: unknown[] } | { kind: 'text'; text: string } | { kind: 'none' }>({ kind: 'loading' })
+  const [state, setState] = useState<{ kind: 'loading' } | { kind: 'chat'; items: ChatItem[] } | { kind: 'text'; text: string } | { kind: 'none' }>({ kind: 'loading' })
 
   useEffect(() => {
     let cancelled = false
@@ -62,20 +65,19 @@ function TaskHistory({ project, task, dir }: { project: Project; task: Task; dir
         .catch(() => done({ kind: 'none' }))
     }
     const { id: projectId, ssh } = projectRef.current
-    if ((tabType === 'claude' || tabType === 'claude-chat') && sessionId) {
+    if ((tabType === 'codex-chat' || tabType === 'codex') && sessionId && !ssh) {
+      window.api.archiveCodexTranscript(sessionId, projectId)
+        .then(items => (items.length > 0 ? done({ kind: 'chat', items }) : scrollback()))
+        .catch(scrollback)
+    } else if ((tabType === 'claude' || tabType === 'claude-chat') && sessionId) {
       window.api.archiveTranscript(sessionId, dir, projectId, ssh)
-        .then(messages => (messages.length > 0 ? done({ kind: 'chat', messages }) : scrollback()))
+        .then(messages => (messages.length > 0 ? done({ kind: 'chat', items: reduceChat(emptyChatState(), { t: 'history', messages }).items }) : scrollback()))
         .catch(scrollback)
     } else {
       scrollback()
     }
     return () => { cancelled = true }
   }, [tabId, tabType, sessionId, dir])
-
-  const items = useMemo(
-    () => (state.kind === 'chat' ? reduceChat(emptyChatState(), { t: 'history', messages: state.messages }).items : []),
-    [state]
-  )
 
   if (state.kind === 'loading') return <div className="text-base text-text-subtle">Loading…</div>
   if (state.kind === 'none') return <div className="text-base text-text-subtle">No transcript was kept for this task.</div>
@@ -88,7 +90,8 @@ function TaskHistory({ project, task, dir }: { project: Project; task: Task; dir
   }
   return (
     <Timeline
-      items={items}
+      items={state.items}
+      agentLabel={tabType === 'codex-chat' || tabType === 'codex' ? 'Codex' : 'Claude'}
       busy={false}
       compacting={false}
       waiting={false}
@@ -135,7 +138,7 @@ function Header({ title, subtitle, onReopen, busy }: { title: string; subtitle: 
 
 /**
  * An archived task or stream, read-only: its transcript where one was kept
- * (a Claude session's history, else a terminal's saved scrollback), its tabs,
+ * (a Claude or Codex session's history, else a terminal's saved scrollback), its tabs,
  * and Reopen. Shown in place of the project's Home page.
  */
 export function ArchivedView({ target }: { target: ArchivedViewTarget }): React.ReactElement | null {

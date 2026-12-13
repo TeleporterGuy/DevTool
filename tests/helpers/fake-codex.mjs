@@ -166,6 +166,12 @@ function handle(message) {
       process.stderr.write(`clean ${params.threadId}\n`)
       return send({ id, result: {} })
     case 'thread/read':
+      if (params.includeTurns && params.threadId === 'archived') {
+        return send({ id, result: { thread: { id: params.threadId, turns: [{ id: 't1', status: 'completed', items: [
+          { type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'saved question' }] },
+          { type: 'agentMessage', id: 'a', text: 'saved answer' }
+        ] }] } } })
+      }
       return send({ id, result: { thread: { id: params.threadId, agentNickname: 'Scout', agentRole: 'explorer', preview: 'Look around' } } })
     case 'thread/backgroundTerminals/list':
       return send({ id, result: { data: terminals, nextCursor: null } })

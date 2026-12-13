@@ -90,8 +90,16 @@ export function codexConfigArgs(args: string[]): string[] {
 /** How often background terminals are listed while some run. */
 const TERMINAL_POLL_MS = 5000
 
+type OneShotOptions = Parameters<typeof spawnJsonl>[0] & Pick<AgentSessionOptions, 'extraArgs'>
+
+/** Read saved turns without resuming the thread or starting a replacement. */
+export async function readCodexTranscript(options: OneShotOptions, threadId: string): Promise<ChatItem[]> {
+  const result = await codexOneShot(options, 'thread/read', { threadId, includeTurns: true }, 15_000)
+  return codexHistoryRows(obj(obj(result)?.thread)?.turns)
+}
+
 /** One request to a fresh `codex app-server`, which then exits. */
-export async function codexOneShot(options: AgentSessionOptions, method: string, params: unknown, timeoutMs = 60_000): Promise<unknown> {
+export async function codexOneShot(options: OneShotOptions, method: string, params: unknown, timeoutMs = 60_000): Promise<unknown> {
   let nextId = 1
   const pending = new Map<number, Pending>()
   let failed: string | undefined
