@@ -505,7 +505,7 @@ export const TOKENS_USAGE_OP = 'tokens.usage'
 /** The handshake feature (§8.1) a desktop lists when it answers `tokens.usage`. */
 export const TOKENS_USAGE_FEATURE = 'tokens.usage'
 /** The agents a desktop counts today; a phone shows any other `agent` as it came. */
-export const TOKEN_AGENTS = ['claude', 'codex', 'pi'] as const
+export const TOKEN_AGENTS = ['claude', 'codex', 'pi', 'gemini'] as const
 /** Days before this many (counting `today`) are summed into one row per agent and model (§8.22). */
 export const TOKENS_USAGE_DAILY_DAYS = 30
 

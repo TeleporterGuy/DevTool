@@ -1,12 +1,12 @@
 /**
- * Token usage read from the agents' own session files (Claude Code, Codex, Pi),
+ * Token usage read from the agents' own session files (Claude Code, Codex, Pi, Gemini CLI),
  * per project: main sums each day's tokens per agent and model, a window or the
  * phone picks the range and sums again.
  */
 
-export type TokenAgent = 'claude' | 'codex' | 'pi'
+export type TokenAgent = 'claude' | 'codex' | 'pi' | 'gemini'
 
-export const TOKEN_AGENT_LABEL: Record<TokenAgent, string> = { claude: 'Claude', codex: 'Codex', pi: 'Pi' }
+export const TOKEN_AGENT_LABEL: Record<TokenAgent, string> = { claude: 'Claude', codex: 'Codex', pi: 'Pi', gemini: 'Gemini' }
 
 export interface TokenCounts {
   /** Fresh input (not read from the prompt cache). */

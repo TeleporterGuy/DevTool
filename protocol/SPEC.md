@@ -820,7 +820,7 @@ The commands of §8.19 as the desktop edits them. Without `streamId` the list is
 |---|---|---|
 | `tokens.usage` | `{ projectId? }` | `{ today, scannedAt, projects: [{ projectId, rows, unavailable? }] }` |
 
-The tokens the agents spent per project, as the desktop's Tokens card (Project page) and Token usage window count them: the desktop reads the Claude Code, Codex and Pi session files that ran in the project's folder or one of its worktrees (a project nested in another's folder counts its own sessions, not the outer one), and sums them per day, agent and model. With `projectId` the result has that one project; without it, every project the phone sees (§4.4), in no particular order.
+The tokens the agents spent per project, as the desktop's Tokens card (Project page) and Token usage window count them: the desktop reads the Claude Code, Codex, Pi and Gemini CLI session files that ran in the project's folder or one of its worktrees (a project nested in another's folder counts its own sessions, not the outer one), and sums them per day, agent and model. With `projectId` the result has that one project; without it, every project the phone sees (§4.4), in no particular order.
 
 ```ts
 TokensUsageRow = {
@@ -835,7 +835,7 @@ TokensUsageRow = {
 ```
 - `today` is the desktop's own day. A phone counts its ranges back from it, not from its own clock: Today is `day == today`, 7 and 30 days are the last 7 and 30 days up to `today`, All time is every row.
 - Rows from the last **30** days (`today` and the 29 before) come one per day, agent and model. Older days are summed into one row per agent and model, dated with the earliest day it covers, so All time stays right and the answer small. A phone draws its daily chart from the last 30 days only.
-- `scannedAt` (unix ms) is when the desktop last read the session files. It reads only what the agents appended since, and reads again for a request more than 30 s after the last read.
+- `scannedAt` (unix ms) is when the desktop last read the session files. It skips unchanged files, and reads again for a request more than 30 s after the last read.
 - `unavailable: true` (with `rows: []`) marks a project whose sessions the desktop can't read: an SSH project (they are on the remote host) or a shell-command project (it runs no agent). A phone says "Not counted" for it rather than zero. A project with nothing spent yet has `rows: []` and no flag.
 - A DevTool server answers for its own projects. A desktop's phone never sees a server's projects (they aren't in the desktop's inbox); a phone paired with the server asks the server, which reads the sessions on its own disk.
 - The desktop keeps its tallies after an agent deletes old session files, so history goes back to when the desktop first read them, or as far as the agents kept it before that.

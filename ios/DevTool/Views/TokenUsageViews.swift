@@ -8,7 +8,7 @@ enum TokenUsageSettings {
     static let rangeKey = "tokens.range"
     /// Days the chart shows, as the desktop's card.
     static let chartDays = 30
-    /// How often an open screen asks again (the desktop reads only what the agents appended).
+    /// How often an open screen asks again (the desktop skips unchanged files).
     static let refreshEvery: Duration = .seconds(60)
 }
 
@@ -368,7 +368,7 @@ struct TokenUsageView: View {
     }
 
     private func footer(_ desktops: [DesktopRecord]) -> String {
-        var parts = ["Counted from Claude Code, Codex and Pi session files in each project's folder and its worktrees, on the desktop it lives on."]
+        var parts = ["Counted from Claude Code, Codex, Pi and Gemini CLI session files in each project's folder and its worktrees, on the desktop it lives on."]
         let skipped = desktops.reduce(0) { sum, desktop in sum + (results[desktop.id]?.projects.filter(\.unavailable).count ?? 0) }
         if skipped > 0 { parts.append(skipped == 1 ? "1 SSH or shell-command project isn't counted." : "\(skipped) SSH or shell-command projects aren't counted.") }
         for desktop in desktops where results[desktop.id] == nil {

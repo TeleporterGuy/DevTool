@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -65,11 +66,59 @@ describe('TokenUsageIndex', () => {
   beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tokens-')) })
   afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }) })
 
-  const roots = (): { claude: string; codex: string[]; pi: string } => ({
-    claude: path.join(dir, 'claude'), codex: [path.join(dir, 'codex')], pi: path.join(dir, 'pi')
+  const roots = () => ({
+    claude: path.join(dir, 'claude'), codex: [path.join(dir, 'codex')], pi: path.join(dir, 'pi'), gemini: path.join(dir, 'gemini')
   })
   const session = (cwd: string, id: string, output: number): string =>
     `${JSON.stringify({ type: 'assistant', cwd, timestamp: T, message: { id, model: 'claude-x', usage: { output_tokens: output } } })}\n`
+
+  const message = {
+    type: 'gemini', id: 'm', timestamp: T, model: 'gemini-test',
+    tokens: { input: 100, cached: 80, output: 10, thoughts: 5, tool: 2, total: 117 }
+  }
+
+  it('attributes Gemini worktrees, replaces repeated messages and combines project totals', async () => {
+    const project = path.join(roots().gemini, 'slug')
+    const chats = path.join(project, 'chats')
+    fs.mkdirSync(chats, { recursive: true })
+    fs.writeFileSync(path.join(project, '.project_root'), '/a/b/.worktrees/task\n')
+    const file = path.join(chats, 'session-one.jsonl')
+    fs.writeFileSync(file, [message, { ...message, type: 'user' }, message].map(m => JSON.stringify(m)).join('\n') + '\n')
+    fs.mkdirSync(roots().claude)
+    fs.writeFileSync(path.join(roots().claude, 'other.jsonl'), session('/a', 'other', 3))
+    const index = new TokenUsageIndex(path.join(dir, 'cache.json'), roots())
+    await index.refresh()
+    const nested = index.rowsFor(['/a/b'], ['/a'])
+    expect(nested).toEqual([{ agent: 'gemini', day: DAY, model: message.model, input: 22, output: 15, cacheRead: 80, cacheWrite: 0 }])
+    expect(totalTokens(sumRows([...index.rowsFor(['/a'], ['/a/b']), ...nested]))).toBe(120)
+    fs.appendFileSync(file, JSON.stringify({ ...message, id: 'second' }) + '\n')
+    await index.refresh(true)
+    expect(totalTokens(sumRows(index.rowsFor(['/a/b'])))).toBe(234)
+  })
+
+  it('matches hashed Gemini roots and counts rewritten or migrated sessions once across restarts', async () => {
+    const projectHash = createHash('sha256').update('/a').digest('hex')
+    const chats = path.join(roots().gemini, projectHash, 'chats')
+    fs.mkdirSync(chats, { recursive: true })
+    const file = path.join(chats, 'session-old.json')
+    const cache = path.join(dir, 'cache.json')
+    const index = new TokenUsageIndex(cache, roots())
+    fs.writeFileSync(file, JSON.stringify({ projectHash, messages: [message] }))
+    await index.refresh()
+    expect(index.rowsFor(['/b'])).toEqual([])
+    expect(totalTokens(sumRows(index.rowsFor(['/a'])))).toBe(117)
+    fs.writeFileSync(file, '{')
+    await index.refresh(true)
+    expect(totalTokens(sumRows(index.rowsFor(['/a'])))).toBe(117)
+    const messages = [message, { ...message, id: 'two' }]
+    fs.writeFileSync(file, JSON.stringify({ projectHash, messages }))
+    await index.refresh(true)
+    expect(totalTokens(sumRows(index.rowsFor(['/a'])))).toBe(234)
+    fs.writeFileSync(file + 'l', [{ projectHash }, ...messages].map(m => JSON.stringify(m)).join('\n'))
+    const again = new TokenUsageIndex(cache, roots())
+    await again.refresh()
+    expect(totalTokens(sumRows(again.rowsFor(['/a'])))).toBe(234)
+  })
 
   it('reads only what was appended, survives a restart and splits nested projects', async () => {
     const file = path.join(dir, 'claude', '-a', 's1.jsonl')
