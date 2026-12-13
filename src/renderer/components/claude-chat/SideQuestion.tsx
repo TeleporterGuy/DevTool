@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react'
 import { X } from 'lucide-react'
-import { renderChatMarkdown } from './markdown'
+import { handleChatLinkClick, renderChatMarkdown } from './markdown'
 
 export interface SideQuestionState {
   id: number
@@ -27,13 +27,7 @@ export default function SideQuestion({ side, onDismiss, onOpenLink }: Props): Re
       className="rounded-lg border-[0.5px] border-border bg-surface-2 py-2 max-h-[40vh] flex flex-col"
       role="region"
       aria-label="Side question"
-      onClick={(e) => {
-        // Links open in a browser tab, as in the timeline; never in this window.
-        const href = (e.target as HTMLElement).closest('a')?.getAttribute('href')
-        if (!href) return
-        e.preventDefault()
-        if (/^https?:\/\//i.test(href)) onOpenLink(href)
-      }}
+      onClick={(e) => handleChatLinkClick(e, onOpenLink)}
     >
       {/* The header stays put while the answer scrolls, so Dismiss is always in reach. */}
       <div className="flex items-start gap-2 px-3 shrink-0">

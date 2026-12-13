@@ -2,7 +2,7 @@ import type { LinkMenuState } from '../LinkContextMenu'
 
 /**
  * The menu for a right-click in the chat, or null to leave the click alone.
- * Offers the http(s) link under the pointer (the only links a left click opens)
+ * Offers the http(s) link under the pointer
  * and the current selection when it lies inside the chat. Text fields keep
  * their own editing behaviour.
  */

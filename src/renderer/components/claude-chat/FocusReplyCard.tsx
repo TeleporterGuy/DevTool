@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { lastReplyFromItems, type ChatItem } from '../../../shared/claude-chat'
-import { renderChatMarkdown } from './markdown'
+import { handleChatLinkClick, renderChatMarkdown } from './markdown'
 
 /**
  * Above the prompt while a browser page has the task (Focus): whether the
@@ -32,13 +32,7 @@ export default function FocusReplyCard({ items, busy, label, onOpenLink }: {
     <div className="rounded-lg border-[0.5px] border-border bg-surface-2 shadow-pop" data-testid="focus-reply">
       <div
         className={`note-preview chat-md text-sm text-text break-words px-3 pt-2 ${expanded ? 'max-h-[45vh] overflow-y-auto pb-2' : 'max-h-[4.5em] overflow-hidden [mask-image:linear-gradient(to_bottom,black_55%,transparent)]'}`}
-        onClick={(e) => {
-          const anchor = (e.target as Element).closest('a')
-          const href = anchor?.getAttribute('href')
-          if (!anchor || !href) return
-          e.preventDefault()
-          if (/^https?:\/\//i.test(href)) onOpenLink(href)
-        }}
+        onClick={(e) => handleChatLinkClick(e, onOpenLink)}
         // Sanitized by DOMPurify in renderChatMarkdown.
         dangerouslySetInnerHTML={{ __html: html }}
       />

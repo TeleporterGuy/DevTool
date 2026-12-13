@@ -1,10 +1,15 @@
+import { readFile, stat } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { chatFileLink } from '../../shared/chat-file-link'
 import { app, BrowserWindow, clipboard, dialog, nativeTheme, shell } from 'electron'
 import type { AppConfig, ExternalEditor, WindowViewState } from '../../shared/types'
 import { detectExternalEditors, openFolderInEditor } from '../external-ide'
 import { openImageViewer } from '../image-viewer'
 import { resolveSafeProjectPath } from '../project-fs-path'
 import type { IpcContext, IpcRegistrar } from './registrar'
-import { optSafeId, str, windowViewState } from './schemas'
+import { LOCAL_HOST } from '../servers/host-router'
+import { fetchScreenshot, MAX_SCREENSHOT_BYTES } from '../servers/chat-screenshot'
+import { optSafeId, safeId, str, windowViewState } from './schemas'
 import { v } from './validate'
 
 /** A desktop call's context: the local window it came from. */
@@ -20,7 +25,8 @@ export interface WindowDeps {
   getConfig: () => AppConfig
   /** Throws unless `folder` is a known local project/workspace directory. */
   assertAllowedDirectory: (folder: string) => Promise<string>
-  /** A DevTool server's project: its folders are on that server, not here. */
+  chatHost: (tabId: string) => string | undefined
+  screenshotChunk: (serverId: string, clientId: string, href: string, offset: number) => Promise<unknown>
   isServerProject?: (projectId: string) => boolean
   /** Opens a server project's folder over SSH (plan step 9); without it, server projects are refused. */
   openOnServer?: (editor: ExternalEditor, projectId: string, folder: string) => Promise<void>
@@ -76,6 +82,23 @@ export function registerWindowHandlers(ipc: IpcRegistrar<WindowIpcContext>, deps
     return undefined
   })
   ipc.handle('clipboard-read-text', [], () => clipboard.readText())
+  ipc.handle('open-chat-file', [safeId, v.string({ max: 8192 }), optSafeId], async (ctx, tabId, href, serverId) => {
+    const host = deps.chatHost(tabId)
+    if (!host || host !== (serverId ?? LOCAL_HOST)) throw new Error('Chat host changed')
+    if (host !== LOCAL_HOST) {
+      const url = await fetchScreenshot(href, offset => deps.screenshotChunk(host, ctx.clientId, href, offset))
+      return openImageViewer(ctx.window, url)
+    }
+    const file = chatFileLink(href)
+    if (!file) throw new Error('Unsupported chat file')
+    const path = fileURLToPath(file.url)
+    const info = await stat(path)
+    if (!info.isFile()) throw new Error('Expected a regular file')
+    // HTML can contain active content. Let the user inspect it in their file manager.
+    if (!file.mime || info.size > MAX_SCREENSHOT_BYTES) return shell.showItemInFolder(path)
+    const data = await readFile(path, 'base64')
+    await openImageViewer(ctx.window, `data:${file.mime};base64,${data}`)
+  })
   ipc.handle('open-image', [v.string({
     max: 12_000_000,
     pattern: /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/,

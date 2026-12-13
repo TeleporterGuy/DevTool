@@ -1,6 +1,7 @@
 import { Marked } from 'marked'
 import hljs from 'highlight.js/lib/common'
 import DOMPurify from 'dompurify'
+import { chatFileLink } from '../../../shared/chat-file-link'
 
 /**
  * Markdown for chat messages. Its own `Marked` instance so the chat's options can
@@ -11,6 +12,14 @@ const chatMarked = new Marked({ gfm: true, breaks: false })
 
 chatMarked.use({
   renderer: {
+    link(token) {
+      const file = chatFileLink(token.href)
+      if (!file) return false
+      // Keep file: out of navigable hrefs without relaxing DOMPurify for other tags.
+      const action = file.mime ? 'View image' : 'Show in folder'
+      const url = escapeHtml(file.url.href).replace(/"/g, '&quot;')
+      return `<a href="#" data-chat-file="${url}" title="${action}: ${url}">${this.parser.parseInline(token.tokens)}</a>`
+    },
     code({ text, lang }: { text: string; lang?: string }) {
       const language = lang && hljs.getLanguage(lang) ? lang : undefined
       const highlighted = language
@@ -104,4 +113,17 @@ export function renderChatMarkdown(text: string): string {
   const raw = chatMarked.parse(text, { async: false }) as string
   // No styles: they could hide part of a code block that Run would still run.
   return DOMPurify.sanitize(raw, { FORBID_TAGS: ['style'], FORBID_ATTR: ['style'] })
+}
+
+export function handleChatLinkClick(e: React.MouseEvent, onOpenLink: (url: string) => void): void {
+  const anchor = (e.target as Element).closest('a')
+  const href = anchor?.getAttribute('href')
+  if (!href) return
+  e.preventDefault()
+  const file = anchor?.getAttribute('data-chat-file')
+  if (href === '#' && file && chatFileLink(file)) {
+    onOpenLink(file)
+  } else if (/^https?:\/\//i.test(href)) {
+    onOpenLink(href)
+  }
 }

@@ -42,6 +42,7 @@ import { handleCodeCopyClick, handleCodeRunClick } from './markdown'
 import ServerOfflineOverlay, { useServerOnline } from '../ServerOfflineOverlay'
 import AgentCliMissing from '../AgentCliMissing'
 import { useAgentCliGate } from '../../agentClis'
+import { chatFileLink } from '../../../shared/chat-file-link'
 import { showToast } from '../../toasts'
 import { useMoveFreeze } from '../../projectMoves'
 
@@ -334,9 +335,18 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
   }, [tabId, projectId, taskId, markTaskInteracted])
 
   const openLink = useCallback((url: string) => {
+    const file = chatFileLink(url)
+    if (file) {
+      if (sshConfig) return showToast('File previews are unavailable for SSH projects.')
+      if (serverId && !file.mime) return showToast('Only image links can be previewed from a DevTool server.')
+      void window.api.openChatFile(tabId, url, serverId).catch(() => showToast(serverId
+        ? 'Could not load the screenshot. Check the server connection, server version and file path.'
+        : `Could not open ${url}. The file may have moved or expired.`))
+      return
+    }
     // The desk shows a browser tab that just opened (`DeskTaskBody`).
     addTab(projectId, taskId, { withTab: tabId }, 'browser', { url: normalizeBrowserUrl(url) })
-  }, [addTab, projectId, taskId, tabId])
+  }, [addTab, projectId, taskId, tabId, serverId, sshConfig])
 
   const openContextMenu = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     const menu = chatContextMenuAt(e.target as Element, e.currentTarget, window.getSelection(), e.clientX, e.clientY)

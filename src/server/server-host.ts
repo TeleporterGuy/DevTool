@@ -1,4 +1,7 @@
 import path from 'node:path'
+import { tmpdir } from 'node:os'
+import { allowedLocalRoots } from '../main/ipc/path-allowlist'
+import { registerScreenshotHandler } from '../main/servers/chat-screenshot'
 import { HostServices } from '../main/host/host-services'
 import { ClientRegistry } from './client-registry'
 import { loadServerConfig, serverDisplayName } from './server-config'
@@ -73,9 +76,11 @@ export async function startServerHost(options: ServerHostOptions): Promise<Serve
     }
   })
   await host.start()
-  host.registerIpcHandlers(clients.createRegistrar(env.log))
-
   const started = host
+  const ipc = clients.createRegistrar(env.log)
+  host.registerIpcHandlers(ipc)
+  registerScreenshotHandler(ipc, () => [tmpdir(), '/tmp', ...allowedLocalRoots(started.getProjectsData().projects)])
+
   let stopped: Promise<void> | null = null
   return {
     host: started,

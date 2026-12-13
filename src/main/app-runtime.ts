@@ -36,6 +36,7 @@ import { answerServerProxyLogins, registerServerBrowserHandlers, registerSocksPr
 import { registerServerIdeHandlers } from './ipc/server-ide'
 import { ServerBrowserProxies } from './servers/server-browser-proxy'
 import { ServerIde } from './servers/server-ide'
+import { SCREENSHOT_CHANNEL } from './servers/chat-screenshot'
 import { LOCAL_HOST } from './servers/host-router'
 import { TCP_STREAM_KIND, connectTcpStream, type TcpTarget } from './host/link/tcp-stream'
 import type { LinkStream } from './host/link/stream'
@@ -589,6 +590,8 @@ export class AppRuntime {
       },
       getConfig: () => this.host.getConfig(),
       assertAllowedDirectory: resolveRoot,
+      chatHost: (tabId) => this.routing.index.hostOfTab(tabId),
+      screenshotChunk: (serverId, clientId, href, offset) => this.servers.call(serverId, clientId, SCREENSHOT_CHANNEL, [href, offset]),
       isServerProject: (projectId) => this.routing.isServerProject(projectId),
       openOnServer: async (editor, projectId, folder) => {
         const serverId = this.serverOf(projectId)

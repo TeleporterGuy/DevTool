@@ -234,6 +234,7 @@ const api = {
   revealInFolder: (folder: string, relativePath?: string, projectId?: string): Promise<void> =>
     ipcRenderer.invoke('reveal-in-folder', folder, relativePath, projectId),
   clipboardReadText: (): Promise<string> => ipcRenderer.invoke('clipboard-read-text'),
+  openChatFile: (tabId: string, url: string, serverId?: string): Promise<void> => ipcRenderer.invoke('open-chat-file', tabId, url, serverId),
   openImage: (url: string): Promise<void> => ipcRenderer.invoke('open-image', url),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('open-external', url),
   onThemeChanged: (callback: (theme: 'dark' | 'light') => void): void => {

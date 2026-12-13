@@ -1,3 +1,9 @@
+import { ClientRegistry } from '../src/server/client-registry'
+import { pathToFileURL } from 'node:url'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fetchScreenshot, registerScreenshotHandler, SCREENSHOT_CHANNEL } from '../src/main/servers/chat-screenshot'
 import { createHash } from 'crypto'
 import { once } from 'events'
 import { describe, expect, it } from 'vitest'
@@ -112,6 +118,31 @@ describe('host link session (loopback)', () => {
     await expect(desktop.call('win:1', 'echo', [1, 'two', undefined], true)).resolves.toEqual({ echoed: [1, 'two', undefined] })
     expect(calls[0]).toMatchObject({ client: 'win:1', ch: 'echo', focused: true })
     await expect(desktop.call('win:1', 'fail', [])).rejects.toMatchObject({ name: 'LinkError', code: 'remote-error', message: 'nope' })
+  })
+
+  it.skipIf(process.platform === 'win32')('transfers screenshots beyond the message limit in bounded chunks', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'chat-link-'))
+    try {
+      const file = join(dir, 'test screenshot.png')
+      const bytes = Buffer.alloc(3_500_000, 42)
+      bytes.write('89504e470d0a1a0a', 'hex')
+      writeFileSync(file, bytes)
+      const href = pathToFileURL(file).href
+      const clients = new ClientRegistry()
+      clients.registerClient('win:1', () => {})
+      registerScreenshotHandler(clients.createRegistrar(), () => [dir])
+      const { desktop, wire } = loopback({
+        onCall: ({ client, ch, args }) => clients.call(client, ch, args)
+      })
+      const request = (offset: number) => desktop.call('win:1', SCREENSHOT_CHANNEL, [href, offset])
+      const url = await fetchScreenshot(href, request)
+      expect(url === 'data:image/png;base64,' + bytes.toString('base64')).toBe(true)
+      expect(wire.sent.desktop).toHaveLength(2)
+      writeFileSync(file, 'not a screenshot')
+      await expect(fetchScreenshot(href, request)).rejects.toThrow(/Invalid screenshot format/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('fails a result over 4 MiB cleanly, telling the caller to use a stream', async () => {

@@ -4,7 +4,7 @@ import type { ChatBashItem, ChatImage, ChatItem, ChatTask, ChatToolItem } from '
 import { firstLine } from '../../../shared/agent-activity'
 import { buildTimeline, summarizeGroup, type TimelineRow } from './timelineRows'
 import { buildConversation, foldedLine, followUpLine, latestTodos, progressSteps, type FollowUp, type Segment, type Turn } from './turns'
-import { renderChatMarkdown } from './markdown'
+import { handleChatLinkClick, renderChatMarkdown } from './markdown'
 import { diffLines, diffStats, editPairs } from './diff'
 import DiffView from './DiffView'
 import type { TimelineReveal } from './useChatFind'
@@ -93,13 +93,7 @@ export default function Timeline({
     <TimelineContext.Provider value={context}>
       <div
         className="flex flex-col gap-1.5"
-        onClick={(e) => {
-          const anchor = (e.target as HTMLElement).closest('a')
-          const href = anchor?.getAttribute('href')
-          if (!anchor || !href) return
-          e.preventDefault()
-          if (/^https?:\/\//i.test(href)) onOpenLink(href)
-        }}
+        onClick={(e) => handleChatLinkClick(e, onOpenLink)}
       >
         {folded
           ? blocks.map((block) => block.type === 'bash'
