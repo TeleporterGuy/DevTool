@@ -288,6 +288,16 @@ export interface InboxPin {
   taskId?: string
 }
 
+/**
+ * An agent the desktop's `task.new` can start (§4.4 `agents`, §8.4 `agent`):
+ * `claude`, `codex`, `pi`, `gemini`, or a newer one a phone keeps as a string,
+ * with the modes it can start in, in the desktop picker's order ([] for none).
+ */
+export interface InboxAgent {
+  agent: string
+  modes: { value: string; label: string }[]
+}
+
 export interface Inbox {
   desktop: { id: string; name: string }
   generatedAt: number
@@ -298,6 +308,8 @@ export interface Inbox {
   limits?: InboxPlanLimit[]
   /** Codex's ChatGPT plan windows per ChatGPT login, in `limits`' shape, sorted by `account`; absent when none is known (§4.4). */
   codexLimits?: InboxPlanLimit[]
+  /** The agents `task.new` can start here, the desktop's default first; absent from a desktop that only starts Claude (§4.4, §8.4). */
+  agents?: InboxAgent[]
   /** Project moves the desktop drives, oldest first; absent when there are none (§8.30). */
   moves?: InboxMove[]
   /** Open secret prompts of this host's tasks, oldest first; absent when there are none (§8.32). */
@@ -827,6 +839,17 @@ function parsePlanLimit(value: unknown): InboxPlanLimit {
   return limit
 }
 
+function parseAgent(value: unknown): InboxAgent {
+  const o = obj(value, 'agent')
+  const agent = str(o, 'agent')
+  if (agent === '') fail('agent.agent is empty')
+  const modes = arr(o, 'modes').map((mode) => {
+    const m = obj(mode, 'mode')
+    return { value: str(m, 'value'), label: str(m, 'label') }
+  })
+  return { agent, modes }
+}
+
 /** Validates an `Inbox` value (already-parsed JSON, e.g. `res.result` or `evt.inbox`). */
 export function parseInbox(value: unknown): Inbox {
   const o = obj(value, 'inbox')
@@ -847,6 +870,10 @@ export function parseInbox(value: unknown): Inbox {
   if (o.codexLimits !== undefined && o.codexLimits !== null) {
     const codexLimits = arr(o, 'codexLimits').map(parsePlanLimit)
     if (codexLimits.length > 0) inbox.codexLimits = codexLimits
+  }
+  if (o.agents !== undefined && o.agents !== null) {
+    const agents = arr(o, 'agents').map(parseAgent)
+    if (agents.length > 0) inbox.agents = agents
   }
   if (o.moves !== undefined && o.moves !== null) {
     const moves = arr(o, 'moves').map(parseMove)

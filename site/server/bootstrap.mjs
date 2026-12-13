@@ -613,6 +613,13 @@ var ChatOp = {
 var CHAT_OPS = Object.values(ChatOp);
 var TASK_NEW_OP = "task.new";
 var TASK_NEW_MODES = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"];
+var TASK_NEW_AGENT_MODES = {
+  claude: TASK_NEW_MODES,
+  codex: ["read-only", "ask", "auto", "full-access"],
+  gemini: ["default", "autoEdit", "auto", "plan", "yolo"],
+  pi: []
+};
+var TASK_NEW_AGENTS = Object.keys(TASK_NEW_AGENT_MODES);
 var CHAT_SETTINGS_MODES = [...TASK_NEW_MODES, "read-only", "ask", "full-access"];
 var TASK_CLOSE_OP = "task.close";
 var TASK_LAND_OP = "task.land";

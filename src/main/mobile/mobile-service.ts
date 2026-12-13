@@ -30,6 +30,7 @@ import {
   parseStreamPushParams,
   type StreamPushParams,
   type InboxMove,
+  type InboxAgent,
   type StreamPushResult as MobileStreamPushResult,
   type StreamPushStatusResult,
   parseStreamCommandsParams,
@@ -297,6 +298,8 @@ export interface MobileServiceDeps {
   projectMoves?: { moving(): ReadonlySet<string>; list(): InboxMove[]; subscribe(listener: () => void): () => void }
   /** Plan windows per claude.ai login (§4.4 `limits`); a change sends a fresh inbox. */
   planLimits?: { peek(): PlanAccount[]; subscribe(listener: () => void): () => void }
+  /** The agents `task.new` can start (§4.4 `agents`, `task.agent`); a change sends a fresh inbox. */
+  agents?: { peek(): InboxAgent[]; subscribe(listener: () => void): () => void }
   /** Tasks' lines added and removed (§4.4 `diff`); a change sends a fresh inbox. */
   taskDiffs?: { peek(): ReadonlyMap<string, GitDiffSummary>; subscribe(listener: () => void): () => void }
   /** Streams' app runs (§8.19): the inbox's `run` fields, `stream.run` and `stream.logs`. A change sends a fresh inbox. */
@@ -459,6 +462,7 @@ export class MobileService {
       ...(this.deps.streamRuns ? [this.deps.streamRuns.subscribe(() => this.scheduleInbox())] : []),
       ...(this.deps.taskDiffs ? [this.deps.taskDiffs.subscribe(() => this.scheduleInbox())] : []),
       ...(this.deps.planLimits ? [this.deps.planLimits.subscribe(() => this.scheduleInbox())] : []),
+      ...(this.deps.agents ? [this.deps.agents.subscribe(() => this.scheduleInbox())] : []),
       ...(this.deps.projectMoves ? [this.deps.projectMoves.subscribe(() => this.scheduleInbox())] : []),
       ...(this.deps.secretRequests ? [this.deps.secretRequests.subscribe(() => this.scheduleInbox())] : [])
     ]
@@ -1357,7 +1361,8 @@ export class MobileService {
       (taskId) => this.deps.taskDiffs?.peek().get(taskId),
       this.deps.planLimits?.peek(),
       this.deps.projectMoves ? { moving: this.deps.projectMoves.moving(), list: this.deps.projectMoves.list() } : undefined,
-      this.deps.secretRequests?.list()
+      this.deps.secretRequests?.list(),
+      this.deps.agents?.peek()
     )
   }
 

@@ -174,6 +174,15 @@ describe('chat parsers', () => {
     expect(parseChatParams('task.new', { projectId: 'p1', prompt: 'Go' })).toBeNull()
   })
 
+  it('parses task.new agent (§8.4, task.agent) with that agent\'s modes', () => {
+    expect(parseTaskNewParams({ projectId: 'p1', prompt: 'Go', agent: 'codex', mode: 'full-access' })).toEqual({ projectId: 'p1', prompt: 'Go', agent: 'codex', mode: 'full-access' })
+    expect(parseTaskNewParams({ projectId: 'p1', prompt: 'Go', agent: 'pi' })).toEqual({ projectId: 'p1', prompt: 'Go', agent: 'pi' })
+    expect(() => parseTaskNewParams({ projectId: 'p1', prompt: 'Go', agent: 'codex', mode: 'plan' })).toThrow(ProtocolError)
+    expect(() => parseTaskNewParams({ projectId: 'p1', prompt: 'Go', mode: 'full-access' })).toThrow(ProtocolError)
+    expect(() => parseTaskNewParams({ projectId: 'p1', prompt: 'Go', agent: 'pi', mode: 'auto' })).toThrow(ProtocolError)
+    expect(() => parseTaskNewParams({ projectId: 'p1', prompt: 'Go', agent: 'gpt' })).toThrow(ProtocolError)
+  })
+
   it('parses task.new images (§8.4) within their caps', () => {
     const png = { mediaType: 'image/png', data: 'iVBO' }
     expect(parseTaskNewParams({ projectId: 'p1', prompt: 'Go', images: [png] })).toEqual({ projectId: 'p1', prompt: 'Go', images: [png] })

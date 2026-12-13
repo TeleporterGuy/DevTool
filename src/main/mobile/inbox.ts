@@ -34,7 +34,8 @@ import type {
   InboxTab as MobileInboxTab,
   InboxTask as MobileInboxTask,
   InboxMove as MobileMove,
-  InboxSecretRequest as MobileSecretRequest
+  InboxSecretRequest as MobileSecretRequest,
+  InboxAgent as MobileInboxAgent
 } from '../../../protocol/ts/index.ts'
 import type { SecretRequest } from '../../shared/secrets'
 
@@ -370,7 +371,9 @@ export function buildInbox(
   /** Project moves (§8.30): this host's projects moving away, and the moves a desktop drives. */
   moves: { moving: ReadonlySet<string>; list: readonly MobileMove[] } = { moving: new Set(), list: [] },
   /** Open secret prompts of this host's tasks (§8.32 `secrets`). */
-  secretRequests: readonly SecretRequest[] = []
+  secretRequests: readonly SecretRequest[] = [],
+  /** The agents `task.new` can start (§4.4 `agents`). */
+  agents: readonly MobileInboxAgent[] = []
 ): MobileInbox {
   const visible = orderedProjects(data).filter(isVisibleOnMobile)
   const inbox: MobileInbox = {
@@ -385,6 +388,7 @@ export function buildInbox(
   if (limits.length > 0) inbox.limits = limits
   const codexLimits = planAccounts.filter((account) => account.agent === 'codex').map(wirePlanLimit)
   if (codexLimits.length > 0) inbox.codexLimits = codexLimits
+  if (agents.length > 0) inbox.agents = agents.map((agent) => ({ agent: agent.agent, modes: agent.modes.map(({ value, label }) => ({ value, label })) }))
   if (moves.list.length > 0) inbox.moves = [...moves.list]
   const visibleIds = new Set(visible.map((project) => project.id))
   const secrets = secretRequests.filter((request) => visibleIds.has(request.projectId)).map(wireSecretRequest)
@@ -428,5 +432,5 @@ export function wirePlanLimit(account: PlanAccount): MobileInboxPlanLimit {
 
 /** Everything but `generatedAt`: equal keys mean the phone would see nothing new. */
 export function inboxContentKey(inbox: MobileInbox): string {
-  return JSON.stringify({ desktop: inbox.desktop, projects: inbox.projects, pinned: inbox.pinned, limits: inbox.limits, codexLimits: inbox.codexLimits, secrets: inbox.secrets })
+  return JSON.stringify({ desktop: inbox.desktop, projects: inbox.projects, pinned: inbox.pinned, limits: inbox.limits, codexLimits: inbox.codexLimits, agents: inbox.agents, secrets: inbox.secrets })
 }

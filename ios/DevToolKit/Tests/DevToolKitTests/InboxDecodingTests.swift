@@ -96,6 +96,24 @@ import Testing
         #expect(merged[1].agentName == "Codex")
     }
 
+    /// §4.4 `agents` (`task.agent`): both decoders keep the agents and modes this build can send, in order.
+    @Test func decodesAgents() throws {
+        let json = #"""
+        { "desktop": { "id": "d", "name": "n" }, "generatedAt": 1, "projects": [],
+          "agents": [{ "agent": "codex", "modes": [{ "value": "ask", "label": "Ask" }, { "value": "warp", "label": "?" }] },
+                     { "agent": "robot", "modes": [] }, { "agent": "pi", "modes": [] }] }
+        """#
+        let expected = [InboxAgent(agent: "codex", modes: [.init(value: "ask", label: "Ask")]), InboxAgent(agent: "pi")]
+        #expect(try decode(json).agents == expected)
+        let wire = try Inbox.parse(try JSONValue.parse(json))
+        #expect(wire.agents == expected)
+        #expect(try Inbox.parse(wire.json).agents == expected)
+        #expect(try decode(#"{ "desktop": { "id": "d", "name": "n" }, "generatedAt": 1, "projects": [] }"#).agents.isEmpty)
+        #expect(TaskNewParams(projectId: "p", prompt: "Go", agent: "codex", mode: "full-access").json
+            == .object(["projectId": .string("p"), "prompt": .string("Go"), "agent": .string("codex"), "mode": .string("full-access")]))
+        #expect(throws: ProtocolError.self) { try TaskNewParams.parse(.object(["projectId": .string("p"), "prompt": .string("Go"), "agent": .string("codex"), "mode": .string("plan")])) }
+    }
+
     /// The wire parser reads each task's `diff` too; malformed counts drop only the counts.
     @Test func wireTaskDiff() throws {
         let inbox = try Inbox.parse(try JSONValue.parse(#"""

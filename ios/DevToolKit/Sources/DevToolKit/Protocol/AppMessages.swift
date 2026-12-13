@@ -237,6 +237,8 @@ public enum DesktopFeature {
     public static let taskBusy = "task.busy"
     /// The desktop's `task.new` takes `streamFolder`: no worktree of its own (§8.4).
     public static let taskFolder = "task.folder"
+    /// The desktop's `task.new` takes `agent`, and its inbox lists `agents` (§8.4, §4.4).
+    public static let taskAgent = "task.agent"
     /// The desktop answers `queue.update` and `queue.run`, and sends `queue` (§8.16, §4.4).
     public static let queue = "queue"
     /// The desktop answers `schedule.update` and `schedule.run`, and sends `schedules` (§8.25, §4.4).
@@ -395,9 +397,25 @@ extension Inbox {
             // A malformed account is dropped, not the inbox.
             limits: o.isUnset("limits") ? nil : (try? o.array("limits"))?.compactMap { try? parsePlanLimit($0) },
             codexLimits: o.isUnset("codexLimits") ? nil : (try? o.array("codexLimits"))?.compactMap { try? parsePlanLimit($0) },
+            // An agent this build can't send, or a malformed one, is skipped.
+            agents: o.isUnset("agents") ? [] : ((try? o.array("agents")) ?? []).compactMap { try? parseAgent($0) },
             moves: o.isUnset("moves") ? [] : try o.array("moves").map { (v) throws(ProtocolError) in try parseMove(v) },
             secrets: o.isUnset("secrets") ? [] : try o.array("secrets").map { (v) throws(ProtocolError) in try parseSecretRequest(v) }
         )
+    }
+
+    /// One of New task's agents (§4.4 `agents`); nil for one this build doesn't know.
+    private static func parseAgent(_ value: JSONValue) throws(ProtocolError) -> InboxAgent? {
+        let o = try Fields(value, "agent")
+        let agent = try o.str("agent")
+        guard let known = TaskOp.agentModes[agent] else { return nil }
+        var modes: [InboxAgent.Mode] = []
+        for v in try o.array("modes") {
+            let m = try Fields(v, "mode")
+            let mode = InboxAgent.Mode(value: try m.str("value"), label: try m.str("label"))
+            if known.contains(mode.value) { modes.append(mode) }
+        }
+        return InboxAgent(agent: agent, modes: modes)
     }
 
     /// An open secret prompt (§8.32); an unknown `kind` reads as a value prompt.
@@ -586,6 +604,11 @@ extension Inbox {
         if !pinned.isEmpty { o["pinned"] = .array(pinned.map(\.json)) }
         if let limits, !limits.isEmpty { o["limits"] = .array(limits.map(\.json)) }
         if let codexLimits, !codexLimits.isEmpty { o["codexLimits"] = .array(codexLimits.map(\.json)) }
+        if !agents.isEmpty {
+            o["agents"] = .array(agents.map { agent in
+                .object(["agent": .string(agent.agent), "modes": .array(agent.modes.map { .object(["value": .string($0.value), "label": .string($0.label)]) })])
+            })
+        }
         if !moves.isEmpty { o["moves"] = .array(moves.map(\.json)) }
         if !secrets.isEmpty { o["secrets"] = .array(secrets.map(\.json)) }
         return .object(o)

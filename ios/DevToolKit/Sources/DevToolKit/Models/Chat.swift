@@ -482,7 +482,9 @@ public struct TaskNewParams: Sendable, Equatable {
     /// nil: the stream the project was last used in, else `main`.
     public var streamId: String?
     public var prompt: String
-    /// One of `TaskOp.modes`; nil leaves Claude's own default.
+    /// Who does the task (`task.agent`): `claude`, `codex`, `pi`, `gemini`; nil is Claude.
+    public var agent: String?
+    /// One of the agent's `TaskOp.agentModes`; nil leaves the agent's default.
     public var mode: String?
     /// Pictures sent with the prompt (`task.images`): at most
     /// `SentImage.maxCount`, `SentImage.maxData` base64 characters in all.
@@ -502,10 +504,11 @@ public struct TaskNewParams: Sendable, Equatable {
         case worktree
     }
 
-    public init(projectId: String, streamId: String? = nil, prompt: String, mode: String? = nil, images: [SentImage] = [], start: Start? = nil, streamFolder: Bool = false) {
+    public init(projectId: String, streamId: String? = nil, prompt: String, agent: String? = nil, mode: String? = nil, images: [SentImage] = [], start: Start? = nil, streamFolder: Bool = false) {
         self.projectId = projectId
         self.streamId = streamId
         self.prompt = prompt
+        self.agent = agent
         self.mode = mode
         self.images = images
         self.start = start
@@ -918,6 +921,13 @@ public enum TaskOp {
     public static let modes = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"]
     /// What `chat.settings` accepts: Claude's modes and a Codex chat's presets.
     public static let settingsModes = modes + ["read-only", "ask", "full-access"]
+    /// The agents `task.new` may start (`task.agent`) and the modes each may start in.
+    public static let agentModes: [String: [String]] = [
+        "claude": modes,
+        "codex": ["read-only", "ask", "auto", "full-access"],
+        "gemini": ["default", "autoEdit", "auto", "plan", "yolo"],
+        "pi": [],
+    ]
 }
 
 /// `chat.detail` result.
@@ -1406,8 +1416,10 @@ extension TaskNewParams {
         let prompt = try o.str("prompt")
         if prompt.utf16.count > ChatOp.maxSendLength { throw ProtocolError("prompt over \(ChatOp.maxSendLength) characters") }
         if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw ProtocolError("prompt is empty") }
+        let agent = try o.optStr("agent")
+        if let agent, TaskOp.agentModes[agent] == nil { throw ProtocolError("unknown agent \(agent)") }
         let mode = try o.optStr("mode")
-        if let mode, !TaskOp.modes.contains(mode) { throw ProtocolError("unknown mode \(mode)") }
+        if let mode, !(TaskOp.agentModes[agent ?? "claude"] ?? []).contains(mode) { throw ProtocolError("unknown mode \(mode)") }
         let streamId = try o.optStr("streamId")
         let images = try SentImage.parseList(o)
         var start: Start?
@@ -1418,13 +1430,14 @@ extension TaskNewParams {
         }
         let streamFolder = o.flag("streamFolder")
         if streamFolder, start == .worktree { throw ProtocolError("a task in its stream folder takes no worktree of its own") }
-        return TaskNewParams(projectId: projectId, streamId: streamId, prompt: prompt, mode: mode, images: images, start: start, streamFolder: streamFolder)
+        return TaskNewParams(projectId: projectId, streamId: streamId, prompt: prompt, agent: agent, mode: mode, images: images, start: start, streamFolder: streamFolder)
     }
 
     public var json: JSONValue {
         var fields: JSONObject = ["projectId": .string(projectId)]
         if let streamId { fields["streamId"] = .string(streamId) }
         fields["prompt"] = .string(prompt)
+        if let agent { fields["agent"] = .string(agent) }
         if let mode { fields["mode"] = .string(mode) }
         if !images.isEmpty { fields["images"] = SentImage.json(images) }
         if let start { fields["start"] = .string(start.rawValue) }

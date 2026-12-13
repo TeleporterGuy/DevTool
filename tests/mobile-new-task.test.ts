@@ -55,6 +55,16 @@ describe('addTaskWithChat (SPEC.md §8.4)', () => {
   })
 })
 
+describe('addTaskWithChat agent (SPEC.md §8.4, feature task.agent)', () => {
+  it('gives the task the chat tab of the agent the phone picked', () => {
+    const result = addTaskWithChat(data(), 'p1', 'Go', undefined, counter(), 1, { agent: 'codex' })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const task = projectTasks(result.data.projects[0]).find(t => t.id === result.taskId)
+    expect(task?.panes[0].tabs[0]).toMatchObject({ id: result.tabId, type: 'codex-chat', title: 'Codex' })
+  })
+})
+
 describe('addTaskWithChat streams (SPEC.md §8.4)', () => {
   const streams = [
     { id: 's-050', name: '0.5.0', workspace: { worktreePath: '/w', branchName: '0.5.0', baseBranch: 'main', relativeProjectPath: '' }, tasks: [] },

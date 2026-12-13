@@ -138,7 +138,7 @@ interface SettingsQuery {
 const CONTEXT_REFRESH_MS = 20_000
 
 /** A plan window from `/usage`'s answer, when it has a number. */
-function limitWindow(raw: { utilization: number | null; resets_at: string | null } | null | undefined): ChatUsage['fiveHour'] {
+export function limitWindow(raw: { utilization: number | null; resets_at: string | null } | null | undefined): ChatUsage['fiveHour'] {
   if (!raw || typeof raw.utilization !== 'number') return undefined
   return { utilization: raw.utilization, ...(raw.resets_at ? { resetsAt: raw.resets_at } : {}) }
 }

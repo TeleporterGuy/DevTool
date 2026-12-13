@@ -229,9 +229,9 @@ final class AppModel {
     /// to that chat. The task shows up with the next inbox.
     /// `start` (`task.busy`): queue it behind the agents in its folder, or give it a worktree of its own.
     /// `streamFolder` (`task.folder`): no worktree of its own; it works in the stream's folder.
-    func newTask(desktopId: String, projectId: String, streamId: String?, prompt: String, mode: String?, images: [SentImage] = [], start: TaskNewParams.Start? = nil, streamFolder: Bool = false) async throws -> ChatRoute {
+    func newTask(desktopId: String, projectId: String, streamId: String?, prompt: String, agent: String? = nil, mode: String?, images: [SentImage] = [], start: TaskNewParams.Start? = nil, streamFolder: Bool = false) async throws -> ChatRoute {
         guard let connection = connections[desktopId] else { throw DesktopConnectionError.notConnected }
-        let result = try await connection.newTask(projectId: projectId, streamId: streamId, prompt: prompt, mode: mode, images: images, start: start, streamFolder: streamFolder)
+        let result = try await connection.newTask(projectId: projectId, streamId: streamId, prompt: prompt, agent: agent, mode: mode, images: images, start: start, streamFolder: streamFolder)
         return ChatRoute(desktopId: desktopId, tabId: result.tabId)
     }
 

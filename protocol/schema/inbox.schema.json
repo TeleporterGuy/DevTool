@@ -19,6 +19,7 @@
     "pinned": { "type": "array", "items": { "$ref": "#/$defs/pin" }, "description": "The desktop sidebar's Pinned list, in its order (SPEC.md §4.4). Absent when nothing is pinned." },
     "limits": { "type": "array", "items": { "$ref": "#/$defs/planLimit" }, "description": "Claude plan windows per claude.ai login, sorted by account (SPEC.md §4.4). Absent when none is known." },
     "codexLimits": { "type": "array", "items": { "$ref": "#/$defs/planLimit" }, "description": "Codex's ChatGPT plan windows per ChatGPT login, sorted by account (SPEC.md §4.4). Absent when none is known." },
+    "agents": { "type": "array", "items": { "$ref": "#/$defs/agent" }, "description": "The agents task.new can start here, the desktop's default first (SPEC.md §4.4, §8.4 agent). Absent from a desktop that only starts Claude." },
     "moves": { "type": "array", "items": { "$ref": "#/$defs/move" }, "description": "Project moves the desktop drives, oldest first (SPEC.md §8.30). Absent when there are none." },
     "secrets": { "type": "array", "items": { "$ref": "#/$defs/secretRequest" }, "description": "Open secret prompts of this host's tasks, oldest first (SPEC.md §8.32). Absent when there are none." }
   },
@@ -62,6 +63,17 @@
       "properties": {
         "used": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Percent used." },
         "resetsAt": { "$ref": "#/$defs/unixMs" }
+      }
+    },
+    "agent": {
+      "type": "object",
+      "required": ["agent", "modes"],
+      "properties": {
+        "agent": { "type": "string", "minLength": 1, "description": "claude, codex, pi, gemini; a newer one is kept as a string" },
+        "modes": {
+          "type": "array",
+          "items": { "type": "object", "required": ["value", "label"], "properties": { "value": { "type": "string" }, "label": { "type": "string" } } }
+        }
       }
     },
     "planLimit": {

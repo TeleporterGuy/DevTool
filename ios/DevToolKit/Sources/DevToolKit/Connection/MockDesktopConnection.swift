@@ -1537,7 +1537,7 @@ public actor MockDesktopConnection: DesktopConnection {
             DesktopFeature.taskClose, DesktopFeature.taskCloseChoice, DesktopFeature.tabClose, DesktopFeature.chatImage,
             DesktopFeature.pin, DesktopFeature.taskTriage,
             DesktopFeature.streamNew, DesktopFeature.branchesList, DesktopFeature.chatCommands,
-            DesktopFeature.taskLand, DesktopFeature.sendImages, DesktopFeature.taskBusy, DesktopFeature.taskFolder, DesktopFeature.queue,
+            DesktopFeature.taskLand, DesktopFeature.sendImages, DesktopFeature.taskBusy, DesktopFeature.taskFolder, DesktopFeature.taskAgent, DesktopFeature.queue,
             DesktopFeature.chatBash, DesktopFeature.chatQueue, DesktopFeature.projectNew, DesktopFeature.streamRun,
             DesktopFeature.streamRunTask, DesktopFeature.streamRunCommands, DesktopFeature.streamCommands, DesktopFeature.chatTasks,
             DesktopFeature.tokensUsage, DesktopFeature.chatSearch, DesktopFeature.schedules, DesktopFeature.taskChildren,
@@ -1828,6 +1828,19 @@ public enum MockInbox {
             codexLimits: [
                 InboxPlanLimit(account: "me@personal.dev", plan: "plus",
                                sevenDay: ChatLimitWindow(used: 23, resetsAt: ahead(3 * 1440 + 200))),
+            ],
+            // New task's agents (§4.4 `agents`): Codex is this desktop's default.
+            agents: [
+                InboxAgent(agent: "codex", modes: [
+                    .init(value: "read-only", label: "Read only"), .init(value: "ask", label: "Ask"),
+                    .init(value: "auto", label: "Auto"), .init(value: "full-access", label: "Full access"),
+                ]),
+                InboxAgent(agent: "claude", modes: [
+                    .init(value: "default", label: "Ask"), .init(value: "acceptEdits", label: "Accept edits"),
+                    .init(value: "plan", label: "Plan"), .init(value: "auto", label: "Auto"),
+                    .init(value: "bypassPermissions", label: "Bypass"),
+                ]),
+                InboxAgent(agent: "pi"),
             ],
             // Project moves this desktop drives (§8.30): docs-site is on its way
             // to Lab, and *notes* moved there earlier (it left this inbox).

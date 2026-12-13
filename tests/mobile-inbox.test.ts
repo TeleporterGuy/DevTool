@@ -530,3 +530,18 @@ describe('inboxContentKey', () => {
     expect(inboxContentKey(a)).not.toBe(inboxContentKey(pinned))
   })
 })
+
+describe('buildInbox agents (feature task.agent)', () => {
+  it('lists the agents task.new can start, and leaves the field out when there are none', () => {
+    const agents = [
+      { agent: 'codex', modes: [{ value: 'ask', label: 'Ask' }] },
+      { agent: 'claude', modes: [{ value: 'plan', label: 'Plan' }] }
+    ]
+    const inbox = buildInbox(data([]), lookup(), DESKTOP, NOW, new Set(), () => [], () => undefined, [], undefined, [], agents)
+    expect(inbox.agents).toEqual(agents)
+    const none = buildInbox(data([]), lookup(), DESKTOP, NOW)
+    expect(none).not.toHaveProperty('agents')
+    expect(inboxContentKey(inbox)).not.toBe(inboxContentKey(none))
+    expect(parseInbox(JSON.parse(JSON.stringify(inbox))).agents).toEqual(agents)
+  })
+})

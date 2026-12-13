@@ -33,6 +33,21 @@ export const TASK_NEW_FEATURE = 'task.new'
 export const TASK_NEW_MODES = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'] as const
 export type TaskNewMode = (typeof TASK_NEW_MODES)[number]
 
+/**
+ * The handshake feature (§8.1) a desktop lists when `task.new` takes `agent`
+ * and its inbox lists `agents` (§4.4): the phone picks who does the task.
+ */
+export const TASK_AGENT_FEATURE = 'task.agent'
+/** The agents `task.new` may start (§8.4), each with the modes it may start in. */
+export const TASK_NEW_AGENT_MODES = {
+  claude: TASK_NEW_MODES,
+  codex: ['read-only', 'ask', 'auto', 'full-access'],
+  gemini: ['default', 'autoEdit', 'auto', 'plan', 'yolo'],
+  pi: []
+} as const satisfies Record<string, readonly string[]>
+export type TaskNewAgent = keyof typeof TASK_NEW_AGENT_MODES
+export const TASK_NEW_AGENTS = Object.keys(TASK_NEW_AGENT_MODES) as TaskNewAgent[]
+
 /** The modes `chat.settings` may switch to (§8.5): Claude's, and a Codex chat's presets. */
 export const CHAT_SETTINGS_MODES = [...TASK_NEW_MODES, 'read-only', 'ask', 'full-access'] as const
 export type ChatSettingsMode = (typeof CHAT_SETTINGS_MODES)[number]
@@ -71,7 +86,10 @@ export interface TaskNewParams {
   projectId: string
   streamId?: string
   prompt: string
-  mode?: TaskNewMode
+  /** `task.agent`: who does the task (absent: Claude). */
+  agent?: TaskNewAgent
+  /** One of the agent's modes ({@link TASK_NEW_AGENT_MODES}); absent: the agent's own default. */
+  mode?: string
   images?: SentImage[]
   start?: TaskNewStart
   /** `task.folder`: no worktree of its own; the task works in its stream's folder. */
@@ -1552,10 +1570,15 @@ export function parseTaskNewParams(params: unknown): TaskNewParams {
   const out: TaskNewParams = { projectId, prompt }
   const streamId = optStr(o, 'streamId')
   if (streamId !== undefined) out.streamId = streamId
+  const agent = optStr(o, 'agent')
+  if (agent !== undefined) {
+    if (!(TASK_NEW_AGENTS as string[]).includes(agent)) fail(`unknown agent ${agent}`)
+    out.agent = agent as TaskNewAgent
+  }
   const mode = optStr(o, 'mode')
   if (mode !== undefined) {
-    if (!(TASK_NEW_MODES as readonly string[]).includes(mode)) fail(`unknown mode ${mode}`)
-    out.mode = mode as TaskNewMode
+    if (!(TASK_NEW_AGENT_MODES[out.agent ?? 'claude'] as readonly string[]).includes(mode)) fail(`unknown mode ${mode} for ${out.agent ?? 'claude'}`)
+    out.mode = mode
   }
   const images = sentImages(o)
   if (images) out.images = images

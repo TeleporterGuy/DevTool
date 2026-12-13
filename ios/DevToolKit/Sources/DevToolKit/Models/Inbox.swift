@@ -18,19 +18,23 @@ public struct Inbox: Codable, Sendable, Equatable {
     /// Codex's ChatGPT plan limits per account (§4.4 `codexLimits`), each
     /// with `isCodex` set; nil when the desktop knows none or doesn't send them.
     public var codexLimits: [InboxPlanLimit]?
+    /// The agents New task can start on this desktop, its default first
+    /// (§4.4 `agents`, `task.agent`); empty from a desktop that only starts Claude.
+    public var agents: [InboxAgent]
     /// Project moves the desktop drives, oldest first (§8.30 `moves`).
     public var moves: [InboxMove]
     /// The host's open secret prompts, oldest first (§8.32 `secrets`).
     public var secrets: [InboxSecretRequest]
 
     public init(desktop: InboxDesktop, generatedAt: Int64, projects: [InboxProject], pinned: [InboxPin] = [],
-                limits: [InboxPlanLimit]? = nil, codexLimits: [InboxPlanLimit]? = nil, moves: [InboxMove] = [], secrets: [InboxSecretRequest] = []) {
+                limits: [InboxPlanLimit]? = nil, codexLimits: [InboxPlanLimit]? = nil, agents: [InboxAgent] = [], moves: [InboxMove] = [], secrets: [InboxSecretRequest] = []) {
         self.desktop = desktop
         self.generatedAt = generatedAt
         self.projects = projects
         self.pinned = pinned
         self.limits = limits
         self.codexLimits = codexLimits?.map { $0.asCodex() }
+        self.agents = agents
         self.moves = moves
         self.secrets = secrets
     }
@@ -44,6 +48,8 @@ public struct Inbox: Codable, Sendable, Equatable {
         // A malformed account drops only itself.
         limits = (try? c.decodeIfPresent([LossyPlanLimit].self, forKey: .limits))?.compactMap(\.value)
         codexLimits = (try? c.decodeIfPresent([LossyPlanLimit].self, forKey: .codexLimits))?.compactMap { $0.value?.asCodex() }
+        // An agent this build doesn't know is skipped: it couldn't send it.
+        agents = ((try? c.decodeIfPresent([InboxAgent].self, forKey: .agents)) ?? []).filter { TaskOp.agentModes[$0.agent] != nil }
         moves = (try? c.decodeIfPresent([InboxMove].self, forKey: .moves)) ?? []
         secrets = (try? c.decodeIfPresent([InboxSecretRequest].self, forKey: .secrets)) ?? []
     }
@@ -71,6 +77,48 @@ public struct Inbox: Codable, Sendable, Equatable {
                 return .stream(stream, project: project)
             }
             return .project(project)
+        }
+    }
+}
+
+/// An agent New task can start on a desktop (§4.4 `agents`), with the modes
+/// it can start in, in the desktop picker's order.
+public struct InboxAgent: Codable, Sendable, Equatable, Identifiable, Hashable {
+    public struct Mode: Codable, Sendable, Equatable, Hashable {
+        public var value: String
+        public var label: String
+        public init(value: String, label: String) {
+            self.value = value
+            self.label = label
+        }
+    }
+
+    /// `claude`, `codex`, `pi` or `gemini`.
+    public var agent: String
+    public var modes: [Mode]
+    public var id: String { agent }
+
+    public init(agent: String, modes: [Mode] = []) {
+        self.agent = agent
+        self.modes = modes
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        agent = try c.decode(String.self, forKey: .agent)
+        // Only the modes the phone may send for this agent.
+        let known = TaskOp.agentModes[agent] ?? []
+        modes = ((try? c.decodeIfPresent([Mode].self, forKey: .modes)) ?? []).filter { known.contains($0.value) }
+    }
+
+    /// "Claude", "Codex", "Pi", "Gemini".
+    public var name: String {
+        switch agent {
+        case "claude": "Claude"
+        case "codex": "Codex"
+        case "pi": "Pi"
+        case "gemini": "Gemini"
+        default: agent.capitalized
         }
     }
 }

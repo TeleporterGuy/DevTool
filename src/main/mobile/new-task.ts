@@ -46,7 +46,7 @@ export function addTaskWithChat(
   streamId?: string,
   ids: () => string = randomUUID,
   now: number = Date.now(),
-  start?: { start?: 'queue' | 'worktree'; mode?: string; streamFolder?: boolean }
+  start?: { start?: 'queue' | 'worktree'; mode?: string; streamFolder?: boolean; agent?: AiTabType }
 ): NewTaskResult {
   const found = newTaskProject(data, projectId)
   if (!found.ok) return found
@@ -67,7 +67,7 @@ export function addTaskWithChat(
   }
   // No worktree of its own, nothing to land: for deploys and the like.
   if (start?.streamFolder && start.start !== 'worktree') extra = { ...extra, sharesStreamWorktree: true }
-  return { ok: true, ...addChatTaskToProject(data, project, prompt, streamId, ids, now, extra) }
+  return { ok: true, ...addChatTaskToProject(data, project, prompt, streamId, ids, now, extra, start?.agent) }
 }
 
 /**

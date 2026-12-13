@@ -70,6 +70,7 @@ import { TaskDiffWatch } from '../task-diff-watch'
 import { PlanLimits } from '../plan-limits'
 import { CodexLimitsPoller } from '../codex-limits'
 import { probeCodexAccount } from '../agent-chat/codex-account'
+import { probeClaudeAccount } from '../claude-chat/claude-account'
 import { registerPlanLimitsHandlers } from '../ipc/plan-limits'
 import { ClaudeModels } from '../claude-models'
 import { registerClaudeModelsHandlers } from '../ipc/claude-models'
@@ -87,7 +88,7 @@ import { MobileMoveFeed } from '../mobile/moves'
 import { moveStreamKinds } from './link/move-streams'
 import type { StreamHandler } from './link/stream'
 import { detectAgentClis } from '../agent-clis'
-import { chatTabAgent, isChatTabType, isRemoteProject, isShellCommandProject, type AiTabType, type TaskForkResult } from '../../shared/types'
+import { CHAT_TAB_LABEL, chatTabAgent, chatTabTypeFor, isChatTabType, isRemoteProject, isShellCommandProject, type AiTabType, type TaskForkResult } from '../../shared/types'
 import {
   archiveTasksInData, archivedTabIds, archivedTaskEntry, doneRetentionCutoff, pruneArchive, syncArchiveCounts, vanishedProjectIds, withArchivedStream,
   withArchivedTasks, type ProjectArchive
@@ -159,7 +160,7 @@ import { registerTokenUsageHandlers } from '../ipc/token-usage'
 import { TokenUsageIndex } from '../token-usage-index'
 import { readCodexModelOptions, readCodexModels, type AgentModel } from '../agent-models'
 import { codexEffortFor, codexStartTier } from '../../shared/codex-options'
-import type { ChatModelOption } from '../../shared/claude-chat'
+import { CHAT_PERMISSION_MODES, CODEX_CHAT_MODES, GEMINI_CHAT_MODES, type ChatModelOption } from '../../shared/claude-chat'
 import type { TokenUsageReport } from '../../shared/token-usage'
 import { closeTask, findClosableTab, landTask, removeTabFromData } from '../mobile/close-task'
 import { setPinInData } from '../mobile/pin'
@@ -186,6 +187,9 @@ import {
   SEND_IMAGES_FEATURE,
   TASK_BUSY_FEATURE,
   TASK_FOLDER_FEATURE,
+  TASK_AGENT_FEATURE,
+  type InboxAgent,
+  type TaskNewAgent,
   CHAT_SETTINGS_FEATURE,
   CHAT_FAST_FEATURE,
   PIN_FEATURE,
@@ -425,6 +429,8 @@ export class HostServices {
   readonly planLimits: PlanLimits
   /** Reads the ChatGPT login's windows now and then while no Codex chat does. */
   private readonly codexLimits: CodexLimitsPoller
+  /** Reads the claude.ai login's windows now and then while no Claude chat does. */
+  private readonly claudeLimits: CodexLimitsPoller
   /** The models Claude Code last offered, for the New task box's model chip. */
   private readonly claudeModels: ClaudeModels
   private readonly geminiModels: ClaudeModels
@@ -455,6 +461,18 @@ export class HostServices {
       },
       report: (account, usage) => this.planLimits.report('codex', account, usage),
       lastRead: () => this.planLimits.lastRead('codex')
+    })
+    // Codex can be the agent in use while Claude's plan still runs: its windows
+    // show on the phone and in the status bar without a Claude chat open.
+    this.claudeLimits = new CodexLimitsPoller({
+      probe: async () => {
+        if (!this.isServer && !this.config.enableClaude) return null
+        const executable = findAgentCli(agentCommandOverride('claude', this.config).trim() || 'claude', getShellEnv())
+        if (!executable) return null
+        return probeClaudeAccount({ executable, env: getShellEnv(), log: (message) => this.logDebug(message) })
+      },
+      report: (account, usage) => this.planLimits.report(undefined, account, usage),
+      lastRead: () => this.planLimits.lastRead(undefined)
     })
     this.onTaskArchived = onTaskArchived ?? (() => {})
     const configDir = env.configDir
@@ -865,6 +883,7 @@ export class HostServices {
       else this.clients.broadcast('plan-limits-changed', this.planLimits.accounts())
     })
     this.codexLimits.start()
+    this.claudeLimits.start()
     this.mobileService = this.createMobileService()
     this.registerEventForwarders()
     void this.taskLanding.reconcile()
@@ -950,7 +969,7 @@ export class HostServices {
         // A phone shows a server as one (SPEC.md §4.3).
         app: `${this.isServer ? SERVER_APP_NAME : 'devtool'}/${this.env.appVersion}`,
         desktopName,
-        features: () => [TASK_NEW_FEATURE, CHAT_SETTINGS_FEATURE, CHAT_FAST_FEATURE, TASK_CLOSE_FEATURE, TASK_CLOSE_CHOICE_FEATURE, TAB_CLOSE_FEATURE, CHAT_IMAGE_FEATURE, CHAT_IMAGE_USER_FEATURE, PIN_FEATURE, TASK_TRIAGE_FEATURE, STREAM_NEW_FEATURE, PROJECT_NEW_FEATURE, BRANCHES_LIST_FEATURE, CHAT_COMMANDS_FEATURE, TASK_LAND_FEATURE, SEND_IMAGES_FEATURE, TASK_BUSY_FEATURE, TASK_FOLDER_FEATURE, QUEUE_FEATURE, CHAT_BASH_FEATURE, CHAT_QUEUE_FEATURE, CHAT_SEARCH_FEATURE, STREAM_RUN_FEATURE, STREAM_RUN_TASK_FEATURE, STREAM_RUN_COMMANDS_FEATURE, STREAM_PUSH_FEATURE, STREAM_COMMANDS_FEATURE, CHAT_TASKS_FEATURE, TOKENS_USAGE_FEATURE, SCHEDULES_FEATURE, TASK_CHILDREN_FEATURE, TASK_DRAFT_FEATURE, CHAT_FORK_FEATURE, CHAT_PLUGINS_FEATURE, CHAT_PLUGINS_CODEX_FEATURE, CHAT_CODEX_PERMISSIONS_FEATURE, PROJECT_MOVE_FEATURE, PROJECT_SECRETS_FEATURE, SECRET_ANSWER_FEATURE],
+        features: () => [TASK_NEW_FEATURE, CHAT_SETTINGS_FEATURE, CHAT_FAST_FEATURE, TASK_CLOSE_FEATURE, TASK_CLOSE_CHOICE_FEATURE, TAB_CLOSE_FEATURE, CHAT_IMAGE_FEATURE, CHAT_IMAGE_USER_FEATURE, PIN_FEATURE, TASK_TRIAGE_FEATURE, STREAM_NEW_FEATURE, PROJECT_NEW_FEATURE, BRANCHES_LIST_FEATURE, CHAT_COMMANDS_FEATURE, TASK_LAND_FEATURE, SEND_IMAGES_FEATURE, TASK_BUSY_FEATURE, TASK_FOLDER_FEATURE, TASK_AGENT_FEATURE, QUEUE_FEATURE, CHAT_BASH_FEATURE, CHAT_QUEUE_FEATURE, CHAT_SEARCH_FEATURE, STREAM_RUN_FEATURE, STREAM_RUN_TASK_FEATURE, STREAM_RUN_COMMANDS_FEATURE, STREAM_PUSH_FEATURE, STREAM_COMMANDS_FEATURE, CHAT_TASKS_FEATURE, TOKENS_USAGE_FEATURE, SCHEDULES_FEATURE, TASK_CHILDREN_FEATURE, TASK_DRAFT_FEATURE, CHAT_FORK_FEATURE, CHAT_PLUGINS_FEATURE, CHAT_PLUGINS_CODEX_FEATURE, CHAT_CODEX_PERMISSIONS_FEATURE, PROJECT_MOVE_FEATURE, PROJECT_SECRETS_FEATURE, SECRET_ANSWER_FEATURE],
         log
       }),
       createInvite: (options) => createInvite(identity.get(), options),
@@ -958,17 +977,20 @@ export class HostServices {
       broadcastState: (state) => this.clients.broadcast(this.isServer ? SERVER_MOBILE_STATE_CHANNEL : 'mobile-state-changed', state),
       log,
       chat: bridge,
-      newTask: async (phoneId, { projectId, streamId, prompt, mode, images, start, streamFolder }) => {
+      newTask: async (phoneId, { projectId, streamId, prompt, agent = 'claude', mode, images, start, streamFolder }) => {
         // A server has no Claude switch: its desktops' settings are theirs.
-        if (!this.isServer && !this.config.enableClaude) {
+        if (agent === 'claude' && !this.isServer && !this.config.enableClaude) {
           return { ok: false, code: AppErrorCode.Unsupported, message: 'Claude is turned off on this desktop' }
+        }
+        if (agent !== 'claude' && !this.mobileAgents().some(a => a.agent === agent)) {
+          return { ok: false, code: AppErrorCode.Unsupported, message: `${CHAT_TAB_LABEL[chatTabTypeFor(agent)]} is turned off on this desktop` }
         }
         if (this.missingFolders.peek().has(projectId)) {
           return { ok: false, code: AppErrorCode.Unsupported, message: 'This project\'s folder is gone. Point it at its new place in DevTool\'s Project settings.' }
         }
         const moving = this.moves.frozenReason(projectId)
         if (moving) return { ok: false, code: AppErrorCode.Unsupported, message: moving }
-        const added = addTaskWithChat(this.projectsStore.peek(), projectId, prompt, streamId, undefined, undefined, { start, mode, streamFolder })
+        const added = addTaskWithChat(this.projectsStore.peek(), projectId, prompt, streamId, undefined, undefined, { start, mode, streamFolder, agent })
         if (!added.ok) return added
         this.commitProjects(added.data)
         this.nameTaskInBackground(projectId, added.taskId, prompt)
@@ -991,7 +1013,9 @@ export class HostServices {
         // reported: the phone opens the chat either way and sees its state there,
         // where a retry of task.new would only make a second task.
         try {
-          await bridge.startTask(phoneId, added.tabId, prompt, mode, images)
+          // Another agent starts as the desktop's prompt boxes last started it (Codex's model, effort and Fast too).
+          if (agent !== 'claude') await this.applyChatStartSettings(projectId, added.taskId, added.tabId, mode)
+          await bridge.startTask(phoneId, added.tabId, prompt, agent === 'claude' ? mode : undefined, images)
         } catch (err) {
           log(`task.new start tab=${added.tabId} error=${err instanceof Error ? err.message : String(err)}`)
         }
@@ -1078,6 +1102,7 @@ export class HostServices {
       },
       taskDiffs: this.taskDiffs,
       planLimits: { peek: () => this.planLimits.accounts(), subscribe: (listener) => this.planLimits.subscribe(listener) },
+      agents: { peek: () => this.mobileAgents(), subscribe: (listener) => this.onConfigChanged(() => listener()) },
       newProject: async ({ name }) => {
         let directory: string
         try {
@@ -1558,6 +1583,16 @@ export class HostServices {
 
   /** A chat task main just added: start its runtime and send the first prompt, no window needed. */
   private async sendFirstChatPrompt(projectId: string, taskId: string, tabId: string, prompt: string, permissionMode?: string, model?: string): Promise<void> {
+    const { project, task, tab } = await this.applyChatStartSettings(projectId, taskId, tabId, permissionMode, model)
+    await this.sendToAgentTab(project, task, tab, prompt)
+  }
+
+  /**
+   * A chat task main just added, before its first prompt: its mode (else the one
+   * the prompt boxes last used for its agent), and for Codex the model, effort
+   * and Fast they last picked.
+   */
+  private async applyChatStartSettings(projectId: string, taskId: string, tabId: string, permissionMode?: string, model?: string): Promise<{ project: Project; task: Task; tab: Tab }> {
     const project = this.projectsStore.peek().projects.find(p => p.id === projectId)
     const task = findTaskInProject(project, taskId)
     const tab = task ? taskTabs(task).find(t => t.id === tabId) : undefined
@@ -1579,7 +1614,29 @@ export class HostServices {
       if (codex.effort) await this.chatManager.setEffort(tab.id, codex.effort)
       if (codex.serviceTier) await this.chatManager.setServiceTier(tab.id, codex.serviceTier)
     }
-    await this.sendToAgentTab(project, task, tab, prompt)
+    return { project, task, tab }
+  }
+
+  /**
+   * The agents a phone's New task can start here (§4.4 `agents`): the one the
+   * prompt boxes last started first, then the others turned on. A server has no
+   * switches, so it offers the ones whose CLI it finds.
+   */
+  private mobileAgents(): InboxAgent[] {
+    const all: TaskNewAgent[] = ['claude', 'codex', 'gemini', 'pi']
+    const on = (agent: TaskNewAgent): boolean => {
+      if (this.isServer) return agent === 'claude' || !!findAgentCli(agentCommandFor(agent, this.config, getShellEnv()), getShellEnv())
+      return agent === 'claude' ? this.config.enableClaude : agent === 'codex' ? this.config.enableCodex : agent === 'gemini' ? this.config.enableGemini : this.config.enablePi
+    }
+    const last = this.config.promptBoxAgent.replace(/-chat$/, '') as TaskNewAgent
+    const ordered = all.includes(last) ? [last, ...all.filter(a => a !== last)] : all
+    const modes = (agent: TaskNewAgent): InboxAgent['modes'] => {
+      const list = agent === 'claude' ? CHAT_PERMISSION_MODES : agent === 'codex' ? CODEX_CHAT_MODES : agent === 'gemini' ? GEMINI_CHAT_MODES : []
+      return list.map(({ value, label }) => ({ value, label }))
+    }
+    const agents = ordered.filter(on).map(agent => ({ agent, modes: modes(agent) }))
+    // Only Claude: an older inbox says as much without the field.
+    return agents.length === 1 && agents[0].agent === 'claude' ? [] : agents
   }
 
   /** The Codex picks a task started without a window takes: the remembered ones, a named model winning over the remembered one. */
@@ -1684,6 +1741,7 @@ export class HostServices {
     await this.externalMcp?.stop()
     this.taskUsage.stop()
     this.codexLimits.stop()
+    this.claudeLimits.stop()
     this.missingFoldersUnsub?.()
     this.missingFolders.stop()
     this.taskDiffs.stop()

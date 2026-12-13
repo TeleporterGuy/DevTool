@@ -84,9 +84,9 @@ struct NewTaskToolbarButton: View {
 }
 
 /// "New task" (§8.3, §8.4), project first: the project, its stream, the
-/// agent (a Claude chat: what `task.new` starts), a permission mode, the
+/// agent (a Claude chat, or the desktop's other agents with `task.agent`), its mode, the
 /// first prompt and pictures to go with it. The stream defaults to the one the project was last used
-/// in. The desktop names the task after the prompt and starts Claude on it in
+/// in. The desktop names the task after the prompt and starts the agent on it in
 /// the stream's folder; the chat opens as soon as the task shows up in the inbox.
 struct NewTaskSheet: View {
     static let lastProjectKey = "newTask.lastProject"
@@ -96,12 +96,16 @@ struct NewTaskSheet: View {
     let target: NewTaskTarget
 
     @AppStorage(NewTaskSheet.lastProjectKey) private var lastProject = ""
+    /// The agent last picked here (`task.agent`), preferred while the desktop offers it.
+    @AppStorage("newTask.lastAgent") private var lastAgent = ""
+    /// The picked agent; "" until the desktop's list is known (Claude, without the field).
+    @State private var agent = ""
     @State private var selection: NewTaskProject?
     /// nil until a project is picked; then its default stream.
     @State private var streamId: String?
     @State private var prompt = ""
     @State private var images: [PickedImage] = []
-    /// "" leaves Claude's own default mode.
+    /// "" leaves the agent's own default mode.
     @State private var mode = ""
     @State private var sending = false
     @State private var error: String?
@@ -172,23 +176,36 @@ struct NewTaskSheet: View {
                         }
                     }
                     Section {
-                        // `task.new` starts a Claude chat; other agents start on the desktop.
-                        LabeledContent("Agent") {
-                            HStack(spacing: 6) {
-                                Image(systemName: "bubble.left")
-                                Text("Claude chat")
+                        let agents = offeredAgents
+                        if agents.isEmpty {
+                            // A desktop without `task.agent` starts a Claude chat.
+                            LabeledContent("Agent") {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "bubble.left")
+                                    Text("Claude chat")
+                                }
                             }
-                        }
-                        Picker("Mode", selection: $mode) {
-                            Text("Default").tag("")
-                            ForEach(TaskOp.modes, id: \.self) { value in
-                                Text(PermissionModes.labels[value] ?? value).tag(value)
+                        } else {
+                            Picker("Agent", selection: $agent) {
+                                ForEach(agents) { option in
+                                    Label(option.name, systemImage: Self.agentSymbol(option.agent)).tag(option.agent)
+                                }
                             }
+                            .disabled(sending)
                         }
-                        .disabled(sending)
+                        let modes = agentModes
+                        if !modes.isEmpty {
+                            Picker("Mode", selection: $mode) {
+                                Text("Default").tag("")
+                                ForEach(modes, id: \.value) { option in
+                                    Text(option.label).tag(option.value)
+                                }
+                            }
+                            .disabled(sending)
+                        }
                     }
                     Section {
-                        PromptTextView(text: $prompt, focused: $focused, placeholder: "What should Claude work on?",
+                        PromptTextView(text: $prompt, focused: $focused, placeholder: "What should \(agentName) work on?",
                                        disabled: sending, onPasteImages: pasteImages)
                             .id(Self.promptId)
                         if !images.isEmpty {
@@ -257,6 +274,7 @@ struct NewTaskSheet: View {
             .onAppear {
                 if selection == nil { selection = defaultProject(desktops) }
                 if streamId == nil || selectedStream == nil { streamId = selectedProject?.defaultStream?.id }
+                pickAgent()
                 focused = true
                 #if DEBUG
                 if let name = LaunchOptions.current.demoNewProject, let desktop = newProjectDesktop(desktops) {
@@ -268,6 +286,12 @@ struct NewTaskSheet: View {
             .onChange(of: selection) {
                 // Another project: its own most recently used stream.
                 streamId = selectedProject?.defaultStream?.id
+                pickAgent()
+            }
+            .onChange(of: offeredAgents) { pickAgent() }
+            .onChange(of: agent) { old, new in
+                // Each agent has modes of its own.
+                if old != new { mode = "" }
             }
             .sheet(item: $newStream) { target in
                 NewStreamSheet(target: target, streams: selectedProject?.streams ?? []) { created in
@@ -462,6 +486,41 @@ struct NewTaskSheet: View {
         return "project folder"
     }
 
+    /// The agents the picked desktop can start (`task.agent`), its default first;
+    /// empty for one that only starts Claude.
+    private var offeredAgents: [InboxAgent] {
+        guard let selection, model.supports(DesktopFeature.taskAgent, on: selection.desktopId) else { return [] }
+        return model.inboxes[selection.desktopId]?.agents ?? []
+    }
+
+    /// The picked agent while the desktop offers it.
+    private var pickedAgent: InboxAgent? { offeredAgents.first { $0.agent == agent } }
+
+    private var agentName: String { pickedAgent?.name ?? "Claude" }
+
+    /// The modes the Mode picker offers: the picked agent's, else Claude's.
+    private var agentModes: [InboxAgent.Mode] {
+        if let pickedAgent { return pickedAgent.modes }
+        return TaskOp.modes.map { InboxAgent.Mode(value: $0, label: PermissionModes.labels[$0] ?? $0) }
+    }
+
+    /// Keep the pick while the desktop offers it; else the last one picked here, else its default.
+    private func pickAgent() {
+        let agents = offeredAgents
+        guard !agents.isEmpty else { agent = ""; return }
+        if agents.contains(where: { $0.agent == agent }) { return }
+        agent = agents.first { $0.agent == lastAgent }?.agent ?? agents[0].agent
+    }
+
+    static func agentSymbol(_ agent: String) -> String {
+        switch agent {
+        case "codex": TabType.codex.symbol
+        case "pi": TabType.pi.symbol
+        case "gemini": TabType.gemini.symbol
+        default: "bubble.left"
+        }
+    }
+
     private var trimmed: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var offline: Bool { selection.map { model.isOffline($0.desktopId) } ?? true }
     /// The picked desktop takes pictures with `task.new`.
@@ -499,10 +558,11 @@ struct NewTaskSheet: View {
             // A stream that has gone since the picker was filled: let the desktop pick.
             let route = try await model.newTask(
                 desktopId: selection.desktopId, projectId: selection.projectId, streamId: targetStreamId,
-                prompt: trimmed, mode: mode.isEmpty ? nil : mode, images: encoded, start: start,
+                prompt: trimmed, agent: pickedAgent?.agent, mode: mode.isEmpty ? nil : mode, images: encoded, start: start,
                 streamFolder: inStreamFolder && start != .worktree
             )
             lastProject = selection.id
+            if let pickedAgent { lastAgent = pickedAgent.agent }
             dismiss()
             // RootView waits for the task to appear in the inbox, then pushes the chat.
             // A queued one waits in Snoozed instead: there is nothing to watch yet.
