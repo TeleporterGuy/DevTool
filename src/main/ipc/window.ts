@@ -1,6 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, nativeTheme, shell } from 'electron'
 import type { AppConfig, ExternalEditor, WindowViewState } from '../../shared/types'
 import { detectExternalEditors, openFolderInEditor } from '../external-ide'
+import { openImageViewer } from '../image-viewer'
 import { resolveSafeProjectPath } from '../project-fs-path'
 import type { IpcContext, IpcRegistrar } from './registrar'
 import { optSafeId, str, windowViewState } from './schemas'
@@ -75,6 +76,11 @@ export function registerWindowHandlers(ipc: IpcRegistrar<WindowIpcContext>, deps
     return undefined
   })
   ipc.handle('clipboard-read-text', [], () => clipboard.readText())
+  ipc.handle('open-image', [v.string({
+    max: 12_000_000,
+    pattern: /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/,
+    patternName: 'a base64 image'
+  })], (ctx, url) => openImageViewer(ctx.window, url))
   ipc.handle('open-external', [str], async (_event, url) => {
     await shell.openExternal(parseExternalUrl(url).toString())
   })

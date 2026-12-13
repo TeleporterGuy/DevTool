@@ -14,6 +14,7 @@ function copyMainAssets(): Plugin {
     writeBundle(options) {
       const outDir = options.dir ?? resolve('out/main')
       mkdirSync(outDir, { recursive: true })
+      copyFileSync(resolve('resources/image-viewer.html'), resolve(outDir, 'image-viewer.html'))
       copyFileSync(
         resolve('resources/pi-status-extension.mjs'),
         resolve(outDir, 'pi-status-extension.mjs')

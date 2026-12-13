@@ -20,9 +20,9 @@ describe('user message images', () => {
     const container = show({ kind: 'user', id: 'u1', text: 'look', images: 2, pictures: [png, png] }, folded)
     expect(container.textContent).not.toContain('2 images')
     expect(container.querySelectorAll('img')).toHaveLength(2)
-    fireEvent.click(screen.getAllByTitle('Show full size')[0])
+    fireEvent.click(screen.getAllByTitle('Show preview')[0])
     expect(container.querySelectorAll('img')).toHaveLength(3)
-    fireEvent.click(screen.getAllByTitle('Hide')[0])
+    fireEvent.click(screen.getAllByTitle('Hide preview')[0])
     expect(container.querySelectorAll('img')).toHaveLength(2)
   })
 

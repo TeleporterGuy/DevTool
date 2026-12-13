@@ -1,5 +1,5 @@
 import React, { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronRight, CircleSlash, GitFork, X } from 'lucide-react'
+import { Check, ChevronRight, CircleSlash, ExternalLink, GitFork, X } from 'lucide-react'
 import type { ChatBashItem, ChatImage, ChatItem, ChatTask, ChatToolItem } from '../../../shared/claude-chat'
 import { firstLine } from '../../../shared/agent-activity'
 import { buildTimeline, summarizeGroup, type TimelineRow } from './timelineRows'
@@ -357,6 +357,7 @@ const ToolRow = memo(function ToolRow({ tool, inGroup }: { tool: ChatToolItem; i
 /** Images in one row of thumbnails; click one to see it full width below. */
 function ToolImages({ images, className = 'ml-5 mt-1 mb-1.5' }: { images: ChatImage[]; className?: string }): React.ReactElement {
   const [expanded, setExpanded] = useState<number | null>(null)
+  const [failed, setFailed] = useState(false)
   const urls = useMemo(() => images.map((image) => `data:${image.mediaType};base64,${image.data}`), [images])
   const shown = expanded !== null ? urls[expanded] : undefined
   return (
@@ -367,17 +368,31 @@ function ToolImages({ images, className = 'ml-5 mt-1 mb-1.5' }: { images: ChatIm
             key={index}
             type="button"
             className={`block rounded-md cursor-zoom-in ${index === expanded ? 'ring-1 ring-accent' : ''}`}
-            title={index === expanded ? 'Hide' : 'Show full size'}
-            onClick={() => setExpanded(index === expanded ? null : index)}
+            title={index === expanded ? 'Hide preview' : 'Show preview'}
+            onClick={() => { setFailed(false); setExpanded(index === expanded ? null : index) }}
           >
             <img src={url} alt="" className="h-24 w-auto max-w-60 rounded-md border-[0.5px] border-border object-contain" />
           </button>
         ))}
       </div>
       {shown && (
-        <button type="button" className="block max-w-full cursor-zoom-out" title="Hide" onClick={() => setExpanded(null)}>
-          <img src={shown} alt="" className="max-w-full rounded-md border-[0.5px] border-border" />
-        </button>
+        <>
+          <button
+            type="button"
+            className="block self-start max-w-full cursor-zoom-in"
+            title="Open at 100% in a new window"
+            onClick={() => {
+              setFailed(false)
+              void window.api.openImage(shown).catch(() => setFailed(true))
+            }}
+          >
+            <span className="flex items-center gap-1 mb-1 text-xs text-text-muted hover:text-text" data-find-skip>
+              <ExternalLink size={12} /> Open at 100%
+            </span>
+            <img src={shown} alt="" className="max-w-full rounded-md border-[0.5px] border-border" />
+          </button>
+          {failed && <span role="alert" className="text-xs text-text-muted">Couldn’t open the image window.</span>}
+        </>
       )}
     </div>
   )

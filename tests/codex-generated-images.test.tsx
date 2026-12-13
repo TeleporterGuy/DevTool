@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import React from 'react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { codexHistoryRows, codexItemRows } from '../src/main/agent-chat/codex-translate'
 import Timeline from '../src/renderer/components/claude-chat/Timeline'
 import { emptyChatState, reduceChat, RESULT_IMAGE_CHARS } from '../src/shared/claude-chat'
 
 void React
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const generation = { type: 'imageGeneration', id: 'g', status: 'completed', result: 'iVBORw0KGgo=', savedPath: '/image.png' }
 
@@ -25,7 +25,7 @@ describe('Codex generated images', () => {
 
   it.each([false, true])('restores clickable previews beside the answer (folded %s)', (folded) => {
     const items = codexHistoryRows([{ items: [
-      generation, { ...generation, id: 'g2' }, { ...generation, id: 'g3' },
+      generation, { ...generation, id: 'g2', result: 'QUJD' }, { ...generation, id: 'g3' },
       { type: 'agentMessage', id: 'a', text: 'Which design?' }
     ] }])
     const { container } = render(<Timeline items={items} busy={false} compacting={false} waiting={false} onOpenLink={() => {}} folded={folded} />)
@@ -35,8 +35,12 @@ describe('Codex generated images', () => {
       fireEvent.click(container.querySelector('button')!)
       expect(container.querySelectorAll('img')).toHaveLength(3)
     }
-    fireEvent.click(screen.getAllByTitle('Show full size')[1])
+    fireEvent.click(screen.getAllByTitle('Show preview')[1])
     expect(container.querySelectorAll('img')).toHaveLength(4)
+    const openImage = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('api', { openImage })
+    fireEvent.click(screen.getByText('Open at 100%'))
+    expect(openImage).toHaveBeenCalledWith('data:image/png;base64,QUJD')
   })
 
   it('falls back to the saved path for file-only or oversized results and skips failed previews', () => {
