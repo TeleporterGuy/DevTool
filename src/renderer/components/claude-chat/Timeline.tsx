@@ -383,6 +383,14 @@ function ToolImages({ images, className = 'ml-5 mt-1 mb-1.5' }: { images: ChatIm
   )
 }
 
+/** Generated images are part of the answer even when the work is folded. */
+function GeneratedImages({ work }: { work: ChatItem[] }): React.ReactElement | null {
+  const images = useMemo(() => work.flatMap((item) =>
+    item.kind === 'tool' && item.name === 'ImageGeneration' ? item.images ?? [] : []
+  ), [work])
+  return images.length ? <ToolImages images={images} className="my-1" /> : null
+}
+
 function ToolGroup({ tools }: { tools: ChatToolItem[] }): React.ReactElement {
   const [open, setOpen] = useState(false)
   const { taskTools, focus } = useContext(TimelineContext)
@@ -507,15 +515,18 @@ const TurnBlock = memo(function TurnBlock({ turnKey, turn, compacting, waiting, 
   onStopTask?: (taskId: string) => void
 }): React.ReactElement {
   const card = (key: string, segment: Segment & { background?: boolean }): React.ReactElement => (
-    <ProgressCard
-      turnKey={key}
-      turn={segment}
-      compacting={compacting}
-      waiting={waiting}
-      since={segment.background ? segment.startedAt : since ?? segment.startedAt}
-      backgroundTasks={segment.background ? backgroundTasks : NO_TASKS}
-      onStopTask={onStopTask}
-    />
+    <>
+      <ProgressCard
+        turnKey={key}
+        turn={segment}
+        compacting={compacting}
+        waiting={waiting}
+        since={segment.background ? segment.startedAt : since ?? segment.startedAt}
+        backgroundTasks={segment.background ? backgroundTasks : NO_TASKS}
+        onStopTask={onStopTask}
+      />
+      <GeneratedImages work={segment.work} />
+    </>
   )
   return (
     <>
@@ -574,6 +585,7 @@ function FoldedWork({ turnKey, turn, line, withAnswer = false }: {
         <span className="truncate text-text-muted" title={line}>{line ?? foldedLine(turn)}</span>
         {failed && <span className="ml-auto pl-3 shrink-0 text-xs text-text-subtle" data-find-skip>some calls failed</span>}
       </button>
+      {!open && <GeneratedImages work={turn.work} />}
       {open && (
         <div className="ml-1.5 mt-1 mb-1 flex flex-col gap-1.5 border-l border-border pl-3">
           {rows.map((row) => <Row key={row.key} row={row} />)}

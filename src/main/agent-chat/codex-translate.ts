@@ -225,6 +225,19 @@ export function codexItemRows(raw: unknown): ChatItem[] {
       const query = str(item.query) ?? str(obj(item.action)?.query) ?? ''
       return [tool(id, 'WebSearch', { query }, 'done')]
     }
+    case 'imageGeneration': {
+      const status = codexStatus(item.status)
+      const path = str(item.savedPath)
+      // The app-server sends the generated PNG as raw base64. Keep it out
+      // of tool input, search text and hooks, and never read a supplied path.
+      const image = status === 'done' ? imageBlock({ source: { type: 'base64', data: item.result } }) : undefined
+      if (status === 'done' && !image) {
+        return [{ kind: 'notice', id, tone: 'warning', text: path ? `Generated image saved to ${path}` : 'Generated image preview unavailable' }]
+      }
+      const label = status === 'running' ? 'Generating image' : image ? 'Generated image' : 'Image generation failed'
+      return [{ kind: 'tool', id, name: 'ImageGeneration', label, input: {}, status,
+        ...(image ? { images: [image] } : {}), ...(path ? { result: path } : {}) }]
+    }
     case 'imageView':
       return [tool(id, 'Read', { file_path: str(item.path) ?? '' }, 'done')]
     case 'collabAgentToolCall': {
