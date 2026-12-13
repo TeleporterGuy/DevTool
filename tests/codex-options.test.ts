@@ -18,7 +18,7 @@ import {
 } from '../src/shared/codex-options'
 import { codexConfigValue, readCodexModelOptions } from '../src/main/agent-models'
 import { initialPromptArgs } from '../src/renderer/components/promptBox'
-import { withCodexPicks } from '../src/renderer/components/desk/deskStart'
+import { withCodexFast } from '../src/renderer/components/desk/deskStart'
 import { viewSettings } from '../src/main/mobile/chat-view'
 import type { NewTaskSubmission } from '../src/renderer/components/newTask'
 
@@ -108,21 +108,24 @@ describe('terminal Codex', () => {
   })
 })
 
-describe('the desk starts Codex on the remembered picks', () => {
-  const submission = (agent: 'codex-chat' | 'claude-chat', mode?: string): NewTaskSubmission => ({
+describe('Codex quick tasks', () => {
+  const submission: NewTaskSubmission = {
     target: { kind: 'project', projectId: 'p' },
-    start: { agent, prompt: { text: 'go', ...(mode ? { mode } : {}) } }
-  })
+    start: { agent: 'codex-chat', prompt: { text: 'go', mode: 'auto' } }
+  }
   const config = { promptBoxCodexMode: 'full-access', promptBoxCodexModel: 'astra', promptBoxCodexEffort: 'ultra', promptBoxCodexFast: true }
 
-  it('adds model, effort, Fast and mode', () => {
-    expect(withCodexPicks(submission('codex-chat'), config, MODELS).start?.prompt)
-      .toEqual({ text: 'go', mode: 'full-access', model: 'astra', effort: 'ultra', serviceTier: 'priority' })
+  it('uses only Fast from the full form and checks the default model for support', () => {
+    expect(withCodexFast(submission, config, MODELS).start?.prompt)
+      .toEqual({ text: 'go', mode: 'auto', serviceTier: 'priority' })
+    const noFastDefault = MODELS.map(m => m.isDefault ? { ...m, serviceTiers: [] } : m)
+    expect(withCodexFast(submission, config, noFastDefault)).toEqual(submission)
+    expect(withCodexFast(submission, { promptBoxCodexFast: false }, MODELS)).toEqual(submission)
   })
 
-  it('keeps Autopilot\'s auto mode and leaves other agents alone', () => {
-    expect(withCodexPicks(submission('codex-chat', 'auto'), config, MODELS).start?.prompt.mode).toBe('auto')
-    expect(withCodexPicks(submission('claude-chat'), config, MODELS)).toEqual(submission('claude-chat'))
+  it('leaves other agents alone', () => {
+    const claude: NewTaskSubmission = { ...submission, start: { agent: 'claude-chat', prompt: { text: 'go' } } }
+    expect(withCodexFast(claude, config, MODELS)).toEqual(claude)
   })
 })
 

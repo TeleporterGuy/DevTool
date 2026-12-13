@@ -210,7 +210,9 @@ describe('Autopilot on a start', () => {
     expect(autopilotAvailable(devtool, 'claude-chat')).toBe(true)
     expect(autopilotAvailable(server, 'claude-chat')).toBe(false)
     expect(deskSubmission(devtool, beta, 'codex-chat', 'fix it', on)).toMatchObject({ autopilot: { review: true }, start: { prompt: { mode: 'auto' } } })
-    expect(deskSubmission(devtool, beta, 'codex-chat', 'fix it', AUTOPILOT_OFF).start?.prompt.mode).toBeUndefined()
+    for (const agent of ['codex-chat', 'codex'] as const) {
+      expect(deskSubmission(devtool, beta, agent, 'fix it', AUTOPILOT_OFF).start?.prompt).toEqual({ text: 'fix it', mode: 'auto' })
+    }
     expect(autopilotAvailable(devtool, 'codex-chat')).toBe(true)
     expect(autopilotAvailable(devtool, 'pi-chat')).toBe(true)
     expect(autopilotAvailable(devtool, 'pi')).toBe(false)

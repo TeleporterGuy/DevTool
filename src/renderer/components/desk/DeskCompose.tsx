@@ -3,17 +3,16 @@ import { ArrowUp } from 'lucide-react'
 import { isChatTabType, type AppConfig, type DeskScope, type Project } from '../../../shared/types'
 import ProjectTileBadge from '../ProjectTileBadge'
 import { PROMPT_BOX_AGENT_LABEL, isCodexAgent } from '../promptBox'
-import ChipMenu from '../claude-chat/ChipMenu'
-import { CodexChips, modeLabel, modeOptions } from '../promptChips'
+import { FastChip } from '../claude-chat/FastChip'
 import { useCodexModels } from '../../claudeModels'
 import { useApp } from '../../context/AppContext'
-import { rememberCodexPatch, resolveCodexPicks, rememberedCodexPicks } from '../../../shared/codex-options'
+import { codexDefaultModelOption, codexFastTier } from '../../../shared/codex-options'
 import type { NewTaskSubmission } from '../newTask'
 import { useMenuPosition, type MenuAnchor } from '../../hooks/useMenuPosition'
 import { formatShortcutForApp } from '../../../shared/shortcut-label'
 import { composeTarget } from './deskInbox'
 import { deskEvents } from './deskEvents'
-import { autopilotAvailable, busyChoices, busyInSameFolder, canQueueStart, effectiveBusyChoice, type BusyChoice, deskAgents, deskSubmission, mentionAt, readLastWhere, whereOptions, whereScope, whereStream, withCodexPicks, writeLastWhere, type WhereOption } from './deskStart'
+import { autopilotAvailable, busyChoices, busyInSameFolder, canQueueStart, effectiveBusyChoice, type BusyChoice, deskAgents, deskSubmission, mentionAt, readLastWhere, whereOptions, whereScope, whereStream, withCodexFast, writeLastWhere, type WhereOption } from './deskStart'
 import { paletteEvents } from '../../palette/paletteEvents'
 import { useAllTabStatuses } from '../../context/TabStatusContext'
 import SameFolderWarning from './SameFolderWarning'
@@ -64,14 +63,9 @@ export default function DeskCompose({ projects, scope, config, theme, onCompose 
   // A moving project takes no new tasks: the text stays until it is there.
   const frozen = useMoveFreeze(target?.project.id)
   const { agent, isDefault } = deskAgents(config, target?.project, null)
-  // Codex's picks are Settings-like here: a change is remembered at once, and every Codex start takes them.
   const { updateConfig } = useApp()
   const codexModels = useCodexModels()
-  const codexPicks = resolveCodexPicks(codexModels, rememberedCodexPicks(config))
-  const setCodexPick = (patch: Partial<typeof codexPicks>): void => {
-    updateConfig(rememberCodexPatch({ ...codexPicks, ...patch }))
-    inputRef.current?.focus()
-  }
+  const fastTier = isCodexAgent(agent) && codexFastTier(codexDefaultModelOption(codexModels))
   const canAutopilot = autopilotAvailable(target?.project, agent)
   // Only the chat view takes images; aiming elsewhere hides them rather than dropping them.
   const takesImages = !!agent && isChatTabType(agent)
@@ -141,9 +135,9 @@ export default function DeskCompose({ projects, scope, config, theme, onCompose 
     writeLastWhere(target.project, target.stream)
     const autopilot = onAutopilot && canAutopilot
     if (choice === 'queue' && !autopilot) {
-      onCompose({ ...withCodexPicks(deskSubmission(target.project, target.stream, agent, prompt), config, codexModels), queue: true })
+      onCompose({ ...withCodexFast(deskSubmission(target.project, target.stream, agent, prompt), config, codexModels), queue: true })
     } else {
-      const submission = withCodexPicks(deskSubmission(target.project, target.stream, agent, prompt, autopilot ? { on: true, review: config.autopilotReview } : null, toChatImages(images)), config, codexModels)
+      const submission = withCodexFast(deskSubmission(target.project, target.stream, agent, prompt, autopilot ? { on: true, review: config.autopilotReview } : null, toChatImages(images)), config, codexModels)
       onCompose(choice === 'worktree' ? { ...submission, ownWorktree: true } : submission)
     }
     edit('', 0)
@@ -193,18 +187,6 @@ export default function DeskCompose({ projects, scope, config, theme, onCompose 
         }}
         data-testid="desk-compose-input"
       />
-      {isCodexAgent(agent) && (
-        <div className="flex gap-0.5 items-center flex-wrap -ml-1" data-testid="desk-compose-codex">
-          <ChipMenu label={`Model: ${codexPicks.model ? codexModels.find((m) => m.value === codexPicks.model)?.displayName ?? codexPicks.model : 'Default'}`} title="Codex model" placement="down"
-            options={[{ value: '', label: 'Default', description: 'What your Codex config picks' }, ...codexModels.map((m) => ({ value: m.value, label: m.displayName, ...(m.description ? { description: m.description } : {}) }))]}
-            value={codexPicks.model} onChange={(model) => setCodexPick({ model })} />
-          <ChipMenu label={`Mode: ${modeLabel(config.promptBoxCodexMode ?? '', 'codex')}`} title="Codex mode (⌘↵ on Autopilot works in Auto)" placement="down"
-            options={modeOptions('codex')} value={config.promptBoxCodexMode ?? ''}
-            onChange={(mode) => { updateConfig({ promptBoxCodexMode: mode }); inputRef.current?.focus() }} />
-          <CodexChips models={codexModels} model={codexPicks.model} effort={codexPicks.effort} fast={codexPicks.fast} showModel={false} placement="down"
-            onModel={(model) => setCodexPick({ model })} onEffort={(effort) => setCodexPick({ effort })} onFast={(fast) => setCodexPick({ fast })} />
-        </div>
-      )}
       <div className="flex gap-1.5 items-center min-w-0">
         <button
           type="button"
@@ -230,6 +212,16 @@ export default function DeskCompose({ projects, scope, config, theme, onCompose 
           </span>
         )}
         <span className="flex-1" />
+        {fastTier && (
+          <FastChip
+            on={config.promptBoxCodexFast}
+            description={fastTier.description}
+            onChange={(fast) => {
+              updateConfig({ promptBoxCodexFast: fast })
+              inputRef.current?.focus()
+            }}
+          />
+        )}
         <button
           type="button"
           className="shrink-0 px-1.5 py-px rounded-md border-0 bg-transparent text-xs text-text-muted cursor-pointer hover:text-text hover:bg-surface-3 whitespace-nowrap"

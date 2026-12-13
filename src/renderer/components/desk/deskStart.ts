@@ -4,7 +4,7 @@ import type { ChatImage } from '../../../shared/claude-chat'
 import { canHaveMainTaskWorktrees, findMainStream, streamDirectory, streamGivesTaskWorktrees, taskDirectory, taskWorktreesSupported } from '../../../shared/streams'
 import { isTaskWorking, type StatusOf } from '../sidebar/closeRules'
 import { availablePromptAgents, isCodexAgent, pickPromptAgent } from '../promptBox'
-import { codexStartPrompt, rememberedCodexPicks, resolveCodexPicks } from '../../../shared/codex-options'
+import { codexStartTier } from '../../../shared/codex-options'
 import type { ChatModelOption } from '../../../shared/claude-chat'
 import type { NewTaskSubmission } from '../newTask'
 import { autopilotSupported } from '../../../shared/autopilot'
@@ -95,11 +95,7 @@ export function deskAgents(
   return { agents, agent, isDefault: agent === preferred }
 }
 
-/**
- * A task on `prompt` in `project` (and `stream`), in auto mode (decision 2 of
- * the redesign); no agent → a terminal running it. `autopilot` and `images`
- * hold only for a Claude chat (Autopilot also needs a project it can run in).
- */
+/** Quick tasks use Auto for Claude and Codex. Only chats take images and Autopilot. */
 export function deskSubmission(
   project: Project,
   stream: Stream | undefined,
@@ -108,8 +104,6 @@ export function deskSubmission(
   autopilot?: DeskAutopilot | null,
   images?: readonly ChatImage[]
 ): NewTaskSubmission {
-  const chat = agent === 'claude-chat'
-  // Any chat takes pictures and Autopilot; the mode picker is Claude's.
   const anyChat = !!agent && agent.endsWith('-chat')
   const onAutopilot = !!autopilot?.on && anyChat && autopilotSupported(project)
   const loop = onAutopilot && autopilot?.loop && loopAvailable(project, stream) ? normalizeLoopSettings(autopilot.loop) : null
@@ -121,9 +115,7 @@ export function deskSubmission(
     ...(agent
       ? { start: { agent, prompt: {
           text: prompt,
-          // Claude starts in auto mode; Codex on Autopilot in its own auto preset (in its folder, never asking), or its
-          // first question would hand the task straight back. Pi has no modes.
-          ...(chat || agent === 'claude' || (onAutopilot && agent === 'codex-chat') ? { mode: 'auto' as const } : {}),
+          ...(agent === 'claude-chat' || agent === 'claude' || isCodexAgent(agent) ? { mode: 'auto' as const } : {}),
           ...(anyChat && images?.length ? { images: [...images] } : {})
         } } }
       : { terminal: { command: prompt } })
@@ -131,19 +123,19 @@ export function deskSubmission(
 }
 
 /**
- * A Codex task from the desk's box or the ⌘K bar starts on the picks the prompt
- * boxes remember: model, effort, Fast, and the mode (Autopilot's auto wins).
+ * Quick tasks share only the Fast switch with the full form. Resolve it
+ * against Codex's default model, leaving model and effort unspecified.
  */
-export function withCodexPicks(
+export function withCodexFast(
   submission: NewTaskSubmission,
-  config: Partial<Pick<AppConfig, 'promptBoxCodexMode' | 'promptBoxCodexModel' | 'promptBoxCodexEffort' | 'promptBoxCodexFast'>>,
+  config: Partial<Pick<AppConfig, 'promptBoxCodexFast'>>,
   models: readonly ChatModelOption[]
 ): NewTaskSubmission {
   const start = submission.start
   if (!start || !isCodexAgent(start.agent)) return submission
-  const mode = start.prompt.mode ?? (config.promptBoxCodexMode || undefined)
-  const picks = codexStartPrompt(models, resolveCodexPicks(models, rememberedCodexPicks(config)))
-  return { ...submission, start: { ...start, prompt: { ...start.prompt, ...(mode ? { mode } : {}), ...picks } } }
+  const serviceTier = codexStartTier(models, '', config.promptBoxCodexFast)
+  if (!serviceTier) return submission
+  return { ...submission, start: { ...start, prompt: { ...start.prompt, serviceTier } } }
 }
 
 /** Whether a new task in `stream` gets a worktree of its own (a task-worktree stream in a project that has them). */
