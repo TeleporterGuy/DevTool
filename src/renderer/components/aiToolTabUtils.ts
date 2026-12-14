@@ -28,7 +28,7 @@ export function buildAiToolArgs(toolType: AiTabType, parsedExtraArgs: string[], 
   }
 
   if (toolType === 'gemini') {
-    // A Gemini chat's ACP session id; Gemini CLI resumes it by id.
+    // Antigravity resumes the chat by its ACP session id.
     return [...parsedExtraArgs, ...(resumeSessionId ? ['--resume', resumeSessionId] : [])]
   }
 

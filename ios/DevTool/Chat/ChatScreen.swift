@@ -72,7 +72,7 @@ struct ChatScreen: View {
         switch model.view?.agent {
         case "codex": return "Codex"
         case "pi": return "Pi"
-        case "gemini": return "Gemini"
+        case "gemini": return "Antigravity"
         case .some: return "Claude"
         case nil:
             guard let tab = found?.tab, tab.chat else { return "Claude" }

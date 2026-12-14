@@ -1634,7 +1634,7 @@ export class HostServices {
   private mobileAgents(): InboxAgent[] {
     const all: TaskNewAgent[] = ['claude', 'codex', 'gemini', 'pi']
     const on = (agent: TaskNewAgent): boolean => {
-      if (this.isServer) return agent === 'claude' || !!findAgentCli(agentCommandFor(agent, this.config, getShellEnv()), getShellEnv())
+      if (this.isServer) return agent === 'claude' || !!findAgentCli(agentCommandFor(agent, this.config), getShellEnv())
       return agent === 'claude' ? this.config.enableClaude : agent === 'codex' ? this.config.enableCodex : agent === 'gemini' ? this.config.enableGemini : this.config.enablePi
     }
     const last = this.config.promptBoxAgent.replace(/-chat$/, '') as TaskNewAgent
@@ -1866,7 +1866,7 @@ export class HostServices {
     return readCodexModelOptions() ?? this.codexModels.list()
   }
 
-  /** The models start_task checks a named one against: Codex's cache, the list Gemini last offered; null where DevTool can't tell. */
+  /** The models start_task checks a named one against: Codex's cache, the list Antigravity last offered; null where DevTool can't tell. */
   private modelsFor(agent: AiTabType): AgentModel[] | null {
     if (agent === 'codex') return readCodexModels()
     if (agent === 'gemini') {
@@ -2038,7 +2038,7 @@ export class HostServices {
     const mode = agentModeFor(input.agent, claudeMode)
     // Pi asks no permissions at all: only a caller that runs with none either can start one.
     if (input.agent === 'pi' && !unrestrictedCaller(callerType, callerMode)) {
-      return { ok: false, error: 'Pi asks no permissions, so only an agent that runs with none either (Claude bypassing permissions, Codex full access, Gemini YOLO) can start a Pi task.' }
+      return { ok: false, error: 'Pi asks no permissions, so only an agent that runs with none either (Claude bypassing permissions, Codex full access, Antigravity YOLO) can start a Pi task.' }
     }
     const autopilot = input.autopilot && claudeMode === 'auto' && autopilotSupported(project)
     if (input.draft) {
@@ -2411,7 +2411,7 @@ export class HostServices {
     if (isShellCommandProject(project)) return 'A shell-command project runs one command, not agents.'
     if (!this.isServer && agent === 'codex' && !this.config.enableCodex) return 'Codex is turned off in DevTool\'s Settings.'
     if (!this.isServer && agent === 'pi' && !this.config.enablePi) return 'Pi is turned off in DevTool\'s Settings.'
-    if (!this.isServer && agent === 'gemini' && !this.config.enableGemini) return 'Gemini is turned off in DevTool\'s Settings.'
+    if (!this.isServer && agent === 'gemini' && !this.config.enableGemini) return 'Antigravity is turned off in DevTool\'s Settings.'
     return featureUnavailableReason(project, 'chat')
   }
 
@@ -2866,7 +2866,7 @@ export class HostServices {
       mcpEndpoint: (tabId) => this.mcpEndpoint(tabId),
       redact: (event, match) => redactDeep(event, this.secretRequests.redactionList(), match),
       resolveLocalClaude: () => resolveAgentCommand(agentCommandOverride('claude', this.config).trim() || 'claude'),
-      resolveLocalAgent: (agent) => resolveAgentCommand(agentCommandFor(agent, this.config, getShellEnv())),
+      resolveLocalAgent: (agent) => resolveAgentCommand(agentCommandFor(agent, this.config)),
       wrapSpawn: (file, args) => conptySpawnArgv(file, args, { env: getShellEnv() }),
       localEnv: () => getShellEnv(),
       // A chat spawns a fresh remote process per session, so check the master
@@ -3021,7 +3021,7 @@ export class HostServices {
         const items = await readCodexTranscript({
           // Codex stores threads by id. The archived worktree may already be gone.
           cwd: os.homedir(),
-          executable: resolveAgentCommand(agentCommandFor('codex', this.config, env)),
+          executable: resolveAgentCommand(agentCommandFor('codex', this.config)),
           env,
           wrap: (file, args) => conptySpawnArgv(file, args, { env }),
           log: (message) => this.logDebug(message)

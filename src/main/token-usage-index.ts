@@ -1,5 +1,4 @@
-import { createHash } from 'crypto'
-import { createInterface } from 'readline'
+import { agySessions, readAgy } from './agy-token-usage'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -12,10 +11,10 @@ import { localDay, type TokenAgent, type TokenUsageRow } from '../shared/token-u
  * Token usage on this host, read from the session files the agents write
  * anyway: Claude Code (`~/.claude/projects/<slug>/**.jsonl`, the chat tab's SDK
  * sessions too), Codex (`~/.codex/sessions/YYYY/MM/DD/*.jsonl`), Pi
- * (`~/.pi/agent/sessions/--<slug>--/*.jsonl`) and Gemini CLI (`~/.gemini/tmp/<project>/chats`). Each file is tallied per day,
+ * (`~/.pi/agent/sessions/--<slug>--/*.jsonl`) and Antigravity CLI (SQLite). Each file is tallied per day,
  * agent and model under the directory it ran in.
  *
- * Except for Gemini, the files are append-only and can be gigabytes, so each is read once and
+ * The JSONL files are append-only and can be gigabytes, so each is read once and
  * then only from where the last read stopped; the tallies and offsets persist
  * in `<config dir>/token-usage.json` between runs.
  */
@@ -35,8 +34,8 @@ export interface FileTally {
   /** Bytes read so far, up to the end of the last whole line. */
   offset: number
   cwd: string | null
-  /** Older Gemini sessions identify the working directory only by its SHA-256. */
-  projectHash?: string
+  /** Live SQLite writes may only change the write-ahead log. */
+  walMtimeMs?: number
   buckets: Buckets
   /** Codex: the model of the turn in progress. */
   model?: string
@@ -55,7 +54,7 @@ export interface TokenUsageRoots {
   claude: string
   codex: string[]
   pi: string
-  gemini: string
+  agy: string
 }
 
 export function defaultTokenUsageRoots(env: NodeJS.ProcessEnv = process.env, homeDir: string = os.homedir()): TokenUsageRoots {
@@ -64,7 +63,7 @@ export function defaultTokenUsageRoots(env: NodeJS.ProcessEnv = process.env, hom
     claude: path.join(env.CLAUDE_CONFIG_DIR || path.join(homeDir, '.claude'), 'projects'),
     codex: [path.join(codexHome, 'sessions'), path.join(codexHome, 'archived_sessions')],
     pi: localPiSessionsRoot(env, homeDir),
-    gemini: path.join(env.GEMINI_CLI_HOME || homeDir, '.gemini', 'tmp')
+    agy: path.join(homeDir, '.gemini', 'antigravity-cli')
   }
 }
 
@@ -169,55 +168,14 @@ export function tallyPiLine(tally: FileTally, line: string): void {
   add(tally.buckets, `${day}|${model}`, [num(usage.input), num(usage.output), num(usage.cacheRead), num(usage.cacheWrite)])
 }
 
-// Gemini rewrites JSON snapshots and appends revised copies of messages to JSONL.
-// Rebuild changed sessions, keeping only the token fields for each message ID.
-async function readGemini(file: string, cwd: string | null): Promise<FileTally> {
-  const tally = freshTally('gemini')
-  tally.cwd = cwd
-  const messages = new Map<string | number, { key: string; counts: number[] }>()
-  const record = (value: unknown): void => {
-    const msg = asRecord(value)
-    if (!msg) return
-    if (typeof msg.projectHash === 'string') tally.projectHash = msg.projectHash
-    const tokens = asRecord(msg.tokens)
-    const day = dayOf(msg.timestamp)
-    if (msg.type !== 'gemini' || !tokens || !day) return
-    const input = num(tokens.input)
-    const cached = Math.min(input, num(tokens.cached))
-    const output = num(tokens.output) + num(tokens.thoughts)
-    const model = typeof msg.model === 'string' ? msg.model : 'unknown'
-    messages.set(typeof msg.id === 'string' ? msg.id : messages.size, {
-      key: `${day}|${model}`,
-      counts: [input - cached + num(tokens.tool), output, cached, 0]
-    })
-  }
-  if (file.endsWith('.json')) {
-    const session = JSON.parse(await fs.promises.readFile(file, 'utf8'))
-    record(session)
-    if (Array.isArray(session.messages)) session.messages.forEach(record)
-  } else {
-    const lines = createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity })
-    for await (const line of lines) {
-      if (!line.includes('"tokens"') && !line.includes('"projectHash"')) continue
-      try {
-        record(JSON.parse(line))
-      } catch {
-        // An incomplete final message is retried when the file changes.
-      }
-    }
-  }
-  for (const { key, counts } of messages.values()) add(tally.buckets, key, counts)
-  return tally
-}
-
-const TALLY_LINE: Record<Exclude<TokenAgent, 'gemini'>, (tally: FileTally, line: string) => void> = {
+const TALLY_LINE: Record<Exclude<TokenAgent, 'agy'>, (tally: FileTally, line: string) => void> = {
   claude: tallyClaudeLine,
   codex: tallyCodexLine,
   pi: tallyPiLine
 }
 
 /** Include nested subagent sessions. */
-async function listSessions(root: string, out: string[], gemini = false): Promise<void> {
+async function listSessions(root: string, out: string[]): Promise<void> {
   let entries: fs.Dirent[]
   try {
     entries = await fs.promises.readdir(root, { withFileTypes: true })
@@ -226,8 +184,8 @@ async function listSessions(root: string, out: string[], gemini = false): Promis
   }
   for (const entry of entries) {
     const full = path.join(root, entry.name)
-    if (entry.isDirectory()) await listSessions(full, out, gemini)
-    else if (entry.isFile() && (entry.name.endsWith('.jsonl') || (gemini && entry.name.endsWith('.json')))) out.push(full)
+    if (entry.isDirectory()) await listSessions(full, out)
+    else if (entry.isFile() && entry.name.endsWith('.jsonl')) out.push(full)
   }
 }
 
@@ -301,9 +259,8 @@ export class TokenUsageIndex {
       if (!root) return false
       return !exclude.some(other => other.length > root.length && isPathInside(other, cwd))
     }
-    const hashes = new Set(roots.map(root => createHash('sha256').update(root).digest('hex')))
     for (const tally of Object.values(this.files)) {
-      if (tally.cwd ? !owned(tally.cwd) : !tally.projectHash || !hashes.has(tally.projectHash)) continue
+      if (!tally.cwd || !owned(tally.cwd)) continue
       for (const [key, counts] of Object.entries(tally.buckets)) {
         const split = key.indexOf('|')
         const day = key.slice(0, split)
@@ -334,28 +291,20 @@ export class TokenUsageIndex {
     this.load()
     const started = Date.now()
     const listed: Array<[string, TokenAgent, string?]> = []
-    const add = async (root: string, agent: TokenAgent): Promise<void> => {
+    const listJsonl = async (root: string, agent: TokenAgent): Promise<void> => {
       const found: string[] = []
       await listSessions(root, found)
       for (const file of found) listed.push([file, agent])
     }
-    await add(this.roots.claude, 'claude')
-    for (const root of this.roots.codex) await add(root, 'codex')
-    await add(this.roots.pi, 'pi')
+    await listJsonl(this.roots.claude, 'claude')
+    for (const root of this.roots.codex) await listJsonl(root, 'codex')
+    await listJsonl(this.roots.pi, 'pi')
 
-    const projects = await fs.promises.readdir(this.roots.gemini, { withFileTypes: true }).catch(() => [])
-    for (const project of projects) {
-      if (!project.isDirectory()) continue
-      const dir = path.join(this.roots.gemini, project.name)
-      const found: string[] = []
-      await listSessions(path.join(dir, 'chats'), found, true)
-      if (!found.length) continue
-      const marker = await fs.promises.readFile(path.join(dir, '.project_root'), 'utf8').catch(() => '')
-      const cwd = path.isAbsolute(marker.trim()) ? marker.trim() : undefined
-      const files = new Set(found)
-      for (const file of files) {
-        if (file.endsWith('.json') && files.has(file + 'l')) continue
-        listed.push([file, 'gemini', cwd])
+    if (fs.existsSync(path.join(this.roots.agy, 'conversation_summaries.db'))) {
+      try {
+        for (const [file, cwd] of agySessions(this.roots.agy)) listed.push([file, 'agy', cwd])
+      } catch (error) {
+        this.log(`tokenUsage agy sessions failed: ${String(error)}`)
       }
     }
 
@@ -366,23 +315,30 @@ export class TokenUsageIndex {
       try {
         stat = await fs.promises.stat(file)
       } catch {
+        if (this.files[file]) next[file] = this.files[file]
         continue
       }
       let tally = this.files[file]
       // A file that shrank was rewritten: start over.
       if (!tally || tally.agent !== agent || stat.size < tally.offset) tally = freshTally(agent)
-      if (stat.size !== tally.size || stat.mtimeMs !== tally.mtimeMs || (cwd && cwd !== tally.cwd)) {
+      const walMtimeMs = agent === 'agy' ? (await fs.promises.stat(file + '-wal').catch(() => undefined))?.mtimeMs : undefined
+      if (stat.size !== tally.size || stat.mtimeMs !== tally.mtimeMs || walMtimeMs !== tally.walMtimeMs || (cwd && cwd !== tally.cwd)) {
         try {
-          if (agent === 'gemini') tally = await readGemini(file, cwd ?? null)
-          else await readNewLines(file, tally, stat.size, TALLY_LINE[agent])
+          if (agent === 'agy') {
+            const snapshot = freshTally(agent)
+            snapshot.cwd = cwd ?? null
+            snapshot.walMtimeMs = walMtimeMs
+            readAgy(file, (timestamp, model, counts) => {
+              const day = dayOf(timestamp)
+              if (day) add(snapshot.buckets, `${day}|${model}`, counts)
+            })
+            tally = snapshot
+          } else await readNewLines(file, tally, stat.size, TALLY_LINE[agent])
           read++
         } catch (error) {
-          if (agent === 'gemini') {
-            // A snapshot may be mid-write. Keep the prior tally and retry next scan.
-            next[file] = tally
-            continue
-          }
           this.log(`tokenUsage read failed ${file}: ${String(error)}`)
+          next[file] = tally
+          continue
         }
         tally.size = stat.size
         tally.mtimeMs = stat.mtimeMs
@@ -391,12 +347,11 @@ export class TokenUsageIndex {
     }
     // A session file that was deleted keeps counting: its tokens were spent all the same.
     // One that moved (a project folder renamed takes its history along) counts once, where it is now.
-    // Gemini CLI can migrate a .json snapshot to .jsonl on resume.
-    const name = (file: string, agent: TokenAgent): string =>
-      agent === 'gemini' ? path.basename(file).replace(/\.jsonl?$/, '') : path.basename(file)
-    const names = new Set(listed.map(([file, agent]) => name(file, agent)))
+    const names = new Set(listed.map(([file]) => path.basename(file)))
     for (const [file, tally] of Object.entries(this.files)) {
-      if (!next[file] && !names.has(name(file, tally.agent))) next[file] = tally
+      // Retire old Gemini CLI entries without invalidating other agents' saved history.
+      if ((tally.agent as string) === 'gemini') continue
+      if (!next[file] && !names.has(path.basename(file))) next[file] = tally
     }
     this.files = next
     this.lastRefresh = Date.now()

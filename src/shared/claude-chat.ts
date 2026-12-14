@@ -1908,7 +1908,7 @@ export function codexModePolicy(mode: string | undefined): { sandbox: 'read-only
 }
 
 /**
- * The Gemini chat's modes. Each is set as the agent's own mode where it has one
+ * The Antigravity chat's modes. Each is set as the agent's own mode where it has one
  * (Gemini CLI: default/autoEdit/yolo/plan; Antigravity: default/accept-edits/auto/plan),
  * and DevTool answers permission requests to match. Approvals reach the tab as cards.
  * Auto is Antigravity's own; Gemini CLI, which lacks it, asks as in Ask.
@@ -1954,7 +1954,7 @@ export const CHAT_AGENT_FEATURES: Record<ChatAgent, ChatAgentFeatures> = {
   claude: { label: 'Claude', modes: CHAT_PERMISSION_MODES, sideQuestion: true, login: true, permissionsEditor: true, plugins: true, tasks: true, autoOffer: true },
   codex: { label: 'Codex', modes: CODEX_CHAT_MODES, sideQuestion: false, login: true, permissionsEditor: true, plugins: true, tasks: true, autoOffer: true },
   pi: { label: 'Pi', modes: [], sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false },
-  gemini: { label: 'Gemini', modes: GEMINI_CHAT_MODES, sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false }
+  gemini: { label: 'Antigravity', modes: GEMINI_CHAT_MODES, sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false }
 }
 
 export function chatAgentFeatures(agent: ChatAgent | undefined): ChatAgentFeatures {
@@ -2098,7 +2098,7 @@ export const TERMINAL_ONLY_COMMANDS = new Set([
  * The composer's `/` menu: the CLI doesn't list /btw, /permissions, /plugins, /login or
  * /logout to SDK clients, so the chat tab adds them (it runs them itself), then
  * what the CLI reported. A Codex chat lists DevTool's Codex commands (`codex-commands.ts`)
- * and what it reported; a Pi or Gemini chat only its own.
+ * and what it reported; a Pi or Antigravity chat only its own.
  */
 export function composerCommands(commands: ChatCommand[], agent: ChatAgent = 'claude'): ChatCommand[] {
   if (agent === 'codex') {

@@ -558,8 +558,8 @@ export const TOOLS: ToolDef[] = [
       properties: {
         prompt: { type: 'string', description: 'The new agent\'s first message: a complete, self-contained brief.' },
         streamId: { type: 'string', description: 'A stream from list_tasks. Default: your stream.' },
-        agent: { type: 'string', enum: [...AI_TAB_TYPES], description: 'The agent that does the task. Default `claude`. `codex`, `pi` and `gemini` need turning on in DevTool\'s Settings.' },
-        model: { type: 'string', description: 'The model it starts on, as that agent names it (Claude: an alias like `opus` or `sonnet`, or a full model id; Codex: a model id from its list, e.g. `gpt-6-luna`, or a short name like `luna` that DevTool turns into the best fitting id, and an unknown name is refused with the list; Pi: `provider/model` from its config; Gemini: a model id from its list, e.g. `gemini-4-neon-high`). Default: the agent\'s own default.' },
+        agent: { type: 'string', enum: [...AI_TAB_TYPES], description: 'The agent that does the task. Default `claude`. `codex`, `pi` and `gemini` (Antigravity) need turning on in DevTool\'s Settings.' },
+        model: { type: 'string', description: 'The model it starts on, as that agent names it (Claude: an alias like `opus` or `sonnet`, or a full model id; Codex: a model id from its list, e.g. `gpt-6-luna`, or a short name like `luna` that DevTool turns into the best fitting id, and an unknown name is refused with the list; Pi: `provider/model` from its config; Antigravity: a model id from its list, e.g. `gemini-4-neon-high`). Default: the agent\'s own default.' },
         autopilot: { type: 'boolean', description: 'Default true. False leaves the finished task open for the user (state `idle`) instead of landing it.' },
         codexReview: { type: 'boolean', description: 'Autopilot only, default false: a Codex review of its diff before landing, its findings sent back to the agent once.' },
         draft: { type: 'boolean', description: 'Default false. True proposes the task as a draft the user reviews and starts, instead of starting it now.' }

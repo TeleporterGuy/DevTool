@@ -431,8 +431,8 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
                 }
               />
               <GroupRow
-                label="Gemini"
-                sub="Gemini CLI, signed in with your Google account (or an API key) in its own config."
+                label="Antigravity"
+                sub="Use the Antigravity CLI (agy) in chat or terminal tabs."
                 trailing={
                   <Switch
                     checked={config.enableGemini}
@@ -656,7 +656,7 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
 
             {config.enableGemini && (
               <>
-                <GrpHead>Gemini</GrpHead>
+                <GrpHead>Antigravity</GrpHead>
                 <FormGroup>
                   <SetBlock label="Command path">
                     <div className="flex items-center gap-2.5">
@@ -664,11 +664,11 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
                         className="flex-1"
                         value={config.geminiCommand}
                         onChange={(e) => updateConfig({ geminiCommand: e.target.value })}
-                        placeholder="gemini"
+                        placeholder="agy"
                       />
                       <LinkBtn
                         onClick={() => {
-                          void window.api.pickFile('Select Gemini CLI executable').then((picked) => {
+                          void window.api.pickFile('Select Antigravity CLI executable').then((picked) => {
                             if (picked) updateConfig({ geminiCommand: picked })
                           })
                         }}
@@ -677,19 +677,19 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
                       </LinkBtn>
                     </div>
                     <HelperText>
-                      Leave empty to use `gemini` on PATH. Sign in once by running `gemini` in a terminal tab and picking &ldquo;Sign in with Google&rdquo;: the chat uses the same login, so a Google AI Pro or Ultra plan applies.
+                      Leave empty to use <code>agy</code> on PATH. Run <code>agy</code> in a terminal tab to sign in.
                     </HelperText>
                   </SetBlock>
                 </FormGroup>
                 <FormGroup>
-                  <SetBlock label="New Gemini tasks open as">
+                  <SetBlock label="New Antigravity tasks open as">
                     <SegCtl
                       options={[{ value: 'terminal', label: 'Terminal' }, { value: 'chat', label: 'Chat' }] as const}
                       value={config.geminiDefaultView}
                       onChange={(geminiDefaultView) => updateConfig({ geminiDefaultView })}
                     />
                     <HelperText>
-                      Chat drives the same `gemini` (your login and settings) in DevTool&apos;s own UI through its Agent Client Protocol mode. Switch a task between the two from the … menu in its header.
+                      Chat uses the same Antigravity login and settings as the terminal. Switch a task between the two from the … menu in its header.
                     </HelperText>
                   </SetBlock>
                 </FormGroup>

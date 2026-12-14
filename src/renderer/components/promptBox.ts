@@ -20,16 +20,16 @@ export const PROMPT_BOX_AGENT_LABEL: Record<PromptBoxAgent, string> = {
   codex: 'Codex (terminal)',
   'pi-chat': 'Pi',
   pi: 'Pi (terminal)',
-  'gemini-chat': 'Gemini',
-  gemini: 'Gemini (terminal)'
+  'gemini-chat': 'Antigravity',
+  gemini: 'Antigravity (terminal)'
 }
 
 /** What the first spawn or first send of an agent tab carries. */
 export interface PendingPrompt {
   text: string
-  /** Claude, Gemini and Codex: a permission mode; '' or undefined leaves the agent's own default. */
+  /** Claude, Antigravity and Codex: a permission mode; '' or undefined leaves the agent's own default. */
   mode?: string
-  /** Claude chat, and Gemini and Codex in both views. */
+  /** Claude chat, and Antigravity and Codex in both views. */
   model?: string
   /** Claude chat, and Codex in both views. */
   effort?: string
@@ -48,7 +48,7 @@ export function shouldNameTask(currentName: string): boolean {
 /**
  * The agents this project's prompt box offers: the ones switched on in Settings, in
  * a fixed order. A shell-command project runs one command, not agents, so it gets none.
- * Codex, Pi and Gemini chats don't run over SSH yet (their terminals do).
+ * Codex, Pi and Antigravity chats don't run over SSH yet (their terminals do).
  */
 export function availablePromptAgents(
   config: Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini'>,
@@ -74,12 +74,12 @@ export function pickPromptAgent(saved: PromptBoxAgent | undefined, available: re
   return available[0] ?? null
 }
 
-/** Claude, Gemini and Codex take a permission mode in both views; Pi keeps its own config. */
+/** Claude, Antigravity and Codex take a permission mode in both views; Pi keeps its own config. */
 export function agentTakesMode(agent: PromptBoxAgent): boolean {
   return agent !== 'pi-chat' && agent !== 'pi'
 }
 
-/** The model chip: Claude's chat, and Gemini and Codex in both views (their terminals take `--model` / `-m`). */
+/** The model chip: Claude's chat, and Antigravity and Codex in both views (their terminals take `--model` / `-m`). */
 export function agentTakesModel(agent: PromptBoxAgent): boolean {
   return agent === 'claude-chat' || agent === 'gemini-chat' || agent === 'gemini' || agent === 'codex-chat' || agent === 'codex'
 }
@@ -104,8 +104,8 @@ function hasFlag(args: readonly string[], flags: readonly string[]): boolean {
  * one. The prompt is one argv element; a leading dash would read as a flag, so it
  * gets a leading space instead. `withPrompt` is false where the prompt can't go
  * through argv safely (Windows `.cmd` shims run under cmd.exe) and is pasted
- * into the TUI instead. Gemini's goes after `-i` (`--prompt-interactive`).
- * Gemini's mode goes as `--mode <DevTool's mode>`, which main turns into the
+ * into the TUI instead. Antigravity's goes after `-i` (`--prompt-interactive`).
+ * Antigravity's mode goes as `--mode <DevTool's mode>`, which main turns into the
  * flags of the CLI it runs (`geminiTerminalArgs`); its model as `--model`.
  * Codex's picks go as its own flags (`codexTerminalArgs`).
  */

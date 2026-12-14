@@ -290,7 +290,7 @@ export interface InboxPin {
 
 /**
  * An agent the desktop's `task.new` can start (§4.4 `agents`, §8.4 `agent`):
- * `claude`, `codex`, `pi`, `gemini`, or a newer one a phone keeps as a string,
+ * `claude`, `codex`, `pi`, `agy`, or a newer one a phone keeps as a string,
  * with the modes it can start in, in the desktop picker's order ([] for none).
  */
 export interface InboxAgent {

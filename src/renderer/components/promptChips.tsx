@@ -31,10 +31,10 @@ export function modelOptions(models: ChatModelOption[]): { value: string; label:
   ]
 }
 
-/** Gemini's model chip: Default, then what Gemini last offered (none until a Gemini chat has run once). */
+/** Antigravity's model chip: Default, then what Antigravity last offered (none until a Antigravity chat has run once). */
 export function geminiModelOptions(models: ChatModelOption[]): { value: string; label: string; description?: string }[] {
   return [
-    { value: '', label: 'Default', description: 'What your Gemini settings pick' },
+    { value: '', label: 'Default', description: 'What your Antigravity settings pick' },
     ...models.filter((m) => m.value !== 'default').map((m) => ({ value: m.value, label: m.displayName, ...(m.description ? { description: m.description } : {}) }))
   ]
 }
@@ -83,7 +83,7 @@ const MODE_CYCLE = ['', 'default', 'acceptEdits', 'plan', 'auto']
 const GEMINI_MODE_CYCLE = ['', 'autoEdit', 'auto', 'plan', 'yolo']
 const CODEX_MODE_CYCLE: string[] = CODEX_MODE_OPTIONS.map((m) => m.value)
 
-/** Whose permission modes an agent takes in the prompt boxes: Claude's, Gemini's or Codex's; Pi has none. */
+/** Whose permission modes an agent takes in the prompt boxes: Claude's, Antigravity's or Codex's; Pi has none. */
 export type ModeFamily = 'claude' | 'gemini' | 'codex'
 
 export function modeFamily(agent: PromptBoxAgent | null | undefined): ModeFamily | null {

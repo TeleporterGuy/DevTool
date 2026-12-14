@@ -69,7 +69,7 @@ export function findAgentCli(
 }
 
 /**
- * `claude`, `codex`, `pi` and `gemini` on this host: found or not on the login PATH (or
+ * `claude`, `codex`, `pi` and `agy` on this host: found or not on the login PATH (or
  * at the path Settings names), and the version each reports. The version
  * calls run side by side, so one slow CLI costs at most a few seconds.
  */
@@ -78,7 +78,7 @@ export async function detectAgentClis(deps: AgentClisDeps, now: () => number = D
   const isExecutable = deps.isExecutable ?? nodeIsExecutable
   const runVersion = deps.runVersion ?? nodeRunVersion
   const entries = await Promise.all(AI_TAB_TYPES.map(async (agent): Promise<[AiTabType, AgentCliStatus]> => {
-    const command = agentCommandFor(agent, deps.config, deps.env, platform, isExecutable)
+    const command = agentCommandFor(agent, deps.config)
     const found = findAgentCli(command, deps.env, platform, isExecutable)
     if (!found) return [agent, { found: false }]
     // A Windows `.cmd` shim needs cmd.exe to run; it is there, which is what counts.
@@ -93,22 +93,7 @@ export async function detectAgentClis(deps: AgentClisDeps, now: () => number = D
   }
 }
 
-/**
- * The command an agent tab runs: Settings' override, else the agent's own CLI.
- * Gemini has two CLIs that speak the same ACP: with no override it is `gemini`
- * when that is on the login PATH, else Antigravity's `agy` when that is, so
- * an Antigravity-only machine works without touching Settings.
- */
-export function agentCommandFor(
-  agent: AiTabType,
-  config: Pick<AppConfig, 'claudeCommand' | 'codexCommand' | 'piCommand' | 'geminiCommand'>,
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform = process.platform,
-  isExecutable: (file: string) => boolean = nodeIsExecutable
-): string {
+export function agentCommandFor(agent: AiTabType, config: AgentClisDeps['config']): string {
   const base = agentCliCommand(agent)
-  const override = agentCommandOverride(base, config).trim()
-  if (override) return override
-  if (agent !== 'gemini' || findAgentCli(base, env, platform, isExecutable)) return base
-  return findAgentCli('agy', env, platform, isExecutable) ? 'agy' : base
+  return agentCommandOverride(base, config).trim() || base
 }

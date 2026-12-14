@@ -10,13 +10,14 @@ export const AI_TAB_META: Record<AiTabType, { label: string; command: string }> 
   claude: { label: 'Claude Code', command: 'claude' },
   codex: { label: 'Codex', command: 'codex' },
   pi: { label: 'Pi', command: 'pi' },
-  gemini: { label: 'Gemini', command: 'gemini' }
+  // Keep the persisted tab and protocol ID for existing tasks.
+  gemini: { label: 'Antigravity', command: 'agy' }
 }
 
 /**
  * DevTool's chat view, one tab type per agent: the same CLI, login and session
  * files as the agent's terminal tab, driven from main instead of a PTY (Claude
- * through the Agent SDK, Codex through `codex app-server`, Pi through `pi --mode rpc`, Gemini through `gemini --acp`).
+ * through the Agent SDK, Codex through `codex app-server`, Pi through `pi --mode rpc`, Antigravity through `agy acp`).
  */
 export const CHAT_TAB_TYPES = ['claude-chat', 'codex-chat', 'pi-chat', 'gemini-chat'] as const
 export type ChatTabType = typeof CHAT_TAB_TYPES[number]
@@ -52,7 +53,7 @@ export function agentOfTab(type: TabType): AiTabType | null {
 export const CLAUDE_CHAT_LABEL = 'Claude'
 
 /** A chat tab's title: the agent's short name. */
-export const CHAT_TAB_LABEL: Record<ChatTabType, string> = { 'claude-chat': CLAUDE_CHAT_LABEL, 'codex-chat': 'Codex', 'pi-chat': 'Pi', 'gemini-chat': 'Gemini' }
+export const CHAT_TAB_LABEL: Record<ChatTabType, string> = { 'claude-chat': CLAUDE_CHAT_LABEL, 'codex-chat': 'Codex', 'pi-chat': 'Pi', 'gemini-chat': 'Antigravity' }
 
 /** Which way a new agent tab opens: the terminal UI, or DevTool's chat. */
 export type ClaudeView = 'terminal' | 'chat'
@@ -1077,7 +1078,7 @@ export interface AppConfig {
   autoCheckUpdates: boolean
   /** New Claude tabs (task auto-open, the tab bar's ✦) open as a terminal or a chat. */
   claudeDefaultView: ClaudeView
-  /** The same for new Codex, Pi and Gemini tabs. */
+  /** The same for new Codex, Pi and Antigravity tabs. */
   codexDefaultView: ClaudeView
   piDefaultView: ClaudeView
   geminiDefaultView: ClaudeView
@@ -1109,7 +1110,7 @@ export interface AppConfig {
   promptBoxAgent: PromptBoxAgent
   /** The permission mode the prompt box last started Claude with; '' leaves Claude's own default. */
   promptBoxMode: string
-  /** The Gemini mode (GEMINI_CHAT_MODES) the prompt boxes last started Gemini in; '' is its own default. */
+  /** The Antigravity mode (GEMINI_CHAT_MODES) the prompt boxes last started Antigravity in; '' is its own default. */
   promptBoxGeminiMode: string
   /** The Codex mode (CODEX_CHAT_MODES) the prompt boxes last started Codex in; '' is its own default (Ask with reviewer). */
   promptBoxCodexMode: string

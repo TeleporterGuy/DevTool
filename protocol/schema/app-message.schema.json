@@ -236,7 +236,7 @@
       }
     },
     "tokensUsageRow": {
-      "description": "One day's tokens of one agent (claude, codex, pi, gemini, or a newer one) and model (SPEC.md §8.22). input is fresh input, not read from the cache.",
+      "description": "One day's tokens of one agent (claude, codex, pi, agy, or a newer one) and model (SPEC.md §8.22). input is fresh input, not read from the cache.",
       "type": "object",
       "required": ["day", "agent", "model", "input", "output", "cacheRead", "cacheWrite"],
       "properties": {

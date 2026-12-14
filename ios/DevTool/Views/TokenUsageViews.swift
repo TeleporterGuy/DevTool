@@ -368,7 +368,7 @@ struct TokenUsageView: View {
     }
 
     private func footer(_ desktops: [DesktopRecord]) -> String {
-        var parts = ["Counted from Claude Code, Codex, Pi and Gemini CLI session files in each project's folder and its worktrees, on the desktop it lives on."]
+        var parts = ["Counted from Claude Code, Codex, Pi and Antigravity CLI session files in each project's folder and its worktrees, on the desktop it lives on."]
         let skipped = desktops.reduce(0) { sum, desktop in sum + (results[desktop.id]?.projects.filter(\.unavailable).count ?? 0) }
         if skipped > 0 { parts.append(skipped == 1 ? "1 SSH or shell-command project isn't counted." : "\(skipped) SSH or shell-command projects aren't counted.") }
         for desktop in desktops where results[desktop.id] == nil {

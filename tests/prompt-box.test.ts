@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   availablePromptAgents,
+  PROMPT_BOX_AGENT_LABEL,
   initialPromptArgs,
   pickPromptAgent,
   setPendingPrompt,
@@ -10,6 +11,11 @@ import {
 } from '../src/renderer/components/promptBox'
 
 const allOn = { enableClaude: true, enableCodex: true, enablePi: true, enableGemini: false }
+
+it('displays saved gemini task types as Antigravity', () => {
+  expect(PROMPT_BOX_AGENT_LABEL['gemini-chat']).toBe('Antigravity')
+  expect(PROMPT_BOX_AGENT_LABEL.gemini).toBe('Antigravity (terminal)')
+})
 
 describe('taskNameFromPrompt', () => {
   it('uses the first non-empty line with whitespace collapsed', () => {

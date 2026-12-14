@@ -50,7 +50,7 @@ extension TabType {
         case .claude: "Claude Code"
         case .codex: "Codex"
         case .pi: "Pi"
-        case .gemini: "Gemini"
+        case .gemini: "Antigravity"
         case .terminal: "Terminal"
         case .unknown(let raw): raw.isEmpty ? "Tab" : raw
         }

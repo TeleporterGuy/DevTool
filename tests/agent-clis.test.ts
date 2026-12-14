@@ -127,14 +127,16 @@ describe('agent CLI detection', () => {
 describe('agent command', () => {
   const none = { claudeCommand: '', codexCommand: '', piCommand: '', geminiCommand: '' }
 
-  it('runs Antigravity\'s agy for Gemini when only agy is installed', () => {
-    const onPath = (names: string[]) => (file: string) => names.some(name => file === `/bin/${name}`)
-    const env = { PATH: '/bin' }
-    expect(agentCommandFor('gemini', none, env, 'darwin', onPath(['agy']))).toBe('agy')
-    expect(agentCommandFor('gemini', none, env, 'darwin', onPath(['gemini', 'agy']))).toBe('gemini')
-    expect(agentCommandFor('gemini', none, env, 'darwin', onPath([]))).toBe('gemini')
-    expect(agentCommandFor('gemini', { ...none, geminiCommand: '/opt/x/gemini' }, env, 'darwin', onPath(['agy']))).toBe('/opt/x/gemini')
-    expect(agentCommandFor('codex', none, env, 'darwin', onPath(['agy']))).toBe('codex')
+  it('uses agy for the saved gemini agent ID and respects explicit paths', async () => {
+    expect(agentCommandFor('gemini', none)).toBe('agy')
+    expect(agentCommandFor('gemini', { ...none, geminiCommand: '/opt/x/gemini' })).toBe('/opt/x/gemini')
+    expect(agentCommandFor('codex', none)).toBe('codex')
+    const report = await detectAgentClis({
+      config: none, env: { PATH: '/bin' }, platform: 'darwin',
+      isExecutable: file => ['/bin/agy', '/bin/gemini'].includes(file),
+      runVersion: async () => null
+    })
+    expect(report.clis.gemini).toEqual({ found: true, path: '/bin/agy' })
   })
 })
 
@@ -143,6 +145,7 @@ describe('agent installers', () => {
     expect(AGENT_INSTALLERS.claude.command).toBe('curl -fsSL https://claude.ai/install.sh | bash')
     expect(AGENT_INSTALLERS.codex.command).toBe('curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh')
     expect(AGENT_INSTALLERS.pi.command).toBe('curl -fsSL https://pi.dev/install.sh | sh')
+    expect(AGENT_INSTALLERS.gemini.command).toBe('curl -fsSL https://antigravity.google/cli/install.sh | bash')
     for (const { command } of Object.values(AGENT_INSTALLERS)) expect(command).not.toContain("'")
     expect(agentInstallScript('claude')).toContain("cmd='curl -fsSL https://claude.ai/install.sh | bash'")
   })

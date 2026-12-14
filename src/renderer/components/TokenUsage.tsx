@@ -81,7 +81,7 @@ function ModelRows({ rows, limit }: { rows: readonly TokenUsageRow[]; limit: num
         const [agent, model] = key.split('|') as [keyof typeof TOKEN_AGENT_LABEL, string]
         return (
           <div key={key} className="flex items-baseline gap-2 text-xs" title={countsTitle(counts)}>
-            <span className="text-text-muted shrink-0">{TOKEN_AGENT_LABEL[agent]}</span>
+            <span className="text-text-muted shrink-0">{TOKEN_AGENT_LABEL[agent] ?? agent}</span>
             <span className="font-mono text-text truncate">{model}</span>
             <span className="flex-1" />
             <span className="tabular-nums text-text">{formatTokenCount(totalTokens(counts))}</span>
@@ -177,14 +177,14 @@ export function TokenUsageModal({ onClose }: { onClose: () => void }): React.Rea
         </div>
         {byAgent.map(({ key, counts }) => (
           <div key={key} className="flex flex-col gap-0.5" title={countsTitle(counts)}>
-            <span className={headCls}>{TOKEN_AGENT_LABEL[key]}</span>
+            <span className={headCls}>{TOKEN_AGENT_LABEL[key] ?? key}</span>
             <span className="text-md tabular-nums text-text">{formatTokenCount(totalTokens(counts))}</span>
           </div>
         ))}
       </div>
       <Breakdown counts={total} />
       <div className="flex flex-col border-t border-hair" data-testid="token-usage-projects">
-        {perProject.map(({ project, counts, loading: rowLoading }) => {
+        {perProject.map(({ project, rows, counts, loading: rowLoading }) => {
           const sum = totalTokens(counts)
           return (
             <button
@@ -196,8 +196,19 @@ export function TokenUsageModal({ onClose }: { onClose: () => void }): React.Rea
             >
               <ProjectTileBadge project={project} theme={effectiveTheme} size={20} />
               <span className="w-44 shrink-0 truncate text-sm text-text">{project.name}</span>
-              <span className="flex-1 min-w-0 h-1.5 rounded-full bg-surface-3 overflow-hidden">
-                {sum > 0 && <span className="block h-full rounded-full" style={{ width: `${Math.max(1, (sum / max) * 100)}%`, background: projectSwatch(projectTile(project), 'dark').bg }} />}
+              <span className="flex-1 min-w-0 flex flex-col gap-1">
+                <span className="h-1.5 rounded-full bg-surface-3 overflow-hidden">
+                  {sum > 0 && <span className="block h-full rounded-full" style={{ width: `${Math.max(1, (sum / max) * 100)}%`, background: projectSwatch(projectTile(project), 'dark').bg }} />}
+                </span>
+                {sum > 0 && (
+                  <span className="flex flex-wrap gap-x-3 text-xs text-text-muted tabular-nums">
+                    {sumBy(rows, row => row.agent).map(({ key, counts: agentCounts }) => (
+                      <span key={key} title={countsTitle(agentCounts)}>
+                        {TOKEN_AGENT_LABEL[key] ?? key} {formatTokenCount(totalTokens(agentCounts))}
+                      </span>
+                    ))}
+                  </span>
+                )}
               </span>
               <span className="w-16 shrink-0 text-right text-sm tabular-nums text-text">{rowLoading ? '…' : sum > 0 ? formatTokenCount(sum) : '—'}</span>
             </button>
@@ -205,7 +216,7 @@ export function TokenUsageModal({ onClose }: { onClose: () => void }): React.Rea
         })}
       </div>
       <p className="m-0 text-xs text-text-subtle leading-snug">
-        Counted from Claude Code, Codex, Pi and Gemini CLI session files in each project&apos;s folder and its worktrees, on the host the project lives on.
+        Counted from Claude Code, Codex, Pi and Antigravity CLI session files in each project&apos;s folder and its worktrees, on the host the project lives on.
         DevTool keeps the totals after an agent deletes old sessions; history before DevTool first read them goes back as far as the agents kept it.
         {skipped > 0 ? ` ${skipped} SSH or shell-command ${skipped === 1 ? 'project is' : 'projects are'} not counted.` : ''}
       </p>

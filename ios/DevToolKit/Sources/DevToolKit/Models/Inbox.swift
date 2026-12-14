@@ -111,13 +111,13 @@ public struct InboxAgent: Codable, Sendable, Equatable, Identifiable, Hashable {
         modes = ((try? c.decodeIfPresent([Mode].self, forKey: .modes)) ?? []).filter { known.contains($0.value) }
     }
 
-    /// "Claude", "Codex", "Pi", "Gemini".
+    /// "Claude", "Codex", "Pi", "Antigravity".
     public var name: String {
         switch agent {
         case "claude": "Claude"
         case "codex": "Codex"
         case "pi": "Pi"
-        case "gemini": "Gemini"
+        case "gemini": "Antigravity"
         default: agent.capitalized
         }
     }
@@ -827,7 +827,7 @@ public struct InboxTaskDraft: Codable, Sendable, Equatable {
         case "claude": "Claude"
         case "codex": "Codex"
         case "pi": "Pi"
-        case "gemini": "Gemini"
+        case "gemini": "Antigravity"
         default: agent.capitalized
         }
     }
