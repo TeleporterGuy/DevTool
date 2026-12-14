@@ -242,6 +242,21 @@ function pairedSetup(options: { newProject?: MobileServiceDeps['newProject']; mi
 
 // ---- tests -------------------------------------------------------------------
 
+describe('MobileService hybrid migration', () => {
+  it('pins the first authenticated upgrade and refuses a missing or changed signing key', () => {
+    const { channel, pairings, service, keys } = pairedSetup()
+    expect(service.getState().devices[0].legacyEncryption).toBe(true)
+    const upgrade = { ...hello(keys), pqPub: 'verified-key' }
+    expect(channel.handshake(upgrade)).toBe('ok')
+    expect(pairings.get(keys.id)?.pqPub).toBe(upgrade.pqPub)
+    expect(service.getState().devices[0].legacyEncryption).toBeUndefined()
+    expect(channel.handshake(hello(keys))).toBe('rejected')
+    expect(channel.handshake({ ...upgrade, pqPub: 'replacement' })).toBe('rejected')
+    expect(channel.handshake(upgrade)).toBe('ok')
+    service.stop()
+  })
+})
+
 describe('MobileService version refusals (SPEC.md §4.3)', () => {
   it('flags a paired phone on an old app until it handshakes again, and an unpaired one trying to pair', () => {
     const env = pairedSetup()
@@ -354,6 +369,19 @@ describe('MobileService pairing', () => {
     env.timers.advance(2_000)
     expect(env.service.getState().invite).toBeNull()
     expect(env.states.at(-1)?.invite).toBeNull()
+  })
+
+  it('rejects a changed phone pin even with a fresh QR code', async () => {
+    const env = setup({ enabled: true })
+    const keys = phoneKeys(2)
+    env.pairings.add({ id: keys.id, name: 'Phone', x25519Pub: keys.x, ed25519Pub: keys.ed, pqPub: 'original', pairedAt: 1, lastSeen: null })
+    env.service.start()
+    env.transport().setState({ kind: 'online' })
+    await env.service.startPairing()
+    const channel = env.frameFrom(keys.id)
+    expect(channel.handshake({ ...hello(keys, { kind: 'pair', proof: PROOF_B64 }), pqPub: 'changed' })).toBe('rejected')
+    expect(env.service.getState().pending).toBeNull()
+    expect(env.pairings.get(keys.id)?.pqPub).toBe('original')
   })
 
   it('a phone with the right proof becomes a pending request; accept pairs it', async () => {

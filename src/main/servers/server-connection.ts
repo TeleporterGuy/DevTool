@@ -2,7 +2,7 @@ import { FrameKind, ProtocolError, decodeEnvelope, encodeEnvelope, negotiateVers
 import type { Envelope, KeyPair, VersionInfo } from '../../../protocol/ts/index.ts'
 import { LinkError, LinkErrorCode, errorMessage } from '../host/link/errors'
 import type { HostLinkHello, HostLinkReply } from '../host/link/handshake'
-import { LinkInitiator, type SealedChannel } from '../host/link/secure'
+import { LinkInitiator, type HybridLinkIdentity, type SealedChannel } from '../host/link/secure'
 import { LinkSession, type IncomingEvent, type LinkTimers } from '../host/link/session'
 import type { LinkStream } from '../host/link/stream'
 import type { HostLinkPort } from '../host/link/relay-mux'
@@ -43,6 +43,7 @@ export interface ServerConnectionDeps {
   serverStatic: () => Uint8Array
   /** This desktop's Noise static key (the identity loads on first use). */
   staticKey: () => KeyPair
+  hybrid: () => HybridLinkIdentity
   hello: () => HostLinkHello
   /** This build's version range, to tell which side is too old. */
   version: VersionInfo
@@ -209,7 +210,7 @@ export class ServerConnection {
     this.endSession(new LinkError(LinkErrorCode.ServerOffline, 'Reconnecting to the server'))
     let message1: Uint8Array
     try {
-      this.initiator = new LinkInitiator(this.deps.staticKey(), this.deps.serverStatic(), (line) => this.deps.log(`server=${this.deps.id} ${line}`))
+      this.initiator = new LinkInitiator(this.deps.staticKey(), this.deps.serverStatic(), (line) => this.deps.log(`server=${this.deps.id} ${line}`), 'relay', this.deps.hybrid())
       message1 = this.initiator.start(this.deps.hello())
     } catch (err) {
       this.initiator = null
@@ -386,7 +387,7 @@ export class ServerConnection {
 
   /** Noise IK over the pipe with the direct prologue: the server proves the same static key again. */
   private directHandshake(pipe: DirectPipe): Promise<SealedChannel> {
-    const initiator = new LinkInitiator(this.deps.staticKey(), this.deps.serverStatic(), (line) => this.deps.log(`server=${this.deps.id} ${line}`), 'direct')
+    const initiator = new LinkInitiator(this.deps.staticKey(), this.deps.serverStatic(), (line) => this.deps.log(`server=${this.deps.id} ${line}`), 'direct', this.deps.hybrid())
     return new Promise((resolve, reject) => {
       let done = false
       const finish = (error: Error | null, channel?: SealedChannel) => {

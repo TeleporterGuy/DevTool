@@ -312,6 +312,7 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   'move-cleanup': 'local',
   'move-leftovers': 'local',
   'move-leftover-delete': 'local',
+  'move-kem-key': 'local',
   'move-public-key': 'local'
 }
 

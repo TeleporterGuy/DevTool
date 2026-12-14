@@ -1,5 +1,7 @@
 # DevTool server link, v1 (normative)
 
+See [hybrid encryption and rollout](HYBRID.md) for the current handshake extensions, key pins and migration rules.
+
 This is the wire spec for the link between a DevTool desktop and a DevTool server. A server is a headless DevTool host (`src/server/`). Both ends come from this repo, so the spec is TypeScript only: there is no JSON Schema, no Swift and no test vectors. The code is the reference, and this file says what it must keep doing. Phones never see any of it.
 
 It builds on the mobile protocol in [SPEC.md](SPEC.md). The relay rules are §3 there (roles in §3.8, binary frames in §3.9, flow control in §3.10). The envelope and Noise come from §4.1 and §4.2, and fragmentation from §6.1.
@@ -167,7 +169,7 @@ nameLength:u8   name (UTF-8, at most 64 bytes, cut on a character boundary)
 - `Noise_IK_25519_AESGCM_SHA256` with the prologue `utf8("devtool-server-pair-v1")`. The holder is the initiator, since the ticket gives it the minter's static key. The handshake opens no session: after message 2 both sides drop its state.
 - Message 1 payload:
   ```json
-  { "v": 1, "min": 1, "app": "devtool-server" | "devtool-desktop",
+  { "v": 2, "min": 2, "app": "devtool-server" | "devtool-desktop",
     "proof": "<b64u pairProof>", "ed": "<b64u Ed25519 pub>", "name": "...",
     "build": { "version", "commit", "builtAt", "bundleSha" },
     "host": { "os", "arch", "hostname", "node", "user"? },  // a server's only
@@ -175,7 +177,7 @@ nameLength:u8   name (UTF-8, at most 64 bytes, cut on a character boundary)
   ```
 - Message 2 payload: `{ v, min, app, name, build, host?, result: "ok" | "rejected" | "incompatible", reason? }`, with `reason` one of `expired`, `used`, `wrong-secret`, `no-offer`, `bad-key`, `role`.
 - The minter's rules, in order:
-  - `{v, min}` are negotiated first as in SPEC §4.3; no common version answers `incompatible`. These are the pairing handshake's own versions (1 and 1), apart from the link's.
+  - `{v, min}` are negotiated first as in SPEC §4.3; no common version answers `incompatible`. The pairing handshake requires version 2 and the [hybrid extension](HYBRID.md) on both sides. The link still uses version 1.
   - `app` must be the other role (`role`), and `deviceId(ed)` must equal the relay-authenticated sender (`bad-key`).
   - There must be a live offer (`no-offer`), unexpired (`expired`), and `proof` must equal its `pairProof` in a constant-time compare (`wrong-secret`).
   - The first correct proof consumes the offer. The same device (same ID and Noise key) proving it again before `exp` is answered `ok` again, in case message 2 was lost. Any other device gets `used`.
@@ -343,6 +345,7 @@ A whole project moves between this Mac and a server, or from one server to anoth
 ### 14.1 Capability
 
 - A server that serves this section says `"move"` in its hello's `features` (§2.2). The link version stays 1. A desktop must not offer a server without `move` as a source or a target: it says "Update the server first" and waits for its bundle update (§10).
+- `"move.secrets.hybrid"` additionally supports a v2 envelope. Only when both endpoints have this feature does the desktop fetch the target ML-KEM-768 public key over the established host link and include it in `sealTo`. A failed key fetch aborts packing.
 - `"move.secrets"`: its `move-pack` takes `sealTo` and its apply opens `secrets.sealed` (§14.5). The desktop counts as having it. Only when both the source and the target have it does the desktop pass `sealTo`; otherwise the project's secrets stay on the source and the move dialog says so ("…stay on X: Y needs an update").
 
 ### 14.2 Calls
@@ -355,7 +358,8 @@ Host channels (§5), registered by every host. A server answers them only for a 
 | `move-probe` | `{targetPath, remoteUrl?}` | `MoveProbe`. `targetPath` is absolute or `~/…` (this host's home). Without `remoteUrl`, `remoteReachable` is null |
 | `move-quiesce` | `{projectId, moveId, force?}` | `{stopped: tabId[]}` once every tab of the project stopped. Freezes the project first. A second call for the same move joins the first; `force: true` stops at once |
 | `move-release` | `{projectId, moveId}` | `{released}`. Cancels the source side: the wait ends, the freeze goes, the staged pack goes. Nothing restarts; tabs start when a window shows them |
-| `move-pack` | `{moveId, projectId, choices, sealTo?}` | `{bytes, sha256, secrets?}` of `<cfg>/moves/<id>/pack.dtmove`. Only after `move-quiesce` for this move. `sealTo: {x25519Pub}` (base64url, 32 bytes) is the target host's long-term key: the project's secrets go into the pack sealed to it, `secrets` says how many, and the delivered copies of its project-path file secrets (same path, same content) are left out of the files |
+| `move-kem-key` | none | The host’s ML-KEM-768 transfer public key (1184 bytes, base64url), available to the desktop orchestrator only |
+| `move-pack` | `{moveId, projectId, choices, sealTo?}` | `{bytes, sha256, secrets?}` of `<cfg>/moves/<id>/pack.dtmove`. Only after `move-quiesce` for this move. `sealTo: {x25519Pub, kemPub?}` (base64url, 32 bytes) is the target host's long-term key: the project's secrets go into the pack sealed to it, `secrets` says how many, and the delivered copies of its project-path file secrets (same path, same content) are left out of the files |
 | `move-staged-bytes` | `{moveId}` | `{bytes, complete}`: what this host has of the pack (the push's resume point) |
 | `move-apply` | `{moveId, targetDir}` | The `MoveJob`, or null before its first save. Starts or resumes the apply job in the background and answers at once. A job runs without the desktop and resumes when its host restarts |
 | `move-status` | `{moveId, brief?}` | The `MoveJob` (with `result`, the rewritten records, once `ready`), or null. `brief: true` leaves `result` out: with a big archive it can pass the 4 MiB message limit |
@@ -394,6 +398,8 @@ Pack layout (`pack.ts`): `manifest.json`, `project.json`, `archive.json`, `notes
 ### 14.5 Security
 
 The target trusts nothing in a pack. `checkManifest` (`src/main/host-move/manifest-check.ts`) checks every value the apply job hands to git or the file system (repo keys, `.worktrees/` paths, entry paths, remote names and URLs, branch and ref names, SHAs, session names), `readMovePack` opens no symlinked path and refuses `.git`-like components, and the apply's git runs with `protocol.ext.allow=never`, an empty hooks folder and no fsmonitor. `move-probe` refuses a URL starting with `-` or `ext::`, runs `git ls-remote` with the host's own credentials, no prompts (`GIT_TERMINAL_PROMPT=0`, ssh `BatchMode=yes`, new host keys accepted) and a 20 s limit. A target folder that isn't missing or empty is refused, never merged into.
+
+For hybrid moves the target derives a 64-byte ML-KEM-768 seed from its Ed25519 seed with HKDF-SHA256, empty salt and info `devtool-move-ml-kem-768-v1`. The source encapsulates a fresh secret to this key. It uses that secret as an AES-256-GCM key to wrap the entire v1 sealed box below. The v2 header is `0x02 || KEM ciphertext (1088 bytes)` and serves as AAD. A random 12-byte nonce, the encrypted v1 box and a 16-byte tag follow. Both keys are required to recover a v2 payload. Hosts continue to open legacy v1 packs, including moves staged before upgrading.
 
 Project secrets (§15) never cross the desktop in clear. The source seals them (`protocol/ts/seal.ts`: ephemeral X25519 with the target's long-term key, HKDF-SHA256 `devtool-secrets-v1`, AES-256-GCM) into `secrets.sealed`: JSON `{v: 1, projectId, secrets: [{name, kind, target?, confirm, savedAt, savedBy?, data (base64)}]}`. The desktop stages and forwards only that ciphertext; the target opens it with its identity's private key, refuses a box for another project, and checks every secret as a save would (names, targets, sizes, at most 200). The key the source seals to is the one the desktop holds for the target (its pairing record, or its own identity for a move onto this Mac): the desktop vouches for it, as it already does when pairing. A compromised desktop could hand the source a key of its own and read the secrets; that is accepted. `.env*` files the file scan carries still travel in clear (only delivered copies of file secrets are left out).
 

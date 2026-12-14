@@ -33,7 +33,7 @@ export default function ArtifactIndicator({ artifacts, onOpen, onOpenExternal }:
         aria-expanded={open}
         aria-haspopup="true"
         aria-label={`Artifacts: ${artifacts.length} ${artifacts.length === 1 ? 'artifact' : 'artifacts'}`}
-        title="Pages Claude published in this session"
+        title="Previews in this conversation"
         onClick={() => setOpen(!open)}
         className={cls}
       >
@@ -61,11 +61,11 @@ export default function ArtifactIndicator({ artifacts, onOpen, onOpenExternal }:
                     )}
                   </span>
                 </button>
-                <span className="shrink-0 pr-1 pt-1">
+                {artifact.url.startsWith('https://claude.ai/') && <span className="shrink-0 pr-1 pt-1">
                   <ActionButton label="Open in browser" onClick={() => { setOpen(false); onOpenExternal(artifact.url) }}>
                     <ExternalLink size={12} />
                   </ActionButton>
-                </span>
+                </span>}
               </li>
             ))}
           </ul>

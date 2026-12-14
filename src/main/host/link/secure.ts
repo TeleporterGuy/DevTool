@@ -1,5 +1,6 @@
 import {
   FrameKind,
+  HybridHandshake,
   FramedTransport,
   ProtocolError,
   createInitiator,
@@ -62,16 +63,23 @@ export class SealedChannel {
   }
 }
 
-function sealed(handshake: HandshakeState, log: (message: string) => void): SealedChannel {
+function sealed(handshake: HandshakeState | HybridHandshake, log: (message: string) => void): SealedChannel {
   return new SealedChannel(new FramedTransport(handshake.split(), { log, isWhole: isLinkMessageByte }))
+}
+
+export interface HybridLinkIdentity {
+  seed: Uint8Array
+  accept: (key: string | undefined) => boolean
 }
 
 /** The desktop's side of one handshake attempt. */
 export class LinkInitiator {
-  private readonly handshake: HandshakeState
+  private readonly handshake: HandshakeState | HybridHandshake
 
-  constructor(staticKey: KeyPair, serverStatic: Uint8Array, private readonly log: (message: string) => void, path: LinkPathKind = 'relay') {
-    this.handshake = createInitiator({ prologue: prologueFor(path), s: staticKey, rs: serverStatic })
+  constructor(staticKey: KeyPair, serverStatic: Uint8Array, private readonly log: (message: string) => void, path: LinkPathKind = 'relay', private readonly hybrid?: HybridLinkIdentity) {
+    this.handshake = hybrid
+      ? new HybridHandshake(prologueFor(path), staticKey, hybrid.seed, serverStatic)
+      : createInitiator({ prologue: prologueFor(path), s: staticKey, rs: serverStatic })
   }
 
   /** Envelope `0x01`: message 1 carrying the desktop's hello. */
@@ -86,8 +94,11 @@ export class LinkInitiator {
   finish(body: Uint8Array): { reply: HostLinkReply; channel: SealedChannel | null } {
     const payload = this.handshake.readMessage(body)
     const reply = parseReply(payload)
+    if (reply.result === 'ok' && reply.app !== 'devtool-server') throw new ProtocolError('the peer is not a DevTool server')
+    if (this.hybrid && (!(this.handshake instanceof HybridHandshake) || !this.hybrid.accept(this.handshake.peerKey))) {
+      throw new ProtocolError('hybrid server key changed or missing')
+    }
     if (reply.result !== 'ok') return { reply, channel: null }
-    if (reply.app !== 'devtool-server') throw new ProtocolError('the peer is not a DevTool server')
     return { reply, channel: sealed(this.handshake, this.log) }
   }
 }
@@ -139,9 +150,12 @@ export function answerHandshake(
   decide: (decision: ResponderDecision) => 'ok' | 'unknown-device',
   log: (message: string) => void,
   local: VersionInfo = LOCAL_VERSION,
-  path: LinkPathKind = 'relay'
+  path: LinkPathKind = 'relay',
+  hybrid?: HybridLinkIdentity
 ): ResponderOutcome {
-  const handshake = createResponder({ prologue: prologueFor(path), s: staticKey })
+  const handshake = hybrid
+    ? new HybridHandshake(prologueFor(path), staticKey, hybrid.seed)
+    : createResponder({ prologue: prologueFor(path), s: staticKey })
   const payload = handshake.readMessage(body)
   const remoteStatic = handshake.remoteStatic!
   const negotiation = negotiateVersion(local, parseHandshakeVersion(payload))
@@ -155,6 +169,9 @@ export function answerHandshake(
     hello = parseHello(payload)
     if (hello.app !== 'devtool-desktop') throw new ProtocolError('the peer is not a DevTool desktop')
     result = decide({ hello, remoteStatic })
+    if (result === 'ok' && hybrid && (!(handshake instanceof HybridHandshake) || !hybrid.accept(handshake.peerKey))) {
+      throw new ProtocolError('hybrid desktop key changed or missing')
+    }
   }
   const envelope = encodeEnvelope(FrameKind.Handshake2, handshake.writeMessage(encodeHandshakePayload({ ...reply(result), result })))
   return { envelope, result, hello, remoteStatic, channel: result === 'ok' ? sealed(handshake, log) : null, ...(update ? { update } : {}) }

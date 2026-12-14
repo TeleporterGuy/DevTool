@@ -17,6 +17,7 @@ import { resolveLocalTerminalSpawn } from '../resolve-local-terminal'
 import { HookServer, MCP_PATH } from '../hook-server'
 import { HookInjector, hookEndpointFor } from '../hook-injector'
 import { agentContextForTab, agentHookEnv } from '../agent-context'
+import { LocalArtifacts } from '../local-artifacts'
 import { ClaudeChatManager } from '../claude-chat/chat-manager'
 import { SshConnectionManager } from '../ssh-connection-manager'
 import { CodexSessionManager } from '../codex-session-manager'
@@ -139,7 +140,8 @@ import { createStream, listProjectBranches, type StreamGit } from '../mobile/new
 import { addChatTaskToProject, addTaskWithChat, type NewTaskExtra } from '../mobile/new-task'
 import { queuedTaskTab } from '../../shared/queued-tasks'
 import { ProjectSecretStore, secretRedactions } from '../secrets/project-secret-store'
-import { openBox } from '../../../protocol/ts/seal.ts'
+import { openMoveBox } from '../../../protocol/ts/seal.ts'
+import { moveKemKey } from '../../../protocol/ts/hybrid.ts'
 import { SafeStorageKeyProvider } from '../secrets/key-provider'
 import { TaskSecretDelivery, streamDeliveryId, vanishedDeliveryIds, type DeliveryTarget } from '../secrets/task-delivery'
 import { importCandidates, listImportCandidates } from '../secrets/import-candidates'
@@ -349,6 +351,7 @@ export class HostServices {
   private readonly sentTabStatuses = new Map<string, TabStatusValue>()
   private hookInjector!: HookInjector
   sshManager!: SshConnectionManager
+  private readonly artifacts: LocalArtifacts
   /** Claude chat tabs' processes — the Agent SDK counterpart of `ptySessions`. */
   private chatManager!: ClaudeChatManager
   /** Phones: relay connection, pairing and the inbox they see. Dormant while Mobile is off. */
@@ -487,6 +490,7 @@ export class HostServices {
       env.projectSecretKeys ?? new SafeStorageKeyProvider(env.secrets),
       (message) => this.logDebug(message)
     )
+    this.artifacts = new LocalArtifacts(path.join(configDir, 'artifacts'))
     this.loopEvidence = new LoopEvidenceStore(path.join(configDir, 'loop-evidence'))
     this.externalMcp = this.isServer
       ? null
@@ -769,7 +773,8 @@ export class HostServices {
           this.projectSecrets.deleteProject(projectId)
           this.taskSecrets.changed(projectId)
         },
-        open: (sealed) => openBox(sealed, identity.get().x25519.priv)
+        kemPublicKey: () => moveKemKey(identity.get().ed25519.priv).publicKey,
+        open: (sealed) => openMoveBox(sealed, identity.get().x25519.priv, identity.get().ed25519.priv)
       },
       log: (message) => this.logDebug(message)
     })
@@ -967,6 +972,7 @@ export class HostServices {
       createTransport: () => this.relay.mobileTransport(),
       channels: createNoiseChannelFactory({
         staticKey: () => identity.get().x25519,
+        signingSeed: () => identity.get().ed25519.priv,
         // A phone shows a server as one (SPEC.md §4.3).
         app: `${this.isServer ? SERVER_APP_NAME : 'devtool'}/${this.env.appVersion}`,
         desktopName,
@@ -1848,6 +1854,7 @@ export class HostServices {
       reported: (taskIds) => this.delegation.reported(taskIds),
       landTask: (tabId, endpoint, summary) => this.landForAgent(endpoint, tabId, summary),
       modelsFor: (agent) => this.modelsFor(agent),
+      artifacts: this.artifacts,
       saveLoopShots: (taskId, round, by, shots, base) => this.loopEvidence.save(taskId, round, by, shots, base)
     }
   }
@@ -2850,6 +2857,7 @@ export class HostServices {
 
   private createChatManager(): ClaudeChatManager {
     return new ClaudeChatManager({
+      artifacts: this.artifacts,
       sendToClient: (clientId, channel, ...args) => this.clients.send(clientId, channel, ...args),
       agentContext: (tabId) => this.agentContext(tabId),
       taskEnv: (tabId) => this.taskEnv(tabId),

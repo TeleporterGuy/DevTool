@@ -87,7 +87,7 @@ describe('mobile end to end (real relay)', () => {
       defaultDesktopName: () => 'e2e-desktop',
       createTransport: () => new RelayClient({ ed25519: () => identity.get().ed25519, deviceId: () => identity.get().id }),
       channels: createNoiseChannelFactory({
-        staticKey: () => identity.get().x25519,
+        staticKey: () => identity.get().x25519, signingSeed: () => identity.get().ed25519.priv,
         app: 'devtool/test',
         desktopName: () => 'e2e-desktop',
         log: () => {}

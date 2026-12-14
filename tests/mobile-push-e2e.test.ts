@@ -112,7 +112,7 @@ describe('mobile push end to end (real relay as gateway)', () => {
       getDesktopId: () => identity.peekId(),
       defaultDesktopName: () => 'e2e-desktop',
       createTransport: () => new RelayClient({ ed25519: () => identity.get().ed25519, deviceId: () => identity.get().id }),
-      channels: createNoiseChannelFactory({ staticKey: () => identity.get().x25519, app: 'devtool/test', desktopName: () => 'e2e-desktop', log: () => {} }),
+      channels: createNoiseChannelFactory({ staticKey: () => identity.get().x25519, signingSeed: () => identity.get().ed25519.priv, app: 'devtool/test', desktopName: () => 'e2e-desktop', log: () => {} }),
       createInvite: (options) => createInvite(identity.get(), options),
       broadcastState: () => {},
       log: () => {},
@@ -154,7 +154,7 @@ describe('mobile push end to end (real relay as gateway)', () => {
 
     // §7.1: the phone registers its APNs token with the gateway over HTTP.
     const token = 'ab'.repeat(32)
-    const body = signPushRegister(phone.phone.ed.priv, phone.phone.ed.pub, token, 'sandbox', Math.floor(Date.now() / 1000))
+    const body = signPushRegister(phone.phone.ed.priv, phone.phone.ed.pub, token, 'sandbox', Math.floor(Date.now() / 1000), true)
     const http = relay.url.replace(/^ws/, 'http')
     const registered = await fetch(`${http}/v1/push/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     expect(registered.status).toBe(200)

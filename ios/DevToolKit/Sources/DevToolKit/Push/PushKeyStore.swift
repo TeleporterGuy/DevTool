@@ -20,6 +20,8 @@ public struct PushKey: Codable, Sendable, Equatable {
     public var keyId: Data
     /// Shown as the notification's subtitle when more than one desktop is paired.
     public var desktopName: String
+    /// Absent on keys distributed before hybrid transport was negotiated.
+    var hybrid: Bool?
 
     public init(desktopId: String, key: Data, keyId: Data, desktopName: String) {
         self.desktopId = desktopId
@@ -74,15 +76,17 @@ public struct PushKeyStore: Sendable {
 
     /// This desktop's key, creating (and storing) one on first use. Keeps
     /// `desktopName` current.
-    public func keyOrCreate(for desktopId: String, desktopName: String) throws -> PushKey {
-        if var existing = try key(for: desktopId) {
+    public func keyOrCreate(for desktopId: String, desktopName: String, hybrid: Bool = false) throws -> PushKey {
+        if var existing = try key(for: desktopId), !hybrid || existing.hybrid == true {
+            guard hybrid || existing.hybrid != true else { throw ProtocolError("Hybrid push key on a legacy session") }
             if existing.desktopName != desktopName, !desktopName.isEmpty {
                 existing.desktopName = desktopName
                 try save(existing)
             }
             return existing
         }
-        let key = PushKey.random(desktopId: desktopId, desktopName: desktopName)
+        var key = PushKey.random(desktopId: desktopId, desktopName: desktopName)
+        if hybrid { key.hybrid = true }
         try save(key)
         return key
     }

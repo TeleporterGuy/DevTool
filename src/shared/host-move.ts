@@ -284,6 +284,8 @@ export interface MoveManifest {
 /** `move-pack`'s `sealTo`: the target host's long-term X25519 public key (base64url), as the desktop knows it. */
 export interface MoveSealTo {
   x25519Pub: string
+  /** ML-KEM-768 public key (base64url) when both endpoints support it. */
+  kemPub?: string
 }
 
 /** An old absolute folder and where it goes on the target. */

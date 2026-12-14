@@ -1,3 +1,4 @@
+import { devtoolArtifactResult } from './artifact-preview'
 import { firstLine, summarizeTool } from './agent-activity'
 import type { ChatQueuedMessage } from './chat-send-queue'
 import { CODEX_CHAT_COMMANDS, type ChatGoal } from './codex-commands'
@@ -785,6 +786,7 @@ const ARTIFACT_PUBLISHED = /^Published .+? at (https:\/\/claude\.ai\/\S+)/
  * `toolUseResult`), the only place the page's title shows up.
  */
 function artifactOf(item: ChatToolItem, text: string, meta: Json | undefined): ChatToolItem['artifact'] {
+  if (item.name === 'mcp__devtool__create_artifact') return devtoolArtifactResult(item.name, text)
   if (mcpArtifactCall(item.name)) return mcpArtifactOf(item, text)
   if (item.name !== 'Artifact') return undefined
   const url = ARTIFACT_PUBLISHED.exec(text)?.[1]

@@ -1,3 +1,4 @@
+import { parseHybridAuth, signHybridAuth, verifyHybridAuth, type HybridAuth } from './hybrid.ts'
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { b64uDecode, b64uEncode, concatBytes, hexDecode, toBytes, utf8Decode, utf8Encode } from './encoding.ts'
 import { ProtocolError } from './errors.ts'
@@ -111,7 +112,7 @@ function nonceOr(nonce: Uint8Array | undefined): Uint8Array {
 
 // ---- §7.1 Registration -----------------------------------------------------------
 
-export interface PushRegisterRequest {
+export interface PushRegisterRequest extends HybridAuth {
   pub: string
   token: string
   env: PushEnv
@@ -124,8 +125,12 @@ export function pushRegisterMessage(token: string, env: PushEnv, ts: number): Ui
 }
 
 /** The phone's side: a signed registration body for `POST /v1/push/register`. */
-export function signPushRegister(seed: Uint8Array, pub: Uint8Array, token: string, env: PushEnv, ts: number): PushRegisterRequest {
-  return { pub: b64uEncode(pub), token, env, ts, sig: b64uEncode(ed25519Sign(seed, pushRegisterMessage(token, env, ts))) }
+export function signPushRegister(seed: Uint8Array, pub: Uint8Array, token: string, env: PushEnv, ts: number, hybrid = false): PushRegisterRequest {
+  const payload = pushRegisterMessage(token, env, ts)
+  return {
+    pub: b64uEncode(pub), token, env, ts, sig: b64uEncode(ed25519Sign(seed, payload)),
+    ...(hybrid ? signHybridAuth(seed, b64uEncode(pub), payload) : {})
+  }
 }
 
 /** Throws ProtocolError (→ 400) on a malformed body. Unknown fields are dropped. */
@@ -139,7 +144,7 @@ export function parsePushRegisterRequest(value: unknown): PushRegisterRequest {
   if (bytes < PushLimits.tokenMinBytes || bytes > PushLimits.tokenMaxBytes) fail('token has the wrong length')
   const env = str(o, 'env')
   if (!PUSH_ENVS.includes(env as PushEnv)) fail('env has an unknown value')
-  return { pub: str(o, 'pub'), token, env: env as PushEnv, ts: int(o, 'ts'), sig: str(o, 'sig') }
+  return { ...parseHybridAuth(o), pub: str(o, 'pub'), token, env: env as PushEnv, ts: int(o, 'ts'), sig: str(o, 'sig') }
 }
 
 /** The gateway's side: the device ID the registration is for, or null (→ 401). */
@@ -147,6 +152,7 @@ export function verifyPushRegister(request: PushRegisterRequest, nowSeconds: num
   if (Math.abs(nowSeconds - request.ts) > PushLimits.registerSkewSeconds) return null
   const pub = b64uDecode(request.pub)
   if (!ed25519Verify(pub, pushRegisterMessage(request.token, request.env, request.ts), b64uDecode(request.sig))) return null
+  if (!verifyHybridAuth(request, pushRegisterMessage(request.token, request.env, request.ts))) return null
   return deviceId(pub)
 }
 

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { utf8Decode, utf8Encode } from './encoding.ts'
 import { ProtocolError } from './errors.ts'
 import { generateX25519 } from './keys.ts'
-import { openBox, sealBox, SEAL_VERSION } from './seal.ts'
+import { moveKemKey } from './hybrid.ts'
+import { openBox, openMoveBox, sealHybridBox, sealBox, SEAL_VERSION, HYBRID_SEAL_VERSION } from './seal.ts'
 
 describe('sealed box', () => {
   it('opens only with the recipient key', () => {
@@ -42,5 +43,24 @@ describe('sealed box', () => {
   it('seals an empty plaintext', () => {
     const host = generateX25519()
     expect(openBox(sealBox(new Uint8Array(0), host.pub), host.priv)).toEqual(new Uint8Array(0))
+  })
+})
+
+describe('hybrid project secret transfers', () => {
+  it('requires both recipient keys and rejects corrupted boxes', () => {
+    const host = generateX25519()
+    const seed = new Uint8Array(32).fill(1)
+    const recipient = moveKemKey(seed)
+    const sealed = sealHybridBox(utf8Encode('private'), host.pub, recipient.publicKey)
+    expect(sealed[0]).toBe(HYBRID_SEAL_VERSION)
+    expect(utf8Decode(openMoveBox(sealed, host.priv, seed))).toBe('private')
+    expect(() => openMoveBox(sealed, generateX25519().priv, seed)).toThrow(ProtocolError)
+    expect(() => openMoveBox(sealed, host.priv, new Uint8Array(32))).toThrow(ProtocolError)
+    expect(() => openMoveBox(sealed.slice(0, 100), host.priv, seed)).toThrow(ProtocolError)
+    for (const at of [0, 100, 1092, 1120, sealed.length - 1]) {
+      const bad = Uint8Array.from(sealed)
+      bad[at] ^= 1
+      expect(() => openMoveBox(bad, host.priv, seed)).toThrow(ProtocolError)
+    }
   })
 })

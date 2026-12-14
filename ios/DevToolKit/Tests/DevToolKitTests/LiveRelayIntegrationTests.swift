@@ -24,7 +24,7 @@ struct LiveRelayIntegrationTests {
         }
 
         let factory = RelayDesktopConnectionFactory(
-            identity: .generate(), deviceName: "swift-test", appVersion: "ios/0.1.0-test"
+            identity: .generate(), deviceName: "swift-test", appVersion: "ios/0.1.0-test", pins: InMemorySecretStore()
         )
         let pairing = factory.pairingConnection(for: invite, deviceName: "swift-test")
         let events = EventRecorder(pairing)
@@ -55,7 +55,7 @@ struct LiveRelayIntegrationTests {
         // The link is spent now. A second phone using it gets `ready` and then
         // `error forbidden` from the real relay (§3.7), which must end the pairing.
         let stranger = RelayDesktopConnectionFactory(
-            identity: .generate(), deviceName: "swift-test-2", appVersion: "ios/0.1.0-test"
+            identity: .generate(), deviceName: "swift-test-2", appVersion: "ios/0.1.0-test", pins: InMemorySecretStore()
         ).pairingConnection(for: invite, deviceName: "swift-test-2")
         let refused = EventRecorder(stranger)
         await stranger.start()

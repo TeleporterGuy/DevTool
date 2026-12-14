@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { artifactPrompt, updateSelections, useArtifactSelections } from '../artifactSelections'
 import { ArrowUp, ListPlus, Navigation, Sparkles, Square, SquareTerminal } from 'lucide-react'
 import {
   CHAT_EFFORT_LEVELS,
@@ -142,6 +143,7 @@ export default function Composer(props: Props): React.ReactElement {
   const { agent = 'claude', busy, disabled, info, usage, models, commands, loadFiles, onSend, onSideQuestion, onBash, onPermissions, onPlugins, onLogin, onLogout, onStop, onSetModel, onSetMode, onSetEffort, onOpenInTerminal, focusSignal, tabId } = props
   const features = chatAgentFeatures(agent)
   const isClaude = agent === 'claude'
+  const selections = useArtifactSelections(tabId)
   const [text, setText] = useState('')
   const textRef = useRef(text)
   textRef.current = text
@@ -152,6 +154,9 @@ export default function Composer(props: Props): React.ReactElement {
   const [files, setFiles] = useState<string[] | null>(null)
   const filesLoading = useRef(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (selections.length) textareaRef.current?.focus()
+  }, [selections])
   const [busyMode, setBusyMode] = useState<ChatSendMode>(readBusySendMode)
   const modKey = desktopPlatform() === 'darwin' ? '⌘' : 'Ctrl+'
 
@@ -266,7 +271,7 @@ export default function Composer(props: Props): React.ReactElement {
 
   const submit = (mode: ChatSendMode = busyMode): void => {
     const trimmed = text.trim()
-    if (!trimmed && images.length === 0) return
+    if (!trimmed && images.length === 0 && !selections.length) return
     if (trimmed.startsWith('!')) {
       // Attached images stay for the next real message.
       const command = trimmed.slice(1).trim()
@@ -336,7 +341,8 @@ export default function Composer(props: Props): React.ReactElement {
       setSuggest(null)
       return
     }
-    onSend(trimmed, toChatImages(images), mode)
+    onSend(isClaude || agent === 'codex' ? artifactPrompt(trimmed, selections) : trimmed, toChatImages(images), mode)
+    if (tabId && selections.length) updateSelections(tabId, [])
     setText('')
     attachments.clear()
     setSuggest(null)
@@ -389,7 +395,7 @@ export default function Composer(props: Props): React.ReactElement {
   const modeValue = info.permissionMode ?? DEFAULT_MODE[agent]
   const modeLabel = features.modes.find((m) => m.value === modeValue)?.label ?? 'Ask'
   const modeHelp: Record<string, string | undefined> = isClaude ? MODE_HELP : agent === 'codex' ? CODEX_MODE_HELP : Object.fromEntries(features.modes.map((m) => [m.value, m.description]))
-  const canSend = !disabled && (text.trim().length > 0 || images.length > 0)
+  const canSend = !disabled && (text.trim().length > 0 || images.length > 0 || selections.length > 0)
   const bashMode = text.trimStart().startsWith('!')
   const keywords = isClaude && !bashMode ? chatPromptKeywords(text) : []
   const otherMode: ChatSendMode = busyMode === 'queue' ? 'steer' : 'queue'
@@ -424,6 +430,17 @@ export default function Composer(props: Props): React.ReactElement {
             >
               <div className={`text-sm text-text truncate ${suggest.kind === 'file' ? 'font-mono text-xs' : ''}`}>{option.label}</div>
               {option.description && <div className="text-xs text-text-muted truncate">{option.description}</div>}
+            </button>
+          ))}
+        </div>
+      )}
+      {tabId && selections.length > 0 && (
+        <div className="flex flex-wrap gap-1 px-3 pt-2">
+          {selections.map((s, i) => (
+            <button type="button" className="max-w-full break-words rounded-lg bg-sel text-text px-2 py-1 text-xs cursor-pointer text-left"
+              key={i} title={s.title} aria-label={`Remove ${s.label}`}
+              onClick={() => updateSelections(tabId, selections.filter(v => v !== s))}>
+              {s.group && <span className="text-text-muted">{s.group} · </span>}{s.label} ×
             </button>
           ))}
         </div>

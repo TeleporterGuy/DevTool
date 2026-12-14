@@ -6,7 +6,9 @@ import { BLANK_BROWSER_URL, normalizeBrowserUrl } from '../browserUrl'
 import { formatShortcutForApp } from '../../shared/shortcut-label'
 import LinkContextMenu, { type LinkMenuState } from './LinkContextMenu'
 import { useServerStatus } from '../serversState'
-import { ARTIFACT_COPY_PARTITION, ARTIFACT_PARTITION, artifactPreviewKey, artifactPreviewUrl, isArtifactPreviewUrl, type ArtifactPreviewFile } from '../../shared/artifact-preview'
+import { ShareArtifact } from './ShareArtifact'
+import { addSelection, selectionFromMessage } from './artifactSelections'
+import { isLocalArtifact, isProjectPreview, STANDALONE_PARTITION, ARTIFACT_COPY_PARTITION, ARTIFACT_PARTITION, artifactPreviewKey, artifactPreviewUrl, isArtifactPreviewUrl, type ArtifactPreviewFile } from '../../shared/artifact-preview'
 import type { Tab } from '../../shared/types'
 
 interface Props {
@@ -27,6 +29,7 @@ const toolbarBtn = 'bg-transparent border-0 text-text-muted cursor-pointer px-2 
 
 /** An artifact tab opens on its local copy unless it was left on a web page (the published one). */
 function artifactStartUrl(artifact: NonNullable<Tab['artifact']>, initialUrl: string | undefined): string {
+  if (isLocalArtifact(artifact.url)) return artifact.url
   return initialUrl && /^https?:\/\//.test(initialUrl) ? initialUrl : artifactPreviewUrl(artifactPreviewKey(artifact.url))
 }
 
@@ -43,12 +46,13 @@ function ipcMessage(err: unknown): string {
 }
 
 export default function BrowserTab({ tabId, visible, initialUrl, projectId, taskId, sshConfig, serverId, artifact: artifactProp }: Props): React.ReactElement {
-  const { updateTabUrl, browserZoomFactor, markTaskInteracted, addTab } = useApp()
-  // Its URL comes from saved tabs (a server's too): only a claude.ai page is one.
-  const artifact = artifactProp && artifactProp.url.startsWith('https://claude.ai/') ? artifactProp : undefined
+  const { updateTabUrl, browserZoomFactor, markTaskInteracted, addTab, setActiveTab } = useApp()
+  const local = !!artifactProp && isLocalArtifact(artifactProp.url)
+  const artifact = local || artifactProp?.url.startsWith('https://claude.ai/') ? artifactProp : undefined
   const [url, setUrl] = useState(artifact ? artifactStartUrl(artifact, initialUrl) : (initialUrl || BLANK_BROWSER_URL))
   const [inputUrl, setInputUrl] = useState(url)
   /** The main frame's last load: in flight, or failed (connection refused, DNS…), so the page isn't just blank. */
+  const [sharing, setSharing] = useState(false)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<{ url: string; description: string; code: number } | null>(null)
   const [devToolsOpen, setDevToolsOpen] = useState(false)
@@ -78,7 +82,7 @@ export default function BrowserTab({ tabId, visible, initialUrl, projectId, task
   const isServer = !!serverId && !artifact
   const showingCopy = !!artifact && isArtifactPreviewUrl(url)
   // A webview keeps its first session, so switching copy ↔ published remounts it (keyed below).
-  const partition = artifact
+  const partition = local ? STANDALONE_PARTITION : artifact
     ? (showingCopy ? ARTIFACT_COPY_PARTITION : ARTIFACT_PARTITION)
     : isRemote || isServer ? `persist:browser-${projectId}` : undefined
 
@@ -173,6 +177,32 @@ export default function BrowserTab({ tabId, visible, initialUrl, projectId, task
     window.addEventListener('reload-browser-tab', handleReload)
     return () => window.removeEventListener('reload-browser-tab', handleReload)
   }, [tabId, showingCopy, showCopy])
+
+  useEffect(() => {
+    const webview = webviewRef.current
+    if (!webviewMounted || !webview || !artifactProp || !visible) return
+    const project = isProjectPreview(artifactProp.url)
+    if (!local && !project) return
+    const installProjectBridge = () => {
+      if (!project || webview.getURL() !== artifactProp.url) return
+      void webview.executeJavaScript(`window.devtool ??= {select(label, group = '') {
+        if (navigator.userActivation.isActive) console.log('devtool-select:' + JSON.stringify({label, group}))
+      }}; void 0`).catch(() => {})
+    }
+    if (project) webview.addEventListener('dom-ready', installProjectBridge)
+    const handleSelection = (event: Electron.ConsoleMessageEvent) => {
+      if (webview.getURL() !== artifactProp.url) return
+      const choice = selectionFromMessage(event.message, artifactProp.url, artifactProp.title ?? webview.getTitle())
+      if (!choice) return
+      addSelection(artifactProp.chatTabId, choice)
+      setActiveTab(projectId, taskId, artifactProp.chatTabId)
+    }
+    webview.addEventListener('console-message', handleSelection)
+    return () => {
+      webview.removeEventListener('console-message', handleSelection)
+      webview.removeEventListener('dom-ready', installProjectBridge)
+    }
+  }, [webviewMounted, visible, local, artifactProp, projectId, taskId, setActiveTab])
 
   // Claude published the artifact again: a tab on its local copy shows the new one.
   useEffect(() => {
@@ -342,16 +372,29 @@ export default function BrowserTab({ tabId, visible, initialUrl, projectId, task
             </span>
           )}
           <input
-            aria-label="Address"
+            readOnly={local}
+            aria-label={local ? 'Artifact' : 'Address'}
             placeholder="Type a URL, e.g. localhost:3000"
             className="flex-1 bg-field text-text border border-control px-2 h-(--ctl-h-sm) rounded-md text-sm outline-none placeholder:text-text-subtle focus:border-border-focus focus:shadow-focus"
-            value={inputUrl}
+            value={local ? artifactProp?.title ?? inputUrl : inputUrl}
             onChange={(e) => setInputUrl(e.target.value)}
-            onKeyDown={handleKeyDown}
+            onKeyDown={local ? undefined : handleKeyDown}
             spellCheck={false}
           />
         </div>
-        {artifact && (showingCopy ? (
+        {artifactProp && webviewMounted && !loadError && (!local || url === artifactProp.url) && (
+          <button type="button" className={toolbarBtn} onClick={() => setSharing(true)}>Share</button>
+        )}
+        {artifactProp && sharing && visible && <ShareArtifact
+          artifact={artifactProp}
+          capture={async () => {
+            const view = webviewRef.current
+            if (!view) throw new Error('Wait for the preview to load.')
+            return (await view.capturePage()).toDataURL()
+          }}
+          close={() => setSharing(false)}
+        />}
+        {artifact && !local && (showingCopy ? (
           <button
             className={toolbarBtn}
             onClick={() => navigate(artifact.url)}
@@ -427,12 +470,12 @@ export default function BrowserTab({ tabId, visible, initialUrl, projectId, task
                 >
                   Try again
                 </button>
-                <button
+                {!local && <button
                   className="bg-transparent border border-border text-text cursor-pointer px-2 py-1 rounded-md text-sm hover:bg-surface-3"
                   onClick={() => { setCopy({ state: 'idle' }); navigate(artifact!.url) }}
                 >
                   Open published version
-                </button>
+                </button>}
               </div>
             </div>
           ) : (

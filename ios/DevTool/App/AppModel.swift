@@ -84,6 +84,11 @@ final class AppModel {
         isServer(id) ? "Server" : "Desktop"
     }
 
+    func usesLegacyEncryption(_ id: String) -> Bool {
+        guard state(of: id) == .online, let relay = factory as? RelayDesktopConnectionFactory else { return false }
+        return (try? HybridPin.isUpgraded(phone: relay.identity.deviceId, host: id)) == false
+    }
+
     func state(of id: String) -> ConnectionState {
         states[id] ?? .idle
     }

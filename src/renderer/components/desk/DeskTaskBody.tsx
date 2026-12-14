@@ -71,7 +71,7 @@ export default function DeskTaskBody({ project, task, visible, projectDir }: {
   const side = browserSideLayout(task, chatTabId, sideState)
 
   // A file, diff or note opened from a Bench panel shows in its pane right away.
-  // A browser tab that opens shows in the Side; an artifact takes the whole task (Focus).
+  // A browser tab that opens shows in the Side; a published Claude artifact takes the whole task (Focus).
   const tabIdsKey = taskTabIds(task).join('|')
   const knownTabs = useRef<string>(tabIdsKey)
   const taskRef = useRef(task)
@@ -85,7 +85,7 @@ export default function DeskTaskBody({ project, task, visible, projectDir }: {
     const tabs = current.panes.flatMap(pane => pane.tabs).filter(tab => added.includes(tab.id))
     const browser = conversationTabId(current) ? tabs.filter(tab => tab.type === 'browser').pop() : undefined
     if (browser) {
-      if (browser.artifact) focusBrowser(task.id, browser.id)
+      if (browser.artifact?.url.startsWith('https://claude.ai/')) focusBrowser(task.id, browser.id)
       else showInSide(task.id, browser.id)
     }
     if (tabs.some(tab => tab !== browser)) {

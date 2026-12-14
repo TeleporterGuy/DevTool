@@ -50,7 +50,7 @@ export interface DevtoolMcpEndpoint {
  * messaging one go through the tab's own permission mode (in auto mode Claude's
  * classifier decides, so an Autopilot run isn't stopped by them).
  */
-export const MCP_ALLOWED_TOOLS = ['list_tasks', 'get_task', 'wait_for_tasks', 'request_secret', 'list_schedules', 'nothing_new', 'submit_score', 'loop_evidence', 'list_commands'] as const
+export const MCP_ALLOWED_TOOLS = ['list_tasks', 'get_task', 'wait_for_tasks', 'request_secret', 'list_schedules', 'nothing_new', 'submit_score', 'loop_evidence', 'list_commands', 'create_artifact'] as const
 export const MCP_ALLOW_RULES = MCP_ALLOWED_TOOLS.map(tool => `mcp__${MCP_SERVER_NAME}__${tool}`)
 
 /** The server as Claude's MCP config (`--mcp-config`, the Agent SDK's `mcpServers`) names it. */
@@ -172,6 +172,7 @@ export interface DevtoolMcpDeps {
   reported?(taskIds: readonly string[]): void
   /** The models `agent` offers, its preferred first; null (or absent) when DevTool can't tell, and `model` goes through unchecked. */
   modelsFor?(agent: AiTabType): AgentModel[] | null
+  artifacts?: import('./local-artifacts').LocalArtifacts
   /**
    * Copies an Autopilot loop's screenshots into DevTool's store (relative paths
    * from `base`); throws an Error saying what's wrong. Absent: screenshots are refused.
@@ -518,6 +519,21 @@ export interface ToolDef {
 }
 
 export const TOOLS: ToolDef[] = [
+  {
+    name: 'create_artifact',
+    title: 'Preview an artifact',
+    description: 'Open an interactive design beside the chat. Supply a self-contained HTML page with inline CSS and JS (no network), or a running project URL on localhost with a port. Reuse the title to update a page. For explicit choice buttons use window.devtool.select("Design A", "Layout") on click. Each group adds one removable composer chip. Never send automatically.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', maxLength: 120 },
+        html: { type: 'string', description: 'Standalone page up to 512 KiB' },
+        url: { type: 'string', description: 'Project preview, e.g. http://localhost:5173/' }
+      },
+      required: ['title'],
+      additionalProperties: false
+    }
+  },
   {
     name: 'list_tasks',
     title: 'List DevTool tasks',
@@ -953,6 +969,10 @@ async function callTool(name: string, args: Record<string, unknown>, caller: Cal
   const find = (from: ProjectsData, taskId: string): FoundTask | null => findTask(from, deps, taskId, project.id)
 
   switch (name) {
+    case 'create_artifact':
+      if (!deps.artifacts) throw new ToolError('Artifacts unavailable on this host.')
+      return deps.artifacts.create(caller.tabId, args)
+
     case 'list_tasks':
       return {
         project: project.name,

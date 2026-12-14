@@ -10,7 +10,8 @@ import { parseExtraArgs } from '../aiToolTabUtils'
 import { ensureHookListeners, hookStatusCallbacks } from '../hookStatusListeners'
 import { normalizeBrowserUrl } from '../../browserUrl'
 import { findTaskInProject, taskTabs } from '../../../shared/streams'
-import { focusBrowser } from '../desk/browserSide'
+import { isLocalArtifact, isProjectPreview } from '../../../shared/artifact-preview'
+import { showInSide, focusBrowser } from '../desk/browserSide'
 import FocusReplyCard from './FocusReplyCard'
 import { attachChat, forgetChat, getChatState, setChatEventHandler, useChatState } from './chatStore'
 import Timeline, { type TimelineFocus } from './Timeline'
@@ -312,7 +313,11 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
     })
   }, [tabId, projectId, taskId, markTaskInteracted])
 
-  const commands = useMemo(() => composerCommands(state.commands, agent), [state.commands, agent])
+  const commands = useMemo(() => {
+    const commands = composerCommands(state.commands, agent)
+    if (agent !== 'claude' && agent !== 'codex') return commands
+    return [{ name: 'artifact', description: 'Create or update an interactive preview beside this chat' }, ...commands.filter(c => c.name !== 'artifact')]
+  }, [state.commands, agent])
 
   const reportError = useCallback((err: unknown) => {
     setAttachError(err instanceof Error ? err.message : String(err))
@@ -406,17 +411,17 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
   const coldCache = state.coldCache && state.coldCache !== dismissedCache ? state.coldCache : null
 
   const artifacts = useMemo(() => chatArtifacts(state.items), [state.items])
-  // An artifact opens over the whole task (Focus) on its local copy; a tab already showing it
-  // takes Focus. A new tab gets Focus from the desk as it opens (`DeskTaskBody`).
+  // Keep the composer alongside DevTool previews. Published Claude pages retain Focus.
   const openArtifact = useCallback((url: string) => {
     const task = findTaskInProject(projects.find((p) => p.id === projectId), taskId)
     const existing = task && taskTabs(task).find((tab) => tab.artifact?.url === url && tab.artifact.chatTabId === tabId)
     if (existing) {
       setActiveTab(projectId, taskId, existing.id)
-      focusBrowser(taskId, existing.id)
+      if (isLocalArtifact(url) || isProjectPreview(url)) showInSide(taskId, existing.id)
+      else focusBrowser(taskId, existing.id)
     } else {
       const title = artifacts.find((a) => a.url === url)?.title
-      addTab(projectId, taskId, { withTab: tabId }, 'browser', { artifact: { chatTabId: tabId, url }, ...(title ? { title } : {}) })
+      addTab(projectId, taskId, { withTab: tabId }, 'browser', { artifact: { chatTabId: tabId, url, title }, ...(isProjectPreview(url) ? { url } : {}), ...(title ? { title } : {}) })
     }
   }, [projects, projectId, taskId, tabId, artifacts, addTab, setActiveTab])
   // A republished artifact: its open tabs read the new local copy.
@@ -426,12 +431,17 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
     const before = publishCounts.current
     publishCounts.current = counts
     if (!before) return
+    // Open only new calls during a live turn, never a restored conversation.
+    const newest = artifacts[0]
+    if (newest && state.busy && visible && !before.has(newest.url) && (isLocalArtifact(newest.url) || isProjectPreview(newest.url))) {
+      openArtifact(newest.url)
+    }
     for (const [url, publishes] of counts) {
       if (publishes > (before.get(url) ?? publishes)) {
         window.dispatchEvent(new CustomEvent('artifact-republished', { detail: { chatTabId: tabId, url } }))
       }
     }
-  }, [artifacts, tabId])
+  }, [artifacts, tabId, visible, state.busy, openArtifact])
   // A link to one of this chat's artifacts opens the same way.
   const openChatLink = useCallback((url: string) => {
     if (artifacts.some((a) => a.url === url)) openArtifact(url)

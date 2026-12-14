@@ -286,7 +286,7 @@ export class RelayClient implements RelayTransport {
     switch (message.t) {
       case 'challenge': {
         const keys = this.options.ed25519()
-        this.write(buildHello({ role: this.role, nonce: message.nonce, ed25519Priv: keys.priv, ed25519Pub: keys.pub, binary: this.options.binary }))
+        this.write(buildHello({ hybrid: true, role: this.role, nonce: message.nonce, ed25519Priv: keys.priv, ed25519Pub: keys.pub, binary: this.options.binary }))
         return
       }
       case 'ready':

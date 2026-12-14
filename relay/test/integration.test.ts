@@ -7,6 +7,7 @@ import {
   RELAY_PATH,
   b64uDecode,
   b64uEncode,
+  HybridHandshake,
   createInitiator,
   decodeEnvelope,
   decodePairingUri,
@@ -97,7 +98,7 @@ class Phone {
   }
 
   async handshake(desktopId: string, desktopX: Uint8Array, kind: 'pair' | 'resume', secret?: Uint8Array): Promise<DesktopHello> {
-    const hs = createInitiator({ prologue: new TextEncoder().encode(DEVTOOL_NOISE_PROLOGUE), s: this.device.x, rs: desktopX })
+    const hs = new HybridHandshake(new TextEncoder().encode(DEVTOOL_NOISE_PROLOGUE), this.device.x, this.device.ed.priv, desktopX)
     const payload: PhoneHello = {
       v: PROTOCOL_VERSION, min: MIN_PROTOCOL_VERSION, app: 'ios/it', features: [], kind, deviceName: 'IT iPhone', ed: b64uEncode(this.device.ed.pub),
       ...(secret ? { proof: b64uEncode(derivePairProof(secret)) } : {})

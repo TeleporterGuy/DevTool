@@ -1,3 +1,4 @@
+import { parseHybridAuth, signHybridAuth, verifyHybridAuth, type HybridAuth } from './hybrid.ts'
 import { b64uDecode, b64uEncode, hexDecode, hexEncode, utf8Encode } from './encoding.ts'
 import { ProtocolError } from './errors.ts'
 import { deviceId, ed25519Sign, ed25519Verify, isDeviceId } from './keys.ts'
@@ -88,7 +89,7 @@ export type RelayErrorCode = 'auth' | 'offline' | 'forbidden' | 'rate' | 'bad-re
 export type RelayErrorCodeValue = RelayErrorCode | (string & {})
 
 export interface ChallengeMessage { t: 'challenge'; nonce: string }
-export interface HelloMessage {
+export interface HelloMessage extends HybridAuth {
   t: 'hello'
   role: Role
   pub: string
@@ -256,7 +257,7 @@ function parseClientObject(o: Obj): ClientMessage {
   switch (o.t) {
     case 'hello': {
       if (typeof o.role === 'string' && !ROLES.includes(o.role)) throw new UnsupportedMessageError('unknown role', o.role)
-      const msg: HelloMessage = { t: 'hello', role: oneOf<Role>(o, 'role', ROLES), pub: b64u(o, 'pub', 32), sig: b64u(o, 'sig', 64) }
+      const msg: HelloMessage = { ...parseHybridAuth(o), t: 'hello', role: oneOf<Role>(o, 'role', ROLES), pub: b64u(o, 'pub', 32), sig: b64u(o, 'sig', 64) }
       if (o.pair !== undefined) {
         const pair = asObject(o.pair)
         msg.pair = { to: id(pair, 'to'), token: b64u(pair, 'token', 32) }
@@ -396,6 +397,7 @@ export function relayAuthPayload(role: Role, nonce: string): Uint8Array {
 }
 
 export interface HelloInput {
+  hybrid?: boolean
   role: Role
   nonce: string
   ed25519Priv: Uint8Array
@@ -413,6 +415,7 @@ export function buildHello(input: HelloInput): HelloMessage {
     pub: b64uEncode(input.ed25519Pub),
     sig: b64uEncode(ed25519Sign(input.ed25519Priv, relayAuthPayload(input.role, input.nonce)))
   }
+  if (input.hybrid) Object.assign(msg, signHybridAuth(input.ed25519Priv, msg.pub, relayAuthPayload(input.role, input.nonce)))
   if (input.pair) msg.pair = { to: input.pair.to, token: b64uEncode(input.pair.token) }
   if (input.binary) msg.binary = true
   return msg
@@ -425,7 +428,7 @@ export function buildHello(input: HelloInput): HelloMessage {
 export function verifyHello(hello: HelloMessage, nonce: string): string | null {
   const pub = b64uDecode(hello.pub)
   const ok = ed25519Verify(pub, relayAuthPayload(hello.role, nonce), b64uDecode(hello.sig))
-  return ok ? deviceId(pub) : null
+  return ok && verifyHybridAuth(hello, relayAuthPayload(hello.role, nonce)) ? deviceId(pub) : null
 }
 
 /** The device an `authorize` or `revoke` is about, whichever field carried it. */

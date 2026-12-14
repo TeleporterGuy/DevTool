@@ -21,13 +21,19 @@ ios/
 - `Storage/ChatCache`: `CachedChat` (a chat's last transcript, at most 60 items) and the file / in-memory `ChatCacheStore`s (§8.3)
 - `Storage/KeychainStore`: raw key bytes by label (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), optionally in a shared access group
 
+## Hybrid encryption
+
+New pairings require iOS 26 or later and an updated host. On older iOS versions an existing pairing can resume in legacy mode until upgraded. On iOS 26+, the phone offers an ephemeral ML-KEM-768 key in each Noise handshake and uses ML-DSA-65 alongside Ed25519 for relay and push registration. After an authenticated upgrade, the phone pins the host's ML-DSA public-key digest in the Keychain. It refuses a missing or changed key on subsequent connections. The first hybrid registration replaces any push key previously sent over the legacy transport. Settings flags legacy connections.
+
+Build with an SDK that includes CryptoKit's ML-KEM and ML-DSA APIs. To include a real Node responder in the macOS Swift package tests, run `DEVTOOL_NODE="$(command -v node)" swift test` from `ios/DevToolKit` on macOS 26 or later with Node 24.7+.
+
 ### One socket per relay
 
 The relay allows one connection per device ID and closes the older one (4409) when another arrives (§3.5). A phone paired with several desktops on one relay therefore shares a single `RelayClient`: each `RelayDesktopConnection` subscribes with its desktop ID, and the client routes `frame`/`peer`/`error` by `from`/`id`/`to`. A `hello` can carry only one `pair` token, so when a pairing starts while the socket is already up, the client reconnects with the token and the other desktops simply handshake again (they do on every reconnect anyway).
 
 ## Requirements
 
-- Xcode 16 or newer (built with Xcode 27 / Swift 6.4), iOS 17+ deployment target
+- Xcode 26 or newer (built with Xcode 27 / Swift 6.4), iOS 17+ deployment target
 - [xcodegen](https://github.com/yonaskolb/XcodeGen): `brew install xcodegen`
 
 ## Generate and build

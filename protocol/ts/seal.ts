@@ -1,7 +1,8 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, decapsulate, encapsulate, hkdfSync, randomBytes } from 'node:crypto'
 import { concatBytes, toBytes, utf8Encode } from './encoding.ts'
 import { ProtocolError } from './errors.ts'
 import { generateX25519, x25519Dh, x25519FromPrivate } from './keys.ts'
+import { kemPublicKey, moveKemKey } from './hybrid.ts'
 import type { KeyPair } from './keys.ts'
 
 /**
@@ -58,5 +59,43 @@ export function openBox(sealed: Uint8Array, recipientPriv: Uint8Array): Uint8Arr
     return concatBytes(toBytes(decipher.update(body)), toBytes(decipher.final()))
   } catch (err) {
     throw new ProtocolError('sealed box does not open', { cause: err })
+  }
+}
+
+/**
+ * V2 wraps the entire v1 box with AES-256-GCM using a fresh ML-KEM-768
+ * encapsulation. Either layer protects the payload independently. A failed
+ * decapsulation or authentication never retries as v1.
+ *
+ *     0x02 || kemCiphertext(1088) || nonce(12) || wrapped v1 box || tag(16)
+ */
+export const HYBRID_SEAL_VERSION = 0x02
+const HYBRID_HEADER_BYTES = 1 + 1088
+
+export function sealHybridBox(plaintext: Uint8Array, recipientPub: Uint8Array, kemPub: string): Uint8Array {
+  const { sharedKey, ciphertext } = encapsulate(kemPublicKey(kemPub))
+  const header = concatBytes(Uint8Array.of(HYBRID_SEAL_VERSION), ciphertext)
+  const nonce = randomBytes(NONCE_BYTES)
+  const cipher = createCipheriv('aes-256-gcm', sharedKey, nonce, { authTagLength: TAG_BYTES })
+  cipher.setAAD(header)
+  return concatBytes(header, nonce, cipher.update(sealBox(plaintext, recipientPub)), cipher.final(), cipher.getAuthTag())
+}
+
+/** Accept v1 packs from existing peers and in-flight moves. */
+export function openMoveBox(sealed: Uint8Array, recipientPriv: Uint8Array, edSeed: Uint8Array): Uint8Array {
+  if (sealed[0] !== HYBRID_SEAL_VERSION) return openBox(sealed, recipientPriv)
+  const offset = HYBRID_HEADER_BYTES + NONCE_BYTES
+  if (sealed.length < offset + TAG_BYTES) throw new ProtocolError('hybrid sealed box is too short')
+  const header = sealed.subarray(0, HYBRID_HEADER_BYTES)
+  const nonce = sealed.subarray(HYBRID_HEADER_BYTES, offset)
+  try {
+    const key = decapsulate(moveKemKey(edSeed).privateKey, header.subarray(1))
+    const decipher = createDecipheriv('aes-256-gcm', key, nonce, { authTagLength: TAG_BYTES })
+    decipher.setAAD(header)
+    decipher.setAuthTag(sealed.subarray(-TAG_BYTES))
+    const inner = concatBytes(decipher.update(sealed.subarray(offset, -TAG_BYTES)), decipher.final())
+    return openBox(inner, recipientPriv)
+  } catch (cause) {
+    throw new ProtocolError('hybrid sealed box does not open', { cause })
   }
 }

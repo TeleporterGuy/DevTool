@@ -40,6 +40,7 @@ export interface ServerPendingUpdate {
 }
 
 export interface ServerStatus {
+  legacyEncryption?: boolean
   id: string
   name: string
   state: ServerConnectionKind

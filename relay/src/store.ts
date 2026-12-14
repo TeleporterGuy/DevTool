@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -5,8 +6,8 @@ import type { StatementSync } from 'node:sqlite'
 import type { Role } from '../../protocol/ts/index.ts'
 
 /**
- * The relay's only durable state (§3.6): which devices are paired, with both Ed25519
- * public keys. Offers, pending peers and lastSeen live in memory. A push gateway
+ * The relay persists authorized pairs, Ed25519 public keys and hybrid identity
+ * pins. Offers, pending peers and lastSeen live in memory. A push gateway
  * (§7.1) also keeps one generation counter per registered device.
  */
 
@@ -29,7 +30,17 @@ export interface Pair {
   createdAt: number
 }
 
-export interface RelayStore {
+// Only retain pins for paired devices and push registrations. An anonymous
+// connection must never be enough to grow the durable store.
+interface HybridPins {
+  acceptHybrid(id: string, key: string | undefined, remember: boolean): boolean
+}
+
+function fingerprint(key: string): string {
+  return createHash('sha256').update(key).digest('hex')
+}
+
+export interface RelayStore extends HybridPins {
   /** The pair `ownerId` authorized for `peerId`, in that orientation only. */
   getPair(ownerId: string, peerId: string): Pair | null
   /** The pair between `a` and `b`, whichever of them owns it. */
@@ -46,7 +57,7 @@ export interface RelayStore {
 }
 
 /** §7.1 `push_devices`: the current push generation of each device. No tokens. */
-export interface PushStore {
+export interface PushStore extends HybridPins {
   /** The device's current generation, 0 if it never registered. */
   pushGeneration(deviceId: string): number
   /** A new registration: bumps the generation (first one is 1) and returns it. */
@@ -64,6 +75,15 @@ const hostsOf = (pairs: Pair[], phoneId: string): string[] =>
   pairs.filter((p) => p.peerId === phoneId && p.kind === 'phone').map((p) => p.ownerId)
 
 export class MemoryStore implements RelayStore, PushStore {
+  readonly #pins = new Map<string, string>()
+
+  acceptHybrid(id: string, key: string | undefined, remember: boolean): boolean {
+    const pin = this.#pins.get(id)
+    if (pin) return !!key && fingerprint(key) === pin
+    if (key && remember) this.#pins.set(id, fingerprint(key))
+    return true
+  }
+
   readonly #pairs = new Map<string, Pair>()
   readonly #push = new Map<string, number>()
 
@@ -203,6 +223,13 @@ function migrate(db: DatabaseSync): void {
 
 /** `node:sqlite` at the given path (normally `$RELAY_DATA/relay.db`). */
 export class SqliteStore implements RelayStore, PushStore {
+  acceptHybrid(id: string, key: string | undefined, remember: boolean): boolean {
+    const hash = key && fingerprint(key)
+    if (hash && remember) this.#db.prepare('INSERT OR IGNORE INTO hybrid_pins VALUES (?, ?)').run(id, hash)
+    const row = this.#db.prepare('SELECT fingerprint FROM hybrid_pins WHERE id = ?').get(id)
+    return !row || row.fingerprint === hash
+  }
+
   readonly #db: DatabaseSync
   readonly #get: StatementSync
   readonly #find: StatementSync
@@ -221,6 +248,7 @@ export class SqliteStore implements RelayStore, PushStore {
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = NORMAL;
       PRAGMA busy_timeout = 5000;
+      CREATE TABLE IF NOT EXISTS hybrid_pins (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS push_devices (
         device_id  TEXT    PRIMARY KEY,
         generation INTEGER NOT NULL,

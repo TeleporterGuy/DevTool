@@ -1,5 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import http from 'http'
+import { mkdtemp, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { LocalArtifacts } from '../src/main/local-artifacts'
 import {
   agentModeFor,
   callerClaudeMode,
@@ -133,6 +137,19 @@ describe('MCP protocol', () => {
 })
 
 describe('tools', () => {
+  it('creates a page scoped to the authenticated caller, never an argument-supplied tab', async () => {
+    const { deps } = fakeDeps(data())
+    const root = await mkdtemp(path.join(os.tmpdir(), 'dt-mcp-'))
+    try {
+      deps.artifacts = new LocalArtifacts(root)
+      const { json } = await call(deps, 'create_artifact', { title: 'Settings', html: 'Hello', tabId: 'other' })
+      expect(json.title).toBe('Settings')
+      expect((await deps.artifacts.read('parent-tab', json.url, '')).data).toEqual(Buffer.from('Hello').toString('base64'))
+      await expect(deps.artifacts.read('other', json.url, '')).rejects.toThrow()
+      expect((await call(deps, 'create_artifact', { title: 'App', url: 'https://example.com' })).isError).toBe(true)
+    } finally { await rm(root, { recursive: true, force: true }) }
+  })
+
   it('list_tasks defaults to the caller\'s project and marks the caller', async () => {
     const { deps, set } = fakeDeps(data())
     set('parent-tab', 'working')
@@ -345,7 +362,7 @@ describe('agent wiring', () => {
     expect(args).toHaveLength(2)
     expect(args[0].startsWith('--mcp-config=')).toBe(true)
     expect(JSON.parse(args[0].slice('--mcp-config='.length))).toEqual({ mcpServers: { devtool: { type: 'http', ...endpoint } } })
-    expect(args[1]).toBe('--allowedTools=mcp__devtool__list_tasks,mcp__devtool__get_task,mcp__devtool__wait_for_tasks,mcp__devtool__request_secret,mcp__devtool__list_schedules,mcp__devtool__nothing_new,mcp__devtool__submit_score,mcp__devtool__loop_evidence,mcp__devtool__list_commands')
+    expect(args[1]).toBe('--allowedTools=mcp__devtool__list_tasks,mcp__devtool__get_task,mcp__devtool__wait_for_tasks,mcp__devtool__request_secret,mcp__devtool__list_schedules,mcp__devtool__nothing_new,mcp__devtool__submit_score,mcp__devtool__loop_evidence,mcp__devtool__list_commands,mcp__devtool__create_artifact')
   })
 
   it('starts a delegated task no looser than its caller', () => {
@@ -386,7 +403,7 @@ describe('agent wiring', () => {
       '-c', 'mcp_servers.devtool.url="http://127.0.0.1:5/mcp"',
       '-c', 'mcp_servers.devtool.http_headers={ "X-Tab-Id" = "t1", "X-Devtool-Token" = "tok" }',
       '-c', 'mcp_servers.devtool.tool_timeout_sec=3660',
-      ...['list_tasks', 'get_task', 'wait_for_tasks', 'request_secret', 'list_schedules', 'nothing_new', 'submit_score', 'loop_evidence', 'list_commands']
+      ...['list_tasks', 'get_task', 'wait_for_tasks', 'request_secret', 'list_schedules', 'nothing_new', 'submit_score', 'loop_evidence', 'list_commands', 'create_artifact']
         .flatMap(tool => ['-c', `mcp_servers.devtool.tools.${tool}.approval_mode="approve"`])
     ])
   })

@@ -130,6 +130,7 @@ export type DesktopAppMessage = AppMessage
 
 /** Message 1's parsed payload plus the phone's Noise static key the handshake authenticated. */
 export interface VerifiedHello {
+  pqPub?: string
   hello: PhoneHello
   remoteStatic: Uint8Array
 }
@@ -392,6 +393,7 @@ interface Session {
 interface PendingRequest extends Omit<MobilePendingRequest, 'online'> {
   x25519Pub: string
   ed25519Pub: string
+  pqPub?: string
   /** The proof it presented: a reconnect inside the window re-handshakes with it (see decideHandshake). */
   pairProof: Uint8Array
   /** The consumed offer's `exp` (unix s). The relay keeps the phone pending until then (§3.7). */
@@ -487,7 +489,7 @@ export class MobileService {
     const devices: MobilePairedDevice[] = pairings
       .map((p) => {
         const outdated = this.incompatible.get(p.id)?.update
-        return { id: p.id, name: p.name, pairedAt: p.pairedAt, lastSeen: p.lastSeen, online: this.online.has(p.id), push: !!p.push, ...(outdated ? { outdated } : {}) }
+        return { id: p.id, name: p.name, pairedAt: p.pairedAt, lastSeen: p.lastSeen, online: this.online.has(p.id), push: !!p.push, ...(!p.pqPub && this.online.has(p.id) ? { legacyEncryption: true } : {}), ...(outdated ? { outdated } : {}) }
       })
       .sort((a, b) => a.pairedAt - b.pairedAt)
     // A pairing attempt from an app too old (or too new) for this desktop.
@@ -579,6 +581,8 @@ export class MobileService {
   accept(phoneId: string): void {
     const pending = this.pending
     if (!pending || pending.phoneId !== phoneId) throw new MobileError('No pairing request from that phone')
+    const pin = this.deps.pairings.get(phoneId)?.pqPub
+    if (pin !== undefined && pin !== pending.pqPub) throw new MobileError('Unpair the phone before changing its hybrid key.')
     const now = this.timers.now()
     this.clearPending()
     this.deps.pairings.add({
@@ -586,6 +590,7 @@ export class MobileService {
       name: pending.name,
       x25519Pub: pending.x25519Pub,
       ed25519Pub: pending.ed25519Pub,
+      ...(pending.pqPub ? { pqPub: pending.pqPub } : {}),
       pairedAt: now,
       lastSeen: now
     })
@@ -919,7 +924,7 @@ export class MobileService {
     return session
   }
 
-  private decideHandshake(phoneId: string, { hello, remoteStatic }: VerifiedHello): HandshakeResult {
+  private decideHandshake(phoneId: string, { hello, remoteStatic, pqPub }: VerifiedHello): HandshakeResult {
     // The relay authenticated `phoneId` by its Ed25519 key; a payload naming another key is lying (§4.3).
     let claimedId: string
     try {
@@ -934,9 +939,18 @@ export class MobileService {
       if (!pairing || pairing.x25519Pub !== b64uEncode(remoteStatic) || pairing.ed25519Pub !== hello.ed) {
         return 'unknown-device'
       }
+      if (pairing.pqPub !== undefined && pairing.pqPub !== pqPub) return 'rejected'
+      if (pqPub && !pairing.pqPub) {
+        // The previous push key travelled over a classical channel. Wait for
+        // the phone to register a fresh key over this hybrid session.
+        const { push: _previous, ...rest } = pairing
+        this.deps.pairings.add({ ...rest, pqPub })
+      }
       return 'ok'
     }
 
+    const pin = this.deps.pairings.get(phoneId)?.pqPub
+    if (pin !== undefined && pin !== pqPub) return 'rejected'
     if (!hello.proof) return 'rejected'
     let proof: Uint8Array
     try {
@@ -951,14 +965,14 @@ export class MobileService {
     // did) re-handshakes with the proof it already used; the offer is spent by now.
     const pending = this.pending
     if (pending && pending.phoneId === phoneId && pending.exp * 1000 > now && constantTimeEqual(proof, pending.pairProof)) {
-      if (pending.x25519Pub !== x25519Pub || pending.ed25519Pub !== hello.ed) return 'rejected'
+      if (pending.x25519Pub !== x25519Pub || pending.ed25519Pub !== hello.ed || pending.pqPub !== pqPub) return 'rejected'
       this.emitState()
       return 'pending'
     }
     const accepted = this.acceptedWhileAway
     if (accepted && accepted.phoneId === phoneId && accepted.exp * 1000 > now && constantTimeEqual(proof, accepted.pairProof)) {
       const pairing = this.deps.pairings.get(phoneId)
-      if (!pairing || pairing.x25519Pub !== x25519Pub || pairing.ed25519Pub !== hello.ed) return 'rejected'
+      if (!pairing || pairing.x25519Pub !== x25519Pub || pairing.ed25519Pub !== hello.ed || pairing.pqPub !== pqPub) return 'rejected'
       this.acceptedWhileAway = null
       return 'ok'
     }
@@ -976,6 +990,7 @@ export class MobileService {
       receivedAt: now,
       x25519Pub,
       ed25519Pub: hello.ed,
+      ...(pqPub ? { pqPub } : {}),
       pairProof: invite.pairProof,
       exp: invite.exp
     }

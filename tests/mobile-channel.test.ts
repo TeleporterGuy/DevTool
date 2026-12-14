@@ -3,9 +3,13 @@ import { createNoiseChannelFactory } from '../src/main/mobile/channel'
 import type { ChannelHooks, PhoneChannel, VerifiedHello } from '../src/main/mobile/mobile-service'
 import {
   FrameKind,
+  DEVTOOL_NOISE_PROLOGUE,
+  createInitiator,
+  encodeJson,
   bytesEqual,
   encodeEnvelope,
   generateX25519,
+  generateEd25519,
   utf8Encode
 } from '../protocol/ts/index.ts'
 import type { AppMessage, HandshakeResult } from '../protocol/ts/index.ts'
@@ -13,6 +17,7 @@ import { FakePhone } from './helpers/fake-phone'
 
 function setup(decide: (hello: VerifiedHello) => HandshakeResult = () => 'ok', features?: () => string[]) {
   const desktop = generateX25519()
+  const signing = generateEd25519()
   const toPhone: Uint8Array[] = []
   const hellos: VerifiedHello[] = []
   const established: HandshakeResult[] = []
@@ -29,6 +34,7 @@ function setup(decide: (hello: VerifiedHello) => HandshakeResult = () => 'ok', f
   }
   const channel: PhoneChannel = createNoiseChannelFactory({
     staticKey: () => desktop,
+    signingSeed: () => signing.priv,
     app: 'devtool/test',
     desktopName: () => 'test-mbp',
     features,
@@ -69,6 +75,15 @@ describe('Noise channel (desktop responder)', () => {
     expect(env.channel.send({ t: 'evt', e: 'pairing', status: 'accepted' })).toBe(true)
     env.pump()
     expect(env.phone.messages).toEqual([{ t: 'evt', e: 'pairing', status: 'accepted' }])
+  })
+
+  it('requires a hybrid offer for a new pairing', () => {
+    const env = setup(() => 'pending')
+    const old = createInitiator({ s: env.phone.x, rs: env.desktop.pub, prologue: utf8Encode(DEVTOOL_NOISE_PROLOGUE) })
+    env.channel.receive(encodeEnvelope(FrameKind.Handshake1, old.writeMessage(encodeJson(env.phone.hello('pair', new Uint8Array(32))))))
+    expect(env.incompatible).toEqual([{ update: 'phone', deviceName: 'Test iPhone' }])
+    expect(env.hellos).toHaveLength(0)
+    expect(env.channel.established).toBe(false)
   })
 
   it('establishes a session for pending too', () => {

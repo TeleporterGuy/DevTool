@@ -1,8 +1,12 @@
+import { registerArtifactPublisher } from './artifact-publisher'
 import { protocol, session } from 'electron'
 import {
   ARTIFACT_COPY_PARTITION,
   ARTIFACT_PARTITION,
+  STANDALONE_PARTITION,
   ARTIFACT_SCHEME,
+  artifactPreviewKey,
+  isLocalArtifact,
   artifactContentType,
   artifactPreviewUrl,
   chromeUserAgent
@@ -42,6 +46,18 @@ function serve(request: Request): Response {
   }
   const file = files.get(published) ?? (published === 'index.html' ? files.get('') : undefined)
   if (!file) return new Response(`${published} is not part of this artifact`, { status: 404 })
+  if (isLocalArtifact(artifactPreviewUrl(url.hostname))) {
+    // No preload or app IPC in generated pages. A selection is untrusted draft text.
+    const bridge = `<script>window.devtool={select(label,group=''){if(navigator.userActivation.isActive)console.log('devtool-select:'+JSON.stringify({label,group}))}}</script>`
+    const html = file.data.toString('utf8').replace(/^\s*<!doctype html>/i, '')
+    return new Response('<!doctype html>' + bridge + html, {
+      headers: {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'content-security-policy': "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'"
+      }
+    })
+  }
   return new Response(new Uint8Array(file.data), {
     headers: { 'content-type': file.contentType, 'cache-control': 'no-store' }
   })
@@ -55,6 +71,13 @@ export function installArtifactSession(): void {
   const published = session.fromPartition(ARTIFACT_PARTITION)
   published.setUserAgent(chromeUserAgent(published.getUserAgent()))
   session.fromPartition(ARTIFACT_COPY_PARTITION).protocol.handle(ARTIFACT_SCHEME, serve)
+  const standalone = session.fromPartition(STANDALONE_PARTITION)
+  standalone.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+  standalone.setPermissionCheckHandler(() => false)
+  standalone.webRequest.onBeforeRequest((details, callback) => {
+    callback({ cancel: !isLocalArtifact(details.url) && !/^(data|blob):/.test(details.url) })
+  })
+  standalone.protocol.handle(ARTIFACT_SCHEME, serve)
 }
 
 const MAX_BASE64 = 4 * 1024 * 1024
@@ -65,6 +88,11 @@ const MAX_BASE64 = 4 * 1024 * 1024
  * it, so a reload picks up a republish.
  */
 export function registerArtifactPreviewHandlers(ipc: IpcRegistrar): void {
+  registerArtifactPublisher(ipc, (source) => {
+    const html = isLocalArtifact(source) && copies.get(artifactPreviewKey(source))?.get('')?.data.toString('utf8')
+    if (!html) throw new Error('Reload the standalone artifact before sharing.')
+    return html
+  })
   ipc.handle('artifact-preview-load', [
     v.string({ nonEmpty: true, max: 64, pattern: /^[a-z0-9-]+$/, patternName: 'an artifact key' }),
     v.array(v.object({

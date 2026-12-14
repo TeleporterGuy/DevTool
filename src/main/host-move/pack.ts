@@ -41,7 +41,7 @@ export interface PackMoveOptions {
    * Their project-path files are then left out of the files (a task's folder
    * holds delivered copies), since they travel sealed.
    */
-  secrets?: { list: readonly MovedProjectSecret[]; recipient: Uint8Array }
+  secrets?: { list: readonly MovedProjectSecret[]; recipient: Uint8Array; kemPub?: string }
 }
 
 export interface PackMoveResult {
@@ -179,7 +179,7 @@ export async function packMove(options: PackMoveOptions): Promise<PackMoveResult
     sources.push({ p: 'project.json', data: JSON.stringify(project) })
     sources.push({ p: 'archive.json', data: JSON.stringify(archive) })
     if (options.notes !== undefined) sources.push({ p: 'notes.json', data: JSON.stringify(options.notes) })
-    if (sealed) sources.push({ p: MOVE_SECRETS_ENTRY, data: sealMoveSecrets(project.id, sealed.list, sealed.recipient), mode: 0o600 })
+    if (sealed) sources.push({ p: MOVE_SECRETS_ENTRY, data: sealMoveSecrets(project.id, sealed.list, sealed.recipient, sealed.kemPub), mode: 0o600 })
 
     const manifest: MoveManifest = {
       v: MOVE_MANIFEST_VERSION,

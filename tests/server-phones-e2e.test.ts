@@ -176,7 +176,7 @@ describe.skipIf(process.platform === 'win32')('phones on a DevTool server (real 
 
     // Push registration (SPEC.md §7.1, §7.4), as the phone does after pairing.
     const token = 'cd'.repeat(32)
-    const body = signPushRegister(phone.phone.ed.priv, phone.phone.ed.pub, token, 'sandbox', Math.floor(Date.now() / 1000))
+    const body = signPushRegister(phone.phone.ed.priv, phone.phone.ed.pub, token, 'sandbox', Math.floor(Date.now() / 1000), true)
     const registered = await fetch(`${r.url.replace(/^ws/, 'http')}/v1/push/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     const { cap } = await registered.json() as { cap: string }
     const key = new Uint8Array(randomBytes(32))

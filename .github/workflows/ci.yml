@@ -86,6 +86,11 @@ jobs:
       - name: Test
         run: npm test
 
+      # Image build also checks browser ML-KEM/X25519 against Node's implementation.
+      - name: Check encrypted artifact viewer
+        if: runner.os == 'Linux'
+        run: docker build artifact-host
+
       - name: Build
         if: runner.os == 'Linux'
         run: npm run build

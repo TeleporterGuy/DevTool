@@ -253,7 +253,7 @@ export class HostMoves {
       const result = await packMove({
         moveId, configDir: this.deps.configDir, project, archive: this.deps.archive(projectId),
         ...(notes !== undefined ? { notes } : {}), choices, host: this.deps.moveHost(),
-        ...(recipient && list.length > 0 ? { secrets: { list, recipient } } : {})
+        ...(recipient && list.length > 0 ? { secrets: { list, recipient, kemPub: sealTo?.kemPub } } : {})
       })
       if (result.manifest.secrets) fs.writeFileSync(marker, JSON.stringify({ count: result.manifest.secrets.count }), { mode: 0o600 })
       this.deps.log(`move packed project=${projectId} move=${moveId} bytes=${result.bytes} secrets=${result.manifest.secrets?.count ?? 0}`)
@@ -492,6 +492,12 @@ export class HostMoves {
     const last = text.charCodeAt(end - 1)
     if (end < text.length && last >= 0xd800 && last <= 0xdbff) end--
     return { total: text.length, text: text.slice(offset, end) }
+  }
+
+  kemPublicKey(): string {
+    const key = this.deps.secrets?.kemPublicKey?.()
+    if (!key) throw new Error('The host has no hybrid transfer key.')
+    return key
   }
 
   /**

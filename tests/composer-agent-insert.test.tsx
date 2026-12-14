@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import React from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { addSelection } from '../src/renderer/components/artifactSelections'
 import Composer from '../src/renderer/components/claude-chat/Composer'
 import { queueAgentInsert } from '../src/renderer/agentLink/linkToAgent'
 
@@ -9,7 +10,7 @@ void React
 
 const noop = (): void => {}
 
-function renderComposer(tabId = 'chat-1') {
+function renderComposer(tabId = 'chat-1', onSend = noop) {
   return render(
     <Composer
       busy={false}
@@ -17,7 +18,7 @@ function renderComposer(tabId = 'chat-1') {
       models={[]}
       commands={[]}
       loadFiles={async () => []}
-      onSend={noop}
+      onSend={onSend}
       onSideQuestion={noop}
       onBash={noop}
       onPermissions={noop}
@@ -49,6 +50,24 @@ async function insert(tabId: string, text: string): Promise<void> {
 afterEach(() => cleanup())
 
 describe('Composer agent links', () => {
+  it('keeps choices editable and sends them only with explicit submission', () => {
+    const send = vi.fn()
+    renderComposer('artifact-chat', send)
+    fireEvent.change(textarea(), { target: { value: 'Use the colors from B' } })
+    act(() => {
+      const choice = { title: 'Settings', group: 'Layout', source: 'one' }
+      addSelection('artifact-chat', { ...choice, label: 'C' })
+      addSelection('artifact-chat', { ...choice, label: 'A' })
+      addSelection('artifact-chat', { ...choice, group: 'Style', label: 'Modern' })
+    })
+    expect(screen.queryByLabelText('Remove C')).toBeNull()
+    fireEvent.click(screen.getByLabelText('Remove Modern'))
+    expect(send).not.toHaveBeenCalled()
+    fireEvent.keyDown(textarea(), { key: 'Enter' })
+    expect(send.mock.calls[0][0]).toBe('[Artifact "Settings" · Layout] A\nUse the colors from B')
+    expect(screen.queryByLabelText('Remove A')).toBeNull()
+  })
+
   it('inserts a link into an empty draft and focuses it', async () => {
     renderComposer()
     await insert('chat-1', '@src/foo.ts (lines 1-2) ')

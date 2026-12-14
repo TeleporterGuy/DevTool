@@ -1,0 +1,13 @@
+services:
+  artifacts:
+    build: .
+    ports:
+      - "127.0.0.1:8788:8788"
+    environment:
+      TRUST_PROXY: "1"
+    volumes:
+      - artifacts-data:/data
+    restart: unless-stopped
+
+volumes:
+  artifacts-data:

@@ -286,7 +286,7 @@ describe.skipIf(process.platform === 'win32')('host link end to end (real relay)
       getDesktopId: () => d.identity.peekId(),
       defaultDesktopName: () => 'test-mac',
       createTransport: () => d.mux.mobileTransport(),
-      channels: createNoiseChannelFactory({ staticKey: () => d.identity.get().x25519, app: 'devtool/test', desktopName: () => 'test-mac', log: () => {} }),
+      channels: createNoiseChannelFactory({ staticKey: () => d.identity.get().x25519, signingSeed: () => d.identity.get().ed25519.priv, app: 'devtool/test', desktopName: () => 'test-mac', log: () => {} }),
       createInvite: (options) => createInvite(d.identity.get(), options),
       broadcastState: () => {},
       log: () => {}

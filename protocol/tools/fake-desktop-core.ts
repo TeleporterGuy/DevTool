@@ -17,7 +17,7 @@ import {
   buildHello,
   bytesEqual,
   constantTimeEqual,
-  createResponder,
+  HybridHandshake,
   decodeEnvelope,
   derivePairProof,
   deriveRelayToken,
@@ -275,6 +275,7 @@ export class FakeDesktop {
     switch (msg.t) {
       case 'challenge':
         this.#o.sendRelay(buildHello({
+          hybrid: true,
           role: 'desktop',
           nonce: msg.nonce,
           ed25519Priv: this.#o.identity.ed25519.priv,
@@ -412,7 +413,7 @@ export class FakeDesktop {
   #handleHandshake(from: string, message: Uint8Array): void {
     // A new handshake always replaces the old session (§4.2).
     this.#sessions.delete(from)
-    const responder = createResponder({ prologue: utf8Encode(DEVTOOL_NOISE_PROLOGUE), s: this.#o.identity.x25519 })
+    const responder = new HybridHandshake(utf8Encode(DEVTOOL_NOISE_PROLOGUE), this.#o.identity.x25519, this.#o.identity.ed25519.priv)
     let payload: Uint8Array
     try {
       payload = responder.readMessage(message)

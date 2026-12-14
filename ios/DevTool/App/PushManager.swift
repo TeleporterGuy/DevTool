@@ -256,7 +256,8 @@ final class PushManager {
             guard let cap else { return }
             let key: PushKey
             do {
-                key = try keys.keyOrCreate(for: desktopId, desktopName: desktop.name)
+                let hybrid = try HybridPin.isUpgraded(phone: identity.deviceId, host: desktopId)
+                key = try keys.keyOrCreate(for: desktopId, desktopName: desktop.name, hybrid: hybrid)
             } catch {
                 log.error("Couldn't store a push key: \(error.localizedDescription, privacy: .public)")
                 return

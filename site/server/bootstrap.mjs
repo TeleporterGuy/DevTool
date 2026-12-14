@@ -101,8 +101,8 @@ function keyPairFromPrivate(curve, priv) {
   return { priv: Uint8Array.from(priv), pub: rawPublic(createPublicKey(key)) };
 }
 function generate(curve) {
-  const { privateKey, publicKey } = curve === "X25519" ? generateKeyPairSync("x25519") : generateKeyPairSync("ed25519");
-  return { priv: rawPrivate(privateKey), pub: rawPublic(publicKey) };
+  const { privateKey, publicKey: publicKey2 } = curve === "X25519" ? generateKeyPairSync("x25519") : generateKeyPairSync("ed25519");
+  return { priv: rawPrivate(privateKey), pub: rawPublic(publicKey2) };
 }
 function generateX25519() {
   return generate("X25519");
@@ -388,16 +388,17 @@ var HandshakeState = class {
     this.#step++;
     return payload;
   }
-  split() {
+  split(hybridSecret) {
     if (this.#step !== 2) throw new ProtocolError("handshake not complete");
+    if (hybridSecret) {
+      if (hybridSecret.length !== 32) throw new ProtocolError("expected a 32-byte hybrid secret");
+      this.#ss.mixKey(concatBytes(hybridSecret, this.#ss.handshakeHash));
+    }
     const [c1, c2] = this.#ss.split();
     const [send, recv] = this.initiator ? [c1, c2] : [c2, c1];
     return new NoiseTransport(send, recv, this.#ss.handshakeHash, this.#rs);
   }
 };
-function createInitiator(options) {
-  return new HandshakeState(true, options);
-}
 function createResponder(options) {
   return new HandshakeState(false, options);
 }
@@ -429,6 +430,151 @@ function decodeEnvelope(bytes) {
   const body = kind === FrameKind.Reset ? new Uint8Array(0) : bytes.slice(1);
   return { kind, body };
 }
+
+// protocol/ts/hybrid.ts
+import { isDeepStrictEqual } from "node:util";
+import { Buffer as Buffer4 } from "node:buffer";
+import {
+  createPrivateKey as createPrivateKey2,
+  createPublicKey as createPublicKey2,
+  decapsulate,
+  encapsulate,
+  generateKeyPairSync as generateKeyPairSync2,
+  hkdfSync as hkdfSync2,
+  sign as sign2,
+  verify as verify2
+} from "node:crypto";
+var DSA_PRIVATE = Buffer4.from("3034020100300b060960864801650304031204228020", "hex");
+var DSA_PUBLIC = Buffer4.from("308207b2300b0609608648016503040312038207a100", "hex");
+var KEM_PUBLIC = Buffer4.from("308204b2300b0609608648016503040402038204a100", "hex");
+function publicKey(prefix, raw) {
+  return createPublicKey2({ format: "der", type: "spki", key: Buffer4.concat([prefix, raw]) });
+}
+function exportKey(publicKey2, prefix) {
+  const bytes = publicKey2.export({ type: "spki", format: "der" });
+  if (!bytes.subarray(0, prefix.length).equals(prefix)) throw new ProtocolError("unexpected post-quantum public key");
+  return b64uEncode(bytes.subarray(prefix.length));
+}
+function signingKey(edSeed) {
+  const seed = new Uint8Array(hkdfSync2("sha256", edSeed, "", "devtool-ml-dsa-65-v1", 32));
+  const key = createPrivateKey2({ format: "der", type: "pkcs8", key: Buffer4.concat([DSA_PRIVATE, seed]) });
+  return { key, pqPub: exportKey(createPublicKey2(key), DSA_PUBLIC) };
+}
+function validSignature(pub, sig, message) {
+  try {
+    return verify2(null, message, publicKey(DSA_PUBLIC, b64uDecodeLength(pub, 1952)), b64uDecodeLength(sig, 3309));
+  } catch {
+    return false;
+  }
+}
+function authMessage(pub, pqPub, payload) {
+  return concatBytes(utf8Encode(`devtool-hybrid-auth-v1
+${pub}
+${pqPub}
+`), payload);
+}
+function signHybridAuth(seed, pub, payload) {
+  const { key, pqPub } = signingKey(seed);
+  const message = authMessage(pub, pqPub, payload);
+  return { pqPub, pqSig: b64uEncode(sign2(null, message, key)), pqBind: b64uEncode(ed25519Sign(seed, message)) };
+}
+var HybridHandshake = class {
+  #noise;
+  #localE = generateX25519();
+  #prologue;
+  #local;
+  #seed;
+  #initiator;
+  #remoteE;
+  #offer;
+  #offerBody;
+  #private;
+  #secret;
+  #ciphertext;
+  #peer;
+  constructor(prologue, local, seed, remote) {
+    this.#initiator = !!remote;
+    this.#prologue = utf8Decode(prologue);
+    this.#local = local;
+    this.#seed = seed;
+    this.#noise = new HandshakeState(this.#initiator, { prologue, s: local, e: this.#localE, rs: remote });
+  }
+  get remoteStatic() {
+    return this.#noise.remoteStatic;
+  }
+  get peerKey() {
+    return this.#peer;
+  }
+  #signatureInput(initiator, pq, pqBody) {
+    const [si, sr] = this.#initiator ? [this.#local.pub, this.remoteStatic] : [this.remoteStatic, this.#local.pub];
+    const [ei, er] = this.#initiator ? [this.#localE.pub, this.#remoteE] : [this.#remoteE, this.#localE.pub];
+    return utf8Encode([
+      "devtool-hybrid-ik-v2",
+      this.#prologue,
+      initiator ? "initiator" : "responder",
+      b64uEncode(si),
+      b64uEncode(sr),
+      this.#offer,
+      pq,
+      b64uEncode(ei),
+      b64uEncode(initiator ? ei : er),
+      this.#offerBody,
+      pqBody
+    ].join("\n"));
+  }
+  writeMessage(payload) {
+    if (!this.#initiator && !this.#offer) return this.#noise.writeMessage(payload);
+    let pq;
+    if (this.#initiator) {
+      const pair = generateKeyPairSync2("ml-kem-768");
+      this.#private = pair.privateKey;
+      this.#offer = pq = exportKey(pair.publicKey, KEM_PUBLIC);
+    } else {
+      if (!this.#ciphertext) throw new ProtocolError("unverified hybrid offer");
+      pq = this.#ciphertext;
+    }
+    const { key, pqPub } = signingKey(this.#seed);
+    const pqBody = b64uEncode(payload);
+    if (this.#initiator) this.#offerBody = pqBody;
+    const pqSig = b64uEncode(sign2(null, this.#signatureInput(this.#initiator, pq, pqBody), key));
+    const json = { ...JSON.parse(utf8Decode(payload)), pq, pqPub, pqSig, pqBody };
+    return this.#noise.writeMessage(utf8Encode(JSON.stringify(json)));
+  }
+  readMessage(message) {
+    const payload = this.#noise.readMessage(message);
+    this.#remoteE = message.slice(0, 32);
+    try {
+      const { pq, pqPub, pqSig, pqBody, ...hello } = JSON.parse(utf8Decode(payload));
+      if (pq === void 0 && pqPub === void 0 && pqSig === void 0 && pqBody === void 0) return payload;
+      if (!isDeepStrictEqual(hello, JSON.parse(utf8Decode(b64uDecode(pqBody))))) {
+        throw new ProtocolError("signed hello differs from negotiated fields");
+      }
+      const bytes = b64uDecodeLength(pq, this.#initiator ? 1088 : 1184);
+      if (!this.#initiator) {
+        this.#offer = pq;
+        this.#offerBody = pqBody;
+      }
+      if (!validSignature(pqPub, pqSig, this.#signatureInput(!this.#initiator, pq, pqBody))) {
+        throw new ProtocolError("invalid ML-DSA handshake signature");
+      }
+      if (this.#initiator) {
+        this.#secret = decapsulate(this.#private, bytes);
+      } else {
+        const { sharedKey, ciphertext } = encapsulate(publicKey(KEM_PUBLIC, bytes));
+        this.#secret = sharedKey;
+        this.#ciphertext = b64uEncode(ciphertext);
+      }
+      this.#peer = pqPub;
+      return payload;
+    } catch (cause) {
+      throw new ProtocolError("invalid hybrid handshake", { cause });
+    }
+  }
+  split() {
+    if (this.#peer && !this.#secret) throw new ProtocolError("missing hybrid secret");
+    return this.#noise.split(this.#secret);
+  }
+};
 
 // protocol/ts/push.ts
 var PushOp = {
@@ -580,6 +726,7 @@ function buildHello(input) {
     pub: b64uEncode(input.ed25519Pub),
     sig: b64uEncode(ed25519Sign(input.ed25519Priv, relayAuthPayload(input.role, input.nonce)))
   };
+  if (input.hybrid) Object.assign(msg, signHybridAuth(input.ed25519Priv, msg.pub, relayAuthPayload(input.role, input.nonce)));
   if (input.pair) msg.pair = { to: input.pair.to, token: b64uEncode(input.pair.token) };
   if (input.binary) msg.binary = true;
   return msg;
@@ -1237,7 +1384,7 @@ var RelayClient = class {
     switch (message.t) {
       case "challenge": {
         const keys = this.options.ed25519();
-        this.write(buildHello({ role: this.role, nonce: message.nonce, ed25519Priv: keys.priv, ed25519Pub: keys.pub, binary: this.options.binary }));
+        this.write(buildHello({ hybrid: true, role: this.role, nonce: message.nonce, ed25519Priv: keys.priv, ed25519Pub: keys.pub, binary: this.options.binary }));
         return;
       }
       case "ready":
@@ -1789,7 +1936,7 @@ var PairFrame = {
   Reply: 6
 };
 var PAIRING_TTL_SECONDS = 15 * 60;
-var PAIRING_VERSION = { v: 1, min: 1 };
+var PAIRING_VERSION = { v: 2, min: 2 };
 var BOOTSTRAP_PROTOCOL = 1;
 var PROLOGUE = utf8Encode(PAIRING_PROLOGUE);
 var TICKET_FORMAT = 1;
@@ -1917,7 +2064,7 @@ var PairingOffer = class _PairingOffer {
     if (this.expired(nowMs)) return { ok: false, reason: "expired" };
     const matches = constantTimeEqual(proof, this.pairProof);
     if (this.consumedBy) {
-      if (matches && this.consumedBy.id === peer.id && this.consumedBy.x25519Pub === peer.x25519Pub) return { ok: true, again: true };
+      if (matches && this.consumedBy.id === peer.id && this.consumedBy.x25519Pub === peer.x25519Pub && this.consumedBy.pqPub === peer.pqPub) return { ok: true, again: true };
       return { ok: false, reason: "used" };
     }
     if (!matches) return { ok: false, reason: "wrong-secret" };
@@ -2009,8 +2156,8 @@ function envelope(kind, body) {
 }
 var PairingInitiator = class {
   handshake;
-  constructor(staticKey, remoteStatic) {
-    this.handshake = createInitiator({ prologue: PROLOGUE, s: staticKey, rs: remoteStatic });
+  constructor(staticKey, remoteStatic, seed) {
+    this.handshake = new HybridHandshake(PROLOGUE, staticKey, seed, remoteStatic);
   }
   /** Envelope `0x05`. */
   start(hello) {
@@ -2018,11 +2165,16 @@ var PairingInitiator = class {
   }
   /** The body of a `0x06` envelope. Throws ProtocolError when it doesn't decrypt or parse. */
   finish(body) {
-    return parsePairingReply(this.handshake.readMessage(body));
+    const reply = parsePairingReply(this.handshake.readMessage(body));
+    if (!this.handshake.peerKey) throw new ProtocolError("new pairings require hybrid encryption");
+    return reply;
+  }
+  get peerKey() {
+    return this.handshake.peerKey;
   }
 };
-function answerPairing(staticKey, body, from, expectApp, reply, decide, local = PAIRING_VERSION) {
-  const handshake = createResponder({ prologue: PROLOGUE, s: staticKey });
+function answerPairing(staticKey, seed, body, from, expectApp, reply, decide, local = PAIRING_VERSION) {
+  const handshake = new HybridHandshake(PROLOGUE, staticKey, seed);
   const payload = handshake.readMessage(body);
   const remoteStatic = handshake.remoteStatic;
   const o = parseObject2(payload);
@@ -2030,7 +2182,7 @@ function answerPairing(staticKey, body, from, expectApp, reply, decide, local = 
   let result;
   let reason;
   let hello = null;
-  if (!negotiation.ok) {
+  if (!negotiation.ok || !handshake.peerKey) {
     result = "incompatible";
   } else {
     hello = parsePairingHello(payload);
@@ -2047,13 +2199,14 @@ function answerPairing(staticKey, body, from, expectApp, reply, decide, local = 
       result = "rejected";
       reason = "bad-key";
     } else {
-      const decision = decide({ hello, remoteStatic });
+      const decision = decide({ hello, remoteStatic, pqPub: handshake.peerKey });
       result = decision.result;
       if (decision.result === "rejected") reason = decision.reason;
     }
   }
   const message = { v: local.v, min: local.min, ...reply(), result, ...reason ? { reason } : {} };
   return {
+    peerKey: handshake.peerKey,
     envelope: envelope(PairFrame.Reply, handshake.writeMessage(utf8Encode(JSON.stringify(message)))),
     result,
     ...reason ? { reason } : {},
@@ -2647,16 +2800,32 @@ var PeerStore = class {
   has(id2) {
     return this.records.some((r) => r.id === id2);
   }
+  /** A ticket may refresh an existing pairing but never replace a pinned identity. */
+  matchesPin(id2, key) {
+    const pinned = this.get(id2)?.pqPub;
+    return pinned === void 0 || pinned === key;
+  }
   /** Adds, or replaces the record with the same id (the server paired again). */
   add(record) {
-    this.records = [...this.records.filter((r) => r.id !== record.id), { ...record }];
-    this.persist();
+    if (!this.matchesPin(record.id, record.pqPub)) throw new Error("Unpair the device before changing its hybrid key.");
+    this.persist([...this.records.filter((r) => r.id !== record.id), { ...record }]);
   }
   remove(id2) {
     const next = this.records.filter((r) => r.id !== id2);
     if (next.length === this.records.length) return false;
-    this.records = next;
-    this.persist();
+    this.persist(next);
+    return true;
+  }
+  /** Called after checking the peer's original X25519 key. Persist before using any traffic keys. */
+  acceptHybrid(id2, pqPub) {
+    const peer = this.get(id2);
+    if (!peer) return false;
+    if (peer.pqPub !== void 0) return peer.pqPub === pqPub;
+    if (pqPub) {
+      this.update(id2, { pqPub });
+    } else {
+      this.log(`peer=${id2} legacy encryption, update the other device for hybrid protection`);
+    }
     return true;
   }
   touchLastSeen(id2, at) {
@@ -2680,8 +2849,7 @@ var PeerStore = class {
     return true;
   }
   update(id2, patch) {
-    this.records = this.records.map((r) => r.id === id2 ? { ...r, ...patch } : r);
-    this.persist();
+    this.persist(this.records.map((r) => r.id === id2 ? { ...r, ...patch } : r));
   }
   load() {
     let raw;
@@ -2708,9 +2876,10 @@ var PeerStore = class {
       return [];
     }
   }
-  persist() {
+  persist(records) {
     fs9.mkdirSync(this.dir, { recursive: true, mode: 448 });
-    atomicWriteFileSync(this.file, JSON.stringify(this.records, null, 2), 384);
+    atomicWriteFileSync(this.file, JSON.stringify(records, null, 2), 384);
+    this.records = records;
   }
 };
 
@@ -2930,8 +3099,8 @@ function isLinkHandshake(staticKey, body) {
     return false;
   }
 }
-function answerHandshake(staticKey, body, reply, decide, log, local = LOCAL_VERSION, path14 = "relay") {
-  const handshake = createResponder({ prologue: prologueFor(path14), s: staticKey });
+function answerHandshake(staticKey, body, reply, decide, log, local = LOCAL_VERSION, path14 = "relay", hybrid) {
+  const handshake = hybrid ? new HybridHandshake(prologueFor(path14), staticKey, hybrid.seed) : createResponder({ prologue: prologueFor(path14), s: staticKey });
   const payload = handshake.readMessage(body);
   const remoteStatic = handshake.remoteStatic;
   const negotiation = negotiateVersion(local, parseHandshakeVersion(payload));
@@ -2945,6 +3114,9 @@ function answerHandshake(staticKey, body, reply, decide, log, local = LOCAL_VERS
     hello = parseHello(payload);
     if (hello.app !== "devtool-desktop") throw new ProtocolError("the peer is not a DevTool desktop");
     result = decide({ hello, remoteStatic });
+    if (result === "ok" && hybrid && (!(handshake instanceof HybridHandshake) || !hybrid.accept(handshake.peerKey))) {
+      throw new ProtocolError("hybrid desktop key changed or missing");
+    }
   }
   const envelope2 = encodeEnvelope(FrameKind.Handshake2, handshake.writeMessage(encodeHandshakePayload({ ...reply(result), result })));
   return { envelope: envelope2, result, hello, remoteStatic, channel: result === "ok" ? sealed(handshake, log) : null, ...update ? { update } : {} };
@@ -3667,7 +3839,7 @@ var ServerLink = class {
     this.failTokenPairing(new PairingError("cancelled", "Another pairing started"));
     await this.whenOnline(RELAY_WAIT_MS);
     const identity = this.options.identity.get();
-    const initiator = new PairingInitiator(identity.x25519, ticket.x25519Pub);
+    const initiator = new PairingInitiator(identity.x25519, ticket.x25519Pub, identity.ed25519.priv);
     const message1 = initiator.start({
       ...PAIRING_VERSION,
       app: "devtool-server",
@@ -3711,6 +3883,7 @@ var ServerLink = class {
     let reply;
     try {
       reply = pending.initiator.finish(body);
+      if (!this.desktops.matchesPin(from, pending.initiator.peerKey)) throw new Error("The paired device\u2019s hybrid key changed.");
     } catch (err) {
       pending.reject(new PairingError("incompatible", `DevTool's pairing answer was unreadable: ${errorMessage(err)}`));
       return;
@@ -3730,6 +3903,7 @@ var ServerLink = class {
       name: reply.name || pending.ticket.name || "desktop",
       x25519Pub: b64uEncode(pending.ticket.x25519Pub),
       ed25519Pub: b64uEncode(pending.ticket.ed25519Pub),
+      pqPub: pending.initiator.peerKey,
       pairedAt: now,
       lastSeen: now,
       build: reply.build
@@ -3840,15 +4014,17 @@ var ServerLink = class {
     try {
       outcome = answerPairing(
         identity.x25519,
+        identity.ed25519.priv,
         body,
         from,
         "devtool-desktop",
         () => ({ app: "devtool-server", name: this.options.name(), build: this.options.build(), host: this.options.host() }),
-        ({ hello: hello2, remoteStatic }) => {
+        ({ hello: hello2, remoteStatic, pqPub }) => {
+          if (!this.desktops.matchesPin(from, pqPub)) return { result: "rejected", reason: "bad-key" };
           if (!code || code.state === "cancelled") return { result: "rejected", reason: "no-offer" };
           const proof = helloProof(hello2);
           if (!proof) return { result: "rejected", reason: "wrong-secret" };
-          const check = code.offer.check(proof, { id: from, x25519Pub: b64uEncode(remoteStatic) }, this.now());
+          const check = code.offer.check(proof, { id: from, x25519Pub: b64uEncode(remoteStatic), pqPub }, this.now());
           return check.ok ? { result: "ok" } : { result: "rejected", reason: check.reason };
         }
       );
@@ -3866,6 +4042,7 @@ var ServerLink = class {
       name: hello.name || "desktop",
       x25519Pub: b64uEncode(outcome.remoteStatic),
       ed25519Pub: hello.ed,
+      pqPub: outcome.peerKey,
       pairedAt: this.desktops.get(from)?.pairedAt ?? now,
       lastSeen: now,
       build: hello.build
@@ -3893,7 +4070,9 @@ var ServerLink = class {
           return desktop && desktop.x25519Pub === b64uEncode(remoteStatic) ? "ok" : "unknown-device";
         },
         (line) => this.options.log(`link desktop=${from} ${line}`),
-        this.version
+        this.version,
+        "relay",
+        { seed: identity.ed25519.priv, accept: (key) => this.desktops.acceptHybrid(from, key) }
       );
     } catch (err) {
       this.options.log(`link desktop=${from} message 1 unreadable: ${errorMessage(err)}`);
@@ -3929,7 +4108,8 @@ var ServerLink = class {
           ({ remoteStatic }) => this.desktops.get(desktopId)?.x25519Pub === b64uEncode(remoteStatic) ? "ok" : "unknown-device",
           (line) => this.options.log(`link desktop=${desktopId} direct ${line}`),
           this.version,
-          "direct"
+          "direct",
+          { seed: this.options.identity.get().ed25519.priv, accept: (key) => this.desktops.acceptHybrid(desktopId, key) }
         );
         return { envelope: outcome.envelope, channel: outcome.channel };
       },
@@ -4880,7 +5060,10 @@ var ONLINE_TIMEOUT_MS = 9e4;
 function checkPlatform(info) {
   if (info.platform !== "linux" && info.platform !== "darwin") throw new InstallError(`DevTool servers run on Linux and macOS, not ${info.platform}`);
   if (info.arch !== "x64" && info.arch !== "arm64") throw new InstallError(`DevTool servers run on x64 and arm64 CPUs, not ${info.arch}`);
-  if (Number(info.node.split(".")[0]) < MIN_NODE_MAJOR) throw new InstallError(`The installer needs Node ${MIN_NODE_MAJOR} or newer, this is ${info.node}`);
+  const [nodeMajor, nodeMinor] = info.node.split(".").map(Number);
+  if (nodeMajor < MIN_NODE_MAJOR || nodeMajor === MIN_NODE_MAJOR && nodeMinor < 7) {
+    throw new InstallError(`The installer needs Node 24.7.0 or newer for hybrid encryption, this is ${info.node}`);
+  }
   if (info.platform === "linux") {
     if (!info.glibc) throw new InstallError("This Linux has no glibc (Alpine and other musl systems are not supported); the server needs glibc 2.28 or newer");
     const [major, minor] = info.glibc.split(".").map(Number);

@@ -1,3 +1,4 @@
+import { devtoolArtifactResult } from '../../shared/artifact-preview'
 import { summarizeTool } from '../../shared/agent-activity'
 import { RESULT_TEXT_LIMIT, USER_IMAGE_LIMIT, imageBlock, type ChatImage, type ChatItem, type ChatLimitWindow, type ChatModelOption, type ChatServiceTier, type ChatToolItem, type ChatToolStatus, type ChatUsage } from '../../shared/claude-chat'
 
@@ -126,6 +127,7 @@ function tool(id: string, name: string, input: Record<string, unknown>, status: 
     label: summarizeTool(name, input),
     input,
     status,
+    ...(status === 'done' && result && name === 'mcp__devtool__create_artifact' ? { artifact: devtoolArtifactResult(name, result) } : {}),
     ...(result ? { result: truncate(result) } : {})
   }
 }

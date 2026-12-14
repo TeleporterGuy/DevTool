@@ -1,5 +1,7 @@
 # DevTool mobile protocol, v3 (normative)
 
+See [hybrid encryption and rollout](HYBRID.md) for the current handshake extensions, key pins and migration rules.
+
 This is the normative wire spec for the DevTool mobile client: identities, the pairing URI, the relay protocol, the encrypted phone ↔ desktop channel, and the test vectors. `protocol/ts`, `relay/`, the desktop (`src/main/mobile/`) and the iOS `DevToolKit` implement exactly what it says. If an implementation has to deviate, change this file in the same change. [PROTOCOL.md](PROTOCOL.md) is the short map.
 
 Section numbers (§1–§11) are the ones code comments cite. §6 (chat) was added in M2 and §7 (push) in M3. Nothing had shipped yet, so both are part of protocol v1 with no version bump or feature flag. Version 2 (§9) moved the channel to the desktop's Project › Stream › Task model in one hard cutover; the relay protocol (§3), Noise (§4.2) and push (§7) did not change. Version 3 (§11) adds task worktrees and still accepts version 2 peers. §3.8–§3.11 (the `server` role, binary frames, per-role budgets and flow control) came with DevTool servers. They are additive and opt-in, so phones and older desktops see the same bytes as before.

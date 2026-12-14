@@ -5,7 +5,7 @@ import type { ServerBuildInfo, ServerHostInfo } from '../../../shared/servers'
 
 /**
  * One paired peer of the host link: a server (on a desktop) or a desktop (on a
- * server). Keys are raw 32-byte public keys, base64url without padding.
+ * server). Public keys are base64url without padding.
  */
 export interface PeerRecord {
   /** Device ID: hex of the first 16 bytes of SHA-256(ed25519Pub). */
@@ -13,6 +13,8 @@ export interface PeerRecord {
   name: string
   x25519Pub: string
   ed25519Pub: string
+  /** Once a hybrid handshake succeeds, a legacy hello is never accepted. */
+  pqPub?: string
   /** Epoch ms. */
   pairedAt: number
   /** Epoch ms; null until the peer is seen after pairing. */
@@ -77,17 +79,35 @@ export class PeerStore {
     return this.records.some((r) => r.id === id)
   }
 
+  /** A ticket may refresh an existing pairing but never replace a pinned identity. */
+  matchesPin(id: string, key: string | undefined): boolean {
+    const pinned = this.get(id)?.pqPub
+    return pinned === undefined || pinned === key
+  }
+
   /** Adds, or replaces the record with the same id (the server paired again). */
   add(record: PeerRecord): void {
-    this.records = [...this.records.filter((r) => r.id !== record.id), { ...record }]
-    this.persist()
+    if (!this.matchesPin(record.id, record.pqPub)) throw new Error('Unpair the device before changing its hybrid key.')
+    this.persist([...this.records.filter((r) => r.id !== record.id), { ...record }])
   }
 
   remove(id: string): boolean {
     const next = this.records.filter((r) => r.id !== id)
     if (next.length === this.records.length) return false
-    this.records = next
-    this.persist()
+    this.persist(next)
+    return true
+  }
+
+  /** Called after checking the peer's original X25519 key. Persist before using any traffic keys. */
+  acceptHybrid(id: string, pqPub: string | undefined): boolean {
+    const peer = this.get(id)
+    if (!peer) return false
+    if (peer.pqPub !== undefined) return peer.pqPub === pqPub
+    if (pqPub) {
+      this.update(id, { pqPub })
+    } else {
+      this.log(`peer=${id} legacy encryption, update the other device for hybrid protection`)
+    }
     return true
   }
 
@@ -116,8 +136,7 @@ export class PeerStore {
   }
 
   private update(id: string, patch: Partial<PeerRecord>): void {
-    this.records = this.records.map((r) => (r.id === id ? { ...r, ...patch } : r))
-    this.persist()
+    this.persist(this.records.map((r) => (r.id === id ? { ...r, ...patch } : r)))
   }
 
   private load(): PeerRecord[] {
@@ -147,8 +166,9 @@ export class PeerStore {
     }
   }
 
-  private persist(): void {
+  private persist(records: PeerRecord[]): void {
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 })
-    atomicWriteFileSync(this.file, JSON.stringify(this.records, null, 2), 0o600)
+    atomicWriteFileSync(this.file, JSON.stringify(records, null, 2), 0o600)
+    this.records = records
   }
 }

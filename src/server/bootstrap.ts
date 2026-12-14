@@ -90,7 +90,10 @@ const ONLINE_TIMEOUT_MS = 90_000
 export function checkPlatform(info: { platform: string; arch: string; node: string; glibc: string | null; uid: number | null; allowRoot: boolean }): void {
   if (info.platform !== 'linux' && info.platform !== 'darwin') throw new InstallError(`DevTool servers run on Linux and macOS, not ${info.platform}`)
   if (info.arch !== 'x64' && info.arch !== 'arm64') throw new InstallError(`DevTool servers run on x64 and arm64 CPUs, not ${info.arch}`)
-  if (Number(info.node.split('.')[0]) < MIN_NODE_MAJOR) throw new InstallError(`The installer needs Node ${MIN_NODE_MAJOR} or newer, this is ${info.node}`)
+  const [nodeMajor, nodeMinor] = info.node.split('.').map(Number)
+  if (nodeMajor < MIN_NODE_MAJOR || (nodeMajor === MIN_NODE_MAJOR && nodeMinor < 7)) {
+    throw new InstallError(`The installer needs Node 24.7.0 or newer for hybrid encryption, this is ${info.node}`)
+  }
   if (info.platform === 'linux') {
     if (!info.glibc) throw new InstallError('This Linux has no glibc (Alpine and other musl systems are not supported); the server needs glibc 2.28 or newer')
     const [major, minor] = info.glibc.split('.').map(Number)

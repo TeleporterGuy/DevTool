@@ -4,8 +4,7 @@ import {
   b64uDecode,
   b64uEncode,
   constantTimeEqual,
-  createInitiator,
-  createResponder,
+  HybridHandshake,
   derivePairProof,
   deriveRelayToken,
   deviceId,
@@ -14,7 +13,7 @@ import {
   utf8Decode,
   utf8Encode
 } from '../../../../protocol/ts/index.ts'
-import type { HandshakeState, KeyPair, VersionInfo } from '../../../../protocol/ts/index.ts'
+import type { KeyPair, VersionInfo } from '../../../../protocol/ts/index.ts'
 import { DEFAULT_MOBILE_RELAY_URL, isValidRelayUrl, normalizeRelayUrl } from '../../../shared/mobile'
 import type { ServerHostInfo } from '../../../shared/servers'
 import { parseHostInfo, type HostLinkApp, type LinkBuild } from './handshake'
@@ -51,7 +50,7 @@ export const PairFrame = {
 export const PAIRING_TTL_SECONDS = 15 * 60
 
 /** The pairing handshake's own version range, apart from the link's. */
-export const PAIRING_VERSION: VersionInfo = { v: 1, min: 1 }
+export const PAIRING_VERSION: VersionInfo = { v: 2, min: 2 }
 
 /**
  * The bootstrap's tiny protocol (pairing, the link handshake, the `bundle` stream and
@@ -219,7 +218,7 @@ export class PairingOffer {
   readonly pairProof: Uint8Array
   /** Unix seconds. */
   readonly exp: number
-  private consumedBy: { id: string; x25519Pub: string } | null = null
+  private consumedBy: { id: string; x25519Pub: string; pqPub: string } | null = null
 
   constructor(secret: Uint8Array, exp: number) {
     if (secret.length !== 32) throw new Error('a pairing secret is 32 bytes')
@@ -234,7 +233,7 @@ export class PairingOffer {
     return new PairingOffer(random(), Math.floor(nowMs / 1000) + ttlSeconds)
   }
 
-  get consumed(): { id: string; x25519Pub: string } | null {
+  get consumed(): { id: string; x25519Pub: string; pqPub: string } | null {
     return this.consumedBy ? { ...this.consumedBy } : null
   }
 
@@ -248,11 +247,11 @@ export class PairingOffer {
   }
 
   /** Checks a proof (constant time) and consumes the offer on success. */
-  check(proof: Uint8Array, peer: { id: string; x25519Pub: string }, nowMs: number): { ok: true; again: boolean } | { ok: false; reason: PairingRejection } {
+  check(proof: Uint8Array, peer: { id: string; x25519Pub: string; pqPub: string }, nowMs: number): { ok: true; again: boolean } | { ok: false; reason: PairingRejection } {
     if (this.expired(nowMs)) return { ok: false, reason: 'expired' }
     const matches = constantTimeEqual(proof, this.pairProof)
     if (this.consumedBy) {
-      if (matches && this.consumedBy.id === peer.id && this.consumedBy.x25519Pub === peer.x25519Pub) return { ok: true, again: true }
+      if (matches && this.consumedBy.id === peer.id && this.consumedBy.x25519Pub === peer.x25519Pub && this.consumedBy.pqPub === peer.pqPub) return { ok: true, again: true }
       return { ok: false, reason: 'used' }
     }
     if (!matches) return { ok: false, reason: 'wrong-secret' }
@@ -392,10 +391,10 @@ export function isPairingEnvelope(data: Uint8Array): boolean {
 
 /** The ticket holder's side: it knows the minter's static key from the ticket. */
 export class PairingInitiator {
-  private readonly handshake: HandshakeState
+  private readonly handshake: HybridHandshake
 
-  constructor(staticKey: KeyPair, remoteStatic: Uint8Array) {
-    this.handshake = createInitiator({ prologue: PROLOGUE, s: staticKey, rs: remoteStatic })
+  constructor(staticKey: KeyPair, remoteStatic: Uint8Array, seed: Uint8Array) {
+    this.handshake = new HybridHandshake(PROLOGUE, staticKey, seed, remoteStatic)
   }
 
   /** Envelope `0x05`. */
@@ -405,17 +404,25 @@ export class PairingInitiator {
 
   /** The body of a `0x06` envelope. Throws ProtocolError when it doesn't decrypt or parse. */
   finish(body: Uint8Array): PairingReply {
-    return parsePairingReply(this.handshake.readMessage(body))
+    const reply = parsePairingReply(this.handshake.readMessage(body))
+    if (!this.handshake.peerKey) throw new ProtocolError('new pairings require hybrid encryption')
+    return reply
+  }
+
+  get peerKey(): string | undefined {
+    return this.handshake.peerKey
   }
 }
 
 export interface PairingDecision {
+  pqPub: string
   hello: PairingHello
   /** The initiator's Noise static key (message 1 reveals it). */
   remoteStatic: Uint8Array
 }
 
 export interface PairingOutcome {
+  peerKey?: string
   /** Envelope `0x06` to send back. */
   envelope: Uint8Array
   result: PairingResult
@@ -433,6 +440,7 @@ export interface PairingOutcome {
  */
 export function answerPairing(
   staticKey: KeyPair,
+  seed: Uint8Array,
   body: Uint8Array,
   from: string,
   expectApp: HostLinkApp,
@@ -440,7 +448,7 @@ export function answerPairing(
   decide: (decision: PairingDecision) => { result: 'ok' } | { result: 'rejected'; reason: PairingRejection },
   local: VersionInfo = PAIRING_VERSION
 ): PairingOutcome {
-  const handshake = createResponder({ prologue: PROLOGUE, s: staticKey })
+  const handshake = new HybridHandshake(PROLOGUE, staticKey, seed)
   const payload = handshake.readMessage(body)
   const remoteStatic = handshake.remoteStatic!
   const o = parseObject(payload)
@@ -448,7 +456,7 @@ export function answerPairing(
   let result: PairingResult
   let reason: PairingRejection | undefined
   let hello: PairingHello | null = null
-  if (!negotiation.ok) {
+  if (!negotiation.ok || !handshake.peerKey) {
     result = 'incompatible'
   } else {
     hello = parsePairingHello(payload)
@@ -465,13 +473,14 @@ export function answerPairing(
       result = 'rejected'
       reason = 'bad-key'
     } else {
-      const decision = decide({ hello, remoteStatic })
+      const decision = decide({ hello, remoteStatic, pqPub: handshake.peerKey })
       result = decision.result
       if (decision.result === 'rejected') reason = decision.reason
     }
   }
   const message: PairingReply = { v: local.v, min: local.min, ...reply(), result, ...(reason ? { reason } : {}) }
   return {
+    peerKey: handshake.peerKey,
     envelope: envelope(PairFrame.Reply, handshake.writeMessage(utf8Encode(JSON.stringify(message)))),
     result,
     ...(reason ? { reason } : {}),

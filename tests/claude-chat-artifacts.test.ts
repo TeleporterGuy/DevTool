@@ -23,6 +23,12 @@ const URL_A = 'https://claude.ai/artifact/KjShbAL5S4KekE71xQhQTE'
 const URL_B = 'https://claude.ai/artifact/GpNPuwVzAL3mA45kWRdruL'
 
 describe('chatArtifacts', () => {
+  it('recognizes local DevTool results in Claude transcripts', () => {
+    const page = { url: 'devtool-artifact://local-' + 'a'.repeat(48) + '/', title: 'App' }
+    const state = [call('a', {}, 'mcp__devtool__create_artifact'), result('a', JSON.stringify(page, null, 2))].reduce(reduceChat, emptyChatState())
+    expect(chatArtifacts(state.items)).toEqual([{ ...page, toolUseId: 'a', publishes: 1 }])
+  })
+
   it('lists published pages latest first, titled from the structured result', () => {
     const state = [
       call('a1', { file_path: '/tmp/usage-bars.html', description: 'Limit bars mockup' }),

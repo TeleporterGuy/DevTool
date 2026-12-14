@@ -552,7 +552,7 @@ import Testing
         let phone = DeviceIdentity.generate()
         let timing = RelayTiming(pingInterval: .seconds(30), initialBackoff: .seconds(20), maxBackoff: .seconds(30), handshakeTimeout: .seconds(5))
         let factory = RelayDesktopConnectionFactory(identity: phone, deviceName: "Test iPhone", appVersion: "ios/0.1.0",
-                                                    connector: relay, timing: timing)
+                                                    connector: relay, timing: timing, pins: InMemorySecretStore())
         let desktop = FakeRelay.Desktop(name: "desk")
         await relay.add(desktop)
         desktop.pairings[phone.deviceId] = phone.x25519.pub

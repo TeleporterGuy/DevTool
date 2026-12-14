@@ -236,6 +236,7 @@ interface IpState {
 }
 
 interface Client {
+  pqPub?: string
   readonly conn: Connection
   readonly ip: string
   readonly ipState: IpState
@@ -284,6 +285,8 @@ interface Link {
 }
 
 interface Pending extends Link {
+  ownerHybrid: string
+  peerHybrid: string
   peerPub: string
   expMs: number
   timer: ReturnType<typeof setTimeout>
@@ -658,6 +661,10 @@ export function createRelay(options: RelayOptions): Relay {
     if (msg.t !== 'hello') return authFail(client, 'expected hello')
     const id = verifyHello(msg, client.nonce)
     if (id === null) return authFail(client, 'bad signature')
+    if (!store.acceptHybrid(id, msg.pqPub, !!msg.pqPub && store.countPairs(id) > 0)) {
+      return authFail(client, 'hybrid identity required')
+    }
+    client.pqPub = msg.pqPub
     if (client.helloTimer) clearTimeout(client.helloTimer)
     client.helloTimer = null
     client.id = id
@@ -717,6 +724,11 @@ export function createRelay(options: RelayOptions): Relay {
       sendError(client, 'forbidden', `a ${peerRole} cannot pair with a ${offer.ownerRole}`, ownerId)
       return false
     }
+    const ownerHybrid = online.get(ownerId)?.pqPub
+    if (!client.pqPub || !ownerHybrid) {
+      sendError(client, 'forbidden', 'new pairs require hybrid authentication on both devices', ownerId)
+      return false
+    }
     if (!pending.has(key) && (pendingCount(ownerId) >= limits.maxPendingPerDevice || pendingCount(peerId) >= limits.maxPendingPerDevice)) {
       log.debug('pair-refused', { peer: peerId, owner: ownerId, reason: 'too many pending' })
       sendError(client, 'forbidden', 'too many pending pairs', ownerId)
@@ -726,7 +738,7 @@ export function createRelay(options: RelayOptions): Relay {
     offers.delete(ownerId)
     const timer = setTimeout(() => lapse(key), Math.max(0, offer.expMs - now))
     timer.unref?.()
-    addPending({ ownerId, ownerRole: offer.ownerRole, peerId, peerRole, peerPub: client.pub!, expMs: offer.expMs, timer })
+    addPending({ ownerId, ownerRole: offer.ownerRole, ownerHybrid, peerId, peerRole, peerPub: client.pub!, peerHybrid: client.pqPub, expMs: offer.expMs, timer })
     log.debug('pending', { peer: peerId, owner: ownerId, role: peerRole })
     return true
   }
@@ -786,6 +798,13 @@ export function createRelay(options: RelayOptions): Relay {
         return sendError(client, 'forbidden', 'too many pairs', peerId)
       }
       if (!client.ipState.newPairs.take(clock.now())) return sendError(client, 'rate', 'too many new pairs from this address; try again later', peerId)
+    }
+    const peer = online.get(peerId)
+    // A phone may disconnect between presenting the ticket and the user
+    // accepting it. Pin its authenticated key even while it is away.
+    if (!pendingHere || client.pqPub !== pendingHere.ownerHybrid || (peer && peer.pqPub !== pendingHere.peerHybrid)
+      || !store.acceptHybrid(ownerId, pendingHere.ownerHybrid, true) || !store.acceptHybrid(peerId, pendingHere.peerHybrid, true)) {
+      return sendError(client, 'forbidden', 'hybrid identity required', peerId)
     }
     store.putPair({
       ownerId,

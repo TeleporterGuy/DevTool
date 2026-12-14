@@ -147,6 +147,8 @@ export function summarizeTool(name: string, input: unknown): string {
     detail ? `${tag} · ${detail}` : tag
 
   switch (name) {
+    case 'mcp__devtool__create_artifact':
+      return tagged('Preview', firstLine(str(i.title), 80))
     case 'Bash':
     case 'PowerShell':
       return tagged(name, firstLine(str(i.command), 80))

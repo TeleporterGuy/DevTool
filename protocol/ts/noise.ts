@@ -316,8 +316,12 @@ export class HandshakeState {
     return payload
   }
 
-  split(): NoiseTransport {
+  split(hybridSecret?: Uint8Array): NoiseTransport {
     if (this.#step !== 2) throw new ProtocolError('handshake not complete')
+    if (hybridSecret) {
+      if (hybridSecret.length !== 32) throw new ProtocolError('expected a 32-byte hybrid secret')
+      this.#ss.mixKey(concatBytes(hybridSecret, this.#ss.handshakeHash))
+    }
     const [c1, c2] = this.#ss.split()
     const [send, recv] = this.initiator ? [c1, c2] : [c2, c1]
     return new NoiseTransport(send, recv, this.#ss.handshakeHash, this.#rs!)

@@ -74,7 +74,12 @@ public struct PushGatewayClient: Sendable {
         var request = URLRequest(url: registerURL, timeoutInterval: 20)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = body.json.jsonData
+        do {
+            let message = PushRegistration.message(token: token, env: env, ts: body.ts)
+            request.httpBody = try HybridAuth.signed(body.json, identity: identity, message: message).jsonData
+        } catch {
+            throw .badRequest
+        }
 
         let data: Data, response: HTTPURLResponse
         do {

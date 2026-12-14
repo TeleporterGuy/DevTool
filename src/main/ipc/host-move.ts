@@ -15,7 +15,7 @@ import { v } from './validate'
 export const HOST_MOVE_CHANNELS = [
   'move-scan', 'move-probe', 'move-quiesce', 'move-release', 'move-pack', 'move-staged-bytes', 'move-apply',
   'move-status', 'move-result', 'move-abort', 'move-finish-source', 'move-cleanup', 'move-leftovers', 'move-leftover-delete',
-  'move-public-key'
+  'move-kem-key', 'move-public-key'
 ] as const
 
 /** The event a host pushes while it works on a move (`MoveHostProgress`). */
@@ -34,7 +34,10 @@ const choices = v.object({
 }) as (value: unknown, path: string) => MoveChoices
 const path = v.string({ nonEmpty: true, max: 4096 })
 /** The target host's X25519 key, base64url (43 characters). */
-const sealTo = v.object({ x25519Pub: v.string({ nonEmpty: true, max: 64, pattern: /^[A-Za-z0-9_-]+$/, patternName: 'a base64url key' }) })
+const sealTo = v.object({
+  x25519Pub: v.string({ nonEmpty: true, max: 64, pattern: /^[A-Za-z0-9_-]+$/, patternName: 'a base64url key' }),
+  kemPub: v.optional(v.string({ max: 1579, pattern: /^[A-Za-z0-9_-]{1579}$/, patternName: 'an ML-KEM-768 key' }))
+})
 
 /** A desktop's main over the link; never a window. */
 export function isMoveCaller(ctx: IpcContext): boolean {
@@ -112,6 +115,11 @@ export function registerHostMoveHandlers(ipc: IpcRegistrar, deps: HostMoveIpcDep
   ipc.handle('move-leftovers', [], (ctx) => {
     allow(ctx, 'move-leftovers')
     return moves().leftovers()
+  })
+
+  ipc.handle('move-kem-key', [], (ctx) => {
+    allow(ctx, 'move-kem-key')
+    return moves().kemPublicKey()
   })
 
   ipc.handle('move-public-key', [], (ctx) => {

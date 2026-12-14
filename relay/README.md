@@ -2,12 +2,14 @@
 
 The relay connects DevTool desktops, DevTool servers and the iOS app across the internet. Each device keeps a WebSocket open to it, authenticates with its Ed25519 key, and the relay forwards opaque frames between paired devices. Traffic is end-to-end encrypted between the two ends (Noise IK between phone and desktop or server, and between desktop and server), so the relay can't read any of it.
 
+New pairs require hybrid authentication on both devices. Existing pairs can reconnect using legacy authentication until each device upgrades. The relay pins a digest of the device’s ML-DSA-65 public key when it authenticates as a paired device or registers for push. Keep the SQLite volume across updates. See the [hybrid rollout guide](../protocol/HYBRID.md).
+
 It also carries push notifications (§7 of the spec): desktops and servers send `push` over the socket, and the relay hands it to the **push gateway**, which only our hosted relay runs because only our APNs key can reach our app. A self-hosted relay forwards pushes to the hosted gateway over HTTPS.
 
 The normative protocol is §3 of [`../protocol/SPEC.md`](../protocol/SPEC.md), summarized in [`../protocol/PROTOCOL.md`](../protocol/PROTOCOL.md). The relay reuses the message parsers, auth check and limits in `../protocol/ts`.
 
 - **No runtime dependencies.** The WebSocket server is a small RFC 6455 implementation in `src/ws/`, on top of `node:http`. Persistence is `node:sqlite`.
-- **No build step.** Node ≥ 24 runs the TypeScript sources directly (type stripping). The code sticks to erasable syntax: no `enum`, no `namespace`, no parameter properties.
+- **No build step.** Node ≥ 24.7.0 runs the TypeScript sources directly (type stripping). The code sticks to erasable syntax: no `enum`, no `namespace`, no parameter properties.
 
 ## Roles
 

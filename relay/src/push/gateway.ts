@@ -154,7 +154,7 @@ export function createPushGateway(options: GatewayOptions): PushGateway {
         return { status: 400, json: { error: 'bad-request' } }
       }
       const device = verifyPushRegister(request, Math.floor(now / 1000))
-      if (device === null) {
+      if (device === null || !store.acceptHybrid(device, request.pqPub, true)) {
         log.info('push-register-auth', { ip })
         return { status: 401, json: { error: 'auth' } }
       }

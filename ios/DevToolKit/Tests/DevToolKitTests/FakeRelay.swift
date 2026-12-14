@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 @testable import DevToolKit
 
@@ -60,6 +61,8 @@ actor FakeRelay: WebSocketConnector {
         let name: String
         var online = true
         var autoAccept = true
+        var legacy = false
+        var tamperResult = false
         var reply: (v: Int, min: Int) = (AppProtocol.version, AppProtocol.minVersion)
         var lastSeen: Int64 = 1_790_000_000_000
         var pairProof: Data?
@@ -335,7 +338,8 @@ actor FakeRelay: WebSocketConnector {
             fragmentIds[from] = nil
             chat.subscribed = false
             handshakes += 1
-            guard var responder = try? HandshakeState.responder(s: identity.x25519),
+            let ephemeral = Primitives.generateX25519()
+            guard var responder = try? HandshakeState.responder(s: identity.x25519, e: ephemeral),
                   let payload = try? responder.readMessage(message)
             else { return [] } // Dropped silently (§4.3).
             let rs = responder.remoteStatic!
@@ -358,9 +362,39 @@ actor FakeRelay: WebSocketConnector {
                 result = .rejected
             }
             let reply = DesktopHello(v: reply.v, min: reply.min, app: helloApp, features: features, desktopName: name, result: result)
-            guard let msg2 = try? responder.writeMessage(reply.json.jsonData) else { return [] }
+            var fields = reply.json.objectValue!
+            var secret: Data?
+            if #available(macOS 26, iOS 26, *), !legacy {
+                do {
+                    let request = try Fields(JSONValue.parse(payload), "phone")
+                    let pq = try request.str("pq")
+                    let offerBody = try HybridOffer.checkedBody(request)
+                    let replyBody = reply.json.jsonData.base64URLEncodedString
+                    let kem = try MLKEM768.PublicKey(rawRepresentation: Base64URL.decode(pq) ?? Data())
+                    let pub = try MLDSA65.PublicKey(rawRepresentation: Base64URL.decode(request.str("pqPub")) ?? Data())
+                    let initiatorE = Data(message.prefix(32))
+                    let signed = HybridOffer.transcript(initiator: rs, responder: identity.x25519.pub, initiatorPQ: pq,
+                                                        pq: pq, initiatorE: initiatorE, senderE: initiatorE,
+                                                        initiatorBody: offerBody, senderBody: offerBody, replying: false)
+                    guard pub.isValidSignature(try Base64URL.decode(request.str("pqSig")) ?? Data(), for: signed)
+                    else { return [] }
+                    let box = try kem.encapsulate()
+                    secret = box.sharedSecret.withUnsafeBytes { Data($0) }
+                    let ct = box.encapsulated.base64URLEncodedString
+                    let response = HybridOffer.transcript(initiator: rs, responder: identity.x25519.pub, initiatorPQ: pq,
+                                                          pq: ct, initiatorE: initiatorE, senderE: ephemeral.pub,
+                                                          initiatorBody: offerBody, senderBody: replyBody, replying: true)
+                    let signer = try HybridAuth.key(identity)
+                    fields["pq"] = .string(ct)
+                    fields["pqBody"] = .string(replyBody)
+                    if tamperResult { fields["result"] = .string("rejected") }
+                    fields["pqPub"] = .string(signer.publicKey.rawRepresentation.base64URLEncodedString)
+                    fields["pqSig"] = .string(try signer.signature(for: response).base64URLEncodedString)
+                } catch { return [] }
+            }
+            guard let msg2 = try? responder.writeMessage(JSONValue.object(fields).jsonData) else { return [] }
             var out = [frame(.handshake2, msg2)]
-            guard result == .ok || result == .pending, let transport = try? responder.split() else { return out }
+            guard result == .ok || result == .pending, let transport = try? responder.split(hybridSecret: secret) else { return out }
             sessions[from] = Session(transport: transport, accepted: result == .ok)
             if result == .pending, autoAccept {
                 out += accept(from, rs: rs)

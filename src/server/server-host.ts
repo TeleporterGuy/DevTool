@@ -9,7 +9,7 @@ import { ServerLink, type ServerLinkOptions } from './server-link'
 import { LinkChannel } from '../main/host/link/link-channels'
 import { loadDirect, stunServersFor } from '../main/host/link/direct'
 import { errorMessage } from '../main/host/link/errors'
-import { MOVE_FEATURE, MOVE_SECRETS_FEATURE } from '../main/host/link/move-streams'
+import { MOVE_FEATURE, MOVE_HYBRID_FEATURE, MOVE_SECRETS_FEATURE } from '../main/host/link/move-streams'
 import { SECRETS_HOST_FEATURE } from '../shared/project-secrets'
 import { EXTERNAL_MCP_HOST_FEATURE } from '../shared/external-mcp'
 import { DATACHANNEL_MANIFEST, prepareDatachannel } from './datachannel-binary'
@@ -117,7 +117,7 @@ export function createServerLink(server: ServerHost, overrides: Partial<ServerLi
     // Project secrets (§15): it keeps them under its own key and serves the `project-secrets-*` channels;
     // a move seals them to the target (`move.secrets`).
     // MCP access (§16): it answers `external-mcp-tool` for its desktops' Settings → MCP access.
-    features: [MOVE_FEATURE, MOVE_SECRETS_FEATURE, SECRETS_HOST_FEATURE, EXTERNAL_MCP_HOST_FEATURE],
+    features: [MOVE_FEATURE, MOVE_HYBRID_FEATURE, MOVE_SECRETS_FEATURE, SECRETS_HOST_FEATURE, EXTERNAL_MCP_HOST_FEATURE],
     direct: {
       load: async () => {
         try {

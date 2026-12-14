@@ -131,7 +131,7 @@ export class TestClient {
     options: { binary?: boolean } = {}
   ): Promise<TestClient> {
     const client = await TestClient.connect(server)
-    client.send(buildHello({ role, nonce: client.nonce, ed25519Priv: device.ed.priv, ed25519Pub: device.ed.pub, pair, binary: options.binary }))
+    client.send(buildHello({ hybrid: true, role, nonce: client.nonce, ed25519Priv: device.ed.priv, ed25519Pub: device.ed.pub, pair, binary: options.binary }))
     const ready = await client.next((m) => m.t === 'ready' || (m.t === 'error' && m.code === 'auth'))
     if (ready.t !== 'ready') throw new Error(`auth failed: ${JSON.stringify(ready)}`)
     client.id = ready.id

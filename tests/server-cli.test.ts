@@ -105,6 +105,8 @@ describe('bootstrap platform checks', () => {
     expect(() => checkPlatform({ ...ok, glibc: null })).toThrow(/no glibc/)
     expect(() => checkPlatform({ ...ok, glibc: '2.27' })).toThrow(/too old/)
     expect(() => checkPlatform({ ...ok, node: '22.1.0' })).toThrow(/Node 24/)
+    expect(() => checkPlatform({ ...ok, node: '24.6.0' })).toThrow(/hybrid/)
+    expect(() => checkPlatform({ ...ok, node: '24.7.0' })).not.toThrow()
     expect(() => checkPlatform({ ...ok, uid: 0 })).toThrow(/--allow-root/)
     expect(() => checkPlatform({ ...ok, uid: 0, allowRoot: true })).not.toThrow()
   })

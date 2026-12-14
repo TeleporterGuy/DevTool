@@ -564,7 +564,7 @@ class RawClient {
   async auth(role: Role, device: Device, options: { pair?: { to: string; token: Uint8Array }; binary?: boolean } = {}): Promise<void> {
     const challenge = await this.next((m) => m.t === 'challenge')
     if (challenge.t !== 'challenge') throw new Error('no challenge')
-    this.send(buildHello({ role, nonce: challenge.nonce, ed25519Priv: device.ed.priv, ed25519Pub: device.ed.pub, ...options }))
+    this.send(buildHello({ hybrid: true, role, nonce: challenge.nonce, ed25519Priv: device.ed.priv, ed25519Pub: device.ed.pub, ...options }))
     const ready = await this.next((m) => m.t === 'ready')
     if (ready.t === 'ready') this.id = ready.id
   }

@@ -1,6 +1,6 @@
 import { createHash } from 'crypto'
 import { b64uDecodeLength } from '../../../protocol/ts/encoding.ts'
-import { sealBox } from '../../../protocol/ts/seal.ts'
+import { sealBox, sealHybridBox } from '../../../protocol/ts/seal.ts'
 import { isHomeTarget, safeSecretTarget } from '../../shared/project-secrets'
 import type { MovedProjectSecret } from '../secrets/project-secret-store'
 
@@ -28,6 +28,8 @@ export interface MoveSecretsHost {
   remove(projectId: string, names: readonly string[]): void
   /** Forgets all of the project's secrets (it lives on another host now). */
   deleteProject(projectId: string): void
+  /** The public ML-KEM-768 recipient for hybrid project transfers. */
+  kemPublicKey?(): string
   /** Opens a box sealed to this host's identity. */
   open(sealed: Uint8Array): Uint8Array
 }
@@ -43,7 +45,7 @@ export function sealRecipient(x25519Pub: string): Uint8Array {
   return b64uDecodeLength(x25519Pub, 32, 'the target key')
 }
 
-export function sealMoveSecrets(projectId: string, secrets: readonly MovedProjectSecret[], recipientPub: Uint8Array): Uint8Array {
+export function sealMoveSecrets(projectId: string, secrets: readonly MovedProjectSecret[], recipientPub: Uint8Array, kemPub?: string): Uint8Array {
   const payload: SealedPayload = {
     v: 1,
     projectId,
@@ -52,7 +54,8 @@ export function sealMoveSecrets(projectId: string, secrets: readonly MovedProjec
       ...(s.savedBy ? { savedBy: s.savedBy } : {}), data: s.data.toString('base64')
     }))
   }
-  return sealBox(new Uint8Array(Buffer.from(JSON.stringify(payload), 'utf-8')), recipientPub)
+  const bytes = new Uint8Array(Buffer.from(JSON.stringify(payload), 'utf-8'))
+  return kemPub === undefined ? sealBox(bytes, recipientPub) : sealHybridBox(bytes, recipientPub, kemPub)
 }
 
 /** Opens the sealed entry and checks it belongs to `projectId`; the store checks each secret again. */

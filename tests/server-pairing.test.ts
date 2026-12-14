@@ -102,7 +102,7 @@ describe('pairing tickets', () => {
 })
 
 describe('pairing offers', () => {
-  const peer = { id: 'a'.repeat(32), x25519Pub: 'x' }
+  const peer = { id: 'a'.repeat(32), x25519Pub: 'x', pqPub: 'pq' }
 
   it('mints 15 minute single-use offers', () => {
     const offer = PairingOffer.mint(1_000_000)
@@ -111,6 +111,7 @@ describe('pairing offers', () => {
     expect(offer.check(derivePairProof(offer.secret), peer, 1_000_000)).toEqual({ ok: true, again: false })
     // The same device again (its reply got lost): ok again. Anyone else: used.
     expect(offer.check(derivePairProof(offer.secret), peer, 1_000_000)).toEqual({ ok: true, again: true })
+    expect(offer.check(derivePairProof(offer.secret), { ...peer, pqPub: 'changed' }, 1_000_000)).toEqual({ ok: false, reason: 'used' })
     expect(offer.check(derivePairProof(offer.secret), { ...peer, id: 'b'.repeat(32) }, 1_000_000)).toEqual({ ok: false, reason: 'used' })
   })
 
@@ -134,13 +135,13 @@ describe('pairing handshake (loopback)', () => {
   }
 
   function run(offer: PairingOffer, h: PairingHello, from = holderId, now = 0) {
-    const initiator = new PairingInitiator(holder, minter.pub)
+    const initiator = new PairingInitiator(holder, minter.pub, holderEd.priv)
     const message1 = initiator.start(h)
     expect(message1[0]).toBe(0x05)
-    const outcome = answerPairing(minter, message1.subarray(1), from, 'devtool-server',
+    const outcome = answerPairing(minter, generateEd25519().priv, message1.subarray(1), from, 'devtool-server',
       () => ({ app: 'devtool-desktop', name: 'mac', build }),
-      ({ hello: got, remoteStatic }) => {
-        const check = offer.check(Buffer.from(got.proof, 'base64url'), { id: from, x25519Pub: b64uEncode(remoteStatic) }, now)
+      ({ hello: got, remoteStatic, pqPub }) => {
+        const check = offer.check(Buffer.from(got.proof, 'base64url'), { id: from, x25519Pub: b64uEncode(remoteStatic), pqPub }, now)
         return check.ok ? { result: 'ok' } : { result: 'rejected', reason: check.reason }
       })
     expect(outcome.envelope[0]).toBe(0x06)
@@ -173,8 +174,8 @@ describe('pairing handshake (loopback)', () => {
 
   it('drops a message 1 meant for another key', () => {
     const offer = PairingOffer.mint(0)
-    const message1 = new PairingInitiator(holder, generateX25519().pub).start(hello(offer))
-    expect(() => answerPairing(minter, message1.subarray(1), holderId, 'devtool-server', () => ({ app: 'devtool-desktop', name: '', build }), () => ({ result: 'ok' }))).toThrow()
+    const message1 = new PairingInitiator(holder, generateX25519().pub, holderEd.priv).start(hello(offer))
+    expect(() => answerPairing(minter, generateEd25519().priv, message1.subarray(1), holderId, 'devtool-server', () => ({ app: 'devtool-desktop', name: '', build }), () => ({ result: 'ok' }))).toThrow()
   })
 })
 
@@ -267,7 +268,7 @@ describe.skipIf(process.platform === 'win32')('pairing through the relay', () =>
       getDesktopId: () => d.identity.peekId(),
       defaultDesktopName: () => 'test-mac',
       createTransport: () => d.mux.mobileTransport(),
-      channels: createNoiseChannelFactory({ staticKey: () => d.identity.get().x25519, app: 'devtool/test', desktopName: () => 'test-mac', log: () => {} }),
+      channels: createNoiseChannelFactory({ staticKey: () => d.identity.get().x25519, signingSeed: () => d.identity.get().ed25519.priv, app: 'devtool/test', desktopName: () => 'test-mac', log: () => {} }),
       createInvite: (options) => createInvite(d.identity.get(), options),
       broadcastState: () => {},
       log: () => {}

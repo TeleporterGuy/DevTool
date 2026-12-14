@@ -184,7 +184,7 @@ export default function MobileSettings({ onOpenRelay }: { onOpenRelay: () => voi
               label={stripBidi(device.name)}
               sub={device.outdated
                 ? <span className="text-warn">{updateAdvice(device.outdated)}</span>
-                : `${device.online ? 'Online' : formatLastSeen(device.lastSeen, now)}${device.push ? ' · Notifications on' : ''}`}
+                : `${device.online ? 'Online' : formatLastSeen(device.lastSeen, now)}${device.push ? ' · Notifications on' : ''}${device.legacyEncryption ? ' · Legacy encryption. Update the phone for hybrid protection.' : ''}`}
               trailing={
                 <InlineConfirm
                   trigger="Revoke"

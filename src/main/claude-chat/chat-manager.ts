@@ -31,6 +31,7 @@ import { CodexChatSession } from '../agent-chat/codex-session'
 import { PiChatSession } from '../agent-chat/pi-session'
 import { AcpChatSession } from '../agent-chat/acp-session'
 import { runBash, type BashSpawn } from './bash-mode'
+import { expandArtifactCommand, isLocalArtifact } from '../../shared/artifact-preview'
 import { artifactManifest, readArtifactFile } from './artifact-files'
 import type { ArtifactPreviewFile } from '../../shared/artifact-preview'
 import { accountFromStatus, loginArgs, loginUrlFrom, outputTail, startLogin, type LoginRun } from './auth'
@@ -57,6 +58,7 @@ export interface ChatTabConfig {
 }
 
 export interface ChatManagerDeps {
+  artifacts?: import('../local-artifacts').LocalArtifacts
   sendToClient: (clientId: string, channel: string, ...args: unknown[]) => void
   /** The local `claude` to run (Settings override, else PATH). */
   resolveLocalClaude: () => string
@@ -263,6 +265,7 @@ export class ClaudeChatManager {
     const runtime = this.runtimes.get(tabId)
     if (!runtime) throw new Error('chat tab not attached')
     await runtime.ready
+    if (!runtime.config.agent || runtime.config.agent === 'claude' || runtime.config.agent === 'codex') text = expandArtifactCommand(text)
     if (runtime.config.agent === 'codex' && images.length === 0 && isCodexUsageCommand(text)) return this.codexUsage(runtime)
     // A Codex `/` command runs now, mid-turn too; it is no message.
     const command = runtime.config.agent === 'codex' && images.length === 0 ? parseCodexCommand(text) : null
@@ -612,11 +615,13 @@ export class ClaudeChatManager {
 
   /** The published paths of an artifact's local copy ('' is the page), for a window showing it. */
   artifactManifest(tabId: string, url: string): string[] {
+    if (isLocalArtifact(url)) return ['']
     return artifactManifest(this.artifactSources(tabId, url))
   }
 
   /** One file of an artifact's local copy, read where the chat runs. */
   async artifactFile(tabId: string, url: string, published: string): Promise<ArtifactPreviewFile> {
+    if (isLocalArtifact(url) && this.deps.artifacts) return this.deps.artifacts.read(tabId, url, published)
     const sources = this.artifactSources(tabId, url)
     const { config } = this.runtimes.get(tabId)!
     const { sshConfig, projectId } = config

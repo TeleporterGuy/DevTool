@@ -1,4 +1,5 @@
-import type { ArtifactPreviewFile } from '../shared/artifact-preview'
+import type { ArtifactFeedback, ShareMode } from '../shared/artifact-sharing'
+import type { ArtifactPreviewFile, PublishingStatus } from '../shared/artifact-preview'
 import type { StreamRunAction, StreamRunState } from '../shared/stream-run'
 import { contextBridge, ipcRenderer, webFrame } from 'electron'
 import type {
@@ -341,6 +342,13 @@ const api = {
   chatArtifactFile: (tabId: string, url: string, path: string): Promise<ArtifactPreviewFile> =>
     ipcRenderer.invoke('chat-artifact-file', tabId, url, path),
   /** Hand an artifact's local copy to this desktop to serve; resolves the URL to show it at. */
+  artifactPublisher: (source: string): Promise<PublishingStatus> => ipcRenderer.invoke('artifact-publisher', source),
+  artifactRedeem: (source: string, origin: string, code: string): Promise<PublishingStatus> =>
+    ipcRenderer.invoke('artifact-redeem', source, origin, code),
+  artifactPublish: (source: string, options: { origin: string; title: string; mode: ShareMode; choices: string[]; image?: string }): Promise<PublishingStatus> =>
+    ipcRenderer.invoke('artifact-publish', source, options),
+  artifactResponses: (source: string, url: string): Promise<ArtifactFeedback[]> => ipcRenderer.invoke('artifact-responses', source, url),
+  artifactRevoke: (source: string, url: string): Promise<PublishingStatus> => ipcRenderer.invoke('artifact-revoke', source, url),
   artifactPreviewLoad: (key: string, files: ArtifactPreviewFile[]): Promise<string> =>
     ipcRenderer.invoke('artifact-preview-load', key, files),
   chatSetModel: (tabId: string, model?: string): Promise<void> => ipcRenderer.invoke('chat-set-model', tabId, model),

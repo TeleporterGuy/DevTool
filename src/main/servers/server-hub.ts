@@ -213,6 +213,7 @@ export class ServerHub {
           id: record.id,
           name: record.name,
           ...status,
+          ...(!record.pqPub && status.state === 'online' ? { legacyEncryption: true } : {}),
           // An upload rides a live link, so the server stays usable (`upload` shows progress);
           // `updating` is the restart into the new build, when the link is about to drop.
           ...(restarting && status.state !== 'incompatible' ? { state: 'updating' as const } : {}),
@@ -350,7 +351,7 @@ export class ServerHub {
     const serverId = ticket.id
     this.codePairings.get(serverId)?.reject(new PairingError('cancelled', 'Another pairing with this server started'))
     const identity = this.deps.identity.get()
-    const initiator = new PairingInitiator(identity.x25519, ticket.x25519Pub)
+    const initiator = new PairingInitiator(identity.x25519, ticket.x25519Pub, identity.ed25519.priv)
     const replyPromise = new Promise<PairingReply>((resolve, reject) => {
       const timer = this.timers.setTimeout(() => {
         if (this.codePairings.get(serverId)?.initiator !== initiator) return
@@ -397,6 +398,7 @@ export class ServerHub {
       name: this.store.get(serverId)?.name || reply.name || ticket.name || 'server',
       x25519Pub: b64uEncode(ticket.x25519Pub),
       ed25519Pub: b64uEncode(ticket.ed25519Pub),
+      pqPub: initiator.peerKey,
       pairedAt: this.store.get(serverId)?.pairedAt ?? now,
       lastSeen: now,
       build: reply.build,
@@ -663,6 +665,7 @@ export class ServerHub {
     let reply: PairingReply
     try {
       reply = pairing.initiator.finish(body)
+      if (!this.store.matchesPin(from, pairing.initiator.peerKey)) throw new Error("The paired device’s hybrid key changed.")
     } catch (err) {
       pairing.reject(new PairingError('incompatible', `The server's answer was unreadable: ${errorMessage(err)}`))
       return
@@ -685,15 +688,17 @@ export class ServerHub {
     try {
       outcome = answerPairing(
         identity.x25519,
+        identity.ed25519.priv,
         body,
         from,
         'devtool-server',
         () => ({ app: 'devtool-desktop', name: this.deps.desktopName(), build: this.build() }),
-        ({ hello, remoteStatic }) => {
+        ({ hello, remoteStatic, pqPub }) => {
+          if (!this.store.matchesPin(from, pqPub)) return { result: 'rejected', reason: 'bad-key' }
           if (!invite) return { result: 'rejected', reason: 'no-offer' }
           const proof = helloProof(hello)
           if (!proof) return { result: 'rejected', reason: 'wrong-secret' }
-          const check = invite.offer.check(proof, { id: from, x25519Pub: b64uEncode(remoteStatic) }, this.timers.now())
+          const check = invite.offer.check(proof, { id: from, x25519Pub: b64uEncode(remoteStatic), pqPub }, this.timers.now())
           return check.ok ? { result: 'ok' } : { result: 'rejected', reason: check.reason }
         }
       )
@@ -714,6 +719,7 @@ export class ServerHub {
       name: this.store.get(from)?.name || hello.name || hello.host?.hostname || 'server',
       x25519Pub: b64uEncode(outcome.remoteStatic),
       ed25519Pub: hello.ed,
+      pqPub: outcome.peerKey,
       pairedAt: this.store.get(from)?.pairedAt ?? now,
       lastSeen: now,
       build: hello.build,
@@ -778,6 +784,7 @@ export class ServerHub {
       id: record.id,
       serverStatic: () => b64uDecode(this.store.get(record.id)?.x25519Pub ?? record.x25519Pub),
       staticKey: () => this.deps.identity.get().x25519,
+      hybrid: () => ({ seed: this.deps.identity.get().ed25519.priv, accept: (key) => this.store.acceptHybrid(record.id, key) }),
       hello: () => ({ ...buildHello('devtool-desktop', this.build(), this.deps.desktopName()), v: this.version.v, min: this.version.min }),
       version: this.version,
       port: this.port,

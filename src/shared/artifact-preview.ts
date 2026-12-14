@@ -6,6 +6,7 @@
  * page Claude wrote never runs next to that login.
  */
 
+export const STANDALONE_PARTITION = 'standalone-artifacts'
 export const ARTIFACT_SCHEME = 'devtool-artifact'
 /** The browser session of published artifact pages: the shared claude.ai login. */
 export const ARTIFACT_PARTITION = 'persist:artifacts'
@@ -82,4 +83,38 @@ export function artifactContentType(path: string): string {
  */
 export function chromeUserAgent(userAgent: string): string {
   return userAgent.replace(/\s(?!(?:Mozilla|AppleWebKit|Chrome|Safari)\/)[A-Za-z][\w.-]*\/\S+/g, '')
+}
+
+export function expandArtifactCommand(text: string): string {
+  return text.replace(/^\/artifact(?:\s+|$)/, 'Use the DevTool create_artifact tool to preview the following request. ')
+}
+
+/** Only DevTool-generated keys are accepted as local page identifiers. */
+export function isLocalArtifact(url: string): boolean {
+  return /^devtool-artifact:\/\/local-[a-f0-9]{48}\/$/.test(url)
+}
+
+export function isProjectPreview(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    return ['http:', 'https:'].includes(parsed.protocol) && !!parsed.port &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname) && !parsed.username && !parsed.password
+  } catch { return false }
+}
+
+export function devtoolArtifactResult(name: string, result: string): { url: string; title: string } | undefined {
+  if (name !== 'mcp__devtool__create_artifact') return
+  try {
+    const { url, title } = JSON.parse(result)
+    if (typeof url === 'string' && typeof title === 'string' && (isLocalArtifact(url) || isProjectPreview(url))) {
+      return { url, title }
+    }
+  } catch { /* incomplete or failed tool result */ }
+}
+
+export type PublishedSnapshot = Pick<import('./artifact-sharing').ArtifactShare, 'url' | 'mode' | 'expiresAt'>
+export interface PublishingStatus {
+  origin: string
+  authorized: boolean
+  shares: PublishedSnapshot[]
 }

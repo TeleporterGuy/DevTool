@@ -32,6 +32,7 @@ export const MOVE_FEATURE = 'move'
  * on both ends, the secrets stay on the source.
  */
 export const MOVE_SECRETS_FEATURE = 'move.secrets'
+export const MOVE_HYBRID_FEATURE = 'move.secrets.hybrid'
 
 /** Biggest pack a host takes (1 TiB): a bound for the integers, not a policy. */
 export const MOVE_PACK_MAX_BYTES = 2 ** 40

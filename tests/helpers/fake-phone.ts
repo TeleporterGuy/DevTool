@@ -5,7 +5,7 @@ import {
   MIN_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   b64uDecode,
-  createInitiator,
+  HybridHandshake,
   decodeEnvelope,
   derivePairProof,
   deviceId,
@@ -18,7 +18,7 @@ import {
   b64uEncode,
   utf8Encode
 } from '../../protocol/ts/index.ts'
-import type { AppMessage, DesktopHello, HandshakeState, KeyPair, PhoneHello } from '../../protocol/ts/index.ts'
+import type { AppMessage, DesktopHello, KeyPair, PhoneHello } from '../../protocol/ts/index.ts'
 
 /**
  * A phone built only from protocol/ts: the Noise initiator side of SPEC.md §4.
@@ -38,7 +38,7 @@ export class FakePhone {
   /** Envelopes to deliver to the desktop. */
   readonly outbox: Uint8Array[] = []
   readonly name: string
-  private handshake: HandshakeState | null = null
+  private handshake: HybridHandshake | null = null
   private readonly desktopX25519Pub: Uint8Array
 
   // No parameter properties: this file also runs under Node's type stripping.
@@ -58,7 +58,7 @@ export class FakePhone {
   startHandshake(payload: PhoneHello | Uint8Array): Uint8Array {
     this.transport = null
     this.desktopHello = null
-    this.handshake = createInitiator({ prologue: utf8Encode(DEVTOOL_NOISE_PROLOGUE), s: this.x, rs: this.desktopX25519Pub })
+    this.handshake = new HybridHandshake(utf8Encode(DEVTOOL_NOISE_PROLOGUE), this.x, this.ed.priv, this.desktopX25519Pub)
     const body = payload instanceof Uint8Array ? payload : encodeJson(payload)
     const envelope = encodeEnvelope(FrameKind.Handshake1, this.handshake.writeMessage(body))
     this.outbox.push(envelope)

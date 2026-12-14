@@ -17,7 +17,7 @@ import Testing
         init() {
             factory = RelayDesktopConnectionFactory(
                 identity: phone, deviceName: "Test iPhone", appVersion: "ios/0.1.0",
-                connector: relay, timing: RelayConnectionTests.timing
+                connector: relay, timing: RelayConnectionTests.timing, pins: InMemorySecretStore()
             )
         }
 

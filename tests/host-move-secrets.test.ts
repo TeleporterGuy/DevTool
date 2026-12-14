@@ -4,7 +4,8 @@ import path from 'path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { b64uEncode } from '../protocol/ts/encoding.ts'
 import { generateX25519, type KeyPair } from '../protocol/ts/keys.ts'
-import { openBox, sealBox } from '../protocol/ts/seal.ts'
+import { moveKemKey } from '../protocol/ts/hybrid.ts'
+import { openBox, openMoveBox, sealBox, HYBRID_SEAL_VERSION } from '../protocol/ts/seal.ts'
 import { emptyArchive } from '../src/shared/archive'
 import type { MoveJob, MoveManifest } from '../src/shared/host-move'
 import { createMainStream, type Project, type ProjectsData } from '../src/shared/types'
@@ -44,6 +45,7 @@ function testHost(root: string, name: string, initial: Project[]) {
   fs.mkdirSync(homeDir, { recursive: true })
   const identity: KeyPair = generateX25519()
   const store = new ProjectSecretStore(configDir, new KeyFileProvider(path.join(root, `keys-${name}`, 'secrets.key')))
+  const seed = generateX25519().priv
   const secrets: MoveSecretsHost = {
     exportProject: (projectId) => store.exportProject(projectId),
     names: (projectId) => store.list(projectId).map(s => s.name),
@@ -51,7 +53,8 @@ function testHost(root: string, name: string, initial: Project[]) {
     importMoved: (projectId, list) => store.importMoved(projectId, list),
     remove: (projectId, names) => { for (const n of names) store.delete(projectId, n) },
     deleteProject: (projectId) => store.deleteProject(projectId),
-    open: (sealed) => openBox(sealed, identity.priv)
+    kemPublicKey: () => moveKemKey(seed).publicKey,
+    open: (sealed) => openMoveBox(sealed, identity.priv, seed)
   }
   let data: ProjectsData = { projects: initial, tags: [], projectOrder: initial.map(p => p.id), pinnedItems: [] }
   const deps: HostMovesDeps = {
@@ -106,7 +109,7 @@ function fixture() {
   return { root, dir, a, b }
 }
 
-async function moveOver(fx: ReturnType<typeof fixture>, moveId: string, sealTo?: { x25519Pub: string }) {
+async function moveOver(fx: ReturnType<typeof fixture>, moveId: string, sealTo?: { x25519Pub: string; kemPub?: string }) {
   const { a, b } = fx
   await a.call('move-quiesce', { projectId: 'p', moveId, force: true })
   const packed = await a.call('move-pack', { moveId, projectId: 'p', choices: {}, ...(sealTo ? { sealTo } : {}) }) as { bytes: number; secrets?: number }
@@ -121,7 +124,8 @@ describe('project secrets on a move', { timeout: 30_000 }, () => {
   it('seals them to the target, which stores them under its own key; the source drops its copy once through', async () => {
     const fx = fixture()
     const { a, b } = fx
-    const { packed, job } = await moveOver(fx, 'm1', b.sealTo)
+    const kemPub = await b.call('move-kem-key') as string
+    const { packed, job } = await moveOver(fx, 'm1', { ...b.sealTo, kemPub })
     expect(packed.secrets).toBe(4)
     expect(job.error).toBeUndefined()
     expect(job.done).toContain('secrets')
@@ -145,6 +149,7 @@ describe('project secrets on a move', { timeout: 30_000 }, () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(unpacked, 'manifest.json'), 'utf8')) as MoveManifest
     expect(manifest.secrets).toEqual({ entry: MOVE_SECRETS_ENTRY, count: 4 })
     const sealed = fs.readFileSync(path.join(unpacked, MOVE_SECRETS_ENTRY))
+    expect(sealed[0]).toBe(HYBRID_SEAL_VERSION)
     expect(sealed.toString('latin1')).not.toMatch(/tok-123456789|s3cr3t|API_TOKEN/)
     // Only B's identity opens it.
     expect(() => a.secrets.open(new Uint8Array(sealed))).toThrow()

@@ -61,6 +61,8 @@ class FakeHost implements MoveEndpointApi {
   sealsSecrets = true
   /** `sealTo` of each pack call. */
   sealedTo: (string | null)[] = []
+  hybridKey?: () => Promise<string>
+  kemRecipients: (string | undefined)[] = []
   leftovers_: MoveLeftover[] = []
 
   constructor(readonly endpoint: MoveEndpoint, private readonly label: string, private readonly world: World) {}
@@ -97,6 +99,7 @@ class FakeHost implements MoveEndpointApi {
   pack: MoveEndpointApi['pack'] = async (_moveId, _projectId, _choices, sealTo) => {
     this.hit('pack')
     this.sealedTo.push(sealTo?.x25519Pub ?? null)
+    this.kemRecipients.push(sealTo?.kemPub)
     return { bytes: 100, sha256: 'a'.repeat(64) }
   }
   fetchPack = async (_moveId: string, expect: { bytes: number }, onProgress: (done: number) => void) => {
@@ -279,6 +282,21 @@ describe('ProjectMoves: directions', () => {
     expect(w.local.sealedTo).toEqual(['key-Cloud'])
     expect(view.warnings.join('\n')).not.toMatch(/secret/)
     expect(view.phase).toBe('switching')
+  })
+
+  it('passes the target KEM key only when both sides support hybrid moves', async () => {
+    for (const upgraded of [false, true]) {
+      const w = new World()
+      w.local.projects = [project()]
+      w.local.secrets = 2
+      const key = 'A'.repeat(1579)
+      if (upgraded) w.local.hybridKey = async () => { throw new Error('Should never fetch the source key') }
+      w.b.hybridKey = async () => key
+      const moves = w.moves()
+      const moveId = await moves.move('p1', w.b.endpoint, { targetPath: '~/app' })
+      await until(moves, moveId, ['done'])
+      expect(w.local.kemRecipients).toEqual([upgraded ? key : undefined])
+    }
   })
 
   it('leaves the secrets on the source with a warning when the target is too old to take them', async () => {

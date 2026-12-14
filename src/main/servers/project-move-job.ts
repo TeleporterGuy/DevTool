@@ -17,7 +17,7 @@ import { atomicWriteFileSync } from '../atomic-write'
 import type { HostMoves } from '../host-move/host-moves'
 import { isMoveId, movePackFile, moveStagingDir } from '../host-move/pack'
 import { LinkError, LinkErrorCode } from '../host/link/errors'
-import { MOVE_FEATURE, MOVE_SECRETS_FEATURE, pullMovePack, pushMovePack } from '../host/link/move-streams'
+import { MOVE_FEATURE, MOVE_HYBRID_FEATURE, MOVE_SECRETS_FEATURE, pullMovePack, pushMovePack } from '../host/link/move-streams'
 import { SECRETS_HOST_FEATURE, type ProjectSecretsList } from '../../shared/project-secrets'
 import type { LinkStream } from '../host/link/stream'
 import { LAZY_AGENT_TABS, copyArchiveToServer } from './project-move'
@@ -60,6 +60,8 @@ export interface MoveEndpointApi {
   canMoveSecrets(): boolean
   /** Its long-term X25519 public key (base64url), which a source seals the secrets to; null when unknown. */
   sealKey(): string | null
+  /** Available only on upgraded endpoints. Fetched over the established host link. */
+  hybridKey?(): Promise<string>
   scan(projectId: string, choices?: MoveChoices): Promise<MoveScan>
   probe(targetPath: string, remoteUrl?: string): Promise<MoveProbe>
   quiesce(projectId: string, moveId: string, force: boolean): Promise<{ stopped: string[] }>
@@ -98,7 +100,7 @@ export interface MoveEndpointApi {
 /** The part of HostMoves a local endpoint calls in process. */
 export type LocalHostMoves = Pick<HostMoves,
   'scan' | 'probe' | 'quiesce' | 'release' | 'pack' | 'apply' | 'status' | 'result' | 'abort' | 'cleanup' | 'finishSource' |
-  'leftovers' | 'deleteLeftover' | 'publicKey'>
+  'leftovers' | 'deleteLeftover' | 'publicKey' | 'kemPublicKey'>
 
 export interface MoveEndpointsDeps {
   /** This desktop's config dir: its staging is the local host's own. */
@@ -165,6 +167,7 @@ function localEndpoint(deps: MoveEndpointsDeps): MoveEndpointApi {
     canMove: () => true,
     canMoveSecrets: () => true,
     sealKey: () => local.sealKey(),
+    hybridKey: async () => local.moves.kemPublicKey(),
     scan: (projectId, choices) => local.moves.scan(projectId, choices),
     probe: (targetPath, remoteUrl) => local.moves.probe(targetPath, remoteUrl),
     quiesce: (projectId, moveId, force) => local.moves.quiesce(projectId, moveId, force),
@@ -217,6 +220,9 @@ function serverEndpoint(deps: MoveEndpointsDeps, serverId: string): MoveEndpoint
     canMove: () => deps.hub.hasFeature(serverId, MOVE_FEATURE),
     canMoveSecrets: () => deps.hub.hasFeature(serverId, MOVE_SECRETS_FEATURE),
     sealKey: () => deps.hub.x25519Pub(serverId),
+    ...(deps.hub.hasFeature(serverId, MOVE_HYBRID_FEATURE) ? {
+      hybridKey: async () => await call('move-kem-key') as string
+    } : {}),
     scan: async (projectId, choices) => await call('move-scan', [{ projectId, ...(choices ? { choices } : {}) }]) as MoveScan,
     probe: async (targetPath, remoteUrl) => await call('move-probe', [{ targetPath, ...(remoteUrl ? { remoteUrl } : {}) }]) as MoveProbe,
     quiesce: async (projectId, moveId, force) => await call('move-quiesce', [{ projectId, moveId, force }]) as { stopped: string[] },
@@ -825,7 +831,13 @@ export class ProjectMoves {
         case 'packing': {
           // The secrets go sealed to the target's own key; the desktop only ever carries ciphertext.
           const key = movesSecrets(source, target) ? target.sealKey() : null
-          const pack = await source.pack(job.moveId, job.projectId, job.choices, key ? { x25519Pub: key } : undefined)
+          const sealTo: MoveSealTo | undefined = key ? { x25519Pub: key } : undefined
+          if (sealTo && source.hybridKey && target.hybridKey) {
+            const kemPub = await target.hybridKey()
+            if (typeof kemPub !== 'string' || !/^[A-Za-z0-9_-]{1579}$/.test(kemPub)) throw new Error('Invalid hybrid transfer key.')
+            sealTo.kemPub = kemPub
+          }
+          const pack = await source.pack(job.moveId, job.projectId, job.choices, sealTo)
           if (signal.aborted) return
           this.set(job, { pack, fetched: false })
           this.advance(job, 'sending')

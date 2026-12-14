@@ -111,6 +111,7 @@ export interface MobileIncompatiblePhone {
 }
 
 export interface MobilePairedDevice {
+  legacyEncryption?: boolean
   id: string
   name: string
   pairedAt: number

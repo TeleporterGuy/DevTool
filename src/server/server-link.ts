@@ -307,7 +307,7 @@ export class ServerLink {
     this.failTokenPairing(new PairingError('cancelled', 'Another pairing started'))
     await this.whenOnline(RELAY_WAIT_MS)
     const identity = this.options.identity.get()
-    const initiator = new PairingInitiator(identity.x25519, ticket.x25519Pub)
+    const initiator = new PairingInitiator(identity.x25519, ticket.x25519Pub, identity.ed25519.priv)
     const message1 = initiator.start({
       ...PAIRING_VERSION,
       app: 'devtool-server',
@@ -347,6 +347,7 @@ export class ServerLink {
     let reply
     try {
       reply = pending.initiator.finish(body)
+      if (!this.desktops.matchesPin(from, pending.initiator.peerKey)) throw new Error("The paired device’s hybrid key changed.")
     } catch (err) {
       pending.reject(new PairingError('incompatible', `DevTool's pairing answer was unreadable: ${errorMessage(err)}`))
       return
@@ -366,6 +367,7 @@ export class ServerLink {
       name: reply.name || pending.ticket.name || 'desktop',
       x25519Pub: b64uEncode(pending.ticket.x25519Pub),
       ed25519Pub: b64uEncode(pending.ticket.ed25519Pub),
+      pqPub: pending.initiator.peerKey,
       pairedAt: now,
       lastSeen: now,
       build: reply.build
@@ -489,15 +491,17 @@ export class ServerLink {
     try {
       outcome = answerPairing(
         identity.x25519,
+        identity.ed25519.priv,
         body,
         from,
         'devtool-desktop',
         () => ({ app: 'devtool-server', name: this.options.name(), build: this.options.build(), host: this.options.host() }),
-        ({ hello, remoteStatic }) => {
+        ({ hello, remoteStatic, pqPub }) => {
+          if (!this.desktops.matchesPin(from, pqPub)) return { result: 'rejected', reason: 'bad-key' }
           if (!code || code.state === 'cancelled') return { result: 'rejected', reason: 'no-offer' }
           const proof = helloProof(hello)
           if (!proof) return { result: 'rejected', reason: 'wrong-secret' }
-          const check = code.offer.check(proof, { id: from, x25519Pub: b64uEncode(remoteStatic) }, this.now())
+          const check = code.offer.check(proof, { id: from, x25519Pub: b64uEncode(remoteStatic), pqPub }, this.now())
           return check.ok ? { result: 'ok' } : { result: 'rejected', reason: check.reason }
         }
       )
@@ -515,6 +519,7 @@ export class ServerLink {
       name: hello.name || 'desktop',
       x25519Pub: b64uEncode(outcome.remoteStatic),
       ed25519Pub: hello.ed,
+      pqPub: outcome.peerKey,
       pairedAt: this.desktops.get(from)?.pairedAt ?? now,
       lastSeen: now,
       build: hello.build
@@ -544,7 +549,9 @@ export class ServerLink {
           return desktop && desktop.x25519Pub === b64uEncode(remoteStatic) ? 'ok' : 'unknown-device'
         },
         (line) => this.options.log(`link desktop=${from} ${line}`),
-        this.version
+        this.version,
+        'relay',
+        { seed: identity.ed25519.priv, accept: (key) => this.desktops.acceptHybrid(from, key) }
       )
     } catch (err) {
       // Dropped without a reply: a desktop holding the wrong server key would loop on one.
@@ -583,7 +590,8 @@ export class ServerLink {
           ({ remoteStatic }) => this.desktops.get(desktopId)?.x25519Pub === b64uEncode(remoteStatic) ? 'ok' : 'unknown-device',
           (line) => this.options.log(`link desktop=${desktopId} direct ${line}`),
           this.version,
-          'direct'
+          'direct',
+          { seed: this.options.identity.get().ed25519.priv, accept: (key) => this.desktops.acceptHybrid(desktopId, key) }
         )
         return { envelope: outcome.envelope, channel: outcome.channel }
       },
