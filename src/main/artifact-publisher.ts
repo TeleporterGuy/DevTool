@@ -32,11 +32,11 @@ function save(vault: Vault): void {
   atomicWriteFileSync(file, safeStorage.encryptString(JSON.stringify(vault)).toString('base64'), 0o600)
 }
 
-function status(source: string): PublishingStatus {
+function status(source?: string): PublishingStatus {
   const { origin, tokens, links } = read()
   return {
     origin, authorized: !!tokens[origin],
-    shares: links.filter(link => link.source === source && link.expiresAt > Date.now())
+    shares: source === undefined ? [] : links.filter(link => link.source === source && link.expiresAt > Date.now())
       .map(({ url, mode, expiresAt }) => ({ url, mode, expiresAt }))
   }
 }
@@ -44,8 +44,8 @@ function status(source: string): PublishingStatus {
 export function registerArtifactPublisher(ipc: IpcRegistrar, page: (source: string) => string): void {
   const source = v.string({ nonEmpty: true, max: 4096 })
   const link = v.string({ nonEmpty: true, max: 2048 })
-  ipc.handle('artifact-publisher', [source], (_, key) => status(key))
-  ipc.handle('artifact-redeem', [source, v.string({ max: 1024 }), v.string({ max: 128 })], async (_, key, host, code) => {
+  ipc.handle('artifact-publisher', [v.optional(source)], (_, key) => status(key))
+  ipc.handle('artifact-redeem', [v.optional(source), v.string({ max: 1024 }), v.string({ max: 128 })], async (_, key, host, code) => {
     const origin = artifactHostOrigin(host)
     const existing = read().tokens[origin]
     const token = code.trim() || !existing ? await redeemInvite(origin, code) : existing

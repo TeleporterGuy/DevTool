@@ -342,8 +342,8 @@ const api = {
   chatArtifactFile: (tabId: string, url: string, path: string): Promise<ArtifactPreviewFile> =>
     ipcRenderer.invoke('chat-artifact-file', tabId, url, path),
   /** Hand an artifact's local copy to this desktop to serve; resolves the URL to show it at. */
-  artifactPublisher: (source: string): Promise<PublishingStatus> => ipcRenderer.invoke('artifact-publisher', source),
-  artifactRedeem: (source: string, origin: string, code: string): Promise<PublishingStatus> =>
+  artifactPublisher: (source?: string): Promise<PublishingStatus> => ipcRenderer.invoke('artifact-publisher', source),
+  artifactRedeem: (source: string | undefined, origin: string, code: string): Promise<PublishingStatus> =>
     ipcRenderer.invoke('artifact-redeem', source, origin, code),
   artifactPublish: (source: string, options: { origin: string; title: string; mode: ShareMode; choices: string[]; image?: string }): Promise<PublishingStatus> =>
     ipcRenderer.invoke('artifact-publish', source, options),

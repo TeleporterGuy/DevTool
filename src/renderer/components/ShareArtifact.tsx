@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react'
+import React, { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Field, HelperText, LinkBtn, Modal, PrimaryButton, Select } from './ui'
 import { confirmAction } from '../confirmAction'
-import { isLocalArtifact, type PublishingStatus } from '../../shared/artifact-preview'
+import { isLocalArtifact } from '../../shared/artifact-preview'
 import type { ArtifactFeedback, ShareMode } from '../../shared/artifact-sharing'
+import { ArtifactHostFields, useArtifactPublisher } from './artifactHost'
 import { addSelection } from './artifactSelections'
 import type { Tab } from '../../shared/types'
 
@@ -17,42 +18,18 @@ export function ShareArtifact({ artifact, capture, close }: Props): React.ReactE
   const { url, title = 'Preview', chatTabId } = artifact
   const standalone = isLocalArtifact(url)
   const source = standalone ? url : JSON.stringify([chatTabId, url])
-  const [status, setStatus] = useState<PublishingStatus>()
-  const [setup, setSetup] = useState(false)
-  const [host, setHost] = useState('')
-  const [invite, setInvite] = useState('')
+  const publisher = useArtifactPublisher(source)
+  const { status, setStatus, setup, setSetup, host, busy, error, run, connect } = publisher
   const [mode, setMode] = useState<ShareMode>('view')
   const [choices, setChoices] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   const [copied, setCopied] = useState('')
   const [results, setResults] = useState<{ link: string; rows: ArtifactFeedback[] }>()
   const votes = new Map<string, number>()
   for (const { vote } of results?.rows ?? []) if (vote) votes.set(vote, (votes.get(vote) ?? 0) + 1)
 
-  const run = async (action: () => Promise<void>) => {
-    setBusy(true)
-    setError('')
-    try { await action() }
-    catch (e) { setError(String(e).replace(/^Error: Error invoking remote method '[^']+': Error: /, '')) }
-    finally { setBusy(false) }
-  }
-  useEffect(() => {
-    void run(async () => {
-      const current = await window.api.artifactPublisher(source)
-      setStatus(current)
-      setHost(current.origin)
-      setSetup(!current.authorized)
-    })
-  }, [source])
-
   const submit = () => run(async () => {
     if (setup) {
-      const current = await window.api.artifactRedeem(source, host, invite)
-      setStatus(current)
-      setHost(current.origin)
-      setInvite('')
-      setSetup(false)
+      await connect()
     } else if (status) {
       const image = mode === 'view' ? await capture() : undefined
       setStatus(await window.api.artifactPublish(source, {
@@ -76,9 +53,7 @@ export function ShareArtifact({ artifact, capture, close }: Props): React.ReactE
       {setup ? (
         <>
           <HelperText>Enter the HTTPS address and invitation from your artifact host. Anyone with a complete link can open its snapshot.</HelperText>
-          <Field aria-label="Artifact host" placeholder="https://artifacts.example.org" value={host} onChange={e => setHost(e.target.value)} />
-          <Field aria-label="Invitation code" type="password" autoComplete="off" placeholder="Invitation code" value={invite} onChange={e => setInvite(e.target.value)} />
-          {status?.authorized && <LinkBtn onClick={() => setSetup(false)}>Keep current host</LinkBtn>}
+          <ArtifactHostFields {...publisher.fields} />
         </>
       ) : status && (
         <>
