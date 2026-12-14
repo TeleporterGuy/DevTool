@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto'
 import {
   CHAT_AGENT_FEATURES,
   codexModePolicy,
+  codexModeReviewer,
   DEFAULT_CODEX_MODE,
   type ChatAccount,
   type ChatImage,
@@ -225,7 +226,8 @@ export class CodexChatSession implements AgentChatSession {
     this.model = options.model
     this.effort = options.effort
     this.serviceTier = options.serviceTier
-    this.mode = options.permissionMode ?? DEFAULT_CODEX_MODE
+    this.mode = options.permissionMode || DEFAULT_CODEX_MODE
+    this.extras.reviewer = codexModeReviewer(this.mode) ?? (options.autoReview ? 'auto_review' : 'user')
   }
 
   async start(): Promise<void> {
@@ -263,20 +265,30 @@ export class CodexChatSession implements AgentChatSession {
       sandbox: policy.sandbox,
       ...(this.model ? { model: this.model } : {}),
       ...(this.serviceTier ? { serviceTier: this.serviceTier } : {}),
-      ...(o.autoReview !== undefined ? { approvalsReviewer: o.autoReview ? 'auto_review' : 'user' } : {})
+      approvalsReviewer: this.extras.reviewer
+    }
+    const openThread = async (method: string, params: Json): Promise<Json | undefined> => {
+      try {
+        return obj(await this.request(method, params))
+      } catch (err) {
+        if (params.approvalsReviewer !== 'auto_review' || !/reviewer|auto.review/i.test(String(err))) throw err
+        this.notice('Auto-review is unavailable. Codex will ask you for approval.', 'warning')
+        settings.approvalsReviewer = 'user'
+        return obj(await this.request(method, { ...params, approvalsReviewer: 'user' }))
+      }
     }
     let result: Json | undefined
     let resumed = false
     if (o.sessionId) {
       try {
-        result = obj(await this.request('thread/resume', { threadId: o.sessionId, ...settings }))
+        result = await openThread('thread/resume', { threadId: o.sessionId, ...settings })
         resumed = true
       } catch (err) {
         // A fresh tab's id names no thread yet: start one.
         o.log(`codexChat resume failed thread=${o.sessionId} error=${err instanceof Error ? err.message : String(err)}`)
       }
     }
-    if (!result) result = obj(await this.request('thread/start', settings))
+    if (!result) result = await openThread('thread/start', settings)
     const thread = obj(result?.thread)
     const threadId = str(thread?.id)
     if (!threadId) throw new Error('Codex started no thread')
@@ -290,7 +302,7 @@ export class CodexChatSession implements AgentChatSession {
       const rows = codexHistoryRows(thread?.turns)
       if (rows.length > 0) o.onEvent({ t: 'restore', items: rows })
     }
-    this.reviewer = str(result?.approvalsReviewer)
+    this.syncReviewer(normalizeReviewer(result?.approvalsReviewer) ?? settings.approvalsReviewer ?? 'user')
     o.onEvent({ t: 'process', state: 'running' })
     o.onEvent({
       t: 'meta',
@@ -300,8 +312,7 @@ export class CodexChatSession implements AgentChatSession {
         cwd: str(result?.cwd) ?? o.cwd,
         // Codex's config may ask for a tier of its own (Fast shows as on).
         ...(!this.serviceTier && str(result?.serviceTier) ? { serviceTier: str(result?.serviceTier) } : {}),
-        applied: { model: str(result?.model), effort: str(result?.reasoningEffort) ?? null },
-        ...(this.reviewer ? { autoReview: this.reviewer !== 'user' } : {})
+        applied: { model: str(result?.model), effort: str(result?.reasoningEffort) ?? null }
       }
     })
     void this.loadModels()
@@ -559,14 +570,8 @@ export class CodexChatSession implements AgentChatSession {
         return
       case 'thread/settings/updated': {
         this.effective = codexEffectivePermissions(p.threadSettings)
-        const reviewer = str(obj(p.threadSettings)?.approvalsReviewer)
-        if (reviewer && reviewer !== this.reviewer) {
-          this.reviewer = reviewer
-          o.onEvent({ t: 'meta', info: { autoReview: reviewer !== 'user' } })
-          // /permissions' reviewer follows, so a later turn doesn't send an older one.
-          const known = normalizeReviewer(reviewer)
-          if (this.extras.reviewer && known) this.extras = { ...this.extras, reviewer: known }
-        }
+        const reviewer = normalizeReviewer(this.effective.reviewer)
+        if (reviewer && reviewer !== this.reviewer) this.syncReviewer(reviewer)
         return
       }
       case 'item/autoApprovalReview/completed': {
@@ -789,7 +794,11 @@ export class CodexChatSession implements AgentChatSession {
         return
       }
       case 'auto':
-        // Typed `/auto` in Ask mode may fall back to Auto; Read only is never loosened.
+        // A reviewer needs on-request approvals. Leave Read only's sandbox intact.
+        if (codexModePolicy(this.mode).approvalPolicy === 'never') {
+          await this.setPermissionMode('ask-review')
+          return
+        }
         return this.toggleAutoReview(this.mode === 'ask')
 
       default:
@@ -814,12 +823,9 @@ export class CodexChatSession implements AgentChatSession {
       this.notice('Auto-review isn\'t available here, so the chat switched to Auto: Codex works in the project folder without asking. Shift+Tab or the mode menu switches back.', 'warning')
       return { permissionMode: 'auto' }
     }
-    this.reviewer = reviewer
-    if (this.extras.reviewer) this.extras = { ...this.extras, reviewer }
-    this.options.onEvent({ t: 'meta', info: { autoReview: on } })
-    const asks = codexModePolicy(this.mode).approvalPolicy !== 'never'
+    this.syncReviewer(reviewer)
     this.notice(on
-      ? `Auto-review on: Codex's reviewer agent approves or denies requests instead of asking you.${asks ? '' : ' This mode never asks, so it applies once you pick Ask or Read only.'}`
+      ? "Auto-review on: Codex's reviewer agent approves or denies requests instead of asking you."
       : 'Auto-review off: Codex asks you before it goes outside the sandbox.')
   }
 
@@ -981,9 +987,19 @@ export class CodexChatSession implements AgentChatSession {
     }
   }
 
+  /** Keep the picker in sync with /auto, approval cards and /permissions. */
+  private syncReviewer(reviewer: 'auto_review' | 'user'): void {
+    this.reviewer = reviewer
+    this.extras.reviewer = reviewer
+    const autoReview = reviewer === 'auto_review'
+    if (codexModeReviewer(this.mode)) this.mode = autoReview ? 'ask-review' : 'ask'
+    this.options.onEvent({ t: 'meta', info: { permissionMode: this.mode, autoReview } })
+  }
+
   async setPermissionMode(mode: string): Promise<void> {
+    await this.ready
     this.mode = mode
-    this.options.onEvent({ t: 'meta', info: { permissionMode: mode } })
+    this.syncReviewer(codexModeReviewer(mode) ?? 'user')
     await this.applyThreadPermissions()
   }
 
@@ -1133,6 +1149,11 @@ export class CodexChatSession implements AgentChatSession {
       await this.ready
       await this.request('thread/settings/update', { threadId: this.threadId, ...codexPermissionParams(this.mode, this.options.cwd, this.extras) })
     } catch (err) {
+      if (this.mode === 'ask-review' && /reviewer|auto.review/i.test(String(err))) {
+        this.syncReviewer('user')
+        this.notice('Auto-review is unavailable. Codex will ask you for approval.', 'warning')
+        return this.applyThreadPermissions()
+      }
       this.options.log(`codexChat thread/settings/update error=${err instanceof Error ? err.message : String(err)}`)
     }
   }
@@ -1161,6 +1182,8 @@ export class CodexChatSession implements AgentChatSession {
     await this.ready
     if (change.kind === 'mode') {
       await this.setPermissionMode(change.mode)
+    } else if (change.kind === 'reviewer' && codexModeReviewer(this.mode)) {
+      await this.setPermissionMode(change.reviewer === 'auto_review' ? 'ask-review' : 'ask')
     } else if (change.kind === 'save-defaults') {
       const current = await this.codexPermissions()
       await this.request('config/batchWrite', { edits: codexDefaultEdits(this.extras, current.reviewer) })
@@ -1172,8 +1195,7 @@ export class CodexChatSession implements AgentChatSession {
         await this.applyThreadPermissions()
       }
       if (change.kind === 'reviewer' && change.reviewer !== this.reviewer) {
-        this.reviewer = change.reviewer
-        this.options.onEvent({ t: 'meta', info: { autoReview: change.reviewer !== 'user' } })
+        this.syncReviewer(change.reviewer)
       }
     }
     return this.codexPermissions()

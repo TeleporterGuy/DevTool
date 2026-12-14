@@ -92,6 +92,7 @@ function handle(message) {
         { type: 'agentMessage', id: 'h-a', text: 'earlier answer' }
       ] }] }, model: 'gpt-x', reasoningEffort: 'medium', cwd: params.cwd } })
     case 'thread/start':
+      if (process.env.FAKE_CODEX_NO_REVIEWER && params.approvalsReviewer === 'auto_review') return send({ id, error: { code: -32600, message: 'no reviewer' } })
       process.stderr.write(`start sandbox=${params.sandbox} approval=${params.approvalPolicy}\n`)
       if (params.serviceTier !== undefined) serviceTier = params.serviceTier
       if (params.approvalsReviewer) reviewer = params.approvalsReviewer

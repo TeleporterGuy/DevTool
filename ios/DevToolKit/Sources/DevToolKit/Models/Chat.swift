@@ -922,11 +922,11 @@ public enum TaskOp {
     /// The permission modes `task.new` accepts, in the order the phone offers them.
     public static let modes = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"]
     /// What `chat.settings` accepts: Claude's modes and a Codex chat's presets.
-    public static let settingsModes = modes + ["read-only", "ask", "full-access"]
+    public static let settingsModes = modes + ["read-only", "ask", "ask-review", "full-access"]
     /// The agents `task.new` may start (`task.agent`) and the modes each may start in.
     public static let agentModes: [String: [String]] = [
         "claude": modes,
-        "codex": ["read-only", "ask", "auto", "full-access"],
+        "codex": ["read-only", "ask", "ask-review", "auto", "full-access"],
         "gemini": ["default", "autoEdit", "auto", "plan", "yolo"],
         "pi": [],
     ]

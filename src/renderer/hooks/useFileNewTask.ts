@@ -15,7 +15,10 @@ import { newLoop } from '../../shared/loop'
  */
 export function useFileNewTask(): (submission: NewTaskSubmission) => Task {
   const { addTask, addTaskInDirectory, titleTaskFromPrompt, updateConfig } = useApp()
-  return useCallback(({ target, streamId, start, terminal, autopilot, queue, ownWorktree, inStreamFolder }: NewTaskSubmission) => {
+  return useCallback(({ target, streamId, start, terminal, autopilot, preserveModePreference, queue, ownWorktree, inStreamFolder }: NewTaskSubmission) => {
+    const rememberMode = start && agentTakesMode(start.agent) && !preserveModePreference && !(autopilot && isCodexAgent(start.agent))
+      ? rememberModePatch(modeFamily(start.agent) ?? 'claude', start.prompt.mode ?? '')
+      : {}
     if (queue && start && target.kind === 'project' && isChatTabType(start.agent)) {
       // No pending prompt: main sends it once the folder is free. Autopilot and
       // pictures don't wait in the queue.
@@ -23,13 +26,13 @@ export function useFileNewTask(): (submission: NewTaskSubmission) => Task {
       const name = taskNameFromPrompt(start.prompt.text)
       const queued: TaskQueuedStart = {
         prompt: start.prompt.text,
-        ...(start.agent === 'claude-chat' && start.prompt.mode ? { mode: start.prompt.mode } : {}),
+        ...((start.agent === 'claude-chat' || start.agent === 'codex-chat') && start.prompt.mode ? { mode: start.prompt.mode } : {}),
         at: Date.now()
       }
       // Main starts a queued Codex chat on the remembered picks: remember these.
       if (isCodexAgent(start.agent)) {
         updateConfig({
-          ...rememberModePatch('codex', start.prompt.mode ?? ''),
+          ...rememberMode,
           ...rememberCodexPatch({ model: start.prompt.model ?? '', effort: start.prompt.effort ?? '', fast: !!start.prompt.serviceTier })
         })
       }
@@ -59,7 +62,7 @@ export function useFileNewTask(): (submission: NewTaskSubmission) => Task {
       setPendingPrompt(tab.id, start.prompt)
       updateConfig({
         promptBoxAgent: start.agent,
-        ...(agentTakesMode(start.agent) ? rememberModePatch(modeFamily(start.agent) ?? 'claude', start.prompt.mode ?? '') : {}),
+        ...rememberMode,
         // Codex's model, effort and Fast: what the desk's box and the next form start on.
         ...(isCodexAgent(start.agent) ? rememberCodexPatch({ model: start.prompt.model ?? '', effort: start.prompt.effort ?? '', fast: !!start.prompt.serviceTier }) : {})
       })

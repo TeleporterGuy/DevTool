@@ -26,6 +26,8 @@ export type NewTaskKind = 'agent' | 'terminal'
 
 /** What the composer asks for: a task in a stream, maybe an agent or a terminal started on it. */
 export interface NewTaskSubmission {
+  /** Quick Task supplies a mode without changing the full form's selection. */
+  preserveModePreference?: boolean
   target: NewTaskTarget
   /** The stream of a project target; absent means `main`. */
   streamId?: string

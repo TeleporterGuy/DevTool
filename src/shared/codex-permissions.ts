@@ -4,7 +4,7 @@ import { codexModePolicy } from './claude-chat'
  * `/permissions` in a Codex chat. Codex has no allow/ask/deny rules like Claude:
  * what it may do is a sandbox (read only, the project folder, or everything),
  * an approval policy (when it asks), and who answers its approval requests (you,
- * or Codex's own auto-review agent). DevTool's modes pick the first two; the
+ * or Codex's own auto-review agent). The two Ask modes also pick the reviewer. The
  * dialog adds the rest of what `codex app-server` lets a client set on a thread:
  * the reviewer, network access and extra writable folders in the sandbox, and a
  * named permissions profile from `config.toml`. Changes apply to the running

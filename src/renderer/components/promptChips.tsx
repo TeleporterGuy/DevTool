@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react'
-import { CHAT_PERMISSION_MODES, CODEX_CHAT_MODES, GEMINI_CHAT_MODES, type ChatModelOption } from '../../shared/claude-chat'
+import { CHAT_PERMISSION_MODES, CODEX_CHAT_MODES, DEFAULT_CODEX_MODE, GEMINI_CHAT_MODES, type ChatModelOption } from '../../shared/claude-chat'
 import { codexDefaultModelOption, codexEffortLevels, codexFastTier, codexModelOption, codexStartPrompt, rememberCodexPatch, rememberedCodexPicks, resolveCodexPicks, type CodexPickState } from '../../shared/codex-options'
 export { rememberCodexPatch, rememberedCodexPicks }
 import { useClaudeModels, useCodexModels, useGeminiModels } from '../claudeModels'
@@ -78,13 +78,10 @@ export const GEMINI_MODE_OPTIONS = [
   { value: '', label: 'Default', description: 'Ask before edits and commands' },
   ...GEMINI_CHAT_MODES.filter((m) => m.value !== 'default').map((m) => ({ value: m.value, label: m.label, description: m.description }))
 ]
-export const CODEX_MODE_OPTIONS = [
-  { value: '', label: 'Default', description: 'Ask: work in the project folder; ask before going outside it or using the network' },
-  ...CODEX_CHAT_MODES.filter((m) => m.value !== 'ask').map((m) => ({ value: m.value, label: m.label, description: m.description }))
-]
+export const CODEX_MODE_OPTIONS = CODEX_CHAT_MODES.map((m) => ({ ...m }))
 const MODE_CYCLE = ['', 'default', 'acceptEdits', 'plan', 'auto']
 const GEMINI_MODE_CYCLE = ['', 'autoEdit', 'auto', 'plan', 'yolo']
-const CODEX_MODE_CYCLE = ['', 'read-only', 'auto', 'full-access']
+const CODEX_MODE_CYCLE: string[] = CODEX_MODE_OPTIONS.map((m) => m.value)
 
 /** Whose permission modes an agent takes in the prompt boxes: Claude's, Gemini's or Codex's; Pi has none. */
 export type ModeFamily = 'claude' | 'gemini' | 'codex'
@@ -114,7 +111,7 @@ type RememberedModes = Pick<AppConfig, 'promptBoxMode' | 'promptBoxGeminiMode' |
 
 /** The mode the prompt boxes last started this family's agent in. */
 export function rememberedMode(config: Partial<RememberedModes> | null | undefined, family: ModeFamily): string {
-  return (family === 'gemini' ? config?.promptBoxGeminiMode : family === 'codex' ? config?.promptBoxCodexMode : config?.promptBoxMode) ?? ''
+  return (family === 'gemini' ? config?.promptBoxGeminiMode : family === 'codex' ? config?.promptBoxCodexMode || DEFAULT_CODEX_MODE : config?.promptBoxMode) ?? ''
 }
 
 /** The config change that remembers a family's mode for next time. */

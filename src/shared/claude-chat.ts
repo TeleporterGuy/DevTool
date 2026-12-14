@@ -1879,15 +1879,22 @@ export type ChatPermissionMode = typeof CHAT_PERMISSION_MODES[number]['value']
 export const CODEX_CHAT_MODES = [
   { value: 'read-only', label: 'Read only', description: 'Read files and answer; ask before any edit or command that changes something' },
   { value: 'ask', label: 'Ask', description: 'Work in the project folder; ask before going outside it or using the network' },
-  { value: 'auto', label: 'Auto', description: 'Work in the project folder without asking' },
+  { value: 'ask-review', label: 'Ask with reviewer', description: 'Work in the project folder. Codex reviews requests for extra access and sends undecided requests to you' },
+  { value: 'auto', label: 'Auto', description: 'Work in the project folder without asking for extra access' },
   { value: 'full-access', label: 'Full access', description: 'No sandbox and no questions — everything is allowed' }
 ] as const
 
 export type CodexChatMode = typeof CODEX_CHAT_MODES[number]['value']
-export const DEFAULT_CODEX_MODE: CodexChatMode = 'ask'
+export const DEFAULT_CODEX_MODE = 'ask-review' as const
 
 export function isCodexChatMode(value: unknown): value is CodexChatMode {
   return CODEX_CHAT_MODES.some((mode) => mode.value === value)
+}
+
+export function codexModeReviewer(mode: string | undefined): 'auto_review' | 'user' | undefined {
+  if (mode === 'ask-review') return 'auto_review'
+  if (mode === 'ask') return 'user'
+  return undefined
 }
 
 /** The Codex thread settings a mode stands for. */

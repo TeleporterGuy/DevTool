@@ -1111,7 +1111,7 @@ export interface AppConfig {
   promptBoxMode: string
   /** The Gemini mode (GEMINI_CHAT_MODES) the prompt boxes last started Gemini in; '' is its own default. */
   promptBoxGeminiMode: string
-  /** The Codex mode (CODEX_CHAT_MODES) the prompt boxes last started Codex in; '' is its own default (Ask). */
+  /** The Codex mode (CODEX_CHAT_MODES) the prompt boxes last started Codex in; '' is its own default (Ask with reviewer). */
   promptBoxCodexMode: string
   /** The Codex model, effort and Fast the prompt boxes last started Codex on; '' and false are Codex's own defaults. */
   promptBoxCodexModel: string

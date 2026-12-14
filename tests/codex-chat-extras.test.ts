@@ -406,8 +406,7 @@ describe('codex chat session: running work and permissions', () => {
     await expect.poll(() => chats.snapshot('tab')?.state.process).toBe('running')
     const perms = await chats.codexPermissions('tab')
     expect(perms).toMatchObject({
-      // What the running thread reports wins over the config's default.
-      mode: 'ask', reviewer: 'user', networkAccess: true, writableRoots: ['/extra'],
+      mode: 'ask-review', reviewer: 'auto_review', networkAccess: true, writableRoots: ['/extra'],
       profiles: [{ id: 'locked-down', description: 'No writes', allowed: true }],
       defaults: { reviewer: 'auto_review', configPath: '/home/u/.codex/config.toml', locked: ['approval_policy'] }
     })
@@ -415,6 +414,7 @@ describe('codex chat session: running work and permissions', () => {
     expect(changed.networkAccess).toBe(false)
     expect(changed.effective).toMatchObject({ sandbox: 'workspaceWrite', networkAccess: false, writableRoots: [expect.any(String), '/extra'] })
     const reviewed = await chats.changeCodexPermissions('tab', { kind: 'reviewer', reviewer: 'user' })
+    expect(reviewed.mode).toBe('ask')
     expect(reviewed.effective?.reviewer).toBe('user')
     const profiled = await chats.changeCodexPermissions('tab', { kind: 'profile', profile: 'locked-down' })
     expect(profiled.effective?.profile).toBe('locked-down')

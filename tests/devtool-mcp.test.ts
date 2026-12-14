@@ -380,6 +380,7 @@ describe('agent wiring', () => {
     expect(callerClaudeMode('gemini-chat', 'autoEdit')).toBe('acceptEdits')
     expect(callerClaudeMode('gemini-chat', 'plan')).toBe('default')
     // A Codex caller's preset is read as Codex's, not as a Claude mode.
+    expect(callerClaudeMode('codex-chat', 'ask-review')).toBe('acceptEdits')
     expect(callerClaudeMode('codex-chat', 'auto')).toBe('acceptEdits')
     expect(callerClaudeMode('codex-chat', 'full-access')).toBe('auto')
     expect(callerClaudeMode('codex-chat', 'read-only')).toBe('default')

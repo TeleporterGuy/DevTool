@@ -93,6 +93,8 @@ describe('terminal Codex', () => {
   it('takes the picks as its own flags', () => {
     expect(codexTerminalArgs({ mode: 'read-only', model: 'astra', effort: 'high', serviceTier: 'priority' }, []))
       .toEqual(['-s', 'read-only', '-a', 'on-request', '-m', 'astra', '-c', 'model_reasoning_effort=high', '-c', 'service_tier=priority'])
+    expect(codexTerminalArgs({ mode: 'ask-review' }, [])).toEqual(['-s', 'workspace-write', '-a', 'on-request', '-c', 'approvals_reviewer="auto_review"'])
+    expect(codexTerminalArgs({ mode: 'ask' }, [])).toContain('approvals_reviewer="user"')
     expect(codexTerminalArgs({ mode: 'auto' }, [])).toEqual(['-s', 'workspace-write', '-a', 'never'])
     expect(codexTerminalArgs({ mode: 'full-access' }, [])).toEqual(['--dangerously-bypass-approvals-and-sandbox'])
     // Not a Codex mode: left alone.

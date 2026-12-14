@@ -10,9 +10,10 @@ void React
 
 const noop = (): void => {}
 
-function renderComposer(tabId = 'chat-1', onSend = noop) {
+function renderComposer(tabId = 'chat-1', onSend = noop, agent: 'claude' | 'codex' = 'claude', onSetMode = noop) {
   return render(
     <Composer
+      agent={agent}
       busy={false}
       info={{} as any}
       models={[]}
@@ -27,7 +28,7 @@ function renderComposer(tabId = 'chat-1', onSend = noop) {
       onLogout={noop}
       onStop={noop}
       onSetModel={noop}
-      onSetMode={noop}
+      onSetMode={onSetMode}
       onSetEffort={noop}
       onOpenInTerminal={noop}
       focusSignal={false}
@@ -48,6 +49,14 @@ async function insert(tabId: string, text: string): Promise<void> {
 }
 
 afterEach(() => cleanup())
+
+it('shows Ask with reviewer as the Codex default and offers plain Ask separately', () => {
+  const setMode = vi.fn()
+  renderComposer('codex-chat', noop, 'codex', setMode)
+  fireEvent.click(screen.getByText('Ask with reviewer'))
+  fireEvent.click(screen.getByText('Ask'))
+  expect(setMode).toHaveBeenCalledWith('ask')
+})
 
 describe('Composer agent links', () => {
   it('keeps choices editable and sends them only with explicit submission', () => {

@@ -41,7 +41,7 @@ export const TASK_AGENT_FEATURE = 'task.agent'
 /** The agents `task.new` may start (§8.4), each with the modes it may start in. */
 export const TASK_NEW_AGENT_MODES = {
   claude: TASK_NEW_MODES,
-  codex: ['read-only', 'ask', 'auto', 'full-access'],
+  codex: ['read-only', 'ask', 'ask-review', 'auto', 'full-access'],
   gemini: ['default', 'autoEdit', 'auto', 'plan', 'yolo'],
   pi: []
 } as const satisfies Record<string, readonly string[]>
@@ -49,7 +49,7 @@ export type TaskNewAgent = keyof typeof TASK_NEW_AGENT_MODES
 export const TASK_NEW_AGENTS = Object.keys(TASK_NEW_AGENT_MODES) as TaskNewAgent[]
 
 /** The modes `chat.settings` may switch to (§8.5): Claude's, and a Codex chat's presets. */
-export const CHAT_SETTINGS_MODES = [...TASK_NEW_MODES, 'read-only', 'ask', 'full-access'] as const
+export const CHAT_SETTINGS_MODES = [...TASK_NEW_MODES, 'read-only', 'ask', 'ask-review', 'full-access'] as const
 export type ChatSettingsMode = (typeof CHAT_SETTINGS_MODES)[number]
 
 /**

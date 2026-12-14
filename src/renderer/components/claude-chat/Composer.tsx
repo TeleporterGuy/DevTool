@@ -76,7 +76,7 @@ interface Props {
 /** Shift+Tab's cycle: Claude skips Bypass, like the CLI; Codex walks its presets. */
 const MODE_CYCLE: Record<ChatAgent, string[]> = {
   claude: ['default', 'acceptEdits', 'plan', 'auto'],
-  codex: ['read-only', 'ask', 'auto', 'full-access'],
+  codex: CODEX_CHAT_MODES.map((m) => m.value),
   pi: [],
   gemini: ['default', 'autoEdit', 'auto', 'plan', 'yolo']
 }

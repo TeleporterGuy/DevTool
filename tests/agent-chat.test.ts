@@ -206,7 +206,7 @@ describe('codex chat session', () => {
     await chats.attach('win', 'tab', config('codex', 'fresh-id'))
     await expect.poll(() => chats.snapshot('tab')?.state.process).toBe('running')
     const ready = chats.snapshot('tab')?.state
-    expect(ready?.info).toMatchObject({ agent: 'codex', sessionId: 'thread-new', permissionMode: 'ask' })
+    expect(ready?.info).toMatchObject({ agent: 'codex', sessionId: 'thread-new', permissionMode: 'ask-review', autoReview: true })
     expect(ready?.models).toEqual([{
       value: 'gpt-x', displayName: 'GPT X', description: 'fast', supportedEffortLevels: ['low', 'high'],
       defaultEffort: 'medium', isDefault: true, serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x speed' }]
@@ -433,7 +433,7 @@ describe('phone view of Codex and Pi chats', () => {
     const { viewSettings, toChatView } = await import('../src/main/mobile/chat-view')
     const codex = { ...emptyChatState(), info: { agent: 'codex' as const, permissionMode: 'ask' } }
     expect(toChatView(codex, { tabId: 't', title: 'Codex' })).toMatchObject({ agent: 'codex', permissionMode: 'ask' })
-    expect(viewSettings(codex.info, []).modes?.map((m) => m.value)).toEqual(['read-only', 'ask', 'auto', 'full-access'])
+    expect(viewSettings(codex.info, []).modes?.map((m) => m.value)).toEqual(['read-only', 'ask', 'ask-review', 'auto', 'full-access'])
     expect(viewSettings({ agent: 'pi' }, [])).toMatchObject({ efforts: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'], effortLabel: 'Thinking', modes: [] })
     const claude = viewSettings({}, [])
     expect(claude.modes).toBeUndefined()

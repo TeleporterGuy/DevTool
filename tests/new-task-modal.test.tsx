@@ -303,10 +303,11 @@ describe('NewTaskModal', () => {
     await act(async () => { fireEvent.click(screen.getByTitle('Agent')) })
     await act(async () => { fireEvent.click(screen.getByText('Codex (terminal)')) })
     expect(screen.queryByTitle('Model')).toBeNull()
+    expect(screen.getByText('Mode: Ask with reviewer')).toBeTruthy()
     await typePrompt('Port it')
     await submit()
     expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({
-      start: { agent: 'codex', prompt: { text: 'Port it' } }
+      start: { agent: 'codex', prompt: { mode: 'ask-review', text: 'Port it' } }
     }))
   })
 
@@ -357,7 +358,7 @@ describe('NewTaskModal', () => {
       await typePrompt('Port it')
       await submit()
       expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({
-        start: { agent: 'codex-chat', prompt: { text: 'Port it', images: [{ mediaType: 'image/png', data: 'UE5H' }] } }
+        start: { agent: 'codex-chat', prompt: { mode: 'ask-review', text: 'Port it', images: [{ mediaType: 'image/png', data: 'UE5H' }] } }
       }))
     })
 
@@ -370,7 +371,7 @@ describe('NewTaskModal', () => {
       await typePrompt('Port it')
       await submit()
       expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({
-        start: { agent: 'codex', prompt: { text: 'Port it' } }
+        start: { agent: 'codex', prompt: { mode: 'ask-review', text: 'Port it' } }
       }))
     })
   })

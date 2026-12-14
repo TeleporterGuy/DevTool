@@ -611,7 +611,6 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
         {agent === 'codex' && (
           <CodexStatusStrip
             goal={state.info.goal}
-            autoReview={state.info.autoReview}
             onCommand={(text) => { void window.api.chatSend(tabId, text).catch(reportError) }}
           />
         )}

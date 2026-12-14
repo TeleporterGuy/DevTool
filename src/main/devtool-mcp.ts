@@ -225,7 +225,7 @@ export function callerClaudeMode(callerTabType: string | undefined, callerMode: 
   if (callerTabType === 'claude-chat') return delegatedMode(callerMode)
   if (callerTabType === 'codex-chat') {
     if (callerMode === 'full-access') return 'auto'
-    if (callerMode === 'auto' || callerMode === 'ask') return 'acceptEdits'
+    if (callerMode === 'auto' || callerMode === 'ask' || callerMode === 'ask-review') return 'acceptEdits'
   }
   if (callerTabType === 'gemini-chat') {
     if (callerMode === 'yolo' || callerMode === 'auto') return 'auto'

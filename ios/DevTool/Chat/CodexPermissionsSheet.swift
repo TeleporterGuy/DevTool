@@ -23,6 +23,7 @@ struct CodexPermissionsSheet: View {
     static let modes: [(value: String, label: String, detail: String)] = [
         ("read-only", "Read only", "Read files and answer; ask before any edit or command that changes something."),
         ("ask", "Ask", "Work in the project folder; ask before going outside it or using the network."),
+        ("ask-review", "Ask with reviewer", "Codex reviews requests for extra access and sends undecided requests to you."),
         ("auto", "Auto", "Work in the project folder without asking."),
         ("full-access", "Full access", "No sandbox and no questions — everything is allowed."),
     ]

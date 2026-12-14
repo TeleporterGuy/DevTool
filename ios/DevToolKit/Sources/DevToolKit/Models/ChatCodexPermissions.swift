@@ -39,7 +39,7 @@ public struct ChatCodexProfile: Sendable, Equatable, Identifiable {
 
 /// `chat.codex.permissions` result.
 public struct ChatCodexPermissions: Sendable, Equatable {
-    /// One of the Codex modes `chat.settings` takes (`read-only`, `ask`, `auto`, `full-access`).
+    /// One of the Codex modes `chat.settings` takes (`read-only`, `ask`, `ask-review`, `auto`, `full-access`).
     public var mode: String
     public var reviewer: ChatCodexReviewer
     public var networkAccess: Bool
@@ -62,7 +62,7 @@ public struct ChatCodexPermissions: Sendable, Equatable {
     }
 
     /// Network access and extra folders count only in the workspace sandbox (Ask and Auto), without a profile.
-    public var sandboxEditable: Bool { (mode == "ask" || mode == "auto") && profile == nil }
+    public var sandboxEditable: Bool { (mode == "ask" || mode == "ask-review" || mode == "auto") && profile == nil }
     /// A mode that never asks has nothing to review.
     public var neverAsks: Bool { mode == "auto" || mode == "full-access" }
 

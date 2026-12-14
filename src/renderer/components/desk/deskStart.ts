@@ -1,6 +1,6 @@
 import type { AppConfig, DeskScope, Project, PromptBoxAgent, Stream, Task } from '../../../shared/types'
 import { isChatTabType } from '../../../shared/types'
-import type { ChatImage } from '../../../shared/claude-chat'
+import { DEFAULT_CODEX_MODE, type ChatImage } from '../../../shared/claude-chat'
 import { canHaveMainTaskWorktrees, findMainStream, streamDirectory, streamGivesTaskWorktrees, taskDirectory, taskWorktreesSupported } from '../../../shared/streams'
 import { isTaskWorking, type StatusOf } from '../sidebar/closeRules'
 import { availablePromptAgents, isCodexAgent, pickPromptAgent } from '../promptBox'
@@ -95,7 +95,7 @@ export function deskAgents(
   return { agents, agent, isDefault: agent === preferred }
 }
 
-/** Quick tasks use Auto for Claude and Codex. Only chats take images and Autopilot. */
+/** Interactive Codex tasks use the default reviewer. Autopilot runs unattended. Only chats take images and Autopilot. */
 export function deskSubmission(
   project: Project,
   stream: Stream | undefined,
@@ -109,13 +109,15 @@ export function deskSubmission(
   const loop = onAutopilot && autopilot?.loop && loopAvailable(project, stream) ? normalizeLoopSettings(autopilot.loop) : null
   return {
     target: { kind: 'project', projectId: project.id },
+    ...(agent && isCodexAgent(agent) ? { preserveModePreference: true } : {}),
     ...(stream ? { streamId: stream.id } : {}),
     ...(onAutopilot ? { autopilot: { review: !loop && autopilot!.review, ...(loop ? { loop } : {}) } } : {}),
     ...(loop && !startsInOwnWorktree(project, stream ?? findMainStream(project)) ? { ownWorktree: true } : {}),
     ...(agent
       ? { start: { agent, prompt: {
           text: prompt,
-          ...(agent === 'claude-chat' || agent === 'claude' || isCodexAgent(agent) ? { mode: 'auto' as const } : {}),
+          ...(isCodexAgent(agent) ? { mode: onAutopilot ? 'auto' : DEFAULT_CODEX_MODE }
+            : agent === 'claude-chat' || agent === 'claude' ? { mode: 'auto' } : {}),
           ...(anyChat && images?.length ? { images: [...images] } : {})
         } } }
       : { terminal: { command: prompt } })

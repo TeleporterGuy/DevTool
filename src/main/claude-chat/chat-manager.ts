@@ -762,7 +762,7 @@ export class ClaudeChatManager {
     const runtime = this.runtimes.get(tabId)
     const result = await (await this.codexTabSession(tabId)).changeCodexPermissions(change)
     // A restarted process keeps the mode.
-    if (runtime && change.kind === 'mode') runtime.permissionMode = change.mode
+    if (runtime) runtime.permissionMode = result.mode
     return result
   }
 
@@ -1000,6 +1000,7 @@ export class ClaudeChatManager {
     }) : raw
     const prev = runtime.state
     runtime.state = reduceChat(prev, event)
+    if (runtime.config.agent === 'codex' && event.t === 'meta' && event.info?.permissionMode) runtime.permissionMode = event.info.permissionMode
     // After this event has gone out everywhere, so the queued send's own events follow it.
     if (runtime.queue.size > 0 && turnEnd(prev, runtime.state, event) === 'done') {
       setTimeout(() => this.sendQueued(runtime), 0)

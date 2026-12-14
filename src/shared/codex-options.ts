@@ -1,4 +1,4 @@
-import { codexModePolicy, isCodexChatMode, type ChatModelOption, type ChatServiceTier, type ChatSessionInfo } from './claude-chat'
+import { codexModePolicy, codexModeReviewer, isCodexChatMode, type ChatModelOption, type ChatServiceTier, type ChatSessionInfo } from './claude-chat'
 import type { AppConfig } from './types'
 
 /**
@@ -132,6 +132,8 @@ export function codexTerminalArgs(picks: CodexTerminalPicks, projectArgs: readon
     else {
       const policy = codexModePolicy(picks.mode)
       args.push('-s', policy.sandbox, '-a', policy.approvalPolicy)
+      const reviewer = codexModeReviewer(picks.mode)
+      if (reviewer && !hasConfig(projectArgs, 'approvals_reviewer')) args.push('-c', `approvals_reviewer="${reviewer}"`)
     }
   }
   if (picks.model && !hasFlag(projectArgs, CODEX_MODEL_FLAGS)) args.push('-m', picks.model)
