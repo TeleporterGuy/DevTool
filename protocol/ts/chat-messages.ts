@@ -549,6 +549,17 @@ export const CHAT_FAST_FEATURE = 'chat.fast'
 
 export interface ChatSettingsParams { tabId: string; mode?: ChatSettingsMode; model?: string; effort?: string; fast?: boolean }
 
+/** Self-contained DevTool HTML, fetched by transcript item (§8.34). */
+export const CHAT_ARTIFACT_OP = 'chat.artifact'
+export interface ChatArtifactParams { tabId: string; itemId: string; known?: string }
+
+export function parseChatArtifactParams(params: unknown): ChatArtifactParams {
+  const o = obj(params, 'params')
+  const known = optStr(o, 'known')
+  if (known !== undefined && !/^[a-f0-9]{64}$/.test(known)) fail('invalid artifact digest')
+  return { tabId: str(o, 'tabId'), itemId: str(o, 'itemId'), ...(known ? { known } : {}) }
+}
+
 /**
  * `chat.image` (SPEC.md §8.9): one image a tool result carried (a Read of a PNG, a
  * browser screenshot), downscaled by the desktop to fit `maxSide` and one message.
@@ -889,6 +900,7 @@ export interface ChatViewToolItem {
   hasDetail: boolean
   childCount?: number
   lastChild?: string
+  artifact?: { key: string; title: string }
   /** Images the result carried, 1–4; fetched one at a time with `chat.image`. */
   images?: number
 }
@@ -1084,6 +1096,7 @@ export type ChatAnswer =
 export interface ChatAnswerParams { tabId: string; promptId: string; answer: ChatAnswer }
 
 export type ChatParams =
+  | ChatArtifactParams
   | ChatTabParams
   | ChatEarlierParams
   | ChatSendParams
@@ -1211,6 +1224,10 @@ export function parseChatViewItem(value: unknown): ChatViewItem {
         summary: str(o, 'summary'),
         status: soft<ChatViewToolStatus>(o, 'status', TOOL_STATUSES, 'pending'),
         hasDetail: bool(o, 'hasDetail')
+      }
+      if (!absent(o, 'artifact')) {
+        const a = obj(o.artifact, 'artifact')
+        item.artifact = { key: str(a, 'key'), title: str(a, 'title') }
       }
       const childCount = optInt(o, 'childCount')
       if (childCount !== undefined) item.childCount = childCount

@@ -213,6 +213,8 @@ public enum DesktopFeature {
     public static let taskCloseChoice = "task.close.choice"
     /// The desktop answers `tab.close` (§8.8).
     public static let tabClose = "tab.close"
+    /// The host serves DevTool HTML artifacts (§8.34).
+    public static let chatArtifact = "chat.artifact"
     /// The desktop answers `chat.image` and counts tool items' `images` (§8.9).
     public static let chatImage = "chat.image"
     /// `chat.image` also serves a user item's own attached images.

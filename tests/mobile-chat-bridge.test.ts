@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { parseChatArtifactParams } from '../protocol/ts/index.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CodexPermissions, CodexPermissionsChange } from '../src/shared/codex-permissions'
 import { ChatBridge, CHAT_EVENT_INTERVAL_MS, type ChatPhone } from '../src/main/mobile/chat-bridge'
@@ -424,6 +426,41 @@ describe('ChatBridge', () => {
     // Haiku lists no levels, so the fallback list applies; Opus takes only low and high.
     expect(await req('chat.settings', { tabId: 'tab-chat', model: 'opus', effort: 'max' })).toMatchObject({ ok: false, error: { code: 'bad-request' } })
     expect(await req('chat.settings', { tabId: 'nope', mode: 'plan' })).toMatchObject({ ok: false, error: { code: 'not-found' } })
+  })
+
+  it('only serves completed local DevTool artifacts and skips unchanged bytes', async () => {
+    const key = 'local-' + 'a'.repeat(48)
+    const url = 'devtool-artifact://' + key + '/'
+    const tool = { kind: 'tool', id: 'a', name: 'mcp__devtool__create_artifact', label: 'Preview',
+      input: {}, status: 'done', artifact: { url, title: 'Preview' } } as const
+    chats.update('tab-chat', (s) => ({ ...s, items: [
+      tool,
+      { ...tool, id: 'b', artifact: { url: 'http://localhost:3000/', title: 'Project' } },
+      { ...tool, id: 'c', name: 'Artifact' },
+      { ...tool, id: 'd', status: 'error' }
+    ] }))
+    let html = '<p>🌍</p>'
+    const read = vi.fn(async () => ({ path: '', data: Buffer.from(html).toString('base64') }))
+    bridge = new ChatBridge({
+      chats, artifacts: { read }, projects: { peek: () => data },
+      timers: { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
+      log: (m) => logs.push(m)
+    })
+    const tabId = 'tab-chat'
+    const open = await req('chat.open', { tabId })
+    const items = (open as { result: { view: { items: { artifact?: unknown }[] } } }).result.view.items
+    expect(items.map(i => i.artifact)).toEqual([{ key, title: 'Preview' }, undefined, undefined, undefined])
+    for (const itemId of ['b', 'c', 'd', 'missing']) {
+      expect(await req('chat.artifact', { tabId, itemId })).toMatchObject({ ok: false, error: { code: 'not-found' } })
+    }
+    expect(read).not.toHaveBeenCalled()
+    const known = createHash('sha256').update(html).digest('hex')
+    const params = parseChatArtifactParams({ tabId, itemId: 'a', known })
+    expect(() => parseChatArtifactParams({ ...params, known: 'invalid' })).toThrow()
+    expect(await req('chat.artifact', params)).toMatchObject({ ok: true, result: { digest: known } })
+    expect(read).toHaveBeenCalledWith(tabId, url, '')
+    html = 'changed'
+    expect(await req('chat.artifact', params)).toMatchObject({ ok: true, result: { data: Buffer.from(html).toString('base64') } })
   })
 
   it('counts tool-result images in the view and serves them with chat.image (§8.9)', async () => {

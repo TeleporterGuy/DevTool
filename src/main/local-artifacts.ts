@@ -3,6 +3,8 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { artifactPreviewKey, artifactPreviewUrl, isLocalArtifact, isProjectPreview } from '../shared/artifact-preview'
 
+export const LOCAL_ARTIFACT_BYTES = 512 * 1024
+
 const digest = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 48)
 
 export class LocalArtifacts {
@@ -18,7 +20,7 @@ export class LocalArtifacts {
       return { url: new URL(args.url).href, title }
     }
     const { html } = args
-    if (typeof html !== 'string' || !html.trim() || Buffer.byteLength(html) > 512 * 1024) {
+    if (typeof html !== 'string' || !html.trim() || Buffer.byteLength(html) > LOCAL_ARTIFACT_BYTES) {
       throw new Error('Provide a self-contained HTML page up to 512 KiB.')
     }
     const dir = path.join(this.root, digest(tabId))

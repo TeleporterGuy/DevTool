@@ -85,6 +85,7 @@ import {
   type TaskCloseResult,
   parseChatParams,
   parseChatSettingsParams,
+  parseChatArtifactParams,
   parseChatImageParams,
   parseChatCommandsParams,
   parseChatBtwParams,
@@ -345,6 +346,7 @@ export interface MobileServiceDeps {
 /** Tab ops with params of their own (§8); the rest go through `parseChatParams`. */
 const CHAT_PARAM_PARSERS: Record<string, (params: unknown) => ChatParams> = {
   [AppOp.ChatSettings]: parseChatSettingsParams,
+  [AppOp.ChatArtifact]: parseChatArtifactParams,
   [AppOp.ChatImage]: parseChatImageParams,
   [AppOp.ChatCommands]: parseChatCommandsParams,
   [AppOp.ChatBtw]: parseChatBtwParams,

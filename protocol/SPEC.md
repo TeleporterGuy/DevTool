@@ -356,7 +356,7 @@ ChatViewItem =
   | { kind: 'text', id, markdown, streaming?: true, forkable?: true }
   | { kind: 'thinking', id, preview, streaming?: true }          // preview ≤ 300 chars
   | { kind: 'tool', id, name, summary, status: 'pending'|'running'|'waiting'|'done'|'error'|'denied',
-      hasDetail: boolean, childCount?: number, lastChild?: string, images?: number }   // images: §8.9
+      hasDetail: boolean, childCount?: number, lastChild?: string, images?: number, artifact?: { key, title } }   // images: §8.9
   | { kind: 'notice', id, text, tone: 'muted'|'warning'|'error' }
 ChatViewPrompt =
   | { kind: 'permission', id, toolName, title, summary, detail?: string,  // detail ≤ 4000 chars (e.g. full command / diff excerpt)
@@ -1066,6 +1066,14 @@ change =
 - Sub-agents and background terminals of a Codex chat come with §8.20's `tasks` (`subagent` and `shell`), and `chat.task.stop` stops them: a sub-agent's turn is interrupted and the commands it left running end; a terminal is terminated.
 - A desktop that implements these lists `"chat.codex.permissions"` and `"chat.plugins.codex"` in its features (§8.1). A phone shows the Codex sheets only for such a desktop.
 - Errors: unknown tab, as §6.3 → `not-found`. A chat that isn't Codex, or a remote (SSH) project → `unsupported`, with a message to show. Missing or malformed params, an unknown change `kind`, `reviewer`, `action` or mode → `bad-request`. Codex failing (a config that can't be written, a profile it refuses) → `internal`, with its reason as the `message`.
+
+### 8.34 DevTool HTML artifacts (`chat.artifact`, phone → host)
+
+Hosts advertising `chat.artifact` include `artifact: { key, title }` on completed DevTool HTML tool items. The key is `local-` followed by 48 lowercase hex digits and is stable within a tab across same-title revisions. Localhost previews and third-party artifacts are excluded.
+
+The phone requests `{ tabId, itemId, known? }`. The host resolves the item in the permitted chat and reads its current document. No URL or path is accepted from the phone. The result is `{ digest, data? }`, where `digest` is the lowercase SHA-256 hex of the UTF-8 HTML (at most 512 KiB) and `data` is its base64 encoding, omitted when `known` matches. Missing or ineligible items return `not-found`. A new tool item for the same key prompts revalidation.
+
+The phone caches the latest document and thumbnail alongside the chat. Selections are untrusted local drafts and reach the host only through an explicit `chat.send`.
 
 ## 9. Version 2: streams
 

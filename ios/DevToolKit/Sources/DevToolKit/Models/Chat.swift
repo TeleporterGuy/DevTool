@@ -107,9 +107,11 @@ public struct ChatTool: Sendable, Equatable {
     public var lastChild: String?
     /// Images the result carried (at most 4), fetched with `chat.image` (§8.9).
     public var images: Int?
+    public var artifact: ChatArtifact?
 
     public init(name: String, summary: String, status: ChatToolStatus, hasDetail: Bool, childCount: Int? = nil, lastChild: String? = nil,
-                images: Int? = nil) {
+                images: Int? = nil, artifact: ChatArtifact? = nil) {
+        self.artifact = artifact
         self.name = name
         self.summary = summary
         self.status = status
@@ -1195,7 +1197,8 @@ extension ChatItem {
                 hasDetail: try f.bool("hasDetail"),
                 childCount: try f.optInt("childCount").map(Int.init),
                 lastChild: try f.optStr("lastChild"),
-                images: try f.optInt("images").flatMap { $0 > 0 ? Int($0) : nil }
+                images: try f.optInt("images").flatMap { $0 > 0 ? Int($0) : nil },
+                artifact: f.isUnset("artifact") ? nil : try ChatArtifact.parse(f["artifact"])
             )))
         case "notice":
             return ChatItem(id: id, .notice(text: try f.str("text"), tone: ChatNoticeTone(rawValue: try f.str("tone"))))
@@ -1231,6 +1234,7 @@ extension ChatItem {
             o["hasDetail"] = .bool(tool.hasDetail)
             if let childCount = tool.childCount { o["childCount"] = .int(Int64(childCount)) }
             if let lastChild = tool.lastChild { o["lastChild"] = .string(lastChild) }
+            if let artifact = tool.artifact { o["artifact"] = artifact.json }
             if let images = tool.images, images > 0 { o["images"] = .int(Int64(images)) }
         case .notice(let text, let tone):
             o["text"] = .string(text)

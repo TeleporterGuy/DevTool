@@ -7,6 +7,8 @@ struct ChatScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: ChatModel
     @State private var draft = ""
+    @State private var choices: [ArtifactChoice] = []
+    @State private var viewer: ArtifactDocument?
     /// Pictures pasted into the composer, sent with the next message.
     @State private var pictures: [PickedImage] = []
     /// The bottom marker is on screen. It also flickers off while lazy rows
@@ -83,6 +85,33 @@ struct ChatScreen: View {
     private var isCodex: Bool { agentName == "Codex" }
 
     var body: some View {
+        chat
+            .accessibilityHidden(viewer != nil)
+            .overlay {
+                if let viewer {
+                    ArtifactViewer(document: viewer, choices: $choices) {
+                        self.viewer = nil
+                    }
+                    .task(id: latestArtifacts[viewer.artifact.id]) {
+                        await viewer.load(itemID: latestArtifacts[viewer.artifact.id], route: route, app: app)
+                    }
+                }
+            }
+            .toolbar(viewer == nil ? .automatic : .hidden, for: .navigationBar)
+    }
+
+    private var latestArtifacts: [String: String] {
+        guard model.phase == .ready, !readOnly, app.supports(DesktopFeature.chatArtifact, on: route.desktopId) else { return [:] }
+        var latest: [String: String] = [:]
+        for item in model.view?.items ?? [] {
+            if case .tool(let tool) = item.content, let artifact = tool.artifact {
+                latest[artifact.id] = item.id
+            }
+        }
+        return latest
+    }
+
+    private var chat: some View {
         content
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -258,17 +287,27 @@ struct ChatScreen: View {
     // MARK: Transcript
 
     private var transcript: some View {
-        ScrollViewReader { proxy in
+        let latest = latestArtifacts
+        return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     if model.view?.hasEarlier == true {
                         loadEarlierButton(proxy)
                     }
                     ForEach(model.view?.items ?? []) { item in
-                        ChatItemRow(item: item, images: imageActions, userImages: userImageActions,
-                                    onFork: supportsFork ? { forked in Task { await model.fork(forked.id) } } : nil) { detailItem = $0 }
-                            .background { findMark(item.id) }
-                            .id(item.id)
+                        VStack(alignment: .leading, spacing: 8) {
+                            ChatItemRow(item: item, images: imageActions, userImages: userImageActions,
+                                        onFork: supportsFork ? { forked in Task { await model.fork(forked.id) } } : nil) { detailItem = $0 }
+                            if case .tool(let tool) = item.content, let artifact = tool.artifact {
+                                let document = model.document(for: artifact)
+                                ArtifactCard(document: document, route: route, itemID: latest[artifact.id]) {
+                                    composerFocused = false
+                                    viewer = document
+                                }
+                            }
+                        }
+                        .background { findMark(item.id) }
+                        .id(item.id)
                     }
                     // A saved transcript's status is stale: don't show it as running.
                     if let view = model.view, !model.showingCache {
@@ -445,6 +484,9 @@ struct ChatScreen: View {
                 }
                 .transition(.opacity)
             }
+            if !choices.isEmpty {
+                ArtifactChips(choices: $choices)
+            }
             if !draftKeywords.isEmpty {
                 keywordLabels
             }
@@ -527,9 +569,13 @@ struct ChatScreen: View {
         canChangeSettings && app.supports(DesktopFeature.chatFast, on: route.desktopId)
     }
 
+    private var promptText: String {
+        (choices.map(\.prompt) + [draft]).joined(separator: "\n")
+    }
+
     private var canSend: Bool {
-        !readOnly && !model.sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && draft.count <= ChatOp.maxSendLength && (pictures.isEmpty || picturesSupported || bashMode)
+        !readOnly && !model.sending && !promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && promptText.utf16.count <= ChatOp.maxSendLength && (pictures.isEmpty || picturesSupported || bashMode)
     }
 
     /// The desktop sends the chat's tasks (§8.20).
@@ -564,7 +610,7 @@ struct ChatScreen: View {
 
     /// The draft is a shell command, as the desktop composer's bash mode.
     private var bashMode: Bool {
-        supportsBash && !readOnly && ChatBashMode.isOn(draft)
+        choices.isEmpty && supportsBash && !readOnly && ChatBashMode.isOn(draft)
     }
 
     /// Words in the draft that Claude Code reacts to (`ultrathink`, `ultracode`), as the desktop composer shows them.
@@ -619,7 +665,7 @@ struct ChatScreen: View {
                     }
                 }
                 .disabled(readOnly)
-            if model.busy && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if model.busy && promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button {
                     Task { await model.interrupt() }
                 } label: {
@@ -666,12 +712,15 @@ struct ChatScreen: View {
     private func send(mode picked: ChatSendMode? = nil) {
         guard canSend else { return }
         let mode: ChatSendMode? = choosingMode ? (picked ?? busyMode) : nil
-        if supportsBash, let command = ChatBashMode.command(in: draft) {
+        if choices.isEmpty, supportsBash, let command = ChatBashMode.command(in: draft) {
             runBash(command)
             return
         }
-        if pictures.isEmpty, supportsCommands, runCommand(draft) { return }
-        let text = draft
+        if choices.isEmpty, pictures.isEmpty, supportsCommands, runCommand(draft) { return }
+        let text = promptText
+        let original = draft
+        let sentChoices = choices
+        choices = []
         let sent = pictures
         draft = ""
         pictures = []
@@ -682,8 +731,10 @@ struct ChatScreen: View {
         Task {
             let picked = sent.map(\.image)
             let images = await Task.detached(priority: .userInitiated) { PickedImage.encode(picked) }.value
-            if await !model.send(text, images: images, mode: mode), draft.isEmpty {
-                draft = text // Give the text (and pictures) back so they aren't lost.
+            if await !model.send(text, images: images, mode: mode) {
+                let current = Set(choices.map(\.id))
+                choices = sentChoices.filter { !current.contains($0.id) } + choices
+                if draft.isEmpty { draft = original }
                 if pictures.isEmpty { pictures = sent }
             }
         }
@@ -722,7 +773,7 @@ extension ChatScreen {
 
     /// What follows the `/` while the composer holds `/` and one word.
     private var commandQuery: String? {
-        guard supportsCommands, !readOnly else { return nil }
+        guard choices.isEmpty, supportsCommands, !readOnly else { return nil }
         return ChatCommandMenu.query(draft)
     }
 

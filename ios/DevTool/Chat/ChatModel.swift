@@ -88,6 +88,15 @@ final class ChatModel {
 
     private var connection: @MainActor () -> (any DesktopConnection)? { dependencies.connection }
 
+    @ObservationIgnored private var documents: [String: ArtifactDocument] = [:]
+
+    func document(for artifact: ChatArtifact) -> ArtifactDocument {
+        if let document = documents[artifact.id] { return document }
+        let document = ArtifactDocument(artifact)
+        documents[artifact.id] = document
+        return document
+    }
+
     var view: ChatView? { state?.view }
     var busy: Bool { state?.view.busy ?? false }
 

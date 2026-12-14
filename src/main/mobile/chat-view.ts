@@ -1,3 +1,4 @@
+import { isLocalArtifact, artifactPreviewKey } from '../../shared/artifact-preview'
 import { firstLine, summarizeTool } from '../../shared/agent-activity'
 import { editPairs, diffLines } from '../../shared/chat-diff'
 import { canAlwaysAllow, planText, promptQuestions } from '../../shared/chat-prompts'
@@ -63,6 +64,8 @@ export function mapItem(item: ChatItem): ChatViewItem {
         status: item.status,
         hasDetail: Object.keys(item.input).length > 0 || item.result !== undefined
       }
+      const artifact = mobileArtifact(item)
+      if (artifact) out.artifact = { key: artifactPreviewKey(artifact.url), title: artifact.title || 'Artifact' }
       if (item.childCount !== undefined) out.childCount = item.childCount
       if (item.lastChild !== undefined) out.lastChild = item.lastChild
       if (item.images && item.images.length > 0) out.images = Math.min(item.images.length, ChatLimits.toolImages)
@@ -455,4 +458,10 @@ export function recordSent(sent: SentItems, items: ChatViewItem[], position: 're
   next.order = position === 'replace' ? ids : [...ids.filter((id) => !next.keys.has(id)), ...next.order]
   for (const item of items) next.keys.set(item.id, itemKey(item))
   return next
+}
+
+export function mobileArtifact(item?: ChatItem) {
+  if (item?.kind === 'tool' && item.status === 'done' && item.name === 'mcp__devtool__create_artifact'
+      && item.artifact && (item.artifact.title?.length ?? 0) <= 120 && isLocalArtifact(item.artifact.url)) return item.artifact
+  return undefined
 }

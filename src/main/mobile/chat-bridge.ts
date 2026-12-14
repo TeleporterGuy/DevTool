@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { LOCAL_ARTIFACT_BYTES, type LocalArtifacts } from '../local-artifacts'
 import { codexChatFast, codexTierFor } from '../../shared/codex-options'
 import {
   chatAgentFeatures,
@@ -49,6 +51,7 @@ import {
   mapPrompt,
   recordSent,
   toChatView,
+  mobileArtifact,
   toolImage,
   viewStatus,
   type SentItems
@@ -62,6 +65,7 @@ import {
   CHAT_TASK_STOP_OP,
   CHAT_BTW_OP,
   CHAT_COMMANDS_OP,
+  CHAT_ARTIFACT_OP,
   CHAT_IMAGE_OP,
   CHAT_PERMISSIONS_OP,
   CHAT_PERMISSIONS_UPDATE_OP,
@@ -87,6 +91,7 @@ import type {
   ChatCommandsResult,
   ChatDetailParams,
   ChatEarlierParams,
+  ChatArtifactParams,
   ChatImageParams,
   ChatParams,
   ChatPermissionSource,
@@ -177,6 +182,7 @@ export interface ChatBridgeDeps {
   worktrees?: { ensure(projectId: string, taskId: string): Promise<TaskWorktreeResult> }
   /** Decodes and resizes `chat.image` images (§8.9). Without it that op answers `unsupported`. */
   images?: ImageCodec
+  artifacts?: Pick<LocalArtifacts, 'read'>
   /**
    * `/permissions` (§8.14): the rules in Claude's settings files for a chat's folder,
    * checked against the folders the user configured. Without it those ops answer `unsupported`.
@@ -376,6 +382,17 @@ export class ChatBridge {
       }
       case CHAT_SETTINGS_OP:
         return this.applySettings(resolved, params as ChatSettingsParams)
+      case CHAT_ARTIFACT_OP: {
+        const { itemId, known, tabId } = params as ChatArtifactParams
+        if (!this.deps.artifacts) throw new OpError(AppErrorCode.Unsupported, 'Artifacts unavailable')
+        const chat = await this.ensureRuntime(resolved)
+        const artifact = mobileArtifact(chat.items.find(item => item.id === itemId))
+        if (!artifact) throw new OpError(AppErrorCode.NotFound, 'No such artifact')
+        const file = await this.deps.artifacts.read(tabId, artifact.url, '').catch(() => null)
+        if (!file || Buffer.byteLength(file.data, 'base64') > LOCAL_ARTIFACT_BYTES) throw new OpError(AppErrorCode.NotFound, 'Artifact unavailable')
+        const digest = createHash('sha256').update(file.data, 'base64').digest('hex')
+        return digest === known ? { digest } : { digest, data: file.data }
+      }
       case CHAT_IMAGE_OP: {
         const codec = this.deps.images
         if (!codec) throw new OpError(AppErrorCode.Unsupported, 'This desktop cannot send images')

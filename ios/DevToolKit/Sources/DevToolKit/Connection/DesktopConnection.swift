@@ -482,6 +482,16 @@ extension DesktopConnection {
         _ = try await request(ChatOp.settings, params: params.json)
     }
 
+    /// Returns nil when the cached bytes are current.
+    public func chatArtifact(tabId: String, itemId: String, known: String?) async throws -> Data? {
+        var params: JSONObject = ["tabId": .string(tabId), "itemId": .string(itemId)]
+        if let known { params["known"] = .string(known) }
+        let result = try await request(DesktopFeature.chatArtifact, params: .object(params), timeout: .seconds(60))
+        return try decode(result) { (value) throws(ProtocolError) in
+            try ChatArtifact.payload(value, known: known)
+        }
+    }
+
     /// `chat.image` (§8.9): one image a tool result carried, its longest side
     /// at most `maxSide` pixels. Full-size images can take a while to encode
     /// and arrive in several fragments, so this waits longer than other ops.
