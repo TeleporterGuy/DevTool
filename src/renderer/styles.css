@@ -469,6 +469,16 @@
   .chat-diff-add { color: var(--color-success); background: color-mix(in srgb, var(--color-success) 12%, transparent); }
   .chat-diff-del { color: var(--color-danger); background: color-mix(in srgb, var(--color-danger) 10%, transparent); }
 
+  .chat-md button[data-chat-secret] {
+    background: #080808; color: white; border: 1px solid #606060;
+    border-radius: 4px; padding: 0 4px; font: inherit; cursor: pointer;
+    vertical-align: baseline; overflow-wrap: anywhere; user-select: text;
+  }
+  .chat-md button[data-chat-secret][aria-pressed="false"] {
+    width: 5em; height: 1em; overflow: hidden; white-space: nowrap;
+    text-indent: -9999px; vertical-align: -0.12em; user-select: none;
+  }
+  .chat-md button[data-chat-secret]:is(:hover, :focus-visible) { outline: 2px solid var(--color-accent); }
   .note-preview.chat-md { line-height: 1.6; }
   .note-preview.chat-md p { margin-bottom: 8px; }
   .note-preview.chat-md > *:last-child { margin-bottom: 0; }

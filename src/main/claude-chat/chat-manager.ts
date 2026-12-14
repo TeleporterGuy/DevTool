@@ -97,7 +97,7 @@ export interface ChatManagerDeps {
    * An event with known secret values taken out (`shared/secrets.ts`), before
    * the state, the windows and the phone see it.
    */
-  redact?: (event: ChatEvent) => ChatEvent
+  redact?: (event: ChatEvent, match: (name: string, value: string) => void) => ChatEvent
   /**
    * Every chat here signs in from another machine: this host is a DevTool
    * server, whose windows are on a desktop. `/login` then asks for the pasted
@@ -131,6 +131,7 @@ interface ChatRuntime {
   state: ChatState
   seq: number
   /** Clients (windows) mounting the tab. */
+  masked: Map<string, string | null>
   attached: Set<string>
   listeners: Set<ChatListener>
   session: AgentChatSession | null
@@ -224,6 +225,13 @@ export class ClaudeChatManager {
       if (runtime.state.process === 'idle') void this.startSession(runtime)
     }
     return { seq: runtime.seq, state: runtime.state }
+  }
+
+  // Never look up a name in the global store. Only the desktop attached to
+  // this chat may reveal a value actually masked here. Ambiguous names stay hidden.
+  revealSecret(clientId: string, tabId: string, name: string): string | null {
+    const runtime = this.runtimes.get(tabId)
+    return runtime?.attached.has(clientId) ? runtime.masked.get(name) ?? null : null
   }
 
   detach(clientId: string, tabId: string): void {
@@ -807,6 +815,7 @@ export class ClaudeChatManager {
       config,
       state: emptyChatState(),
       seq: 0,
+      masked: new Map(),
       attached: new Set(),
       listeners: new Set(),
       session: null,
@@ -985,7 +994,10 @@ export class ClaudeChatManager {
   }
 
   private emit(runtime: ChatRuntime, raw: ChatEvent): void {
-    const event = this.deps.redact ? this.deps.redact(raw) : raw
+    const event = this.deps.redact ? this.deps.redact(raw, (name, value) => {
+      const prior = runtime.masked.get(name)
+      runtime.masked.set(name, prior === undefined || prior === value ? value : null)
+    }) : raw
     const prev = runtime.state
     runtime.state = reduceChat(prev, event)
     // After this event has gone out everywhere, so the queued send's own events follow it.

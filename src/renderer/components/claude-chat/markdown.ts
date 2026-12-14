@@ -1,3 +1,4 @@
+import { maskedCode, renderMasked } from './secretBlocks'
 import { Marked } from 'marked'
 import hljs from 'highlight.js/lib/common'
 import DOMPurify from 'dompurify'
@@ -69,7 +70,8 @@ function ownButton(target: EventTarget | null, attr: string): HTMLElement | null
 }
 
 function codeOf(button: Element): string {
-  return button.closest('.chat-code')?.querySelector('pre')?.textContent ?? ''
+  const pre = button.closest('.chat-code')?.querySelector('pre')
+  return pre ? maskedCode(pre) : ''
 }
 
 function flash(button: HTMLElement, label: string): void {
@@ -110,6 +112,10 @@ function escapeHtml(text: string): string {
 }
 
 export function renderChatMarkdown(text: string): string {
+  return renderMasked(text, sanitizedMarkdown)
+}
+
+function sanitizedMarkdown(text: string): string {
   const raw = chatMarked.parse(text, { async: false }) as string
   // No styles: they could hide part of a code block that Run would still run.
   return DOMPurify.sanitize(raw, { FORBID_TAGS: ['style'], FORBID_ATTR: ['style'] })

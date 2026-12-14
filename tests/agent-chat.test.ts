@@ -1,3 +1,4 @@
+import { redactDeep } from '../src/shared/secrets'
 import { afterEach, describe, expect, it } from 'vitest'
 import fs from 'fs'
 import os from 'os'
@@ -166,12 +167,13 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
 })
 
-function manager() {
+function manager(redact?: ChatManagerDeps['redact']) {
   const events: ChatEvent[] = []
   const hooks: string[] = []
   const bodies: Record<string, unknown>[] = []
   const fakes = { codex: path.resolve('tests/helpers/fake-codex.mjs'), pi: path.resolve('tests/helpers/fake-pi.mjs'), gemini: path.resolve('tests/helpers/fake-gemini.mjs') }
   const deps: ChatManagerDeps = {
+    redact,
     sendToClient: (_clientId, channel, _tabId, _seq, event) => { if (channel === 'chat-event') events.push(event as ChatEvent) },
     resolveLocalClaude: () => 'claude',
     resolveLocalAgent: (agent) => fakes[agent],
@@ -446,4 +448,18 @@ describe('phone view of Codex and Pi chats', () => {
     expect(claude.map((c) => c.name)).toContain('btw')
     expect(claude.find((c) => c.name === 'config')?.terminalOnly).toBe(true)
   })
+})
+
+it('only reveals actual unambiguous matches to attached clients of that tab', async () => {
+  const list = ['one.example', 'two.example'].map(value => ({ name: 'DOMAIN', value }))
+  const { chats, events } = manager((event, match) => redactDeep(event, list, match))
+  await chats.attach('desktop', 'tab', config('codex', 'test'))
+  chats.notice('tab', '[secret DOMAIN]')
+  expect(chats.revealSecret('desktop', 'tab', 'DOMAIN')).toBeNull()
+  chats.notice('tab', 'https://one.example/login')
+  expect(JSON.stringify(events)).not.toContain('one.example')
+  expect(chats.revealSecret('other', 'tab', 'DOMAIN')).toBeNull()
+  expect(chats.revealSecret('desktop', 'tab', 'DOMAIN')).toBe('one.example')
+  chats.notice('tab', 'two.example')
+  expect(chats.revealSecret('desktop', 'tab', 'DOMAIN')).toBeNull()
 })

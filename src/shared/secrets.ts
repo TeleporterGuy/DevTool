@@ -169,11 +169,15 @@ export function redactionList(entries: Iterable<{ name: string; value: string }>
   return out.sort((a, b) => b.value.length - a.value.length)
 }
 
+type OnMatch = (name: string, value: string) => void
+
 /** `text` with every known value replaced by `[secret NAME]`. */
-export function redactSecrets(text: string, list: RedactionList): string {
+export function redactSecrets(text: string, list: RedactionList, match?: OnMatch): string {
   let out = text
   for (const { name, value } of list) {
-    if (out.includes(value)) out = out.split(value).join(`[secret ${name}]`)
+    if (!out.includes(value)) continue
+    match?.(name, value)
+    out = out.split(value).join(`[secret ${name}]`)
   }
   return out
 }
@@ -182,18 +186,18 @@ export function redactSecrets(text: string, list: RedactionList): string {
  * `value` with every string in it redacted, objects and arrays copied only
  * where something changed (so an untouched event stays the same object).
  */
-export function redactDeep<T>(value: T, list: RedactionList): T {
+export function redactDeep<T>(value: T, list: RedactionList, match?: OnMatch): T {
   if (list.length === 0) return value
-  return walk(value, list, 0) as T
+  return walk(value, list, 0, match) as T
 }
 
-function walk(value: unknown, list: RedactionList, depth: number): unknown {
-  if (typeof value === 'string') return redactSecrets(value, list)
+function walk(value: unknown, list: RedactionList, depth: number, match?: OnMatch): unknown {
+  if (typeof value === 'string') return redactSecrets(value, list, match)
   if (depth > 64 || value === null || typeof value !== 'object') return value
   if (Array.isArray(value)) {
     let copy: unknown[] | null = null
     for (let i = 0; i < value.length; i++) {
-      const next = walk(value[i], list, depth + 1)
+      const next = walk(value[i], list, depth + 1, match)
       if (next !== value[i]) {
         copy ??= value.slice()
         copy[i] = next
@@ -206,7 +210,7 @@ function walk(value: unknown, list: RedactionList, depth: number): unknown {
   if (proto !== Object.prototype && proto !== null) return value
   let copy: Record<string, unknown> | null = null
   for (const [key, item] of Object.entries(value)) {
-    const next = walk(item, list, depth + 1)
+    const next = walk(item, list, depth + 1, match)
     if (next !== item) {
       copy ??= { ...(value as Record<string, unknown>) }
       copy[key] = next

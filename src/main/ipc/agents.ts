@@ -220,6 +220,8 @@ export function registerAgentHandlers(ipc: IpcRegistrar, deps: AgentDeps): void 
 
   ipc.handle('chat-attach', [safeId, chatTabConfig], (ctx, tabId, config) =>
     deps.chatManager().attach(ctx.clientId, tabId, config))
+  ipc.handle('chat-reveal-secret', [safeId, str], (ctx, tabId, name) =>
+    deps.chatManager().revealSecret(ctx.clientId, tabId, name))
   ipc.on('chat-detach', [safeId], (ctx, tabId) => {
     deps.chatManager().detach(ctx.clientId, tabId)
   })

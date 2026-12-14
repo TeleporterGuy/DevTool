@@ -1,3 +1,4 @@
+import { bindSecretBlocks } from './secretBlocks'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { confirmAction } from '../../confirmAction'
 import { ArrowDown, FolderOpen, GitFork } from 'lucide-react'
@@ -474,6 +475,11 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
   }, [reportError])
 
   const rootRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!visible || !rootRef.current) return
+    return bindSecretBlocks(rootRef.current, name => window.api.chatRevealSecret(tabId, name),
+      () => showToast('This secret is unavailable in this chat.'))
+  }, [tabId, visible, compact])
   const find = useChatFind({
     tabId,
     items: state.items,

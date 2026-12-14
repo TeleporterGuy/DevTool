@@ -316,6 +316,8 @@ const api = {
     tabId: string,
     config: { agent?: 'claude' | 'codex' | 'pi' | 'gemini'; cwd: string; sessionId: string; projectId?: string; sshConfig?: SshConfig; extraArgs?: string[] }
   ): Promise<ChatSnapshot> => ipcRenderer.invoke('chat-attach', tabId, config),
+  chatRevealSecret: (tabId: string, name: string): Promise<string | null> =>
+    ipcRenderer.invoke('chat-reveal-secret', tabId, name),
   chatDetach: (tabId: string): void => ipcRenderer.send('chat-detach', tabId),
   /** `mode` decides what a mid-turn message does (`chat-send-queue.ts`); steer when absent. */
   chatSend: (tabId: string, text: string, images?: ChatImage[], mode?: ChatSendMode): Promise<void> =>

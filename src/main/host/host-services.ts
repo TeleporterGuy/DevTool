@@ -2862,7 +2862,7 @@ export class HostServices {
       agentContext: (tabId) => this.agentContext(tabId),
       taskEnv: (tabId) => this.taskEnv(tabId),
       mcpEndpoint: (tabId) => this.mcpEndpoint(tabId),
-      redact: (event) => redactDeep(event, this.secretRequests.redactionList()),
+      redact: (event, match) => redactDeep(event, this.secretRequests.redactionList(), match),
       resolveLocalClaude: () => resolveAgentCommand(agentCommandOverride('claude', this.config).trim() || 'claude'),
       resolveLocalAgent: (agent) => resolveAgentCommand(agentCommandFor(agent, this.config, getShellEnv())),
       wrapSpawn: (file, args) => conptySpawnArgv(file, args, { env: getShellEnv() }),
