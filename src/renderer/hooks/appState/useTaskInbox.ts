@@ -2,8 +2,8 @@ import { useCallback, useRef } from 'react'
 import type { TaskInboxState } from '../../../shared/types'
 import { createInteractionStampGate } from '../../components/taskRecency'
 import type { AppStateCore } from './useAppStateCore'
-import { mapTask } from './projectsData'
-import { findTaskInProject } from '../../../shared/streams'
+import { mapProject, mapTask, withProjectUse } from './projectsData'
+import { findTaskInProject, mapTaskInProject } from '../../../shared/streams'
 import {
   inboxSnoozed,
   inboxUnread,
@@ -17,7 +17,7 @@ import { deskEvents } from '../../components/desk/deskEvents'
 import { startQueuedNow } from '../../../shared/queued-tasks'
 
 export interface TaskInboxActions {
-  markTaskInteracted: (projectId: string, taskId: string) => void
+  markTaskInteracted: (projectId: string, taskId: string, source?: 'chat') => void
   markTaskEvent: (projectId: string, taskId: string, kind?: TaskEventKind) => void
   markTaskVisited: (projectId: string, taskId: string) => void
   markTaskUnread: (projectId: string, taskId: string) => void
@@ -34,10 +34,15 @@ export function useTaskInbox(core: AppStateCore): TaskInboxActions {
   const { mutateProjects, windowViewStateRef, projectsRef } = core
   const interactionGateRef = useRef(createInteractionStampGate())
 
-  const markTaskInteracted = useCallback((projectId: string, taskId: string) => {
+  const markTaskInteracted = useCallback((projectId: string, taskId: string, source?: 'chat') => {
     const now = Date.now()
-    if (!interactionGateRef.current(taskId, now)) return
-    mutateProjects(prev => mapTask(prev, projectId, taskId, task => ({ ...task, lastInteractedAt: now })))
+    // Terminal data and browser navigation can happen without the user. Only
+    // explicit chat actions should also advance project recency.
+    if (!source && !interactionGateRef.current(taskId, now)) return
+    mutateProjects(prev => mapProject(prev, projectId, project => {
+      const updated = mapTaskInProject(project, taskId, task => ({ ...task, lastInteractedAt: now }))
+      return source === 'chat' ? withProjectUse(updated, now) : updated
+    }))
   }, [mutateProjects])
 
   const updateTaskInbox = useCallback((
@@ -58,7 +63,7 @@ export function useTaskInbox(core: AppStateCore): TaskInboxActions {
     // otherwise the row you are staring at goes bold and stays that way.
     const watching = windowViewStateRef.current.selectedTaskId === taskId
     updateTaskInbox(projectId, taskId, inbox => inboxWithEvent(inbox, now, kind, watching))
-  }, [updateTaskInbox])
+  }, [updateTaskInbox, windowViewStateRef])
 
   const markTaskVisited = useCallback((projectId: string, taskId: string) => {
     updateTaskInbox(projectId, taskId, inbox => inboxVisited(inbox, Date.now()))
@@ -77,7 +82,7 @@ export function useTaskInbox(core: AppStateCore): TaskInboxActions {
       if (!task || task.inbox?.preview === preview) return prev
       return mapTask(prev, projectId, taskId, t => ({ ...t, inbox: { ...t.inbox, preview } }))
     })
-  }, [mutateProjects])
+  }, [mutateProjects, projectsRef])
 
   const snoozeTask = useCallback((projectId: string, taskId: string, options: SnoozeOptions) => {
     const now = Date.now()
@@ -91,7 +96,7 @@ export function useTaskInbox(core: AppStateCore): TaskInboxActions {
       return
     }
     updateTaskInbox(projectId, taskId, inboxUnsnoozed)
-  }, [updateTaskInbox, mutateProjects])
+  }, [updateTaskInbox, mutateProjects, projectsRef])
 
   const endAutopilot = useCallback((projectId: string, taskId: string) => {
     mutateProjects(prev => mapTask(prev, projectId, taskId, task => {

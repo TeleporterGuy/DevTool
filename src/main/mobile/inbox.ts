@@ -290,6 +290,7 @@ function buildProject(project: Project, lookup: InboxTabLookup, now: number, mis
     ...(project.emoji ? { emoji: project.emoji } : {}),
     remote: !!project.ssh,
     streams: project.streams.map((stream) => buildStream(project, stream, runs)),
+    ...(project.lastUsedAt !== undefined ? { lastUsedAt: project.lastUsedAt } : {}),
     ...(lastStream ? { lastStreamId: lastStream.id } : {}),
     tasks: project.streams.flatMap((stream) => stream.tasks.map((task) => buildTask(stream, task, lookup, now, diffs, tree))),
     ...(queue.length > 0 ? { queue } : {}),

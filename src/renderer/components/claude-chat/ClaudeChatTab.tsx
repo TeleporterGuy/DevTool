@@ -197,7 +197,7 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
       // Opened from an empty task's prompt box: apply its choices, then send.
       const first = takePendingPrompt(tabId)
       if (!first) return
-      markTaskInteracted(projectId, taskId)
+      markTaskInteracted(projectId, taskId, 'chat')
       void (async () => {
         if (first.mode) await window.api.chatSetMode(tabId, first.mode)
         if (first.model) await window.api.chatSetModel(tabId, first.model)
@@ -276,7 +276,7 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
   }
 
   const send = useCallback((text: string, images: ChatImage[], mode: ChatSendMode) => {
-    markTaskInteracted(projectId, taskId)
+    markTaskInteracted(projectId, taskId, 'chat')
     stickRef.current = true
     // A Codex command that answers here (`/goal`, `/auto`, `/fork`, `/usage`) keeps the chat open.
     const command = agent === 'codex' ? parseCodexCommand(text) : null
@@ -307,7 +307,7 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
 
   // `!command`: main runs it; its row lands in the timeline like any event.
   const runBash = useCallback((command: string) => {
-    markTaskInteracted(projectId, taskId)
+    markTaskInteracted(projectId, taskId, 'chat')
     stickRef.current = true
     void window.api.chatBash(tabId, command).catch((err: unknown) => {
       setAttachError(err instanceof Error ? err.message : String(err))
@@ -336,7 +336,7 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
   }, [tabId, agent, reportError])
 
   const respond = useCallback((promptId: string, response: ChatPromptResponse) => {
-    markTaskInteracted(projectId, taskId)
+    markTaskInteracted(projectId, taskId, 'chat')
     void window.api.chatRespond(tabId, promptId, response)
   }, [tabId, projectId, taskId, markTaskInteracted])
 

@@ -241,6 +241,8 @@ export interface InboxProject {
   streams: InboxStream[]
   /** The stream the project was last used in (the phone's default for New task). */
   lastStreamId?: string
+  /** Most recent user interaction with the project, in Unix milliseconds. */
+  lastUsedAt?: number
   /** Every open task, stream by stream. */
   tasks: InboxTask[]
   /** Project Home's queued prompts, first to run first; absent when the queue is empty. */
@@ -761,6 +763,8 @@ function parseProject(value: unknown): InboxProject {
   }
   const emoji = optStr(o, 'emoji')
   if (emoji !== undefined) project.emoji = emoji
+  const lastUsedAt = optInt(o, 'lastUsedAt')
+  if (lastUsedAt !== undefined) project.lastUsedAt = lastUsedAt
   const lastStreamId = optStr(o, 'lastStreamId')
   if (lastStreamId !== undefined) project.lastStreamId = lastStreamId
   if (o.queue !== undefined && o.queue !== null) {

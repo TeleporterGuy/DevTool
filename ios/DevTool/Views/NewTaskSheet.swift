@@ -7,7 +7,7 @@ struct NewTaskTarget: Identifiable, Hashable {
     /// The desktops whose projects the picker lists.
     let desktopIds: [String]
     /// Picked up front by a project's own "New task" button; otherwise the
-    /// sheet picks the last project a task went to.
+    /// sheet picks the most recently used available project.
     var project: NewTaskProject?
     /// Picked up front by a stream's own "New task"; otherwise the project's
     /// most recently used stream.
@@ -41,13 +41,6 @@ struct NewTaskProject: Hashable {
     init(desktopId: String, projectId: String) {
         self.desktopId = desktopId
         self.projectId = projectId
-    }
-
-    /// Back from `id`, for the remembered last project.
-    init?(id: String) {
-        let parts = id.split(separator: "/", maxSplits: 1).map(String.init)
-        guard parts.count == 2 else { return nil }
-        self.init(desktopId: parts[0], projectId: parts[1])
     }
 }
 
@@ -89,13 +82,10 @@ struct NewTaskToolbarButton: View {
 /// in. The desktop names the task after the prompt and starts the agent on it in
 /// the stream's folder; the chat opens as soon as the task shows up in the inbox.
 struct NewTaskSheet: View {
-    static let lastProjectKey = "newTask.lastProject"
-
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let target: NewTaskTarget
 
-    @AppStorage(NewTaskSheet.lastProjectKey) private var lastProject = ""
     /// The agent last picked here (`task.agent`), preferred while the desktop offers it.
     @AppStorage("newTask.lastAgent") private var lastAgent = ""
     /// The picked agent; "" until the desktop's list is known (Claude, without the field).
@@ -272,7 +262,7 @@ struct NewTaskSheet: View {
                 Text("\(model.desktop(desktopId)?.name ?? "The desktop") makes a folder with this name in its projects folder and runs git init in it.")
             }
             .onAppear {
-                if selection == nil { selection = defaultProject(desktops) }
+                if selection == nil { selection = ProjectChoice.preferred(model.projectChoices(target.desktopIds))?.selection }
                 if streamId == nil || selectedStream == nil { streamId = selectedProject?.defaultStream?.id }
                 pickAgent()
                 focused = true
@@ -316,18 +306,22 @@ struct NewTaskSheet: View {
         if target.project != nil, let project = selectedProject {
             LabeledContent("Project") { ProjectNameLabel(project: project) }
         } else {
-            Picker("Project", selection: $selection) {
-                if desktops.count > 1 {
-                    ForEach(desktops, id: \.desktop.id) { entry in
-                        Section(entry.desktop.name) {
-                            projectRows(entry.projects, desktopId: entry.desktop.id)
+            NavigationLink {
+                TaskProjectPicker(desktopIds: target.desktopIds, selection: $selection)
+            } label: {
+                LabeledContent("Project") {
+                    if let project = selectedProject {
+                        VStack(alignment: .trailing) {
+                            ProjectNameLabel(project: project)
+                            if desktops.count > 1, let selection {
+                                Text(model.desktop(selection.desktopId)?.name ?? "").font(.caption)
+                            }
                         }
+                    } else {
+                        Text("Choose project")
                     }
-                } else if let entry = desktops.first {
-                    projectRows(entry.projects, desktopId: entry.desktop.id)
                 }
             }
-            .pickerStyle(.navigationLink)
             .disabled(sending)
         }
     }
@@ -379,23 +373,6 @@ struct NewTaskSheet: View {
         } catch {
             self.error = error.localizedDescription
         }
-    }
-
-    private func projectRows(_ projects: [InboxProject], desktopId: String) -> some View {
-        ForEach(projects) { project in
-            ProjectNameLabel(project: project)
-                .tag(Optional(NewTaskProject(desktopId: desktopId, projectId: project.id)))
-        }
-    }
-
-    /// The last project a task went to, if this sheet lists it; else the
-    /// first project of an online desktop; else the first one.
-    private func defaultProject(_ desktops: [(desktop: DesktopRecord, projects: [InboxProject])]) -> NewTaskProject? {
-        let listed = desktops.flatMap { entry in
-            entry.projects.map { NewTaskProject(desktopId: entry.desktop.id, projectId: $0.id) }
-        }
-        if let last = NewTaskProject(id: lastProject), listed.contains(last) { return last }
-        return listed.first { !model.isOffline($0.desktopId) } ?? listed.first
     }
 
     private var selectedProject: InboxProject? {
@@ -561,7 +538,7 @@ struct NewTaskSheet: View {
                 prompt: trimmed, agent: pickedAgent?.agent, mode: mode.isEmpty ? nil : mode, images: encoded, start: start,
                 streamFolder: inStreamFolder && start != .worktree
             )
-            lastProject = selection.id
+            selection.recordUse()
             if let pickedAgent { lastAgent = pickedAgent.agent }
             dismiss()
             // RootView waits for the task to appear in the inbox, then pushes the chat.

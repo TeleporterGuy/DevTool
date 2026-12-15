@@ -70,7 +70,10 @@ struct TaskScreen: View {
             // Reading the task here reads it on the desktop too (§8.3), and so
             // does an event arriving while it is on screen. Marking it unread
             // in the Inbox sticks until the next event.
-            .onAppear { readIfActive() }
+            .onAppear {
+                NewTaskProject(desktopId: ref.desktopId, projectId: found.project.id).recordUse()
+                readIfActive()
+            }
             .onChange(of: task.eventAt) { readIfActive() }
             .onChange(of: scenePhase) { readIfActive() }
         } else {

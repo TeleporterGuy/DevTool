@@ -12,6 +12,7 @@ import { findTaskInProject, taskTabs } from '../src/shared/streams'
 import { fixtureProject, fixtureTask } from './helpers/streams-fixtures'
 import { useAppStateCore, usePersistence } from '../src/renderer/hooks/appState/useAppStateCore'
 import { useLeaveOnPutAway, useTaskInbox } from '../src/renderer/hooks/appState/useTaskInbox'
+import { useSelection } from '../src/renderer/hooks/appState/useSelection'
 import { useTabs } from '../src/renderer/hooks/appState/useTabs'
 import { useWindowLayout } from '../src/renderer/hooks/appState/useWindowLayout'
 import { useZoom } from '../src/renderer/hooks/appState/useZoom'
@@ -83,6 +84,23 @@ async function loaded<T extends { core: ReturnType<typeof useAppStateCore> }>(ho
 
 const alwaysProceed = () => Promise.resolve('proceed' as const)
 
+describe('project recency', () => {
+  it.each(['project', 'home', 'task'])('records a %s visit without requiring a message', async target => {
+    const hook = renderHook(() => {
+      const core = useAppStateCore()
+      return { core, selection: useSelection(core, vi.fn(), useTaskInbox(core).markTaskVisited) }
+    })
+    await loaded(hook)
+    act(() => {
+      const { selection } = hook.result.current
+      if (target === 'project') selection.setSelectedProjectId('p1')
+      else if (target === 'home') selection.selectProjectHome('p1')
+      else selection.switchToTask('p1', 't1')
+    })
+    expect(hook.result.current.core.projectsData.projects[0].lastUsedAt).toBeTypeOf('number')
+  })
+})
+
 describe('useTaskInbox', () => {
   it('reads an event on arrival only for the task on screen', async () => {
     const hook = renderHook(() => {
@@ -102,6 +120,14 @@ describe('useTaskInbox', () => {
     act(() => { hook.result.current.inbox.markTaskEvent('p1', 't1') })
     inbox = workTask(hook.result.current.core.projectsData).inbox
     expect(inbox?.visitedAt).toBe(inbox?.eventAt)
+    expect(hook.result.current.core.projectsData.projects[0].lastUsedAt).toBeUndefined()
+
+    act(() => { hook.result.current.inbox.markTaskInteracted('p1', 't1') })
+    expect(hook.result.current.core.projectsData.projects[0].lastUsedAt).toBeUndefined()
+    act(() => { hook.result.current.inbox.markTaskInteracted('p1', 't1', 'chat') })
+    const data = hook.result.current.core.projectsData
+    expect(data.projects[0].lastUsedAt).toBeTypeOf('number')
+    expect(data.projects[0].lastUsedAt).toBe(workTask(data).lastInteractedAt)
   })
 
   it('snooze is saved once persistence is mounted', async () => {

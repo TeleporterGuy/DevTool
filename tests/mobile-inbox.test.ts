@@ -148,6 +148,12 @@ describe('buildInbox', () => {
     expect('moves' in buildInbox(data([project('p1', [])]), lookup(), DESKTOP, NOW)).toBe(false)
   })
 
+  it('sends explicit project use independently of background task timestamps', () => {
+    const p = project('p1', [task('t1', [], { lastInteractedAt: NOW })], { lastUsedAt: NOW - 50 })
+    const inbox = buildInbox(data([p]), lookup(), DESKTOP, NOW)
+    expect(parseInbox(inbox).projects[0].lastUsedAt).toBe(NOW - 50)
+  })
+
   it('omits optional fields that are absent', () => {
     const inbox = buildInbox(data([project('p1', [task('t1', [tab('a', 'terminal')])])]), lookup(), DESKTOP, NOW)
     const [p] = inbox.projects
@@ -157,6 +163,7 @@ describe('buildInbox', () => {
     expect('attentionAt' in t).toBe(false)
     expect('since' in t).toBe(false)
     expect('activity' in t).toBe(false)
+    expect('lastUsedAt' in p).toBe(false)
     expect('lastStreamId' in p).toBe(false)
     expect(t.status).toBe('idle')
     expect(t.tabs[0]).toEqual({ id: 'a', type: 'terminal', title: 'a', status: 'idle' })

@@ -29,6 +29,7 @@ struct ProjectView: View {
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 list(project, inbox: inbox, now: context.date)
             }
+            .onAppear { NewTaskProject(desktopId: ref.desktopId, projectId: project.id).recordUse() }
             .navigationTitle(project.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

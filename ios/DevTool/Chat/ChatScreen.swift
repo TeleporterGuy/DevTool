@@ -731,7 +731,11 @@ struct ChatScreen: View {
         Task {
             let picked = sent.map(\.image)
             let images = await Task.detached(priority: .userInitiated) { PickedImage.encode(picked) }.value
-            if await !model.send(text, images: images, mode: mode) {
+            if await model.send(text, images: images, mode: mode) {
+                if let project = context?.project {
+                    NewTaskProject(desktopId: route.desktopId, projectId: project.id).recordUse()
+                }
+            } else {
                 let current = Set(choices.map(\.id))
                 choices = sentChoices.filter { !current.contains($0.id) } + choices
                 if draft.isEmpty { draft = original }

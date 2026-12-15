@@ -206,6 +206,7 @@
         "emoji": { "type": "string" },
         "remote": { "type": "boolean" },
         "streams": { "type": "array", "items": { "$ref": "#/$defs/stream" }, "description": "Open streams in sidebar order, main first." },
+        "lastUsedAt": { "type": "integer", "description": "Most recent user interaction in Unix milliseconds." },
         "lastStreamId": { "type": "string", "description": "The stream the project was last used in." },
         "tasks": { "type": "array", "items": { "$ref": "#/$defs/task" }, "description": "Open tasks, stream by stream." },
         "queue": { "type": "array", "items": { "$ref": "#/$defs/queuedPrompt" }, "description": "Project Home's queued prompts, first to run first (SPEC.md §4.4). Absent when empty." },

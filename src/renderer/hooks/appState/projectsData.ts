@@ -66,6 +66,11 @@ export function mapProject(data: ProjectsData, projectId: string, fn: (project: 
   }
 }
 
+/** Capture the time before dispatch so a replay cannot supersede a newer visit. */
+export function withProjectUse(project: Project, at: number): Project {
+  return (project.lastUsedAt ?? 0) >= at ? project : { ...project, lastUsedAt: at }
+}
+
 export function mapTask(
   data: ProjectsData,
   projectId: string,
@@ -143,7 +148,7 @@ export function appendTaskToProject(data: ProjectsData, projectId: string, task:
     ...data,
     projects: data.projects.map(project =>
       project.id === projectId && !findTaskInProject(project, task.id)
-        ? incrementLifetimeStat(placeTask(project, task, streamId), 'tasksCreated')
+        ? incrementLifetimeStat(placeTask(withProjectUse(project, task.lastInteractedAt ?? 0), task, streamId), 'tasksCreated')
         : project
     )
   }

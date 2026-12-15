@@ -377,6 +377,7 @@ public struct InboxProject: Codable, Sendable, Equatable, Identifiable {
     public var streams: [InboxStream]
     /// The stream the project was last used in: New task's default.
     public var lastStreamId: String?
+    public var lastUsedAt: Int64?
     /// Open tasks, stream by stream.
     public var tasks: [InboxTask]
     /// Project Home's queued prompts, first to run first (§4.4, §8.16).
@@ -412,6 +413,7 @@ public struct InboxProject: Codable, Sendable, Equatable, Identifiable {
         emoji = try c.decodeIfPresent(String.self, forKey: .emoji)
         remote = try c.decodeIfPresent(Bool.self, forKey: .remote) ?? false
         streams = try c.decodeIfPresent([InboxStream].self, forKey: .streams) ?? []
+        lastUsedAt = try c.decodeIfPresent(Int64.self, forKey: .lastUsedAt)
         lastStreamId = try c.decodeIfPresent(String.self, forKey: .lastStreamId)
         tasks = try c.decodeIfPresent([InboxTask].self, forKey: .tasks) ?? []
         queue = try c.decodeIfPresent([InboxQueuedPrompt].self, forKey: .queue) ?? []

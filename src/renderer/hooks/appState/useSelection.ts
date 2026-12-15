@@ -1,4 +1,5 @@
 import { useCallback } from 'react'
+import { mapProject, withProjectUse } from './projectsData'
 import type { AppStateCore } from './useAppStateCore'
 import { ensureRemoteConnected, type ConnectSsh } from './remote'
 import { selectProjectHomeView, selectProjectView, switchToTaskView } from './viewState'
@@ -21,7 +22,12 @@ export function useSelection(
   connectSsh: ConnectSsh,
   markTaskVisited: (projectId: string, taskId: string) => void
 ): SelectionActions {
-  const { projectsRef, updateWindowViewState } = core
+  const { projectsRef, updateWindowViewState, mutateProjects } = core
+
+  const recordUse = useCallback((id: string) => {
+    const now = Date.now()
+    mutateProjects(prev => mapProject(prev, id, project => withProjectUse(project, now)))
+  }, [mutateProjects])
 
   const selectProject = useCallback((id: string | null) => {
     updateWindowViewState(prev => {
@@ -30,16 +36,20 @@ export function useSelection(
     })
 
     const project = id ? projectsRef.current.find(candidate => candidate.id === id) ?? null : null
-    if (id) ensureRemoteConnected(id, project, connectSsh)
-  }, [connectSsh, updateWindowViewState])
+    if (id && project) {
+      recordUse(id)
+      ensureRemoteConnected(id, project, connectSsh)
+    }
+  }, [recordUse, projectsRef, connectSsh, updateWindowViewState])
 
   const selectProjectHome = useCallback((projectId: string) => {
     const project = projectsRef.current.find(p => p.id === projectId) ?? null
     if (!project) return
+    recordUse(projectId)
     closeArchivedView()
     updateWindowViewState(prev => selectProjectHomeView(prev, projectId))
     ensureRemoteConnected(projectId, project, connectSsh)
-  }, [connectSsh, updateWindowViewState])
+  }, [recordUse, projectsRef, connectSsh, updateWindowViewState])
 
   const selectTask = useCallback((id: string | null) => {
     updateWindowViewState(prev => ({ ...prev, selectedTaskId: id }))
@@ -49,11 +59,12 @@ export function useSelection(
     closeArchivedView()
     updateWindowViewState(prev => switchToTaskView(prev, projectId, taskId))
 
+    recordUse(projectId)
     markTaskVisited(projectId, taskId)
 
     const project = projectsRef.current.find(candidate => candidate.id === projectId)
     ensureRemoteConnected(projectId, project, connectSsh)
-  }, [connectSsh, updateWindowViewState, markTaskVisited])
+  }, [recordUse, projectsRef, connectSsh, updateWindowViewState, markTaskVisited])
 
   const showArchived = useCallback((target: ArchivedViewTarget) => {
     openArchivedView(target)

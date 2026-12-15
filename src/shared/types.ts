@@ -760,6 +760,8 @@ export interface Project {
   /** Lines of work. The first is always the `main` stream (`isMain`). */
   streams: Stream[]
   lastStreamId?: string
+  /** Most recent user interaction with the project, in Unix milliseconds. */
+  lastUsedAt?: number
   /** How many streams are archived (its `Done` group); they live in `archive/<projectId>.json`. */
   archivedStreamCount?: number
   ssh?: SshConfig
