@@ -95,8 +95,9 @@ struct NewTaskSheet: View {
     @State private var streamId: String?
     @State private var prompt = ""
     @State private var images: [PickedImage] = []
-    /// "" leaves the agent's own default mode.
-    @State private var mode = ""
+    /// nil uses the initial pick. An explicit "" delegates to the desktop.
+    @State private var modeOverride: String?
+
     @State private var sending = false
     @State private var error: String?
     @State private var focused = false
@@ -185,7 +186,7 @@ struct NewTaskSheet: View {
                         }
                         let modes = agentModes
                         if !modes.isEmpty {
-                            Picker("Mode", selection: $mode) {
+                            Picker("Mode", selection: Binding(get: { mode }, set: { modeOverride = $0 })) {
                                 Text("Default").tag("")
                                 ForEach(modes, id: \.value) { option in
                                     Text(option.label).tag(option.value)
@@ -281,7 +282,7 @@ struct NewTaskSheet: View {
             .onChange(of: offeredAgents) { pickAgent() }
             .onChange(of: agent) { old, new in
                 // Each agent has modes of its own.
-                if old != new { mode = "" }
+                if old != new { modeOverride = nil }
             }
             .sheet(item: $newStream) { target in
                 NewStreamSheet(target: target, streams: selectedProject?.streams ?? []) { created in
@@ -474,6 +475,13 @@ struct NewTaskSheet: View {
     private var pickedAgent: InboxAgent? { offeredAgents.first { $0.agent == agent } }
 
     private var agentName: String { pickedAgent?.name ?? "Claude" }
+
+    private var mode: String {
+        if let modeOverride, modeOverride.isEmpty || agentModes.contains(where: { $0.value == modeOverride }) {
+            return modeOverride
+        }
+        return pickedAgent?.initialTaskMode ?? ""
+    }
 
     /// The modes the Mode picker offers: the picked agent's, else Claude's.
     private var agentModes: [InboxAgent.Mode] {

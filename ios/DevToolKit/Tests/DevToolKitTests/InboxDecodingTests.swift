@@ -7,6 +7,18 @@ import Testing
         try JSONDecoder().decode(Inbox.self, from: Data(json.utf8))
     }
 
+    @Test func codexDefaultsToReviewerOnlyWhenOffered() throws {
+        let inbox = try decode("""
+        {"desktop":{"id":"d1","name":"mbp"},"generatedAt":1,"projects":[],"agents":[
+            {"agent":"codex","modes":[{"value":"auto","label":"Auto"},{"value":"ask-review","label":"Ask with reviewer"}]},
+            {"agent":"claude","modes":[{"value":"auto","label":"Auto"}]}
+        ]}
+        """)
+        #expect(inbox.agents.map(\.initialTaskMode) == ["ask-review", nil])
+        let older = InboxAgent(agent: "codex", modes: [.init(value: "ask", label: "Ask")])
+        #expect(older.initialTaskMode == nil)
+    }
+
     static let limitsJSON = """
     {
       "desktop": { "id": "d1", "name": "mbp" }, "generatedAt": 1, "projects": [],

@@ -111,6 +111,12 @@ public struct InboxAgent: Codable, Sendable, Equatable, Identifiable, Hashable {
         modes = ((try? c.decodeIfPresent([Mode].self, forKey: .modes)) ?? []).filter { known.contains($0.value) }
     }
 
+    /// Match desktop Quick Task when supported. Otherwise let the desktop choose.
+    public var initialTaskMode: String? {
+        guard agent == "codex", modes.contains(where: { $0.value == "ask-review" }) else { return nil }
+        return "ask-review"
+    }
+
     /// "Claude", "Codex", "Pi", "Antigravity".
     public var name: String {
         switch agent {

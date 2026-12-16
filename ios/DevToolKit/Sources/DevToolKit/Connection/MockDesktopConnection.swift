@@ -1833,6 +1833,7 @@ public enum MockInbox {
             agents: [
                 InboxAgent(agent: "codex", modes: [
                     .init(value: "read-only", label: "Read only"), .init(value: "ask", label: "Ask"),
+                    .init(value: "ask-review", label: "Ask with reviewer"),
                     .init(value: "auto", label: "Auto"), .init(value: "full-access", label: "Full access"),
                 ]),
                 InboxAgent(agent: "claude", modes: [
