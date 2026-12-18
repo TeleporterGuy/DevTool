@@ -16,6 +16,7 @@ struct ChatScreen: View {
     @State private var atBottom = true
     /// The user dragged the transcript and it came to rest away from the bottom.
     @State private var scrolledAway = false
+    @State private var expandedActivities: Set<String> = []
     @State private var detailItem: ChatItem?
     @State private var viewerImage: ChatImageRef?
     @State private var sideQuestion: SideQuestion?
@@ -286,6 +287,10 @@ struct ChatScreen: View {
 
     // MARK: Transcript
 
+    private var timeline: [ChatTimelineRow] {
+        ChatTimelineRow.build(model.view?.items ?? [], expanded: expandedActivities)
+    }
+
     private var transcript: some View {
         let latest = latestArtifacts
         return ScrollViewReader { proxy in
@@ -294,20 +299,32 @@ struct ChatScreen: View {
                     if model.view?.hasEarlier == true {
                         loadEarlierButton(proxy)
                     }
-                    ForEach(model.view?.items ?? []) { item in
-                        VStack(alignment: .leading, spacing: 8) {
-                            ChatItemRow(item: item, images: imageActions, userImages: userImageActions,
-                                        onFork: supportsFork ? { forked in Task { await model.fork(forked.id) } } : nil) { detailItem = $0 }
-                            if case .tool(let tool) = item.content, let artifact = tool.artifact {
-                                let document = model.document(for: artifact)
-                                ArtifactCard(document: document, route: route, itemID: latest[artifact.id]) {
-                                    composerFocused = false
-                                    viewer = document
+                    ForEach(timeline) { row in
+                        switch row {
+                        case .activity(let group):
+                            ChatActivityButton(group: group, live: !model.showingCache) {
+                                if group.isExpanded {
+                                    expandedActivities.remove(group.id)
+                                } else {
+                                    expandedActivities.insert(group.id)
                                 }
                             }
+                            .id(row.id)
+                        case .item(let item):
+                            VStack(alignment: .leading, spacing: 8) {
+                                ChatItemRow(item: item, images: imageActions, userImages: userImageActions,
+                                            onFork: supportsFork ? { forked in Task { await model.fork(forked.id) } } : nil) { detailItem = $0 }
+                                if case .tool(let tool) = item.content, let artifact = tool.artifact {
+                                    let document = model.document(for: artifact)
+                                    ArtifactCard(document: document, route: route, itemID: latest[artifact.id]) {
+                                        composerFocused = false
+                                        viewer = document
+                                    }
+                                }
+                            }
+                            .background { findMark(item.id) }
+                            .id(row.id)
                         }
-                        .background { findMark(item.id) }
-                        .id(item.id)
                     }
                     // A saved transcript's status is stale: don't show it as running.
                     if let view = model.view, !model.showingCache {
@@ -347,6 +364,9 @@ struct ChatScreen: View {
             .onChange(of: model.view?.busy) { _, _ in follow(proxy) }
             .onChange(of: model.searchJump) { _, jump in
                 guard let id = model.searchFocus else { return }
+                if case .activity(let group) = timeline.first(where: { $0.contains(id) }) {
+                    expandedActivities.insert(group.id)
+                }
                 // Looking back up the conversation: stop following the bottom.
                 scrolledAway = true
                 // After the rows an earlier page just added are laid out; again once
@@ -354,7 +374,7 @@ struct ChatScreen: View {
                 Task { @MainActor in
                     for delay in [50, 350] {
                         guard (try? await Task.sleep(for: .milliseconds(delay))) != nil, model.searchJump == jump else { return }
-                        withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+                        withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(ChatTimelineRow.ID.item(id), anchor: .center) }
                     }
                 }
             }
@@ -396,7 +416,9 @@ struct ChatScreen: View {
             Task {
                 await model.loadEarlier()
                 // Stay on the message that was at the top.
-                if let anchor { proxy.scrollTo(anchor, anchor: .top) }
+                if let anchor, let row = timeline.first(where: { $0.contains(anchor) }) {
+                    proxy.scrollTo(row.id, anchor: .top)
+                }
             }
         } label: {
             HStack(spacing: 6) {

@@ -337,3 +337,33 @@ extension ChatTool {
         }
     }
 }
+
+struct ChatActivityButton: View {
+    let group: ChatActivity
+    let live: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .rotationEffect(.degrees(group.isExpanded ? 90 : 0))
+                Text(group.count == 0 ? "Activity" : group.count == 1 ? "1 tool call" : "\(group.count) tool calls")
+                if group.failed > 0 {
+                    Text("· \(group.failed) failed").foregroundStyle(.red)
+                }
+                if live && group.running {
+                    ProgressView().controlSize(.mini).accessibilityLabel("Running")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(group.isExpanded ? "Expanded" : "Collapsed")
+    }
+}
