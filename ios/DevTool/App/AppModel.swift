@@ -620,8 +620,10 @@ final class AppModel {
 
     // MARK: - Chat cache
 
-    func cachedChat(_ route: ChatRoute) -> CachedChat? {
-        chatCache.load(desktopId: route.desktopId, tabId: route.tabId)
+    func cachedChat(_ route: ChatRoute) async -> CachedChat? {
+        await Task.detached(priority: .userInitiated) { [chatCache, desktopId = route.desktopId, tabId = route.tabId] in
+            chatCache.load(desktopId: desktopId, tabId: tabId)
+        }.value
     }
 
     /// Keeps `view` as the chat's offline transcript, unless the desktop was forgotten meanwhile.

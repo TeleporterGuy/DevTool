@@ -11,11 +11,7 @@ struct ChatScreen: View {
     @State private var viewer: ArtifactDocument?
     /// Pictures pasted into the composer, sent with the next message.
     @State private var pictures: [PickedImage] = []
-    /// The bottom marker is on screen. It also flickers off while lazy rows
-    /// are measured, so on its own it doesn't say the user scrolled away.
-    @State private var atBottom = true
-    /// The user dragged the transcript and it came to rest away from the bottom.
-    @State private var scrolledAway = false
+    @State private var following = true
     @State private var expandedActivities: Set<String> = []
     @State private var detailItem: ChatItem?
     @State private var viewerImage: ChatImageRef?
@@ -43,21 +39,16 @@ struct ChatScreen: View {
     private let onProject: (() -> Void)?
 
     private static let bottomID = "chat-bottom"
-    /// iOS 18 reports when the user drags; iOS 17 falls back on the bottom marker.
-    private static var tracksScrollPhase: Bool {
-        if #available(iOS 18, *) { true } else { false }
-    }
-
     /// Keep the newest content in view: the user hasn't scrolled away from it,
     /// and isn't looking at a match of the find bar.
-    private var pinned: Bool { (atBottom || !scrolledAway) && !(findOpen && model.searchFocus != nil) }
+    private var pinned: Bool { following && !(findOpen && model.searchFocus != nil) }
 
     init(route: ChatRoute, app: AppModel, onInfo: (() -> Void)? = nil, onProject: (() -> Void)? = nil) {
         self.onInfo = onInfo
         self.onProject = onProject
         _model = State(initialValue: ChatModel(route: route, dependencies: .init(
             connection: { [weak app] in app?.connection(for: route.desktopId) },
-            loadCache: { [weak app] in app?.cachedChat(route) },
+            loadCache: { [weak app] in await app?.cachedChat(route) },
             saveCache: { [weak app] view in app?.cacheChat(view, desktopId: route.desktopId) },
             authorizeAnswer: { [weak app] in await app?.security?.authorizeAnswer() ?? .success }
         )))
@@ -334,12 +325,10 @@ struct ChatScreen: View {
                         .frame(height: 1)
                         .id(Self.bottomID)
                         .onAppear {
-                            atBottom = true
-                            if !Self.tracksScrollPhase { scrolledAway = false }
+                            if #unavailable(iOS 18) { following = true }
                         }
                         .onDisappear {
-                            atBottom = false
-                            if !Self.tracksScrollPhase { scrolledAway = true }
+                            if #unavailable(iOS 18) { following = false }
                         }
                 }
                 .padding(.horizontal, 16)
@@ -347,33 +336,26 @@ struct ChatScreen: View {
                 .padding(.bottom, 8)
                 .frame(maxWidth: 780)
                 .frame(maxWidth: .infinity)
-                // Rows measured late resize the content under a scroll view that
-                // doesn't move with it, which can leave it past the end: blank.
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
-                    if pinned { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+                    if #unavailable(iOS 18), pinned { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
                 }
             }
-            .defaultScrollAnchor(.bottom)
-            .modifier(ScrollPhaseTracker { interacting in
-                scrolledAway = interacting || !atBottom
+            .modifier(TranscriptScroll(following: $following, pinned: pinned) {
+                proxy.scrollTo(Self.bottomID, anchor: .bottom)
             })
-            .modifier(PastEndGuard { proxy.scrollTo(Self.bottomID, anchor: .bottom) })
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: model.view?.items.last) { _, _ in follow(proxy) }
-            .onChange(of: model.view?.items.count) { _, _ in follow(proxy) }
-            .onChange(of: model.view?.busy) { _, _ in follow(proxy) }
             .onChange(of: model.searchJump) { _, jump in
                 guard let id = model.searchFocus else { return }
                 if case .activity(let group) = timeline.first(where: { $0.contains(id) }) {
                     expandedActivities.insert(group.id)
                 }
                 // Looking back up the conversation: stop following the bottom.
-                scrolledAway = true
+                following = false
                 // After the rows an earlier page just added are laid out; again once
                 // the lazy rows on the way have measured, so the match ends up centred.
                 Task { @MainActor in
                     for delay in [50, 350] {
-                        guard (try? await Task.sleep(for: .milliseconds(delay))) != nil, model.searchJump == jump else { return }
+                        guard (try? await Task.sleep(for: .milliseconds(delay))) != nil, model.searchJump == jump, model.searchFocus == id else { return }
                         withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(ChatTimelineRow.ID.item(id), anchor: .center) }
                     }
                 }
@@ -384,7 +366,6 @@ struct ChatScreen: View {
             .onChange(of: model.view?.prompts.first?.id) { _, id in
                 // A card needs the room the keyboard takes, and its buttons, not the composer.
                 if id != nil { composerFocused = false }
-                follow(proxy)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 bottomBar(proxy)
@@ -402,12 +383,6 @@ struct ChatScreen: View {
         // Measured outside the bottom bar's inset: the card's height feeds the bar, so
         // measuring inside it would loop (card grows → viewport shrinks → cap shrinks → …).
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if abs(viewportHeight - $0) > 1 { viewportHeight = $0 } }
-    }
-
-    /// Keeps the newest content in view while the user is at the bottom.
-    private func follow(_ proxy: ScrollViewProxy) {
-        guard pinned else { return }
-        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
     }
 
     private func loadEarlierButton(_ proxy: ScrollViewProxy) -> some View {
@@ -462,7 +437,7 @@ struct ChatScreen: View {
                     .background(.thinMaterial, in: Capsule())
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            if let prompts = model.view?.prompts, let prompt = prompts.first {
+            if !model.showingCache, let prompts = model.view?.prompts, let prompt = prompts.first {
                 PromptCard(
                     prompt: prompt,
                     moreCount: prompts.count - 1,
@@ -496,7 +471,7 @@ struct ChatScreen: View {
             if !pictures.isEmpty {
                 pastedPictures
             }
-            if supportsQueue, let queue = model.view?.status.queue, !queue.isEmpty {
+            if !model.showingCache, supportsQueue, let queue = model.view?.status.queue, !queue.isEmpty {
                 QueuedMessagesView(queue: queue, busy: model.busy, agentName: agentName, disabled: readOnly) { action, message in
                     if action == .edit {
                         editingQueued = message
@@ -528,7 +503,9 @@ struct ChatScreen: View {
         .overlay(alignment: .topTrailing) {
             if !pinned {
                 Button {
-                    withAnimation { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+                    if findOpen { closeFind() }
+                    following = true
+                    if #unavailable(iOS 18) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
                 } label: {
                     Image(systemName: "arrow.down")
                         .font(.footnote.weight(.bold))
@@ -687,7 +664,7 @@ struct ChatScreen: View {
                     }
                 }
                 .disabled(readOnly)
-            if model.busy && promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !model.showingCache && model.busy && promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button {
                     Task { await model.interrupt() }
                 } label: {
@@ -746,8 +723,7 @@ struct ChatScreen: View {
         let sent = pictures
         draft = ""
         pictures = []
-        atBottom = true
-        scrolledAway = false
+        following = true
         // Hand the screen back to the transcript: the reply and any card land there.
         composerFocused = false
         Task {
@@ -775,8 +751,7 @@ extension ChatScreen {
         guard !command.isEmpty else { return }
         let text = draft
         draft = ""
-        atBottom = true
-        scrolledAway = false
+        following = true
         Task {
             if await !model.runBash(command), draft.isEmpty { draft = text }
         }
@@ -890,54 +865,65 @@ extension String {
     var nonEmpty: String? { isEmpty ? nil : self }
 }
 
-/// Reports the user starting to drag (true) and the scroll coming to rest (false).
-private struct ScrollPhaseTracker: ViewModifier {
-    let changed: (_ interacting: Bool) -> Void
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18, *) {
-            content.onScrollPhaseChange { _, phase in
-                switch phase {
-                case .interacting: changed(true)
-                case .idle: changed(false)
-                default: break
-                }
-            }
-        } else {
-            content
-        }
-    }
-}
-
-/// Pulls the transcript back when it rests past its end, which shows a blank
-/// chat. The bottom bar shrinking (a card answered, the keyboard going down)
-/// or rows measured during an animated scroll can leave it there, and the
-/// content height doesn't change, so the re-pin on it never runs.
-private struct PastEndGuard: ViewModifier {
+/// Follow layout changes once, without restarting an animation on every token.
+/// Only a user scroll can detach the transcript. Lazy row measurements and
+/// programmatic jumps also produce idle phases, so ignore those for intent.
+private struct TranscriptScroll: ViewModifier {
+    @Binding var following: Bool
+    let pinned: Bool
     let repin: () -> Void
-    @State private var pastEnd = false
+    @State private var dragging = false
     @State private var moving = false
 
+    @available(iOS 18, *)
+    nonisolated private static func gap(_ geometry: ScrollGeometry) -> CGFloat {
+        geometry.contentSize.height + geometry.contentInsets.bottom
+            - geometry.contentOffset.y - geometry.containerSize.height
+    }
+
+    private struct Layout: Equatable {
+        let height: CGFloat
+        let available: CGFloat
+        let pastEnd: Bool
+    }
+
     func body(content: Content) -> some View {
         if #available(iOS 18, *) {
             content
-                .onScrollGeometryChange(for: Bool.self) { geometry in
-                    let end = geometry.contentSize.height + geometry.contentInsets.bottom
-                    // A short transcript sits at the bottom on a top inset that grows to fit,
-                    // so only the content against the viewport says it overflows.
-                    let overflows = geometry.contentSize.height > geometry.containerSize.height
-                    return overflows && geometry.visibleRect.maxY > end + 1
-                } action: { _, past in
-                    pastEnd = past
-                    if past && !moving { repin() }
-                }
-                // Past the end while dragging is the rubber band; it settles on release.
-                .onScrollPhaseChange { _, phase in
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
+                .defaultScrollAnchor(.bottom, for: .alignment)
+                .onScrollPhaseChange { _, phase, context in
                     moving = phase != .idle
-                    if phase == .idle && pastEnd { repin() }
+                    if phase == .interacting || phase == .decelerating {
+                        dragging = true
+                    } else if phase == .idle {
+                        let gap = Self.gap(context.geometry)
+                        if dragging {
+                            dragging = false
+                            // Include the eight points below the bottom marker.
+                            following = gap <= 12
+                        } else if pinned && gap > 12 {
+                            // Content grew while a tap or programmatic scroll was in flight.
+                            repin()
+                        }
+                        if gap < -1 { repin() }
+                    }
+                }
+                .onScrollGeometryChange(for: Layout.self) { geometry in
+                    Layout(height: geometry.contentSize.height,
+                           available: geometry.containerSize.height - geometry.contentInsets.bottom,
+                           pastEnd: geometry.contentSize.height > geometry.containerSize.height && Self.gap(geometry) < -1)
+                } action: { old, new in
+                    guard !moving else { return }
+                    if new.pastEnd || (pinned && (old.height != new.height || old.available != new.available)) {
+                        repin()
+                    }
+                }
+                .onChange(of: pinned) { _, value in
+                    if value && !moving { repin() }
                 }
         } else {
-            content
+            content.defaultScrollAnchor(.bottom)
         }
     }
 }
