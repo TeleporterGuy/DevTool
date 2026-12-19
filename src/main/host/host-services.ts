@@ -124,7 +124,7 @@ import { JUDGE_LABEL } from '../../shared/loop'
 import { runCodexReview } from '../codex-review'
 import { agentCommandFor, findAgentCli } from '../agent-clis'
 import { featureUnavailableReason } from '../../shared/project-features'
-import { canHaveMainTaskWorktrees, currentStreamId, findMainStream, findStreamOfTask, findTaskInProject, streamTakesLandings, mapTaskInProject, removeTaskFromProject, streamDirectory, streamGivesTaskWorktrees, taskDirectory, taskTabs, taskWorktreesSupported } from '../../shared/streams'
+import { canHaveMainTaskWorktrees, currentStreamId, findMainStream, findStreamOfTask, findTaskInProject, streamTakesLandings, mapTaskInProject, projectTasks, removeTaskFromProject, streamDirectory, streamGivesTaskWorktrees, taskDirectory, taskTabs, taskWorktreesSupported } from '../../shared/streams'
 import { projectRunCommands } from '../../shared/stream-run'
 import { chatTabConfig } from '../../shared/chat-tab-config'
 import { MobileService } from '../mobile/mobile-service'
@@ -2901,6 +2901,22 @@ export class HostServices {
         return { file, args, cwd: config.cwd, env: { ...getShellEnv(), ...(await this.secretEnvOfTab(tabId)) } }
       },
       remoteExec: (projectId, sshConfig, script) => this.remoteExec(projectId, sshConfig, script),
+      onSessionId: (tabId, previous, sessionId) => {
+        const data = this.projectsStore.peek()
+        for (const project of data.projects) {
+          for (const task of projectTasks(project)) {
+            const tab = taskTabs(task).find(t => t.id === tabId)
+            if (!tab) continue
+            if (tab.sessionId !== previous || !isChatTabType(tab.type)) return
+            this.commitProjects({
+              ...data,
+              projects: data.projects.map(p => p !== project ? p :
+                mapTaskInProject(p, task.id, t => patchTabInTask(t, tabId, { sessionId })))
+            })
+            return
+          }
+        }
+      },
       onHook: (tabId, body) => {
         const event = typeof body.hook_event_name === 'string' ? body.hook_event_name : ''
         this.handleHook(hookEndpointFor(event), tabId, body)

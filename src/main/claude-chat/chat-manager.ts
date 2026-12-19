@@ -78,6 +78,8 @@ export interface ChatManagerDeps {
   claudeSpawn: (config: ChatTabConfig, args: string[], tabId: string) => BashSpawn | Promise<BashSpawn>
   /** Run a script on the project's host and return stdout. */
   remoteExec: (projectId: string, sshConfig: SshConfig, script: string) => Promise<string>
+  /** Save agent-assigned ids even when only a phone is listening. */
+  onSessionId?: (tabId: string, previous: string, id: string) => void
   /** A hook payload from the session, for the status/activity pipeline. */
   onHook: (tabId: string, body: Record<string, unknown>) => void
   onPromptResolved: (tabId: string, prompt: ChatPrompt, allowed: boolean) => void
@@ -988,9 +990,12 @@ export class ClaudeChatManager {
         this.deps.log(`chatExit tab=${tabId} agent=${agent}${error ? ` error=${JSON.stringify(error.slice(0, 300))}` : ''}`)
         this.deps.onProcessChange(tabId, false, error)
       },
+      tabId,
       // A new thread: a restart resumes it, not the id the tab was made with.
       onSessionId: (id: string): void => {
-        if (runtime.session === session) runtime.config = { ...runtime.config, sessionId: id }
+        if (runtime.session !== session) return
+        runtime.config = { ...runtime.config, sessionId: id }
+        this.deps.onSessionId?.(tabId, config.sessionId, id)
       },
       log: this.deps.log
     }

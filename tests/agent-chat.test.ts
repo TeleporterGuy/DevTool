@@ -1,11 +1,12 @@
 import { redactDeep } from '../src/shared/secrets'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { emptyChatState, reduceChat, type ChatEvent, type ChatState } from '../src/shared/claude-chat'
 import { ClaudeChatManager, type ChatManagerDeps, type ChatTabConfig } from '../src/main/claude-chat/chat-manager'
 import { codexContextUsage, codexHistoryRows, codexItemRows, codexModels, codexRateLimits, unifiedDiffEdits, unwrapShellCommand } from '../src/main/agent-chat/codex-translate'
+import { CodexSessionManager } from '../src/main/codex-session-manager'
 import { codexConfigArgs } from '../src/main/agent-chat/codex-session'
 import { piHistoryRows, piModels, piTool, piUsage } from '../src/main/agent-chat/pi-translate'
 import { piExtraArgs } from '../src/main/agent-chat/pi-session'
@@ -299,6 +300,27 @@ describe('codex chat session', () => {
     // Off: Codex's standard tier, sent to the running thread.
     await chats.setServiceTier('tab', 'default')
     expect(chats.snapshot('tab')?.state.info.serviceTier).toBe('default')
+  }, 20_000)
+
+  it('persists Codex ids for a phone-only listener, including recovered placeholders', async () => {
+    const { chats, deps } = manager()
+    const saved = vi.fn()
+    deps.onSessionId = saved
+    const placeholder = 'aaaabbbb-cccc-4000-8000-0123456789ab'
+    const lookup = vi.spyOn(CodexSessionManager.prototype, 'findChatThread')
+      .mockResolvedValueOnce('known').mockResolvedValue(null)
+    try {
+      const cfg = config('codex', placeholder)
+      await chats.listen('old', cfg, () => {})
+      await expect.poll(() => chats.snapshot('old')?.state.items.length).toBe(2)
+      expect(lookup).toHaveBeenCalledWith(cfg.cwd, 'old')
+      expect(saved).toHaveBeenCalledWith('old', placeholder, 'known')
+      await chats.listen('new', config('codex', placeholder), () => {})
+      await expect.poll(() => chats.snapshot('new')?.state.process).toBe('running')
+      expect(saved).toHaveBeenCalledWith('new', placeholder, 'thread-new')
+    } finally {
+      lookup.mockRestore()
+    }
   }, 20_000)
 
   it('resumes a known thread with its history', async () => {

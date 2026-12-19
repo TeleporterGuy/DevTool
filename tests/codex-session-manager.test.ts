@@ -74,6 +74,23 @@ describe('CodexSessionManager', () => {
     })
   })
 
+  it('recovers only the original developer note for the exact tab, ignoring later quotes', async () => {
+    fs.writeFileSync(path.join(sharedHome, 'state_5.sqlite'), '')
+    fs.mkdirSync(path.join(sharedHome, 'sessions'))
+    const rollout = (id: string, ...roles: string[]) => {
+      const file = path.join(sharedHome, 'sessions', `rollout-${id}.jsonl`)
+      const text = "DevTool context. ... -H 'X-Tab-Id: tab'"
+      fs.writeFileSync(file, roles.map(role => JSON.stringify({
+        type: 'response_item', payload: { type: 'message', role, content: [{ text }] }
+      })).join('\n'))
+      return JSON.stringify({ id, file })
+    }
+    mockExecFile([rollout('quoted', 'user', 'developer'), rollout('original', 'developer')].join('\n'))
+    expect(await manager.findChatThread('/repo', 'tab')).toBe('original')
+    expect(await manager.findChatThread('/repo', 'ta')).toBeNull()
+    expect(await manager.findChatThread('/repo', 'other')).toBeNull()
+  })
+
   describe('readLatestSessionId', () => {
     it('returns null when no state db exists', async () => {
       expect(await manager.readLatestSessionId('/some/cwd')).toBeNull()
