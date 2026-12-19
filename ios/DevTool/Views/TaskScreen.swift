@@ -16,6 +16,7 @@ struct TaskScreen: View {
     var onOpenProject: ((ProjectRef) -> Void)?
 
     @State private var showInfo: Bool
+    @State private var closing: CloseTaskRequest?
     /// A chat picked in the info sheet (a task from before one agent per task).
     @State private var chosenTab: String?
 
@@ -39,6 +40,17 @@ struct TaskScreen: View {
                 } else if let chat = chatTab(task) {
                     ChatScreen(route: ChatRoute(desktopId: ref.desktopId, tabId: chat.id), app: model, onInfo: { showInfo = true }, onProject: openProject)
                         .id(chat.id)
+                        .toolbar {
+                            if model.supports(DesktopFeature.taskClose, on: ref.desktopId) {
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    Button("Mark task as done", systemImage: "checkmark.circle") {
+                                        closing = CloseTaskRequest(desktopId: ref.desktopId, task: task)
+                                    }
+                                    .disabled(model.isOffline(ref.desktopId) || task.landing?.state == .landing || task.landing?.state == .fixing)
+                                }
+                            }
+                        }
+                        .closeTaskFlow($closing, onClosed: { _ in onClosed() }, onLanding: { _, _ in })
                         // Above the transcript, as on the desktop: a landing that stopped waits for you.
                         .safeAreaInset(edge: .top, spacing: 0) {
                             if task.landing != nil {

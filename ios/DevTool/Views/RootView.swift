@@ -139,7 +139,12 @@ struct RootView: View {
                         ref: ref,
                         openTab: openTab?.desktopId == ref.desktopId ? openTab?.tabId : nil,
                         showInfo: demoInfo,
-                        onClosed: { taskSelection = nil },
+                        onClosed: {
+                            guard taskSelection == ref else { return }
+                            taskSelection = nil
+                            preferredColumn = .content
+                            if columnVisibility == .detailOnly { columnVisibility = .doubleColumn }
+                        },
                         onOpenProject: openProject
                     )
                     .id(ref)
