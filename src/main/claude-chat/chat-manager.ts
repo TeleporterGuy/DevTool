@@ -135,6 +135,7 @@ interface ChatRuntime {
   attached: Set<string>
   listeners: Set<ChatListener>
   session: AgentChatSession | null
+  starting?: Promise<void>
   /** History loaded (or being loaded); later attaches wait on it. */
   ready: Promise<void>
   /** The transcript exists on disk, so a (re)start resumes rather than creates. */
@@ -853,6 +854,18 @@ export class ClaudeChatManager {
 
   private async startSession(runtime: ChatRuntime): Promise<void> {
     if (runtime.session && !runtime.session.isEnded()) return
+    // A listener starts the process without waiting. Until taskEnv or SSH
+    // resolves there is no session yet for the first send to find.
+    if (runtime.starting) return runtime.starting
+    runtime.starting = this.launchSession(runtime)
+    try {
+      await runtime.starting
+    } finally {
+      runtime.starting = undefined
+    }
+  }
+
+  private async launchSession(runtime: ChatRuntime): Promise<void> {
     const agent = runtime.config.agent ?? 'claude'
     if (agent !== 'claude') return this.startAgentSession(runtime, agent)
     const { tabId, config } = runtime
@@ -885,6 +898,7 @@ export class ClaudeChatManager {
       executable = this.deps.resolveLocalClaude()
     }
 
+    if (this.runtimes.get(tabId) !== runtime) return
     session = new ChatSession({
       cwd: config.cwd,
       sessionId: config.sessionId,
@@ -941,6 +955,7 @@ export class ClaudeChatManager {
     }
     let session: AgentChatSession | null = null
     const taskEnv = await this.deps.taskEnv?.(tabId)
+    if (this.runtimes.get(tabId) !== runtime) return
     const mcp = this.deps.mcpEndpoint?.(tabId) ?? null
     const context = this.deps.agentContext?.(tabId) ?? null
     const options = {

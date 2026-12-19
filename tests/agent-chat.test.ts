@@ -191,7 +191,7 @@ function manager(redact?: ChatManagerDeps['redact']) {
   }
   const chats = new ClaudeChatManager(deps)
   managers.push(chats)
-  return { chats, events, hooks, bodies }
+  return { chats, events, hooks, bodies, deps }
 }
 
 function config(agent: 'codex' | 'pi' | 'gemini', sessionId: string): ChatTabConfig {
@@ -201,6 +201,40 @@ function config(agent: 'codex' | 'pi' | 'gemini', sessionId: string): ChatTabCon
 }
 
 describe('codex chat session', () => {
+  it('shares startup between a draft listener and its first send so Stop reaches the turn', async () => {
+    const { chats, deps, hooks } = manager()
+    let release!: () => void
+    const env = new Promise<Record<string, string>>(resolve => { release = () => resolve({}) })
+    let starts = 0
+    deps.taskEnv = () => env
+    deps.onProcessChange = (_, running) => { if (running) starts++ }
+    const { stop } = await chats.listen('tab', config('codex', 'fresh-id'), () => {})
+    stop()
+    const sending = chats.send('tab', 'list files')
+    release()
+    await sending
+    expect(starts).toBe(1)
+    await expect.poll(() => chats.snapshot('tab')?.state.pending.length).toBe(1)
+    expect(chats.snapshot('tab')?.state.items[0]).toMatchObject({ kind: 'user', queued: false })
+    await chats.interrupt('tab')
+    await expect.poll(() => chats.snapshot('tab')?.state.busy).toBe(false)
+    expect(hooks.filter(hook => hook === 'SessionStart')).toHaveLength(1)
+  }, 20_000)
+
+  it('does not launch a session if the tab closes while loading its environment', async () => {
+    const { chats, deps } = manager()
+    let release!: () => void
+    deps.taskEnv = () => new Promise(resolve => { release = () => resolve({}) })
+    let starts = 0
+    deps.onProcessChange = (_, running) => { if (running) starts++ }
+    await chats.attach('win', 'tab', config('codex', 'fresh-id'))
+    const sending = chats.send('tab', 'list files')
+    chats.close('tab')
+    release()
+    await sending
+    expect(starts).toBe(0)
+  })
+
   it('starts a thread, holds the approval as a card and folds the turn', async () => {
     const { chats, hooks } = manager()
     await chats.attach('win', 'tab', config('codex', 'fresh-id'))
