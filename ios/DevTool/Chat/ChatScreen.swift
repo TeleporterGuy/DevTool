@@ -282,11 +282,23 @@ struct ChatScreen: View {
         ChatTimelineRow.build(model.view?.items ?? [], expanded: expandedActivities)
     }
 
+    @ViewBuilder
+    private func transcriptStack<Rows: View>(@ViewBuilder rows: () -> Rows) -> some View {
+        if #available(iOS 18, *) {
+            // Measure the loaded messages before anchoring to the bottom. With
+            // mixed-height Markdown, lazy estimates can put the viewport past the last row.
+            VStack(alignment: .leading, spacing: 14, content: rows)
+        } else {
+            // iOS 17 relies on the bottom marker disappearing as it scrolls offscreen.
+            LazyVStack(alignment: .leading, spacing: 14, content: rows)
+        }
+    }
+
     private var transcript: some View {
         let latest = latestArtifacts
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                transcriptStack {
                     if model.view?.hasEarlier == true {
                         loadEarlierButton(proxy)
                     }
@@ -352,7 +364,7 @@ struct ChatScreen: View {
                 // Looking back up the conversation: stop following the bottom.
                 following = false
                 // After the rows an earlier page just added are laid out; again once
-                // the lazy rows on the way have measured, so the match ends up centred.
+                // the scroll position has settled, so the match ends up centred.
                 Task { @MainActor in
                     for delay in [50, 350] {
                         guard (try? await Task.sleep(for: .milliseconds(delay))) != nil, model.searchJump == jump, model.searchFocus == id else { return }
@@ -866,7 +878,7 @@ extension String {
 }
 
 /// Follow layout changes once, without restarting an animation on every token.
-/// Only a user scroll can detach the transcript. Lazy row measurements and
+/// Only a user scroll can detach the transcript. Row measurements and
 /// programmatic jumps also produce idle phases, so ignore those for intent.
 private struct TranscriptScroll: ViewModifier {
     @Binding var following: Bool
