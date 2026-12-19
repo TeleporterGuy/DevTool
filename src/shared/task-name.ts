@@ -1,4 +1,4 @@
-import type { ProjectsData } from './types'
+import type { ProjectsData, Task } from './types'
 import { mapTaskInProject } from './streams'
 
 /** How long a task name taken from a prompt may be: about what the sidebar shows. */
@@ -12,6 +12,11 @@ export function taskNameFromPrompt(text: string, max = TASK_NAME_FROM_PROMPT_MAX
   const line = text.split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).find((l) => l.length > 0) ?? ''
   if (line.length <= max) return line
   return line.slice(0, max - 1).trimEnd() + '…'
+}
+
+/** Keep the first line chosen by the task that delegated the work or proposed the draft. */
+export function shouldSuggestTaskName(task: Pick<Task, 'delegatedFrom' | 'proposedBy'>): boolean {
+  return !task.delegatedFrom && !task.proposedBy
 }
 
 /** Past this a model's title is no better than the prompt's first line, which is cut to the same length. */

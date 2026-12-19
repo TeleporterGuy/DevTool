@@ -556,7 +556,7 @@ export const TOOLS: ToolDef[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        prompt: { type: 'string', description: 'The new agent\'s first message: a complete, self-contained brief.' },
+        prompt: { type: 'string', description: 'The new agent\'s first message: a complete, self-contained brief. Use a short title on the first line, which becomes the task name.' },
         streamId: { type: 'string', description: 'A stream from list_tasks. Default: your stream.' },
         agent: { type: 'string', enum: [...AI_TAB_TYPES], description: 'The agent that does the task. Default `claude`. `codex`, `pi` and `gemini` (Antigravity) need turning on in DevTool\'s Settings.' },
         model: { type: 'string', description: 'The model it starts on, as that agent names it (Claude: an alias like `opus` or `sonnet`, or a full model id; Codex: a model id from its list, e.g. `gpt-6-luna`, or a short name like `luna` that DevTool turns into the best fitting id, and an unknown name is refused with the list; Pi: `provider/model` from its config; Antigravity: a model id from its list, e.g. `gemini-4-neon-high`). Default: the agent\'s own default.' },

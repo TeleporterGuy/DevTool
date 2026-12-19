@@ -157,7 +157,7 @@ import { statusTabs, taskStatus } from '../../shared/inbox-state'
 import { HOOK_TAB_ID_HEADER, HOOK_TOKEN_HEADER } from '../../shared/hook-protocol'
 import { suggestTaskName } from '../task-namer'
 import { suggestRunCommands, type RunCommandSuggestResult, type SuggestedRunCommand } from '../run-command-suggester'
-import { renameTaskIfStill } from '../../shared/task-name'
+import { renameTaskIfStill, shouldSuggestTaskName } from '../../shared/task-name'
 import { registerTaskNameHandlers } from '../ipc/task-names'
 import { registerTokenUsageHandlers } from '../ipc/token-usage'
 import { TokenUsageIndex } from '../token-usage-index'
@@ -2220,7 +2220,7 @@ export class HostServices {
     agent: AiTabType
     mode: string | undefined
     model?: string
-    /** The task's name; absent: one made from the prompt in the background. */
+    /** Defaults to the prompt's first line, with background naming for top-level tasks. */
     name?: string
     decorate?: (task: Task) => Task
     /** The project as committed with the new task (`taskId`): what else changes with it. */
@@ -2847,8 +2847,9 @@ export class HostServices {
   /** Main-made tasks (a phone's `task.new`, the queue): retitled once a title comes back. */
   private nameTaskInBackground(projectId: string, taskId: string, prompt: string): void {
     const project = this.projectsStore.peek().projects.find(p => p.id === projectId)
-    const from = findTaskInProject(project, taskId)?.name
-    if (from === undefined) return
+    const task = findTaskInProject(project, taskId)
+    if (!task || !shouldSuggestTaskName(task)) return
+    const from = task.name
     void this.suggestTaskName(prompt).then((name) => {
       if (!name) return
       const data = this.projectsStore.peek()
