@@ -13,8 +13,9 @@ vi.mock('../src/renderer/context/AppContext', () => ({
 }))
 
 import { resetServersStateForTests } from '../src/renderer/serversState'
-import { agentCliGate, getServerAgentClis, refreshServerAgentClis, resetAgentClisForTests, type ServerAgentClis } from '../src/renderer/agentClis'
+import { agentCliGate, getServerAgentClis, refreshServerAgentClis, resetAgentClisForTests, trackAgentInstallSpawn, type ServerAgentClis } from '../src/renderer/agentClis'
 import AgentCliMissing from '../src/renderer/components/AgentCliMissing'
+import { getBench, setBench } from '../src/renderer/components/desk/benchState'
 import { peekPendingRun } from '../src/renderer/components/terminalStartup'
 
 function server(patch: Partial<ServerStatus> = {}): ServerStatus {
@@ -41,6 +42,7 @@ function report(found: Partial<Record<'claude' | 'codex' | 'pi', boolean>>): Age
 let ptyExit: ((tabId: string, exitCode: number) => void) | null = null
 
 beforeEach(() => {
+  setBench('t', { open: false, view: 'panes' })
   addTab.mockReset()
   ptyExit = null
   ;(window as unknown as { api: Record<string, unknown> }).api = {
@@ -97,6 +99,13 @@ describe('a server\'s agent CLIs', () => {
     fireEvent.click(screen.getByText('Install'))
     expect(addTab).toHaveBeenCalledWith('p', 't', { withTab: 'claude-tab' }, 'terminal', { title: 'Install Claude Code' })
     expect(peekPendingRun('install-tab')).toContain("cmd='curl -fsSL https://claude.ai/install.sh | bash'")
+    expect(getBench('t')).toMatchObject({ open: true, view: 'panes' })
+    expect(getServerAgentClis('srvA').installs.claude?.state).toBe('starting')
+    view.rerender(<AgentCliMissing serverId="srvA" agent="claude" entry={getServerAgentClis('srvA')} projectId="p" taskId="t" tabId="claude-tab" />)
+    expect(screen.getByText(/Starting the installer/)).toBeTruthy()
+    expect(screen.getByText('Install again').hasAttribute('disabled')).toBe(true)
+    await act(async () => trackAgentInstallSpawn('install-tab', Promise.resolve()))
+    expect(peekPendingRun('install-tab')).toBeUndefined()
     expect(getServerAgentClis('srvA').installs.claude).toEqual({ tabId: 'install-tab', projectId: 'p', taskId: 't', state: 'running' })
     view.rerender(<AgentCliMissing serverId="srvA" agent="claude" entry={getServerAgentClis('srvA')} projectId="p" taskId="t" tabId="claude-tab" />)
     expect(screen.getByText(/The installer is running in the/)).toBeTruthy()
@@ -111,12 +120,36 @@ describe('a server\'s agent CLIs', () => {
     expect(getServerAgentClis('srvA').installs.claude).toMatchObject({ state: 'exited', exitCode: 0 })
   })
 
-  it('says how a failed install ended', async () => {
+  it('reveals the installer over another panel and lets a failed start be retried safely', async () => {
+    setBench('t', { open: true, view: 'run' })
+    addTab.mockReturnValueOnce({ id: 'first' }).mockReturnValueOnce({ id: 'retry' })
+    const prompt = () => <AgentCliMissing serverId="srvA" agent="codex" entry={getServerAgentClis('srvA')} projectId="p" taskId="t" tabId="codex-tab" />
+    const view = render(prompt())
+    fireEvent.click(screen.getByText('Install'))
+    expect(getBench('t')).toMatchObject({ open: true, view: 'panes' })
+    expect(peekPendingRun('first')).toContain('codex/install.sh')
+    await act(async () => trackAgentInstallSpawn('first', Promise.reject(new Error('Server disconnected'))))
+    expect(peekPendingRun('first')).toBeUndefined()
+    view.rerender(prompt())
+    expect(screen.getByText('Could not start the installer. Server disconnected')).toBeTruthy()
+    fireEvent.click(screen.getByText('Install again'))
+    ptyExit?.('first', 1)
+    expect(getServerAgentClis('srvA').installs.codex).toMatchObject({ tabId: 'retry', state: 'starting' })
+    window.dispatchEvent(new CustomEvent('tab-removed', { detail: { tabId: 'retry' } }))
+    expect(peekPendingRun('retry')).toBeUndefined()
+    view.rerender(prompt())
+    expect(screen.getByText(/installer tab was closed/)).toBeTruthy()
+    expect(screen.getByText('Install again').hasAttribute('disabled')).toBe(false)
+  })
+
+  it('says how a failed install ended even when the exit arrived before the spawn reply', async () => {
     await refreshServerAgentClis('srvA')
     addTab.mockImplementation(() => ({ id: 'install-2', type: 'terminal', title: 'Install Pi' }))
     const view = render(<AgentCliMissing serverId="srvA" agent="pi" entry={getServerAgentClis('srvA')} projectId="p" taskId="t" tabId="pi-tab" />)
     fireEvent.click(screen.getByText('Install'))
     await act(async () => { ptyExit?.('install-2', 7) })
+    await act(async () => trackAgentInstallSpawn('install-2', Promise.resolve()))
+    expect(peekPendingRun('install-2')).toBeUndefined()
     view.rerender(<AgentCliMissing serverId="srvA" agent="pi" entry={getServerAgentClis('srvA')} projectId="p" taskId="t" tabId="pi-tab" />)
     expect(screen.getByText('The installer failed with exit code 7. Its tab shows why.')).toBeTruthy()
     expect(screen.getByText('Install again')).toBeTruthy()

@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import type { AiTabType } from '../shared/types'
 import type { AgentClisReport, AgentCliStatus } from '../shared/agent-clis'
+import { takePendingRun } from './components/terminalStartup'
 import { getServersState, subscribeServersState } from './serversState'
 
 /**
@@ -19,7 +20,8 @@ export interface AgentInstallRun {
   tabId: string
   projectId: string
   taskId: string
-  state: 'running' | 'exited'
+  state: 'starting' | 'running' | 'failed' | 'exited'
+  error?: string
   exitCode?: number
 }
 
@@ -150,25 +152,44 @@ export function useAgentCliGate(serverId: string | undefined, agent: AiTabType):
   return { gate: agentCliGate(entry, agent), entry }
 }
 
-/** The installer's terminal ended: note how, then check the server again with a fresh login env. */
-function ensureExitListener(): void {
-  if (exitListening || typeof window === 'undefined') return
-  exitListening = true
-  window.api.onPtyExit((tabId, exitCode) => {
-    for (const [serverId, entry] of entries) {
-      for (const [agent, run] of Object.entries(entry.installs) as [AiTabType, AgentInstallRun][]) {
-        if (run.tabId !== tabId || run.state !== 'running') continue
-        update(serverId, { installs: { ...entryOf(serverId).installs, [agent]: { ...run, state: 'exited', exitCode } } })
-        void refreshServerAgentClis(serverId, { refreshEnv: true })
-      }
+// A fast installer may exit before the spawn reply arrives. Only a pending
+// start can become running, and an old tab must never change a retry's state.
+function updateAgentInstall(tabId: string, result:
+  | { state: 'running' }
+  | { state: 'failed'; error: string }
+  | { state: 'exited'; exitCode: number }
+): void {
+  for (const [serverId, entry] of entries) {
+    for (const [agent, run] of Object.entries(entry.installs)) {
+      if (run.tabId !== tabId || (run.state !== 'starting' && run.state !== 'running')) continue
+      if (result.state === 'running' && run.state !== 'starting') return
+      takePendingRun(tabId)
+      update(serverId, { installs: { ...entry.installs, [agent]: { ...run, ...result } } })
+      if (result.state === 'exited') void refreshServerAgentClis(serverId, { refreshEnv: true })
+      return
     }
-  })
+  }
 }
 
-/** An install of `agent` on `serverId` started in terminal tab `run.tabId`. */
-export function noteAgentInstall(serverId: string, agent: AiTabType, run: Omit<AgentInstallRun, 'state' | 'exitCode'>): void {
-  ensureExitListener()
-  update(serverId, { installs: { ...entryOf(serverId).installs, [agent]: { ...run, state: 'running' } } })
+export function trackAgentInstallSpawn(tabId: string, spawn: Promise<unknown>): void {
+  void spawn.then(
+    () => updateAgentInstall(tabId, { state: 'running' }),
+    err => updateAgentInstall(tabId, { state: 'failed', error: `Could not start the installer. ${errorText(err)}` })
+  )
+}
+
+function onTabRemoved(event: Event): void {
+  const { tabId } = (event as CustomEvent<{ tabId: string }>).detail
+  updateAgentInstall(tabId, { state: 'failed', error: 'The installer tab was closed. Check again or retry the installation.' })
+}
+
+export function noteAgentInstall(serverId: string, agent: AiTabType, run: Pick<AgentInstallRun, 'tabId' | 'projectId' | 'taskId'>): void {
+  if (!exitListening && typeof window !== 'undefined') {
+    exitListening = true
+    window.api.onPtyExit((tabId, exitCode) => updateAgentInstall(tabId, { state: 'exited', exitCode }))
+    window.addEventListener('tab-removed', onTabRemoved)
+  }
+  update(serverId, { installs: { ...entryOf(serverId).installs, [agent]: { ...run, state: 'starting' } } })
 }
 
 /** Tests: start over. */
