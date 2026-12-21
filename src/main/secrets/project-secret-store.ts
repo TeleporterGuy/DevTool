@@ -1,3 +1,4 @@
+import type { SensitivityChange, VariableSensitivity } from '../../shared/project-secrets'
 import fs from 'fs'
 import path from 'path'
 import { atomicWriteFileSync } from '../atomic-write'
@@ -31,6 +32,7 @@ import {
 interface StoredEntry {
   kind: ProjectSecretKind
   target?: string
+  nonSensitive?: string[]
   confirm: boolean
   /** base64 of the encrypted value or file. */
   data: string
@@ -55,6 +57,7 @@ export interface DecryptedProjectSecret {
   name: string
   kind: ProjectSecretKind
   target?: string
+  nonSensitive?: string[]
   confirm: boolean
   data: Buffer
 }
@@ -64,6 +67,7 @@ export interface MovedProjectSecret {
   name: string
   kind: ProjectSecretKind
   target?: string
+  nonSensitive?: string[]
   confirm: boolean
   savedAt: number
   savedBy?: string
@@ -147,7 +151,7 @@ export class ProjectSecretStore {
     if (!entry) return null
     try {
       const data = this.keys.decrypt(Buffer.from(entry.data, 'base64'), secretAad(projectId, name))
-      return { name, kind: entry.kind, ...(entry.target ? { target: entry.target } : {}), confirm: entry.confirm, data }
+      return { name, kind: entry.kind, ...(entry.target ? { target: entry.target } : {}), confirm: entry.confirm, ...(entry.nonSensitive ? { nonSensitive: entry.nonSensitive } : {}), data }
     } catch (err) {
       this.log(`projectSecrets decrypt-failed project=${projectId} name=${name} error=${err instanceof Error ? err.message : String(err)}`)
       return null
@@ -174,6 +178,24 @@ export class ProjectSecretStore {
       for (const secret of this.getAll(projectId)) out.push(...secretRedactions(secret))
     }
     return out
+  }
+
+  sensitivity(projectId: string, name: string, change?: SensitivityChange): VariableSensitivity[] {
+    const secret = this.get(projectId, name)
+    if (!secret) throw new Error('Cannot read this secret.')
+    const keys = secret.kind === 'value' ? [name] :
+      [...new Set(secretValuesInFile(secret.data.toString('utf8')).map(row => row.key).filter(validSecretName))]
+    const visible = new Set(secret.nonSensitive)
+    if (change) {
+      if (!keys.includes(change.key)) throw new Error('Unknown variable.')
+      if (change.sensitive) visible.delete(change.key)
+      else visible.add(change.key)
+      const file = this.read()
+      const entry = file.projects[projectId].secrets[name]
+      if (entry.savedAt !== change.savedAt) throw new Error('The saved value changed. Reopen project settings.')
+      this.write(withEntry(file, projectId, name, { ...entry, nonSensitive: [...visible] }))
+    }
+    return keys.map(key => ({ key, sensitive: !visible.has(key) }))
   }
 
   setConfirm(projectId: string, name: string, confirm: boolean): boolean {
@@ -209,6 +231,7 @@ export class ProjectSecretStore {
       if (!secret) continue
       out.push({
         name, kind: entry.kind, ...(entry.target ? { target: entry.target } : {}), confirm: entry.confirm,
+        ...(entry.nonSensitive ? { nonSensitive: entry.nonSensitive } : {}),
         savedAt: entry.savedAt, ...(entry.savedBy ? { savedBy: entry.savedBy } : {}), data: secret.data
       })
     }
@@ -247,6 +270,7 @@ export class ProjectSecretStore {
       entries[name] = {
         kind,
         ...(target ? { target } : {}),
+        ...(secret.nonSensitive ? { nonSensitive: secret.nonSensitive } : {}),
         confirm: secret.confirm === true,
         data: this.keys.encrypt(data, secretAad(projectId, name)).toString('base64'),
         size: data.length,
@@ -387,10 +411,11 @@ export class ProjectSecretStore {
 }
 
 /** What redaction must know of one secret: a value whole, a file's `key = value` values as `name.key`. */
-export function secretRedactions(secret: Pick<DecryptedProjectSecret, 'name' | 'kind' | 'data'>): { name: string; value: string }[] {
+export function secretRedactions(secret: Pick<DecryptedProjectSecret, 'name' | 'kind' | 'data' | 'nonSensitive'>): { name: string; value: string }[] {
   const text = secret.data.toString('utf-8')
-  if (secret.kind === 'value') return [{ name: secret.name, value: text }]
-  return secretValuesInFile(text).map(({ key, value }) => ({ name: `${secret.name}.${key}`, value }))
+  const visible = new Set(secret.nonSensitive)
+  if (secret.kind === 'value') return visible.has(secret.name) ? [] : [{ name: secret.name, value: text }]
+  return secretValuesInFile(text).filter(({ key }) => !visible.has(key)).map(({ key, value }) => ({ name: `${secret.name}.${key}`, value }))
 }
 
 function info(name: string, e: StoredEntry): ProjectSecretInfo {
@@ -434,6 +459,7 @@ function sanitize(projects: Record<string, unknown>): ProjectSecretsFile['projec
         kind: e.kind,
         ...(e.kind === 'file' ? { target: e.target } : {}),
         confirm: e.confirm === true,
+        ...(Array.isArray(e.nonSensitive) ? { nonSensitive: e.nonSensitive.filter(k => typeof k === 'string' && validSecretName(k)) } : {}),
         data: e.data,
         size: typeof e.size === 'number' ? e.size : 0,
         savedAt: typeof e.savedAt === 'number' ? e.savedAt : 0,

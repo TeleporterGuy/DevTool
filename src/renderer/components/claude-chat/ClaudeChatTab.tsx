@@ -1,3 +1,4 @@
+import MaskedRunDialog from './MaskedRunDialog'
 import { bindSecretBlocks } from './secretBlocks'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { confirmAction } from '../../confirmAction'
@@ -98,6 +99,7 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickRef = useRef(true)
   const [atBottom, setAtBottom] = useState(true)
+  const [review, setReview] = useState<{ token: string; command: string; tabId: string } | null>(null)
   const [attachError, setAttachError] = useState<string | null>(null)
   const [focus, setFocus] = useState<TimelineFocus | null>(null)
   const focusSeq = useRef(0)
@@ -320,6 +322,14 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
     return [{ name: 'artifact', description: 'Create or update an interactive preview beside this chat' }, ...commands.filter(c => c.name !== 'artifact')]
   }, [state.commands, agent])
 
+  const runCode = (target: EventTarget | null, command: string): void => {
+    if (!command.includes('[secret ')) return runBash(command)
+    const itemId = target instanceof Element ? target.closest('[data-chat-item]')?.getAttribute('data-chat-item') : null
+    if (!itemId) return void showToast('Open the original chat message to run this command.')
+    void window.api.chatReviewMasked(tabId, itemId, command)
+      .then(token => setReview({ token, command, tabId })).catch(reportError)
+  }
+
   const reportError = useCallback((err: unknown) => {
     setAttachError(err instanceof Error ? err.message : String(err))
   }, [])
@@ -503,9 +513,17 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
       style={{ display: visible ? 'flex' : 'none' }}
       data-compact={compact || undefined}
       onKeyDownCapture={() => noteAgentTabTyped(taskId, tabId)}
-      onClick={(e) => { if (handleCodeCopyClick(e.target) || handleCodeRunClick(e.target, runBash)) e.preventDefault() }}
+      onClick={(e) => { if (handleCodeCopyClick(e.target) || handleCodeRunClick(e.target, command => runCode(e.target, command))) e.preventDefault() }}
       onContextMenu={openContextMenu}
     >
+      {visible && review?.tabId === tabId && <MaskedRunDialog command={review.command}
+        onCancel={() => setReview(null)}
+        onRun={() => {
+          setReview(null)
+          markTaskInteracted(projectId, taskId, 'chat')
+          stickRef.current = true
+          void window.api.chatRunReviewed(tabId, review.token).catch(reportError)
+        }} />}
       <div className="flex-1 min-h-0 relative" hidden={compact}>
         <div className="absolute top-2 right-3 z-(--z-sticky) flex items-start gap-1.5">
           <ArtifactIndicator artifacts={artifacts} onOpen={openArtifact} onOpenExternal={openExternal} />

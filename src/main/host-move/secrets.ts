@@ -2,6 +2,7 @@ import { createHash } from 'crypto'
 import { b64uDecodeLength } from '../../../protocol/ts/encoding.ts'
 import { sealBox, sealHybridBox } from '../../../protocol/ts/seal.ts'
 import { isHomeTarget, safeSecretTarget } from '../../shared/project-secrets'
+import { validSecretName } from '../../shared/secrets'
 import type { MovedProjectSecret } from '../secrets/project-secret-store'
 
 /**
@@ -37,7 +38,7 @@ export interface MoveSecretsHost {
 interface SealedPayload {
   v: 1
   projectId: string
-  secrets: { name: string; kind: string; target?: string; confirm: boolean; savedAt: number; savedBy?: string; data: string }[]
+  secrets: { name: string; kind: string; target?: string; nonSensitive?: string[]; confirm: boolean; savedAt: number; savedBy?: string; data: string }[]
 }
 
 /** The target's public key from `move-pack`'s `sealTo`; throws on anything but 32 bytes of base64url. */
@@ -51,6 +52,7 @@ export function sealMoveSecrets(projectId: string, secrets: readonly MovedProjec
     projectId,
     secrets: secrets.map(s => ({
       name: s.name, kind: s.kind, ...(s.target ? { target: s.target } : {}), confirm: s.confirm, savedAt: s.savedAt,
+      ...(s.nonSensitive ? { nonSensitive: s.nonSensitive } : {}),
       ...(s.savedBy ? { savedBy: s.savedBy } : {}), data: s.data.toString('base64')
     }))
   }
@@ -83,6 +85,7 @@ export function openMoveSecrets(sealed: Uint8Array, open: (sealed: Uint8Array) =
       name: s.name,
       kind: s.kind,
       ...(target ? { target } : {}),
+      ...(Array.isArray(s.nonSensitive) ? { nonSensitive: s.nonSensitive.filter(k => typeof k === 'string' && validSecretName(k)) } : {}),
       confirm: s.confirm === true,
       savedAt: typeof s.savedAt === 'number' ? s.savedAt : Date.now(),
       ...(typeof s.savedBy === 'string' ? { savedBy: s.savedBy } : {}),

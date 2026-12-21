@@ -1,3 +1,4 @@
+import type { VariableSensitivity } from '../../shared/project-secrets'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { Project } from '../../shared/types'
 import {
@@ -136,7 +137,8 @@ function SecretsEditor({ projectId, hostName }: { projectId: string; hostName: s
         <Group>
           {secrets.map(secret => (
             <SecretRow
-              key={secret.name}
+              key={JSON.stringify([projectId, secret.name, secret.savedAt])}
+              projectId={projectId}
               secret={secret}
               onConfirm={(confirm) => void run(() => unwrap(window.api.projectSecretsSetConfirm(projectId, secret.name, confirm)))}
               onReplace={() => setEditing({ kind: secret.kind, replace: secret })}
@@ -199,12 +201,28 @@ function SecretsEditor({ projectId, hostName }: { projectId: string; hostName: s
   )
 }
 
-function SecretRow({ secret, onConfirm, onReplace, onDelete }: {
+function SecretRow({ projectId, secret, onConfirm, onReplace, onDelete }: {
+  projectId: string
   secret: ProjectSecretInfo
   onConfirm: (confirm: boolean) => void
   onReplace: () => void
   onDelete: () => void
 }): React.ReactElement {
+  const [variables, setVariables] = useState<VariableSensitivity[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const sensitivity = async (change?: VariableSensitivity): Promise<void> => {
+    setBusy(true)
+    setError('')
+    try {
+      const result = await unwrap(window.api.projectSecretsSensitivity(projectId, secret.name, change && { ...change, savedAt: secret.savedAt }))
+      setVariables(result.variables)
+    } catch (err) {
+      setError(ipcErrorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
   const what = secret.kind === 'file'
     ? <>File → <span className="font-mono">{secret.target}</span></>
     : 'Value'
@@ -216,6 +234,7 @@ function SecretRow({ secret, onConfirm, onReplace, onDelete }: {
           <span className="flex flex-col gap-1">
             <span>{what} · {formatSize(secret.size)} · changed {formatRelativeTime(secret.savedAt)}{secret.savedBy ? ` on ${secret.savedBy}` : ''}</span>
             <span className="flex items-center gap-3">
+              <LinkBtn disabled={busy} onClick={() => variables ? setVariables(null) : void sensitivity()}>{variables ? 'Hide sensitivity' : 'Sensitivity…'}</LinkBtn>
               <LinkBtn onClick={onReplace}>Replace…</LinkBtn>
               <InlineConfirm trigger="Delete…" prompt={`Delete ${secret.name}?`} confirmLabel="Delete" onConfirm={onDelete} />
             </span>
@@ -228,6 +247,25 @@ function SecretRow({ secret, onConfirm, onReplace, onDelete }: {
           </span>
         }
       />
+      {error && <div className="px-3 py-2 text-xs text-danger" role="alert">{error}</div>}
+      {variables && <div className="mx-3 mb-3 rounded-md bg-surface-2 p-3 text-xs">
+        <p className="text-text-muted mb-2">{variables.length
+          ? 'Non-sensitive values can appear in chat and logs. Encryption and task access stay the same. Replacing the secret resets sensitivity.'
+          : 'No environment variables found in this file.'}</p>
+        <div className="max-h-60 overflow-auto">
+          {variables.map(({ key, sensitive }) => (
+            <label key={key} className="flex items-center justify-between gap-3 py-1">
+              <span className="font-mono break-all">{key}</span>
+              <select aria-label={`Sensitivity of ${key}`} disabled={busy} value={sensitive ? 'private' : 'public'}
+                className="bg-field text-text border border-control rounded px-2 py-1"
+                onChange={e => void sensitivity({ key, sensitive: e.target.value === 'private' })}>
+                <option value="private">Sensitive</option>
+                <option value="public">Non-sensitive</option>
+              </select>
+            </label>
+          ))}
+        </div>
+      </div>}
     </div>
   )
 }

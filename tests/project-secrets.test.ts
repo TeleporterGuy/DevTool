@@ -113,6 +113,24 @@ describe('key providers', () => {
 describe('ProjectSecretStore', () => {
   const keyFile = () => new KeyFileProvider(path.join(dir, 'keys', 'secrets.key'))
 
+  it('defaults to sensitive, persists exceptions per key and resets them on replacement', () => {
+    const store = new ProjectSecretStore(dir, keyFile())
+    const file = 'REGION=test-region-1\nTOKEN=super-private-key'
+    store.setFile('p', 'env', '.env', file, { now: 1 })
+    store.setValue('p', 'PUBLIC', 'public-value', { now: 1 })
+    expect(store.sensitivity('p', 'env')).toEqual([{ key: 'REGION', sensitive: true }, { key: 'TOKEN', sensitive: true }])
+    expect(() => store.sensitivity('p', 'env', { savedAt: 1, key: 'MISSING', sensitive: false })).toThrow()
+    store.sensitivity('p', 'env', { savedAt: 1, key: 'REGION', sensitive: false })
+    store.sensitivity('p', 'PUBLIC', { savedAt: 1, key: 'PUBLIC', sensitive: false })
+    const reopened = new ProjectSecretStore(dir, keyFile())
+    expect(reopened.all()).toEqual([{ name: 'env.TOKEN', value: 'super-private-key' }])
+    expect(reopened.get('p', 'env')?.data.toString()).toBe(file)
+    reopened.sensitivity('p', 'PUBLIC', { savedAt: 1, key: 'PUBLIC', sensitive: true })
+    reopened.setFile('p', 'env', '.env', file)
+    expect(() => reopened.sensitivity('p', 'env', { savedAt: 1, key: 'REGION', sensitive: false })).toThrow(/changed/)
+    expect(reopened.all()).toHaveLength(3)
+  })
+
   it('saves values and files encrypted, lists them without values', () => {
     const store = new ProjectSecretStore(path.join(dir, 'data'), keyFile())
     store.setValue('p1', 'API_TOKEN', 'tok-123456789', { now: 5, savedBy: 'mac' })

@@ -30,7 +30,9 @@ import type { AgentChatSession } from '../agent-chat/session'
 import { CodexChatSession } from '../agent-chat/codex-session'
 import { PiChatSession } from '../agent-chat/pi-session'
 import { AcpChatSession } from '../agent-chat/acp-session'
-import { runBash, type BashSpawn } from './bash-mode'
+import { genuineRow, containsCommand, maskedCommand } from './masked-command'
+import { redactSecrets, redactionList } from '../../shared/secrets'
+import { runBash, BASH_OUTPUT_LIMIT, type BashSpawn } from './bash-mode'
 import { expandArtifactCommand, isLocalArtifact } from '../../shared/artifact-preview'
 import { artifactManifest, readArtifactFile } from './artifact-files'
 import type { ArtifactPreviewFile } from '../../shared/artifact-preview'
@@ -73,6 +75,7 @@ export interface ChatManagerDeps {
   /** argv for a non-tty `claude` on the project's host, through the master socket. */
   remoteCommand: (projectId: string, sshConfig: SshConfig, cwd: string, claudeArgs: string[], env: Record<string, string>) => RemoteCommand
   /** How to run a `!command` for this tab: its shell, locally or on the project's host. */
+  canRunMasked?: (tabId: string, name: string, value: string) => boolean
   bashSpawn: (config: ChatTabConfig, command: string, tabId: string) => BashSpawn | Promise<BashSpawn>
   /** How to run `claude <args>` outside the session (`claude auth …`), locally or on the project's host. */
   claudeSpawn: (config: ChatTabConfig, args: string[], tabId: string) => BashSpawn | Promise<BashSpawn>
@@ -134,6 +137,8 @@ interface ChatRuntime {
   seq: number
   /** Clients (windows) mounting the tab. */
   masked: Map<string, string | null>
+  genuine: WeakSet<ChatState['items'][number]>
+  review?: { clientId: string; token: string; row: ChatState['items'][number]; command: string; expires: number }
   attached: Set<string>
   listeners: Set<ChatListener>
   session: AgentChatSession | null
@@ -238,11 +243,13 @@ export class ClaudeChatManager {
   }
 
   detach(clientId: string, tabId: string): void {
-    this.runtimes.get(tabId)?.attached.delete(clientId)
+    const runtime = this.runtimes.get(tabId)
+    runtime?.attached.delete(clientId)
+    if (runtime?.review?.clientId === clientId) delete runtime.review
   }
 
   detachClient(clientId: string): void {
-    for (const runtime of this.runtimes.values()) runtime.attached.delete(clientId)
+    for (const runtime of this.runtimes.values()) this.detach(clientId, runtime.tabId)
   }
 
   /** The agent's last reply in full, from the live timeline; null when the tab has no runtime. */
@@ -388,6 +395,53 @@ export class ClaudeChatManager {
     runtime.hasTranscript = true
   }
 
+  reviewMasked(clientId: string, tabId: string, itemId: string, command: string): string {
+    const runtime = this.runtimes.get(tabId)
+    const row = runtime?.state.items.find(item => item.id === itemId)
+    if (!runtime?.attached.has(clientId) || row?.kind !== 'text' || row.streaming ||
+        !runtime.genuine.has(row) || !containsCommand(row.text, command)) {
+      throw new Error('Cannot verify this masked code block. Reopen the original conversation and try again.')
+    }
+    if (runtime.config.sshConfig) throw new Error('Masked commands are unavailable over SSH.')
+    this.resolveMasked(runtime, command)
+    const token = randomUUID()
+    runtime.review = { clientId, token, row, command, expires: Date.now() + 60_000 }
+    return token
+  }
+
+  private resolveMasked(runtime: ChatRuntime, command: string) {
+    return maskedCommand(command, name => {
+      const value = runtime.masked.get(name)
+      return value && this.deps.canRunMasked?.(runtime.tabId, name, value) ? value : null
+    })
+  }
+
+  async runReviewed(clientId: string, tabId: string, token: string): Promise<void> {
+    const runtime = this.runtimes.get(tabId)
+    const review = runtime?.review
+    const expired = new Error('Command review expired. Click Run again.')
+    if (!runtime || !review || review.clientId !== clientId || review.token !== token) throw expired
+    delete runtime.review
+    const valid = (): boolean => this.runtimes.get(tabId) === runtime && runtime.attached.has(clientId) &&
+      !runtime.config.sshConfig && runtime.state.items.includes(review.row) && review.expires > Date.now()
+    if (!valid()) throw expired
+    const { command } = review
+    const { cwd, env } = await this.deps.bashSpawn(runtime.config, command, tabId)
+    if (!valid()) throw expired
+    const { file, args, secrets } = this.resolveMasked(runtime, command)
+    const id = `bash-${randomUUID()}`
+    this.emit(runtime, { t: 'bash', id, command, at: Date.now() })
+    const result = await runBash({ file, args, cwd, env })
+    if (this.runtimes.get(tabId) !== runtime) return
+    const list = redactionList(Array.from(secrets, ([name, value]) => ({ name, value })))
+    const clean = (s: string): string => s.length >= BASH_OUTPUT_LIMIT ? '[Truncated output hidden]' : redactSecrets(s, list)
+    const done: ChatEvent = { t: 'bash-done', id, stdout: clean(result.stdout), stderr: clean(result.stderr), exitCode: result.exitCode }
+    const safe = this.deps.redact?.(done, () => {}) ?? done
+    if (safe.t !== 'bash-done') return
+    runtime.bashContext.push({ id, blocks: bashContextBlocks(command, safe.stdout, safe.stderr, result.exitCode) })
+    this.emit(runtime, safe)
+  }
+
   /**
    * `!command`: run it in the project's shell, show it in the timeline, and hand
    * command and output to Claude with the next message — the CLI's bash mode, which
@@ -396,6 +450,7 @@ export class ClaudeChatManager {
   async runBash(tabId: string, command: string): Promise<void> {
     const runtime = this.runtimes.get(tabId)
     if (!runtime) throw new Error('chat tab not attached')
+    if (command.includes('[secret ')) throw new Error('Use Run on the original code block to review masked values.')
     await runtime.ready
     const id = `bash-${randomUUID()}`
     this.emit(runtime, { t: 'bash', id, command, at: Date.now() })
@@ -819,6 +874,7 @@ export class ClaudeChatManager {
       state: emptyChatState(),
       seq: 0,
       masked: new Map(),
+      genuine: new WeakSet(),
       attached: new Set(),
       listeners: new Set(),
       session: null,
@@ -1020,6 +1076,13 @@ export class ClaudeChatManager {
     }) : raw
     const prev = runtime.state
     runtime.state = reduceChat(prev, event)
+    if (event !== raw && runtime.state.items !== prev.items) {
+      // The unredacted fold is ephemeral. Only the identity of verified rows survives.
+      const original = reduceChat(prev, raw)
+      runtime.state.items.forEach((row, i) => {
+        if (row !== prev.items[i] && genuineRow(row, original.items[i], runtime.masked)) runtime.genuine.add(row)
+      })
+    }
     if (runtime.config.agent === 'codex' && event.t === 'meta' && event.info?.permissionMode) runtime.permissionMode = event.info.permissionMode
     // After this event has gone out everywhere, so the queued send's own events follow it.
     if (runtime.queue.size > 0 && turnEnd(prev, runtime.state, event) === 'done') {

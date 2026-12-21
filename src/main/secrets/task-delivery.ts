@@ -104,6 +104,16 @@ export class TaskSecretDelivery {
     return entry ? { ...entry.env } : {}
   }
 
+  canRunMasked(target: DeliveryTarget, name: string, value: string): boolean {
+    const { store } = this.deps
+    if (!store.settings().deliver || this.gone.has(target.taskId)) return false
+    const matches = store.getAll(target.projectId).flatMap(secret => {
+      if (secret.confirm && !this.approvalsOf(target.taskId).allowed.has(secret.name)) return []
+      return secretRedactions(secret).filter(row => row.name === name)
+    })
+    return matches.length > 0 && matches.every(row => row.value === value)
+  }
+
   /** What {@link env} last made for the task, without waiting (a PTY spawn that can't). */
   envNow(taskId: string): Record<string, string> {
     const entry = this.cache.get(taskId)
@@ -202,6 +212,11 @@ export class TaskSecretDelivery {
       return empty
     }
     const approvals = this.approvalsOf(target.taskId)
+    // Learn before yielding so an in-flight delivery cannot undo a later sensitivity change.
+    for (const secret of secrets) {
+      if (secret.confirm && !approvals.allowed.has(secret.name)) continue
+      for (const { name, value } of secretRedactions(secret)) this.deps.remember(name, value)
+    }
     const result = await materializeTaskSecrets({
       configDir: this.deps.configDir,
       projectId: target.projectId,
@@ -212,11 +227,6 @@ export class TaskSecretDelivery {
       approved: approvals.allowed,
       git: this.deps.git
     })
-    const pending = new Set(result.pending)
-    for (const secret of secrets) {
-      if (pending.has(secret.name)) continue
-      for (const { name, value } of secretRedactions(secret)) this.deps.remember(name, value)
-    }
     if (result.conflicts.length > 0) {
       this.deps.log(`taskSecrets conflicts task=${target.taskId} ${result.conflicts.map(c => `${c.name}:${c.reason}`).join('; ')}`)
       this.deps.onConflicts?.(target, result.conflicts)

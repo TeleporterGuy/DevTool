@@ -9,6 +9,16 @@
  * host (`protocol/ts/seal.ts`).
  */
 
+export interface VariableSensitivity {
+  key: string
+  sensitive: boolean
+}
+
+export interface SensitivityChange extends VariableSensitivity {
+  /** A replacement must never inherit an open editor's choice. */
+  savedAt: number
+}
+
 export type ProjectSecretKind = 'value' | 'file'
 
 /** One secret as a client sees it: everything but the value. */

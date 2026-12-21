@@ -13,7 +13,7 @@ const history = sessionId === 'known'
       { role: 'user', content: 'earlier question', timestamp: 1 },
       { role: 'assistant', content: [{ type: 'toolCall', id: 'h-call', name: 'read', arguments: { path: 'notes.md' } }], stopReason: 'toolUse', timestamp: 2 },
       { role: 'toolResult', toolCallId: 'h-call', toolName: 'read', content: [{ type: 'text', text: 'notes' }], isError: false, timestamp: 3 },
-      { role: 'assistant', content: [{ type: 'text', text: 'earlier answer' }], stopReason: 'stop', timestamp: 4 }
+      { role: 'assistant', content: [{ type: 'text', text: process.env.TEST_PI_ANSWER || 'earlier answer' }], stopReason: 'stop', timestamp: 4 }
     ]
   : []
 

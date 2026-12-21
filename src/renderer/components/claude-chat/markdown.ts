@@ -1,3 +1,5 @@
+import { runnableCommand } from '../../../shared/runnable-command'
+export { runnableCommand } from '../../../shared/runnable-command'
 import { maskedCode, renderMasked } from './secretBlocks'
 import { Marked } from 'marked'
 import hljs from 'highlight.js/lib/common'
@@ -51,19 +53,6 @@ function isRunnable(text: string, lang: string | undefined): boolean {
   return text.trimStart().startsWith('!') || SHELL_LANGS.has((lang ?? '').trim().toLowerCase())
 }
 
-/**
- * The command a block's Run sends: without a leading `!` (it is already bash
- * mode) or `$ ` prompts when every line carries one.
- */
-export function runnableCommand(text: string): string {
-  let command = text.trim().replace(/^!\s*/u, '')
-  const lines = command.split('\n')
-  if (lines.every((line) => !line.trim() || /^\$\s/u.test(line))) {
-    command = lines.map((line) => line.replace(/^\$\s+/u, '')).join('\n')
-  }
-  return command.trim()
-}
-
 function ownButton(target: EventTarget | null, attr: string): HTMLElement | null {
   const button = target instanceof Element ? target.closest(`[${attr}]`) : null
   return button instanceof HTMLElement && button.getAttribute(attr) === BUTTON_TOKEN ? button : null
@@ -102,7 +91,7 @@ export function handleCodeRunClick(target: EventTarget | null, run: (command: st
   const command = runnableCommand(codeOf(button))
   if (command && button.textContent === 'Run') {
     run(command)
-    flash(button, 'Sent')
+    if (!command.includes('[secret ')) flash(button, 'Sent')
   }
   return true
 }

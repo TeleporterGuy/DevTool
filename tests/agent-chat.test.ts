@@ -519,3 +519,28 @@ it('only reveals actual unambiguous matches to attached clients of that tab', as
   chats.notice('tab', 'two.example')
   expect(chats.revealSecret('desktop', 'tab', 'DOMAIN')).toBeNull()
 })
+
+it.skipIf(process.platform === 'win32')('binds a masked Run to a genuine row, desktop and one use, then masks the output', async () => {
+  const value = 'private $(echo unsafe); *'
+  const { chats, deps, events } = manager((event, match) => redactDeep(event, [{ name: 'KEY', value }], match))
+  deps.canRunMasked = (_tab, name, actual) => name === 'KEY' && actual === value
+  const command = '/usr/bin/printf "<%s>" [secret KEY]'
+  const answer = '```bash\n' + command.replace('[secret KEY]', value) + '\n```'
+  deps.localEnv = () => ({ ...process.env, TEST_PI_ANSWER: answer })
+  await chats.attach('desktop', 'tab', config('pi', 'known'))
+  await expect.poll(() => chats.snapshot('tab')?.state.commands.length).toBe(1)
+  const row = chats.snapshot('tab')!.state.items[2]
+  expect(row).toMatchObject({ kind: 'text', text: '```bash\n' + command + '\n```' })
+  expect(() => chats.reviewMasked('other', 'tab', row.id, command)).toThrow()
+  expect(() => chats.reviewMasked('desktop', 'tab', row.id, 'echo [secret KEY]')).toThrow()
+  const token = chats.reviewMasked('desktop', 'tab', row.id, command)
+  await expect(chats.runReviewed('other', 'tab', token)).rejects.toThrow()
+  await chats.runReviewed('desktop', 'tab', token)
+  await expect(chats.runReviewed('desktop', 'tab', token)).rejects.toThrow()
+  expect(events).toContainEqual(expect.objectContaining({ t: 'bash-done', exitCode: 0, stdout: '<[secret KEY]>' }))
+  expect(JSON.stringify(events)).not.toContain(value)
+  await expect(chats.runBash('tab', command)).rejects.toThrow()
+  const stale = chats.reviewMasked('desktop', 'tab', row.id, command)
+  deps.canRunMasked = () => false
+  await expect(chats.runReviewed('desktop', 'tab', stale)).rejects.toThrow()
+})

@@ -51,6 +51,22 @@ function setup(overrides: Partial<TaskDeliveryDeps> = {}) {
 const target = (): DeliveryTarget => ({ projectId: 'p1', taskId: 't1', worktree, promptTabId: 'tab1' })
 
 describe('TaskSecretDelivery', () => {
+  it('respects approval, rotation, project boundaries and delivery for masked arguments', () => {
+    const { store, delivery } = setup()
+    const check = () => delivery.canRunMasked(target(), 'env.REGION', 'sample-region')
+    store.setFile('other', 'env', '.env', 'REGION=sample-region')
+    expect(check()).toBe(false)
+    store.setFile('p1', 'env', '.env', 'REGION=sample-region', { confirm: true })
+    expect(check()).toBe(false)
+    delivery.decide('t1', 'env', true)
+    expect(check()).toBe(true)
+    store.setSettings({ deliver: false })
+    expect(check()).toBe(false)
+    store.setSettings({ deliver: true })
+    store.setFile('p1', 'env', '.env', 'REGION=new-region')
+    expect(check()).toBe(false)
+  })
+
   it('gives a task its values and pointer vars, and learns them for redaction', async () => {
     const { store, delivery, remembered } = setup()
     store.setValue('p1', 'API_KEY', 'sk-live-123456789')

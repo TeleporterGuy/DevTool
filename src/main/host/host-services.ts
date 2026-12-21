@@ -1967,6 +1967,13 @@ export class HostServices {
         if (gone) this.taskSecrets.changed(projectId)
         return gone
       },
+      sensitivity: (projectId, name, change) => {
+        if (!change) return store.sensitivity(projectId, name)
+        const before = store.get(projectId, name)
+        const rows = store.sensitivity(projectId, name, change)
+        this.secretRequests.refreshSensitivity(before ? secretRedactions(before) : [])
+        return rows
+      },
       setConfirm: (projectId, name, confirm) => {
         const done = store.setConfirm(projectId, name, confirm)
         if (done) this.taskSecrets.changed(projectId)
@@ -2877,6 +2884,10 @@ export class HostServices {
         file: this.sshManager.getSshCommand(),
         args: this.sshManager.buildStdioSpawnArgs(projectId, sshConfig, 'claude', claudeArgs, env, cwd)
       }),
+      canRunMasked: (tabId, name, value) => {
+        const target = this.deliveryTargetOfTab(tabId)
+        return !!target && this.taskSecrets.canRunMasked(target, name, value)
+      },
       bashSpawn: async (config, command, tabId) => {
         if (config.sshConfig && config.projectId) {
           return {

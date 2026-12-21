@@ -1,3 +1,4 @@
+import type { SensitivityChange, VariableSensitivity } from '../shared/project-secrets'
 import type { ArtifactFeedback, ShareMode } from '../shared/artifact-sharing'
 import type { ArtifactPreviewFile, PublishingStatus } from '../shared/artifact-preview'
 import type { StreamRunAction, StreamRunState } from '../shared/stream-run'
@@ -324,6 +325,10 @@ const api = {
     ipcRenderer.invoke('chat-send', tabId, text, images, mode),
   chatQueue: (tabId: string, op: ChatQueueOp): Promise<boolean> => ipcRenderer.invoke('chat-queue', tabId, op),
   chatBash: (tabId: string, command: string): Promise<void> => ipcRenderer.invoke('chat-bash', tabId, command),
+  chatReviewMasked: (tabId: string, itemId: string, command: string): Promise<string> =>
+    ipcRenderer.invoke('chat-review-masked', tabId, itemId, command),
+  chatRunReviewed: (tabId: string, token: string): Promise<void> =>
+    ipcRenderer.invoke('chat-run-reviewed', tabId, token),
   chatLogin: (tabId: string, method: ChatLoginMethod): Promise<void> => ipcRenderer.invoke('chat-login', tabId, method),
   chatLoginCode: (tabId: string, code: string): Promise<void> => ipcRenderer.invoke('chat-login-code', tabId, code),
   chatLoginDismiss: (tabId: string): Promise<void> => ipcRenderer.invoke('chat-login-dismiss', tabId),
@@ -641,6 +646,8 @@ const api = {
   /** Confirm each use on or off for one secret. */
   projectSecretsSetConfirm: (projectId: string, name: string, confirm: boolean): Promise<ProjectSecretsResult> =>
     ipcRenderer.invoke('project-secrets-set-confirm', projectId, name, confirm),
+  projectSecretsSensitivity: (projectId: string, name: string, change?: SensitivityChange): Promise<ProjectSecretsResult<{ variables: VariableSensitivity[] }>> =>
+    ipcRenderer.invoke('project-secrets-sensitivity', projectId, name, change),
   /** Import from this host: credentials files on the project's host that can become file secrets. */
   projectSecretsImportCandidates: (projectId: string): Promise<ProjectSecretImportCandidate[]> =>
     ipcRenderer.invoke('project-secrets-import-candidates', projectId),

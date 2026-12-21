@@ -1,3 +1,4 @@
+import type { SensitivityChange, VariableSensitivity } from '../../shared/project-secrets'
 import type { IpcRegistrar } from './registrar'
 import { v } from './validate'
 import {
@@ -28,6 +29,7 @@ export interface ProjectSecretsIpcDeps {
   setValue(projectId: string, name: string, value: string, confirm?: boolean): ProjectSecretInfo
   setFile(projectId: string, name: string, target: string, content: Buffer, confirm?: boolean): ProjectSecretInfo
   delete(projectId: string, name: string): boolean
+  sensitivity?(projectId: string, name: string, change?: SensitivityChange): VariableSensitivity[]
   setConfirm(projectId: string, name: string, confirm: boolean): boolean
   importCandidates(projectId: string): Promise<ImportCandidate[]>
   importPicks(projectId: string, picks: ImportPick[]): Promise<ImportResult>
@@ -83,6 +85,13 @@ export function registerProjectSecretHandlers(ipc: IpcRegistrar, deps: ProjectSe
     if (!deps.delete(projectId, name)) throw new Error(`${name} is not a secret of this project.`)
     return {}
   }))
+
+  ipc.handle('project-secrets-sensitivity', [id, anyName, v.optional(v.object({ key: v.string({ pattern: SECRET_NAME_RE }), sensitive: v.boolean(), savedAt: v.number() }, 'reject'))],
+    (_ctx, projectId, name, change) => attempt(() => {
+      known(projectId)
+      if (!deps.sensitivity) throw new Error('Update the host to edit sensitivity.')
+      return { variables: deps.sensitivity(projectId, name, change) }
+    }))
 
   ipc.handle('project-secrets-set-confirm', [id, anyName, v.boolean()], (_ctx, projectId, name, confirm) => attempt(() => {
     known(projectId)
