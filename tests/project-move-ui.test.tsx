@@ -365,7 +365,8 @@ describe('a moving project takes no new work', () => {
       }),
       getNativeTheme: vi.fn().mockResolvedValue('dark'),
       sshStatus: vi.fn().mockResolvedValue('disconnected'),
-      getAgentActivity: vi.fn().mockResolvedValue({})
+      getAgentActivity: vi.fn().mockResolvedValue({}),
+      streamPrsGet: vi.fn().mockResolvedValue({ prs: {} })
     }
     ;(window as unknown as { api: unknown }).api = new Proxy(known, {
       get(target, prop: string) {

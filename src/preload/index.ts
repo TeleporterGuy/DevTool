@@ -63,6 +63,7 @@ import type { AiStatusEvent } from '../shared/ai-status'
 import type { PromptQueueRunResult } from '../shared/prompt-queue'
 import type { ScheduleRunResult, ScheduleUpdateRequest } from '../shared/schedules'
 import type { TokenUsageReport } from '../shared/token-usage'
+import type { ProjectPrs } from '../shared/stream-pr'
 import type { PlanAccount } from '../shared/plan-limits'
 import type { TaskUsageSnapshot } from '../shared/task-usage'
 import type { ChatEvent, ChatImage, ChatItem, ChatLoginMethod, ChatModelOption, ChatPromptResponse, ChatSideAnswer, ChatSnapshot } from '../shared/claude-chat'
@@ -444,6 +445,15 @@ const api = {
     const handler = (_event: Electron.IpcRendererEvent, projectId: string, streamId: string) => callback(projectId, streamId)
     ipcRenderer.on('stream-pushed', handler)
     return () => ipcRenderer.removeListener('stream-pushed', handler)
+  },
+  /** The project's streams' open PRs and their CI, as its host last checked. */
+  streamPrsGet: (projectId: string): Promise<ProjectPrs> => ipcRenderer.invoke('stream-prs-get', projectId),
+  /** Ask GitHub now. */
+  streamPrsRefresh: (projectId: string): Promise<ProjectPrs> => ipcRenderer.invoke('stream-prs-refresh', projectId),
+  onStreamPrsChanged: (callback: (projectId: string, state: ProjectPrs) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, projectId: string, state: ProjectPrs) => callback(projectId, state)
+    ipcRenderer.on('stream-prs-changed', handler)
+    return () => ipcRenderer.removeListener('stream-prs-changed', handler)
   },
   subscribePtyData: (callback: (id: string, data: string) => void): (() => void) => {
     const handler = (_e: Electron.IpcRendererEvent, id: string, data: string) => callback(id, data)

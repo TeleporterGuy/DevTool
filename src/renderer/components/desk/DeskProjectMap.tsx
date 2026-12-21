@@ -36,6 +36,9 @@ import { useDoneRowActions } from '../sidebar/doneActions'
 import { ContextMenu, type ContextMenuItem } from '../ui'
 import type { GraphSegment } from '../gitGraphLayout'
 import { aheadBehindLine, plural, projectGraph, projectHostLabel, quietFor, recentWeeks, streamAheadBehind, streamTip, type GraphRow, type ProjectGraph } from './projectMap'
+import { setOpenStreamPr, useOpenStreamPr, useProjectPrs } from '../../streamPrs'
+import type { StreamPr, StreamPrProblem } from '../../../shared/stream-pr'
+import { StreamPrChip, StreamPrDetails, StreamPrProblemNote } from './StreamPrStatus'
 import { CommitHoverDetails, DoneHoverDetails, HoverCard, TaskHoverDetails, useHoverCard } from './GraphHoverCard'
 
 const GRAPH_LIMIT = 150
@@ -149,9 +152,10 @@ function streamColor(project: Project, stream: Stream, theme: 'light' | 'dark'):
 
 /**
  * One stream above the graph: its colour (its branch's on the graph), name
- * and menu, its branch and how it stands, its commands, and + Task.
+ * and menu, its branch and how it stands, its PR and CI, its commands, and
+ * + Task. The PR's chip opens its details below the row.
  */
-function StreamRow({ project, stream, color, graph, local, folderPosture, now, runs }: {
+function StreamRow({ project, stream, color, graph, local, folderPosture, now, runs, pr, prProblem }: {
   project: Project
   stream: Stream
   color: string
@@ -160,7 +164,10 @@ function StreamRow({ project, stream, color, graph, local, folderPosture, now, r
   folderPosture: GitPostureResult | null
   now: number
   runs: readonly StreamRunState[]
+  pr?: StreamPr
+  prProblem?: StreamPrProblem
 }): React.ReactElement {
+  const prOpen = useOpenStreamPr() === stream.id
   const [menu, setMenu] = useState<EntityMenuTarget | null>(null)
   const ownPosture = useGitPosture(local && stream.workspace ? streamDirectory(project, stream) : '', local && !!stream.workspace, project.id)
   const posture = stream.workspace ? ownPosture : folderPosture
@@ -208,12 +215,15 @@ function StreamRow({ project, stream, color, graph, local, folderPosture, now, r
           <MoreHorizontal size={14} />
         </button>
       </div>
-      <div className="flex-1 min-w-[220px] flex flex-col gap-0.5 text-xs text-text-muted">
+      {/* Beside a PR chip the branch gives way first, so the row stays one line. */}
+      <div className={`flex-1 ${pr ? 'min-w-[130px]' : 'min-w-[220px]'} flex flex-col gap-0.5 text-xs text-text-muted`}>
         <span className="font-mono truncate" title={stream.workspace?.worktreePath ?? project.directory}>
           {branch && <>⎇ {branch} · </>}{stream.workspace ? 'own worktree' : 'project folder'}
         </span>
         {state.length > 0 && <span className="truncate">{state.join(' · ')}</span>}
       </div>
+      {pr && <StreamPrChip pr={pr} open={prOpen} onClick={() => setOpenStreamPr(prOpen ? null : stream.id)} />}
+      {!pr && prProblem && stream.isMain && <StreamPrProblemNote problem={prProblem} />}
       <StreamCommands project={project} stream={stream} runs={runs} />
       <button
         type="button"
@@ -224,6 +234,7 @@ function StreamRow({ project, stream, color, graph, local, folderPosture, now, r
       >
         <Plus size={12} /> Task
       </button>
+      {pr && prOpen && <StreamPrDetails projectId={project.id} pr={pr} />}
       <EntityMenuPopup menu={menu} onClose={() => setMenu(null)} />
     </div>
   )
@@ -538,6 +549,7 @@ export default function DeskProjectMap({ projectId }: { projectId: string }): Re
   const statuses = useAllTabStatuses()
   const statusSince = useAllTabStatusSince()
   const allRuns = useAllStreamRuns(project ? [project.id] : [])
+  const prs = useProjectPrs(projectId, !!project && !project.ssh && !isShellCommandProject(project))
   const [now, setNow] = useState(() => Date.now())
   const [history, setHistory] = useState(false)
   const archive = useProjectArchive(project?.id ?? null, !!project)
@@ -650,6 +662,8 @@ export default function DeskProjectMap({ projectId }: { projectId: string }): Re
           folderPosture={posture}
           now={now}
           runs={runsByStream.get(stream.id) ?? []}
+          pr={prs.prs[stream.id]}
+          prProblem={prs.problem}
         />
       ))}
       <div className="px-6 py-2"><ArchivedStreamsLine project={project} /></div>

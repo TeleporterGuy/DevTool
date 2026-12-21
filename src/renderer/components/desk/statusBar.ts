@@ -3,7 +3,8 @@ import { formatScore, JUDGE_LABEL } from '../../../shared/loop'
 import type { ServerStatus } from '../../../shared/servers'
 import type { MobileState } from '../../../shared/mobile'
 import { streamRunTask } from '../../../shared/stream-run'
-import type { InboxApp } from '../inbox'
+import { streamPrResultKey, streamPrShort, type ProjectPrs, type StreamPr } from '../../../shared/stream-pr'
+import { formatRelativeAge, type InboxApp } from '../inbox'
 
 /**
  * The desk's status bar (change 7 of the redesign), one quiet line along the
@@ -176,6 +177,46 @@ export function runningLoops(projects: readonly Project[]): DockLoop[] {
     }
   }
   return loops
+}
+
+/** A stream's PR whose CI the run dock shows. */
+export interface DockPr {
+  project: Project
+  stream: Stream
+  pr: StreamPr
+}
+
+/** How long a finished CI that has nothing for you stays in the dock. */
+const PR_SHOWN_MS = 2 * 60 * 60_000
+/** CI going longer than this isn't watched any more (it may wait for an approval). */
+const PR_RUNNING_MS = 6 * 60 * 60_000
+
+/**
+ * The PRs the run dock lists, in the projects' order: CI under way, a new
+ * failure until it is dismissed, and any other result for a while after it ended.
+ */
+export function dockPrs(
+  projects: readonly Project[], prs: Readonly<Record<string, ProjectPrs>>, dismissed: ReadonlySet<string>, now: number
+): DockPr[] {
+  const out: DockPr[] = []
+  for (const project of projects) {
+    for (const stream of project.streams ?? []) {
+      const pr = prs[project.id]?.prs[stream.id]
+      if (!pr || pr.ci === 'none') continue
+      const shown = pr.ci === 'running' ? now - (pr.startedAt ?? now) < PR_RUNNING_MS
+        : !dismissed.has(streamPrResultKey(pr)) && (pr.ci === 'new' || (pr.endedAt !== undefined && now - pr.endedAt < PR_SHOWN_MS))
+      if (shown) out.push({ project, stream, pr })
+    }
+  }
+  return out
+}
+
+/** The row's second line: "Running · 1 of 4 done · 4m", "Failed · nothing new failing · 7m ago". */
+export function dockPrLine(pr: StreamPr, now: number): string {
+  const ago = (from: number | undefined): string[] => from === undefined ? [] : [formatRelativeAge(now - from)]
+  if (pr.ci === 'running') return ['Running', streamPrShort(pr), ...ago(pr.startedAt).filter(age => age !== 'now')].join(' · ')
+  const ended = ago(pr.endedAt).map(age => age === 'now' ? 'just now' : `${age} ago`)
+  return [...(pr.ci === 'known' || pr.ci === 'new' ? ['Failed'] : []), streamPrShort(pr), ...ended].join(' · ')
 }
 
 /** One round of a loop's progress bar. */

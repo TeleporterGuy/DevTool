@@ -1,5 +1,6 @@
 import { DEFAULT_MOBILE_CONFIG, type MobileConfig } from './mobile'
 import type { OutputStyle } from './output-style'
+import type { TaskPrAlert } from './stream-pr'
 
 export type TabType = 'terminal' | 'browser' | 'claude' | 'claude-chat' | 'codex' | 'codex-chat' | 'pi' | 'pi-chat' | 'gemini' | 'gemini-chat' | 'diff' | 'editor' | 'notebook' | 'note'
 
@@ -308,6 +309,8 @@ export interface Task {
   landedCommits?: string[]
   /** Autopilot (desk redesign decision 7): main takes the task from its first turn to Done by itself. */
   autopilot?: TaskAutopilot
+  /** Its stream's PR has a CI failure of its own (`stream-prs.ts`): the task needs you. Main's to set. */
+  prAlert?: TaskPrAlert
   /**
    * Queued from the same-folder warning: the task waits (listed as snoozed) until
    * no other agent works in its folder, then main sends it `prompt`

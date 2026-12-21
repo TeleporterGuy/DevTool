@@ -1,0 +1,446 @@
+import { isShellCommandProject, type Project, type ProjectsData, type Task } from '../shared/types'
+import { mapTaskInProject } from '../shared/streams'
+import { lastActivityAt } from '../shared/inbox-state'
+import { inboxWithEvent } from '../shared/inbox-transitions'
+import { streamPrAlertText, streamPrKey, type ProjectPrs, type StreamPr, type StreamPrJob, type StreamPrProblem } from '../shared/stream-pr'
+import type { GhFailure, GhRunner } from './gh-runner'
+import type { GitRunner } from './git-runner'
+import { ciOfJobs, compareWithBase, jobsOfRollup, type Comparison, type PrJob, type RollupEntry } from './pr-ci'
+import { locateStreamBranch, pushTarget } from './stream-push'
+
+/**
+ * The open PR of each stream's branch and its CI, asked from GitHub through
+ * `gh`: often while CI runs or right after a push, rarely otherwise.
+ *
+ * A PR is a stream's when it comes from the branch the stream pushes to, or
+ * when its head commit is on the stream's branch: an agent may push the branch
+ * under another name. Only PRs from the project's own remotes count, looked for
+ * in those repositories and the ones they were forked from.
+ */
+
+export interface StreamPrsDeps {
+  peek(): ProjectsData
+  git: GitRunner
+  gh: GhRunner
+  /** A project's PRs changed. */
+  onChange(projectId: string, state: ProjectPrs): void
+  /** GitHub answered for these streams: their PR, or none. `commits` are the PR's own, as far as git has them. */
+  onChecked(projectId: string, checked: readonly CheckedStream[]): void
+  /** Leave the project alone for now (it is moving to another host). */
+  paused?(projectId: string): boolean
+  now?(): number
+  log?(message: string): void
+}
+
+export interface CheckedStream {
+  streamId: string
+  pr: StreamPr | null
+  commits: readonly string[]
+}
+
+const LOOP_MS = 10_000
+const FIRST_MS = 8_000
+const FAST_MS = 30_000
+const SLOW_MS = 5 * 60_000
+/** No GitHub remote: remotes rarely change. */
+const NO_REPO_MS = 30 * 60_000
+/** After a push, a new commit's checks take a moment to appear. */
+const EXPECT_MS = 3 * 60_000
+/** CI running longer than this is looked at rarely. */
+const LONG_RUN_MS = 60 * 60_000
+/** An agent's turn ended: look again, unless we just did. */
+const TURN_GAP_MS = 45_000
+/** How far back a PR's head is looked for on a stream's branch. */
+const HISTORY = 200
+
+const PR_FIELDS = 'number,title,url,isDraft,isCrossRepository,headRefName,headRefOid,headRepositoryOwner,baseRefName,baseRefOid'
+
+interface ListedPr {
+  number: number
+  title: string
+  url: string
+  isDraft: boolean
+  isCrossRepository: boolean
+  headRefName: string
+  headRefOid: string
+  headRepositoryOwner: { login?: string } | null
+  baseRefName: string
+  baseRefOid: string
+}
+
+/** `owner/name` of a github.com remote URL (https, ssh or scp-like); null for anything else. */
+export function githubRepoOf(url: string): string | null {
+  const match = /^(?:https?:\/\/(?:[^@/]+@)?github\.com\/|(?:ssh:\/\/)?git@(?:ssh\.)?github\.com(?::\d+)?[:/])([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(url.trim())
+  return match ? `${match[1]}/${match[2]}` : null
+}
+
+interface StreamTip {
+  streamId: string
+  /** `owner:branch` a push goes to, lower case owner. */
+  pushesTo: string | null
+  /** The branch's latest commits, newest first. */
+  commits: string[]
+}
+
+const headOf = (pr: ListedPr): string => `${(pr.headRepositoryOwner?.login ?? '').toLowerCase()}:${pr.headRefName}`
+
+/** Gives each PR to one stream at most: by the branch it comes from, else to the stream whose branch has its head nearest the tip. */
+export function matchPrs<T extends ListedPr>(prs: readonly T[], streams: readonly StreamTip[]): Map<string, T> {
+  const out = new Map<string, T>()
+  const taken = new Set<T>()
+  const give = (streamId: string, pr: T): void => {
+    if (out.has(streamId) || taken.has(pr)) return
+    out.set(streamId, pr)
+    taken.add(pr)
+  }
+  for (const stream of streams) {
+    const named = prs.filter(pr => headOf(pr) === stream.pushesTo).sort((a, b) => b.number - a.number)[0]
+    if (named) give(stream.streamId, named)
+  }
+  const near = streams.flatMap((stream, order) => prs.map(pr => ({ stream, pr, order, depth: stream.commits.indexOf(pr.headRefOid) })))
+    .filter(candidate => candidate.depth >= 0)
+    .sort((a, b) => a.depth - b.depth || a.order - b.order || b.pr.number - a.pr.number)
+  for (const { stream, pr } of near) give(stream.streamId, pr)
+  return out
+}
+
+const publicJob = ({ workflow: _workflow, jobId: _jobId, ...job }: PrJob): StreamPrJob => job
+
+export class StreamPrs {
+  private readonly states = new Map<string, ProjectPrs>()
+  private readonly due = new Map<string, number>()
+  private readonly checkedAt = new Map<string, number>()
+  private readonly expectUntil = new Map<string, number>()
+  private readonly inFlight = new Map<string, Promise<void>>()
+  /** Settled comparisons, by PR head and failed jobs. */
+  private readonly compared = new Map<string, Comparison>()
+  /** When each PR head was first seen: a fresh one's checks are about to appear. */
+  private readonly headSeen = new Map<string, number>()
+  /** The repository a repo was forked from; null for none. */
+  private readonly parents = new Map<string, string | null>()
+  private timer: ReturnType<typeof setTimeout> | null = null
+  private stopped = false
+  private ticking = false
+
+  constructor(private readonly deps: StreamPrsDeps) {}
+
+  start(): void {
+    this.stopped = false
+    this.schedule(FIRST_MS)
+  }
+
+  stop(): void {
+    this.stopped = true
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = null
+  }
+
+  /** What is known now; asks GitHub in the background when that is missing or old. */
+  get(projectId: string): ProjectPrs {
+    if (this.now() - (this.checkedAt.get(projectId) ?? 0) > 60_000) this.soon(projectId, 0)
+    return this.states.get(projectId) ?? { prs: {} }
+  }
+
+  /** The stream was pushed: look now, and keep looking while its checks appear. */
+  pushed(projectId: string): void {
+    this.expectUntil.set(projectId, this.now() + EXPECT_MS)
+    this.soon(projectId, 3_000)
+  }
+
+  /** An agent of the project ended its turn: it may have pushed or opened a PR. */
+  turnEnded(projectId: string): void {
+    if (this.now() - (this.checkedAt.get(projectId) ?? 0) >= TURN_GAP_MS) this.soon(projectId, 2_000)
+  }
+
+  /** Asks GitHub now (the details' Refresh); resolves with what it said. */
+  async refresh(projectId: string): Promise<ProjectPrs> {
+    let running = this.inFlight.get(projectId)
+    if (!running) {
+      running = this.check(projectId)
+        .catch((err: unknown) => { this.deps.log?.(`streamPrs failed project=${projectId} ${String(err)}`) })
+        .finally(() => { this.inFlight.delete(projectId) })
+      this.inFlight.set(projectId, running)
+    }
+    await running
+    return this.states.get(projectId) ?? { prs: {} }
+  }
+
+  /** Looks at every project whose time has come (the timer, or a test). */
+  async tick(): Promise<void> {
+    if (this.ticking || this.stopped) return
+    this.ticking = true
+    try {
+      const projects = this.deps.peek().projects
+      const known = new Set(projects.map(project => project.id))
+      for (const id of [...this.states.keys()]) if (!known.has(id)) this.states.delete(id)
+      for (const project of projects) {
+        if (this.stopped) return
+        if (!this.eligible(project) || (this.due.get(project.id) ?? 0) > this.now()) continue
+        await this.refresh(project.id)
+      }
+    } finally {
+      this.ticking = false
+    }
+  }
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)()
+  }
+
+  private soon(projectId: string, delay: number): void {
+    const at = this.now() + delay
+    if ((this.due.get(projectId) ?? 0) > at) this.due.set(projectId, at)
+    if (this.timer) this.schedule(Math.max(delay, 50))
+  }
+
+  private schedule(delay: number): void {
+    if (this.stopped) return
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = setTimeout(() => { void this.tick().finally(() => this.schedule(LOOP_MS)) }, delay)
+    this.timer.unref?.()
+  }
+
+  private eligible(project: Project): boolean {
+    return !project.ssh && !isShellCommandProject(project) && !!project.directory && !this.deps.paused?.(project.id)
+  }
+
+  private async check(projectId: string): Promise<void> {
+    const project = this.deps.peek().projects.find(candidate => candidate.id === projectId)
+    if (!project || !this.eligible(project)) return
+    const now = this.now()
+    this.checkedAt.set(projectId, now)
+    this.due.set(projectId, now + SLOW_MS)
+
+    const remotes = await this.githubRemotes(project.directory)
+    if (remotes.size === 0) {
+      this.due.set(projectId, now + NO_REPO_MS)
+      this.publish(projectId, { prs: {} })
+      return
+    }
+    const own = new Set(remotes.values())
+    const listed = await this.openPrs(own)
+    if (!listed.ok) {
+      // Offline or a hiccup: what was known stays, and is dated by `checkedAt`.
+      const problem: StreamPrProblem | null = listed.failure === 'missing' ? 'no-gh' : listed.failure === 'signed-out' ? 'signed-out' : null
+      if (problem) this.publish(projectId, { prs: {}, problem })
+      return
+    }
+    const owners = new Set([...own].map(repo => repo.split('/')[0].toLowerCase()))
+    const prs = listed.prs.filter(pr => owners.has((pr.headRepositoryOwner?.login ?? '').toLowerCase()))
+    const tips = prs.length === 0 ? [] : await this.streamTips(project, remotes)
+    const matched = matchPrs(prs, tips)
+
+    const before = this.states.get(projectId)?.prs ?? {}
+    const next: Record<string, StreamPr> = {}
+    const checked: CheckedStream[] = []
+    let retry = false
+    for (const stream of project.streams) {
+      const pr = matched.get(stream.id)
+      if (!pr) {
+        checked.push({ streamId: stream.id, pr: null, commits: [] })
+        continue
+      }
+      const status = await this.status(pr)
+      if (!status) {
+        if (before[stream.id]) next[stream.id] = before[stream.id]
+        retry = true
+        continue
+      }
+      next[stream.id] = status
+      const commits = tips.find(tip => tip.streamId === stream.id)?.commits ?? []
+      checked.push({ streamId: stream.id, pr: status, commits: await this.ownCommits(project.directory, pr, commits) })
+    }
+    // Pushed or moved while GitHub answered: this answer is about what was there before.
+    if (this.stopped || !this.deps.peek().projects.some(candidate => candidate.id === projectId)) return
+    this.publish(projectId, { prs: next })
+    this.deps.onChecked(projectId, checked)
+    this.due.set(projectId, Math.min(this.due.get(projectId) ?? Infinity, this.now() + this.interval(projectId, Object.values(next), retry)))
+  }
+
+  private interval(projectId: string, prs: readonly StreamPr[], retry: boolean): number {
+    const now = this.now()
+    const live = prs.some(pr => pr.ci === 'running'
+      ? now - (pr.startedAt ?? now) < LONG_RUN_MS
+      : pr.ci === 'none' && now - (this.headSeen.get(`${streamPrKey(pr)}@${pr.headSha}`) ?? 0) < EXPECT_MS)
+    return live || retry || (this.expectUntil.get(projectId) ?? 0) > now ? FAST_MS : SLOW_MS
+  }
+
+  private publish(projectId: string, state: ProjectPrs): void {
+    const before = this.states.get(projectId)
+    this.states.set(projectId, state)
+    const bare = (value: ProjectPrs | undefined): string => JSON.stringify(value ?? { prs: {} })
+    if (bare(before) !== bare(state)) this.deps.onChange(projectId, state)
+  }
+
+  /** The project's github.com remotes: name → `owner/name`. */
+  private async githubRemotes(cwd: string): Promise<Map<string, string>> {
+    const out = new Map<string, string>()
+    const result = await this.deps.git.run(['remote', '-v'], { cwd })
+    if (result.code !== 0) return out
+    for (const line of result.stdout.split('\n')) {
+      const [name, url, kind] = line.split(/\s+/)
+      const repo = kind === '(fetch)' ? githubRepoOf(url) : null
+      if (name && repo) out.set(name, repo)
+    }
+    return out
+  }
+
+  /** The open PRs of `repos` and of what they were forked from. Fails only when no repository answered. */
+  private async openPrs(repos: ReadonlySet<string>): Promise<{ ok: true; prs: ListedPr[] } | { ok: false; failure: GhFailure }> {
+    const places = new Set(repos)
+    for (const repo of repos) {
+      if (!this.parents.has(repo)) {
+        const parent = await this.deps.gh.run(['api', `repos/${repo}`, '--jq', '.parent.full_name // ""'])
+        if (parent.ok) this.parents.set(repo, parent.stdout.trim() || null)
+        else if (parent.failure === 'missing' || parent.failure === 'signed-out') return { ok: false, failure: parent.failure }
+      }
+      const parent = this.parents.get(repo)
+      if (parent) places.add(parent)
+    }
+    const answers = await Promise.all([...places].map(repo =>
+      this.deps.gh.run(['pr', 'list', '-R', repo, '--state', 'open', '--limit', '100', '--json', PR_FIELDS])))
+    const byUrl = new Map<string, ListedPr>()
+    for (const answer of answers) {
+      if (!answer.ok) {
+        // A repository this login can't see has no PRs for us; anything else may hide one.
+        if (answer.failure !== 'not-found') return { ok: false, failure: answer.failure }
+        continue
+      }
+      try {
+        for (const pr of JSON.parse(answer.stdout) as ListedPr[]) byUrl.set(pr.url, pr)
+      } catch {
+        return { ok: false, failure: 'failed' }
+      }
+    }
+    return { ok: true, prs: [...byUrl.values()] }
+  }
+
+  private async streamTips(project: Project, remotes: ReadonlyMap<string, string>): Promise<StreamTip[]> {
+    const tips: StreamTip[] = []
+    for (const stream of project.streams) {
+      const at = await locateStreamBranch({ projects: { peek: () => this.deps.peek() }, runner: this.deps.git }, project.id, stream.id)
+      if (typeof at === 'string') continue
+      const to = await pushTarget(this.deps.git, at.cwd, at.branch)
+      const repo = to.remote ? remotes.get(to.remote) : undefined
+      const log = await this.deps.git.run(['rev-list', `--max-count=${HISTORY}`, `refs/heads/${at.branch}`], { cwd: at.cwd })
+      tips.push({
+        streamId: stream.id,
+        pushesTo: repo ? `${repo.split('/')[0].toLowerCase()}:${to.remoteBranch}` : null,
+        commits: log.code === 0 ? log.stdout.split('\n').filter(Boolean) : []
+      })
+    }
+    return tips
+  }
+
+  /** The PR's own commits on the stream's branch: from its head down to its base, as far as git here has both. */
+  private async ownCommits(cwd: string, pr: ListedPr, commits: readonly string[]): Promise<string[]> {
+    if (!commits.includes(pr.headRefOid)) return []
+    const result = await this.deps.git.run(['rev-list', `--max-count=${HISTORY}`, pr.headRefOid, '--not', pr.baseRefOid], { cwd })
+    return result.code === 0 ? result.stdout.split('\n').filter(Boolean) : [pr.headRefOid]
+  }
+
+  /** The PR with its checks, its failures compared once CI is through; null when GitHub didn't answer. */
+  private async status(listed: ListedPr): Promise<StreamPr | null> {
+    const repo = /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(listed.url)?.[1]
+    if (!repo) return null
+    const answer = await this.deps.gh.run(['pr', 'view', String(listed.number), '-R', repo, '--json', 'headRefOid,statusCheckRollup'])
+    if (!answer.ok) return null
+    let view: { headRefOid: string; statusCheckRollup: RollupEntry[] | null }
+    try {
+      view = JSON.parse(answer.stdout) as typeof view
+    } catch {
+      return null
+    }
+    const headSha = view.headRefOid || listed.headRefOid
+    const seenKey = `${repo}#${listed.number}@${headSha}`
+    if (!this.headSeen.has(seenKey)) this.headSeen.set(seenKey, this.now())
+
+    const jobs = jobsOfRollup(view.statusCheckRollup ?? [])
+    const base = {
+      repo,
+      number: listed.number,
+      title: listed.title,
+      url: listed.url,
+      isDraft: listed.isDraft,
+      head: `${listed.headRepositoryOwner?.login ?? ''}:${listed.headRefName}`,
+      fromFork: listed.isCrossRepository,
+      baseBranch: listed.baseRefName,
+      headSha,
+      checkedAt: this.now()
+    }
+    const starts = jobs.flatMap(job => job.startedAt ?? [])
+    const ends = jobs.flatMap(job => job.endedAt ?? [])
+    const times = {
+      ...(starts.length > 0 ? { startedAt: Math.min(...starts) } : {}),
+      ...(ends.length > 0 && jobs.every(job => job.state !== 'running') ? { endedAt: Math.max(...ends) } : {})
+    }
+    const ci = ciOfJobs(jobs)
+    if (ci) return { ...base, ...times, ci, jobs: jobs.map(publicJob) }
+
+    const key = `${seenKey}:${jobs.filter(job => job.state === 'failed').map(job => job.url ?? job.name).sort().join(' ')}`
+    let comparison = this.compared.get(key)
+    if (!comparison) {
+      comparison = await compareWithBase(this.deps.gh, { repo, baseOid: listed.baseRefOid, headSha, jobs })
+      this.deps.log?.(`streamPrs compared pr=${repo}#${listed.number} head=${headSha.slice(0, 7)} base=${comparison.baseSha?.slice(0, 7) ?? '-'} ci=${comparison.ci}${comparison.note ? ` note=${comparison.note}` : ''}`)
+      if (!comparison.retry) this.compared.set(key, comparison)
+    }
+    return {
+      ...base,
+      ...times,
+      ci: comparison.ci,
+      jobs: comparison.jobs.map(publicJob),
+      ...(comparison.baseSha ? { baseSha: comparison.baseSha } : {}),
+      ...(comparison.note ? { compareNote: comparison.note } : {})
+    }
+  }
+}
+
+// ---- the Inbox: a new failure puts the PR's task under Needs you ---------------
+
+/** A failure older than this when DevTool first sees it doesn't call for you. */
+const ALERT_FRESH_MS = 24 * 60 * 60_000
+
+/**
+ * The open task a PR's failure belongs to: the one that landed its latest
+ * commit, else, of the tasks working right in the stream's folder, the one
+ * last active. Null when neither is open (the run dock still shows the failure).
+ */
+export function taskOfPr(tasks: readonly Task[], commits: readonly string[]): Task | null {
+  const open = tasks.filter(task => !task.draft && !task.queued && !task.judgeOf)
+  for (const commit of commits) {
+    const landed = open.find(task => task.landedCommits?.includes(commit))
+    if (landed) return landed
+  }
+  const here = open.filter(task => !task.workspace && lastActivityAt(task) > 0)
+  return here.sort((a, b) => lastActivityAt(b) - lastActivityAt(a))[0] ?? null
+}
+
+/** `data` with the streams' tasks' alerts brought in line with their PRs; `data` itself when nothing changed. */
+export function syncPrAlerts(data: ProjectsData, projectId: string, checked: readonly CheckedStream[], now: number): ProjectsData {
+  const at = data.projects.findIndex(project => project.id === projectId)
+  if (at < 0) return data
+  let project = data.projects[at]
+  for (const { streamId, pr, commits } of checked) {
+    const stream = project.streams.find(candidate => candidate.id === streamId)
+    if (!stream) continue
+    const current = (task: Task): boolean => !!pr && (pr.ci === 'new' || pr.ci === 'unknown')
+      && task.prAlert?.pr === streamPrKey(pr) && task.prAlert.headSha === pr.headSha
+    let alerted = false
+    for (const task of stream.tasks) {
+      if (!task.prAlert) continue
+      if (current(task)) alerted = true
+      else {
+        project = mapTaskInProject(project, task.id, ({ prAlert: _prAlert, ...rest }) => rest)
+      }
+    }
+    if (pr?.ci !== 'new' || alerted || now - (pr.endedAt ?? now) > ALERT_FRESH_MS) continue
+    const task = taskOfPr(stream.tasks, commits)
+    if (!task) continue
+    const prAlert = { pr: streamPrKey(pr), headSha: pr.headSha, text: streamPrAlertText(pr), at: now }
+    project = mapTaskInProject(project, task.id, current => ({
+      ...current, prAlert, inbox: inboxWithEvent(current.inbox ?? {}, now, 'attention', false)
+    }))
+  }
+  if (project === data.projects[at]) return data
+  return { ...data, projects: data.projects.map((candidate, i) => i === at ? project : candidate) }
+}
