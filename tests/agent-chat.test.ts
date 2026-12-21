@@ -208,7 +208,8 @@ describe('codex chat session', () => {
     await expect.poll(() => chats.snapshot('tab')?.state.process).toBe('running')
     const ready = chats.snapshot('tab')?.state
     expect(ready?.info).toMatchObject({ agent: 'codex', sessionId: 'thread-new', permissionMode: 'ask-review', autoReview: true })
-    expect(ready?.models).toEqual([{
+    // Codex answers model/list after it runs.
+    await expect.poll(() => chats.snapshot('tab')?.state.models).toEqual([{
       value: 'gpt-x', displayName: 'GPT X', description: 'fast', supportedEffortLevels: ['low', 'high'],
       defaultEffort: 'medium', isDefault: true, serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x speed' }]
     }])

@@ -91,9 +91,6 @@ class SpyRunner implements GitRunner {
   }
 }
 
-/** A resumed landing runs a dozen gits or more, each many times slower to start on Windows. */
-const LANDS = { timeout: 10_000 }
-
 const chatTab = (id: string) => ({ id, type: 'claude-chat' as const, title: 'Claude', sessionId: `s-${id}` })
 
 describe('TaskLandingManager', () => {
@@ -393,7 +390,7 @@ describe('TaskLandingManager', () => {
     execFileSync('git', ['-C', ws.worktreePath, 'rebase', '--continue'], { env: { ...process.env, GIT_EDITOR: 'true' }, stdio: 'pipe' })
     activity.set('tab-t1', null)
 
-    await expect.poll(() => resumed.length, LANDS).toBe(1)
+    await expect.poll(() => resumed.length).toBe(1)
     expect(resumed[0]).toEqual({ taskId: 't1', intent: 'close', result: { status: 'landed' } })
     expect(read(streamPath, 'a.txt')).toBe('fixed\n')
     expect(taskOf('t1')?.landing).toBeUndefined()
@@ -415,7 +412,7 @@ describe('TaskLandingManager', () => {
     commitAll(streamPath, 'stream edits a again')
     activity.set('tab-t1', null)
 
-    await expect.poll(() => resumed.length, LANDS).toBe(1)
+    await expect.poll(() => resumed.length).toBe(1)
     expect(resumed[0].result).toEqual({ status: 'conflict', files: ['a.txt'] })
     expect(taskOf('t1')?.landing?.state).toBe('conflict')
     expect(taskOf('t1')?.landing?.message).toContain('moved on meanwhile')
@@ -436,7 +433,7 @@ describe('TaskLandingManager', () => {
 
     activity.set('tab-t1', 'working')
     activity.set('tab-t1', null)
-    await expect.poll(() => taskOf('t1')?.landing?.state, LANDS).toBe('conflict')
+    await expect.poll(() => taskOf('t1')?.landing?.state).toBe('conflict')
     expect(resumed).toEqual([])
   })
 
@@ -481,7 +478,7 @@ describe('TaskLandingManager', () => {
     activity.set('tab-t1', null)
 
     // Both sides edited a.txt, so the rebase onto the commit conflicts: back to the agent as a conflict.
-    await expect.poll(() => resumed.length, LANDS).toBe(1)
+    await expect.poll(() => resumed.length).toBe(1)
     expect(resumed[0].result).toEqual({ status: 'conflict', files: ['a.txt'] })
     expect(read(streamPath, 'a.txt')).toBe('stream wip\n')
   })
@@ -503,7 +500,7 @@ describe('TaskLandingManager', () => {
     commitAll(streamPath, 'same change')
     activity.set('tab-t1', null)
 
-    await expect.poll(() => resumed.length, LANDS).toBe(1)
+    await expect.poll(() => resumed.length).toBe(1)
     expect(resumed[0].result.status).toMatch(/landed|nothing/)
     expect(taskOf('t1')?.landing).toBeUndefined()
   })

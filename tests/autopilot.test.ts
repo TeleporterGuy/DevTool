@@ -310,7 +310,7 @@ describe('AutopilotRunner', () => {
     startWith({ phase: 'working' }, { ownWorktree: false })
     const head = git(repo, 'rev-parse', 'HEAD').trim()
     // Read by a git of its own, which takes as long as it takes.
-    await expect.poll(() => taskOf()?.autopilot?.base, { timeout: 5000 }).toBe(head)
+    await expect.poll(() => taskOf()?.autopilot?.base).toBe(head)
     // The agent commits in the folder: still the task's work.
     fs.writeFileSync(path.join(repo, 'b.txt'), 'new\n')
     git(repo, 'add', '-A')
