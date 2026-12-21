@@ -32,6 +32,7 @@ import {
 import { chatCommands, codexPermissionsView } from '../src/main/mobile/chat-bridge'
 import { viewTasks } from '../src/main/mobile/chat-view'
 import { parseChatCodexPermissionsResult, parseChatCodexPermissionsUpdateParams } from '../protocol/ts/chat-messages'
+import { removeTempDir } from './helpers/files'
 
 const NONE: CodexPermissionExtras = { networkAccess: false, writableRoots: [] }
 
@@ -345,7 +346,7 @@ const dirs: string[] = []
 const managers: ClaudeChatManager[] = []
 afterEach(() => {
   for (const chats of managers.splice(0)) chats.closeAll()
-  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+  for (const dir of dirs.splice(0)) removeTempDir(dir)
 })
 
 function manager() {

@@ -17,6 +17,7 @@ import {
   sshConfigWord,
   type SshHostEntry
 } from '../src/main/servers/ssh-config'
+import { expectMode } from './helpers/files'
 
 /** DevTool's ssh config for Open in IDE, and the Include in the user's (plan step 9). */
 
@@ -31,7 +32,8 @@ function tempHome(): string {
   return dir
 }
 
-const mode = (file: string) => fs.statSync(file).mode & 0o777
+/** Open in IDE is off on Windows (server-ide.ts), whose backslash paths these files can't quote. */
+const itOnPosix = it.skipIf(process.platform === 'win32')
 const ID = '0123456789abcdef'.repeat(2)
 const entry: SshHostEntry = { serverId: ID, user: 'dev', hostKeys: ['ssh-ed25519 AAAAC3Nza', 'ssh-rsa AAAAB3=='] }
 const paths = { identityFile: '/Users/me/.devtool/ssh/id_ed25519', knownHostsFile: '/Users/me/.devtool/ssh/known_hosts' }
@@ -113,18 +115,18 @@ describe('ssh config for Open in IDE', () => {
     expect(hasInclude('Include /Users/me/.devtool-dev/ssh/config\n', target, '/Users/me')).toBe(false)
   })
 
-  it('creates the user\'s ssh config (dir 0700, file 0600) when there is none', () => {
+  itOnPosix('creates the user\'s ssh config (dir 0700, file 0600) when there is none', () => {
     const home = tempHome()
     const userConfig = path.join(home, '.ssh', 'config')
     const target = path.join(home, '.devtool', 'ssh', 'config')
     expect(ensureUserSshInclude(userConfig, target, { home })).toEqual({ changed: true, created: true })
     expect(fs.readFileSync(userConfig, 'utf8')).toBe(`${INCLUDE_COMMENT}\nInclude ${target}\n`)
-    expect(mode(path.dirname(userConfig))).toBe(0o700)
-    expect(mode(userConfig)).toBe(0o600)
+    expectMode(path.dirname(userConfig), 0o700)
+    expectMode(userConfig, 0o600)
     expect(ensureUserSshInclude(userConfig, target, { home })).toEqual({ changed: false, created: false })
   })
 
-  it('puts the Include at the very top of an existing config, once, after a backup', () => {
+  itOnPosix('puts the Include at the very top of an existing config, once, after a backup', () => {
     const home = tempHome()
     const userConfig = path.join(home, '.ssh', 'config')
     const target = path.join(home, '.devtool', 'ssh', 'config')
@@ -135,12 +137,12 @@ describe('ssh config for Open in IDE', () => {
     expect(result).toEqual({ changed: true, created: false, backup: `${userConfig}.devtool-backup-20261009-123456` })
     expect(fs.readFileSync(result.backup!, 'utf8')).toBe(original)
     expect(fs.readFileSync(userConfig, 'utf8')).toBe(`${INCLUDE_COMMENT}\nInclude ${target}\n\n${original}`)
-    expect(mode(userConfig)).toBe(0o644)
+    expectMode(userConfig, 0o644)
     expect(ensureUserSshInclude(userConfig, target, { home }).changed).toBe(false)
     expect(fs.readdirSync(path.dirname(userConfig)).filter((f) => f.includes('backup'))).toHaveLength(1)
   })
 
-  it('writes through a symlinked config (dotfiles), leaving the link', () => {
+  itOnPosix('writes through a symlinked config (dotfiles), leaving the link', () => {
     const home = tempHome()
     const real = path.join(home, 'dotfiles', 'ssh_config')
     fs.mkdirSync(path.dirname(real), { recursive: true })
@@ -154,7 +156,7 @@ describe('ssh config for Open in IDE', () => {
     expect(fs.readFileSync(real, 'utf8')).toContain(`Include ${target}`)
   })
 
-  it('reads back as ssh means it (ssh -G), where ssh is installed', () => {
+  itOnPosix('reads back as ssh means it (ssh -G), where ssh is installed', () => {
     const home = tempHome()
     const devtoolConfig = path.join(home, 'devtool-ssh-config')
     fs.writeFileSync(devtoolConfig, renderHostBlock(entry, `/usr/bin/nc -U ${path.join(home, 'ssh.sock')}`, paths))

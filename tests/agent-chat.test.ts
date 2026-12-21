@@ -12,6 +12,7 @@ import { piExtraArgs } from '../src/main/agent-chat/pi-session'
 import { JsonlReader } from '../src/main/agent-chat/session'
 import { acpAgentMode, acpAutoAllows, acpDevtoolMode, acpEffectiveMode, acpFlavor, acpPickOption, acpTool, geminiTerminalArgs } from '../src/main/agent-chat/acp-translate'
 import { acpLaunchArgs } from '../src/main/agent-chat/acp-session'
+import { removeTempDir } from './helpers/files'
 
 function fold(events: ChatEvent[], start: ChatState = emptyChatState()): ChatState {
   return events.reduce(reduceChat, start)
@@ -164,7 +165,7 @@ const dirs: string[] = []
 const managers: ClaudeChatManager[] = []
 afterEach(() => {
   for (const chats of managers.splice(0)) chats.closeAll()
-  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+  for (const dir of dirs.splice(0)) removeTempDir(dir)
 })
 
 function manager(redact?: ChatManagerDeps['redact']) {

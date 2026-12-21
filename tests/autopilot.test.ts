@@ -308,9 +308,9 @@ describe('AutopilotRunner', () => {
 
   it('a task with no worktree of its own diffs against where its folder was, then just closes', async () => {
     startWith({ phase: 'working' }, { ownWorktree: false })
-    await tick(20)
     const head = git(repo, 'rev-parse', 'HEAD').trim()
-    expect(taskOf()?.autopilot?.base).toBe(head)
+    // Read by a git of its own, which takes as long as it takes.
+    await expect.poll(() => taskOf()?.autopilot?.base, { timeout: 5000 }).toBe(head)
     // The agent commits in the folder: still the task's work.
     fs.writeFileSync(path.join(repo, 'b.txt'), 'new\n')
     git(repo, 'add', '-A')
