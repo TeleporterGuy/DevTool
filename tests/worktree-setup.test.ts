@@ -527,6 +527,15 @@ describe('node_modules links follow the lockfile', () => {
     expect(fs.realpathSync(path.join(wt, 'node_modules'))).toBe(fs.realpathSync(path.join(repo, 'node_modules')))
   })
 
+  it('links when the lockfiles differ only in line endings (a CRLF checkout on Windows)', async () => {
+    const wt = addWorktree(repo, 'crlf')
+    const lock = path.join(wt, 'package-lock.json')
+    fs.writeFileSync(lock, fs.readFileSync(lock, 'utf8').replace(/\n/g, '\r\n'))
+    const result = await setup(repo, wt)
+    expect(result.log).not.toContain('not linked')
+    expect(fs.lstatSync(path.join(wt, 'node_modules')).isSymbolicLink()).toBe(true)
+  })
+
   it('does not link a stream whose lockfile moved on', async () => {
     const wt = addWorktree(repo, 'upgrade')
     commitLock(wt, { a: '1.1.0', b: '2.0.0' })
