@@ -125,7 +125,7 @@ describe('update policy', () => {
   it('respawns the installed layout from node/current and current/main.js', () => {
     const paths = serverPaths({ DEVTOOL_SERVER_HOME: '/h' })
     expect(respawnCommand(paths, ['/h/node/24.21.0/bin/node', '/h/current/main.js'], '/usr/bin/node')).toEqual({ command: '/usr/bin/node', args: [path.resolve('/h/current/main.js')] })
-    expect(respawnCommand(paths, ['/x/node', '/repo/out/server/main.js', '--relay', 'ws://r'], '/x/node')).toEqual({ command: '/x/node', args: ['/repo/out/server/main.js', '--relay', 'ws://r'] })
+    expect(respawnCommand(paths, ['/x/node', '/repo/out/server/main.js', '--relay', 'ws://r'], '/x/node')).toEqual({ command: '/x/node', args: [path.resolve('/repo/out/server/main.js'), '--relay', 'ws://r'] })
   })
 })
 

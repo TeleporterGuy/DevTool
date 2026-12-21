@@ -530,7 +530,7 @@ describe('node_modules links follow the lockfile', () => {
   it('links when the lockfiles differ only in line endings (a CRLF checkout on Windows)', async () => {
     const wt = addWorktree(repo, 'crlf')
     const lock = path.join(wt, 'package-lock.json')
-    fs.writeFileSync(lock, fs.readFileSync(lock, 'utf8').replace(/\n/g, '\r\n'))
+    fs.writeFileSync(lock, fs.readFileSync(lock, 'utf8').replace(/\r?\n/g, '\r\n'))
     const result = await setup(repo, wt)
     expect(result.log).not.toContain('not linked')
     expect(fs.lstatSync(path.join(wt, 'node_modules')).isSymbolicLink()).toBe(true)
