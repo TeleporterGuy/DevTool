@@ -194,12 +194,7 @@ export interface RequestSecretInput {
   file: string
 }
 
-/**
- * The permission mode a task an agent starts runs in: the caller's, never
- * looser. Auto and bypass give auto (no task is started bypassing); plan mode
- * would leave it unable to work, so it asks instead; a mode main can't see (a
- * terminal tab's) asks too.
- */
+/** Claude mode for scheduled runs and loop judges, which never inherit bypass or plan. */
 export function delegatedMode(callerMode: string | null): string {
   switch (callerMode) {
     case 'auto':
@@ -213,41 +208,52 @@ export function delegatedMode(callerMode: string | null): string {
   }
 }
 
-/**
- * The caller's rights in Claude's terms, read from its own agent's mode: a
- * Claude chat's through `delegatedMode`; a Codex chat's presets by what they
- * let it do without asking (full access acts freely; auto and ask edit the
- * folder; read-only edits nothing); a Gemini chat's likewise (YOLO and Auto act
- * on their own, Auto edit edits); anything else (a terminal tab, whose mode
- * main can't see) asks.
- */
-export function callerClaudeMode(callerTabType: string | undefined, callerMode: string | null): string {
-  if (callerTabType === 'claude-chat') return delegatedMode(callerMode)
-  if (callerTabType === 'codex-chat') {
-    if (callerMode === 'full-access') return 'auto'
-    if (callerMode === 'auto' || callerMode === 'ask' || callerMode === 'ask-review') return 'acceptEdits'
+// Each row gives the equivalent child mode for each agent with a permission picker.
+// Codex Ask already permits workspace edits. Only Codex can send extra requests
+// to its reviewer, so other agents ask the user beyond their edit permissions.
+const ask = { claude: 'default', codex: 'read-only', gemini: 'default' }
+const edit = { claude: 'acceptEdits', codex: 'ask', gemini: 'autoEdit' }
+const plan = { claude: 'plan', codex: 'read-only', gemini: 'plan' }
+const auto = { claude: 'auto', codex: 'auto', gemini: 'auto' }
+const unrestricted = { claude: 'bypassPermissions', codex: 'full-access', gemini: 'yolo' }
+
+function callerPermissions(tabType: string | undefined, mode: string | null) {
+  switch (tabType) {
+    case 'claude-chat':
+      if (mode === 'bypassPermissions') return unrestricted
+      if (mode === 'auto') return auto
+      if (mode === 'plan') return plan
+      if (mode === 'acceptEdits') return edit
+      if (mode === 'dontAsk') return { ...ask, claude: mode }
+      break
+    case 'codex-chat':
+      if (mode === 'full-access') return unrestricted
+      if (mode === 'auto') return auto
+      if (mode === 'ask-review') return { ...edit, codex: mode }
+      if (mode === 'ask') return edit
+      break
+    case 'gemini-chat':
+      if (mode === 'yolo') return unrestricted
+      if (mode === 'auto') return auto
+      if (mode === 'plan') return plan
+      if (mode === 'autoEdit') return edit
+      break
   }
-  if (callerTabType === 'gemini-chat') {
-    if (callerMode === 'yolo' || callerMode === 'auto') return 'auto'
-    if (callerMode === 'autoEdit') return 'acceptEdits'
-  }
-  return 'default'
+  // Includes terminal tabs, where DevTool cannot see the caller's mode.
+  return ask
 }
 
-/** A caller that already acts with no permission checks at all, so starting Pi (which has none) gives it nothing new. */
-export function unrestrictedCaller(callerTabType: string | undefined, callerMode: string | null): boolean {
-  return (callerTabType === 'claude-chat' && callerMode === 'bypassPermissions')
-    || (callerTabType === 'codex-chat' && callerMode === 'full-access')
-    || (callerTabType === 'gemini-chat' && callerMode === 'yolo')
+/** Pi has no permission checks. Only an unrestricted caller can start it. */
+export function delegatedPermissions(tabType: string | undefined, mode: string | null, agent: AiTabType) {
+  const permissions = callerPermissions(tabType, mode)
+  if (agent === 'pi' && permissions !== unrestricted) return null
+  return {
+    mode: agent === 'pi' ? undefined : permissions[agent],
+    allowsAutopilot: permissions === auto || permissions === unrestricted
+  }
 }
 
-/**
- * The started agent's mode, from the caller's rights in Claude's terms
- * (`callerClaudeMode`): Claude's as is; Codex's strictest preset that still
- * allows as much (auto works without asking, acceptEdits edits the folder and
- * asks for the rest, anything else reads only); Gemini's Auto, Auto edit or Ask
- * (Auto is Antigravity's; Gemini CLI asks instead); nothing for Pi, which has no modes.
- */
+/** External MCP uses the desktop's configured Claude permission ceiling. */
 export function agentModeFor(agent: AiTabType, claudeMode: string): string | undefined {
   if (agent === 'claude') return claudeMode
   if (agent === 'codex') return claudeMode === 'auto' ? 'auto' : claudeMode === 'acceptEdits' ? 'ask' : 'read-only'
@@ -547,9 +553,9 @@ export const TOOLS: ToolDef[] = [
     description:
       'Start a new DevTool task in your project: a fresh agent (Claude by default, or Codex or Pi) working on `prompt` by itself, in the user\'s DevTool, alongside you. Use it to hand off a self-contained piece of work (a feature, a fix, an investigation) instead of doing it yourself, or to work on several things in parallel. ' +
       'The new agent sees nothing of this conversation: write the prompt as a complete brief (goal, where to look, what done means). ' +
-      'It starts in your permission mode, or a stricter one. By default it runs on Autopilot when your mode allows (auto or bypass): it works without asking, and when it finishes DevTool checks files changed and lands its work into its stream as one commit, then closes the task (state `done`). ' +
+      'It inherits your permission mode, mapped to the closest equivalent for a different agent. By default it runs on Autopilot when your mode allows (auto or bypass): it works without asking, and when it finishes DevTool checks files changed and lands its work into its stream as one commit, then closes the task (state `done`). ' +
       'It gets a git worktree of its own when the stream or project allows; if it would share a folder with an agent already working there, it gets its own worktree or waits its turn (state `queued`). ' +
-      'Pi asks no permissions, so only an agent that runs with none either (Claude bypassing permissions, Codex full access) can start one. ' +
+      'Pi asks no permissions, so only an agent that runs with none either (Claude bypassing permissions, Codex full access, Antigravity YOLO) can start one. ' +
       'When it finishes (lands, goes idle, stops on a question, or fails) DevTool sends you a short message saying so, which starts your next turn: you can end your turn instead of waiting. wait_for_tasks and get_task still work. ' +
       'The user sees it under your task. Returns its taskId. Each task costs the user agent usage, so start one only for work worth a separate agent. ' +
       'With `draft: true` nothing starts: the task is proposed as a draft (state `draft`), its prompt written but not sent, and waits in the user\'s Inbox until they review it, edit it if they like, and start it themselves. Use drafts for follow-up work your task turned up (next steps, related fixes, ideas worth doing later) that the user should look at before it runs, rather than for work you split off to do in parallel and wait on. A draft is the user\'s: you are not told when it finishes, and wait_for_tasks returns at once for it.',

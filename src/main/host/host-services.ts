@@ -151,7 +151,7 @@ import { registerSecretHandlers } from '../ipc/secrets'
 import { registerProjectSecretHandlers, type ProjectSecretsIpcDeps } from '../ipc/project-secrets'
 import type { ProjectSecretInfo, ProjectSecretsSettings } from '../../shared/project-secrets'
 import { redactDeep, redactSecrets, SERVER_SECRET_REQUESTS_CHANNEL, type SecretRequest } from '../../shared/secrets'
-import { agentModeFor, callerClaudeMode, delegatedMode, handleMcpMessage, liveTaskState, unrestrictedCaller, lastReplyFromTranscript, type RequestSecretInput, type DevtoolMcpDeps, type DevtoolMcpEndpoint, type StartTaskInput, type StartTaskResult } from '../devtool-mcp'
+import { agentModeFor, delegatedPermissions, delegatedMode, handleMcpMessage, liveTaskState, lastReplyFromTranscript, type RequestSecretInput, type DevtoolMcpDeps, type DevtoolMcpEndpoint, type StartTaskInput, type StartTaskResult } from '../devtool-mcp'
 import { autopilotActive, autopilotSupported, stoppedAutopilot } from '../../shared/autopilot'
 import { statusTabs, taskStatus } from '../../shared/inbox-state'
 import { HOOK_TAB_ID_HEADER, HOOK_TOKEN_HEADER } from '../../shared/hook-protocol'
@@ -2027,7 +2027,7 @@ export class HostServices {
   }
 
   /**
-   * `start_task` (`devtool-mcp.ts`): a Claude chat task an agent starts, the way
+   * `start_task` (`devtool-mcp.ts`): a chat task an agent starts, the way
    * the phone's New task does (no window needed), on Autopilot unless asked not
    * to. Two agents in one folder edit the same files, so a task that would start
    * where another agent works gets a worktree of its own when it can, and
@@ -2037,17 +2037,13 @@ export class HostServices {
     const data = this.projectsStore.peek()
     const project = data.projects.find(p => p.id === input.projectId)
     if (!project) return { ok: false, error: 'No such project.' }
-    // Never looser than the agent asking: a task it starts can't do what it couldn't.
-    // The caller's mode is read in its own agent's terms: a Codex preset is not a Claude mode.
     const callerType = data.projects.flatMap(p => p.streams).flatMap(st => st.tasks).flatMap(t => taskTabs(t)).find(t => t.id === input.callerTabId)?.type
-    const callerMode = this.callerPermissionMode(input.callerTabId)
-    const claudeMode = callerClaudeMode(callerType, callerMode)
-    const mode = agentModeFor(input.agent, claudeMode)
-    // Pi asks no permissions at all: only a caller that runs with none either can start one.
-    if (input.agent === 'pi' && !unrestrictedCaller(callerType, callerMode)) {
+    const permissions = delegatedPermissions(callerType, this.callerPermissionMode(input.callerTabId), input.agent)
+    if (!permissions) {
       return { ok: false, error: 'Pi asks no permissions, so only an agent that runs with none either (Claude bypassing permissions, Codex full access, Antigravity YOLO) can start a Pi task.' }
     }
-    const autopilot = input.autopilot && claudeMode === 'auto' && autopilotSupported(project)
+    const { mode, allowsAutopilot } = permissions
+    const autopilot = input.autopilot && allowsAutopilot && autopilotSupported(project)
     if (input.draft) {
       const drafted = this.addDraftTask({
         project,

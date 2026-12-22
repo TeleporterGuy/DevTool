@@ -6,8 +6,7 @@ import path from 'node:path'
 import { LocalArtifacts } from '../src/main/local-artifacts'
 import {
   agentModeFor,
-  callerClaudeMode,
-  unrestrictedCaller,
+  delegatedPermissions,
   claudeMcpArgs,
   delegatedMode,
   codexMcpArgs,
@@ -365,7 +364,37 @@ describe('agent wiring', () => {
     expect(args[1]).toBe('--allowedTools=mcp__devtool__list_tasks,mcp__devtool__get_task,mcp__devtool__wait_for_tasks,mcp__devtool__request_secret,mcp__devtool__list_schedules,mcp__devtool__nothing_new,mcp__devtool__submit_score,mcp__devtool__loop_evidence,mcp__devtool__list_commands,mcp__devtool__create_artifact')
   })
 
-  it('starts a delegated task no looser than its caller', () => {
+  it.each([
+    // Caller, mode, then the expected Claude, Codex and Antigravity child modes.
+    ['claude-chat', 'default', 'default', 'read-only', 'default'],
+    ['claude-chat', 'dontAsk', 'dontAsk', 'read-only', 'default'],
+    ['claude-chat', 'acceptEdits', 'acceptEdits', 'ask', 'autoEdit'],
+    ['claude-chat', 'plan', 'plan', 'read-only', 'plan'],
+    ['claude-chat', 'auto', 'auto', 'auto', 'auto'],
+    ['claude-chat', 'bypassPermissions', 'bypassPermissions', 'full-access', 'yolo'],
+    ['codex-chat', 'read-only', 'default', 'read-only', 'default'],
+    ['codex-chat', 'ask', 'acceptEdits', 'ask', 'autoEdit'],
+    ['codex-chat', 'ask-review', 'acceptEdits', 'ask-review', 'autoEdit'],
+    ['codex-chat', 'auto', 'auto', 'auto', 'auto'],
+    ['codex-chat', 'full-access', 'bypassPermissions', 'full-access', 'yolo'],
+    ['gemini-chat', 'default', 'default', 'read-only', 'default'],
+    ['gemini-chat', 'autoEdit', 'acceptEdits', 'ask', 'autoEdit'],
+    ['gemini-chat', 'plan', 'plan', 'read-only', 'plan'],
+    ['gemini-chat', 'auto', 'auto', 'auto', 'auto'],
+    ['gemini-chat', 'yolo', 'bypassPermissions', 'full-access', 'yolo'],
+    ['codex', null, 'default', 'read-only', 'default'],
+    ['codex-chat', 'yolo', 'default', 'read-only', 'default'],
+    ['claude-chat', 'unknown', 'default', 'read-only', 'default']
+  ] as const)('inherits and translates %s mode %s', (type, mode, claude, codex, gemini) => {
+    const unrestricted = codex === 'full-access'
+    const allowsAutopilot = unrestricted || codex === 'auto'
+    expect(delegatedPermissions(type, mode, 'claude')).toEqual({ mode: claude, allowsAutopilot })
+    expect(delegatedPermissions(type, mode, 'codex')).toEqual({ mode: codex, allowsAutopilot })
+    expect(delegatedPermissions(type, mode, 'gemini')).toEqual({ mode: gemini, allowsAutopilot })
+    expect(delegatedPermissions(type, mode, 'pi')).toEqual(unrestricted ? { mode: undefined, allowsAutopilot } : null)
+  })
+
+  it('keeps the separate mode limits for external and scheduled tasks', () => {
     expect(delegatedMode('auto')).toBe('auto')
     expect(agentModeFor('claude', 'acceptEdits')).toBe('acceptEdits')
     expect(agentModeFor('codex', 'auto')).toBe('auto')
@@ -376,21 +405,6 @@ describe('agent wiring', () => {
     expect(agentModeFor('gemini', 'auto')).toBe('auto')
     expect(agentModeFor('gemini', 'acceptEdits')).toBe('autoEdit')
     expect(agentModeFor('gemini', 'plan')).toBe('default')
-    expect(callerClaudeMode('gemini-chat', 'yolo')).toBe('auto')
-    expect(callerClaudeMode('gemini-chat', 'autoEdit')).toBe('acceptEdits')
-    expect(callerClaudeMode('gemini-chat', 'plan')).toBe('default')
-    // A Codex caller's preset is read as Codex's, not as a Claude mode.
-    expect(callerClaudeMode('codex-chat', 'ask-review')).toBe('acceptEdits')
-    expect(callerClaudeMode('codex-chat', 'auto')).toBe('acceptEdits')
-    expect(callerClaudeMode('codex-chat', 'full-access')).toBe('auto')
-    expect(callerClaudeMode('codex-chat', 'read-only')).toBe('default')
-    expect(callerClaudeMode('claude-chat', 'bypassPermissions')).toBe('auto')
-    expect(callerClaudeMode('codex', null)).toBe('default')
-    // Pi has no permissions: only callers with none either may start it.
-    expect(unrestrictedCaller('claude-chat', 'auto')).toBe(false)
-    expect(unrestrictedCaller('codex-chat', 'auto')).toBe(false)
-    expect(unrestrictedCaller('claude-chat', 'bypassPermissions')).toBe(true)
-    expect(unrestrictedCaller('codex-chat', 'full-access')).toBe(true)
     expect(agentModeFor('pi', 'auto')).toBeUndefined()
     expect(delegatedMode('bypassPermissions')).toBe('auto')
     expect(delegatedMode('acceptEdits')).toBe('acceptEdits')
