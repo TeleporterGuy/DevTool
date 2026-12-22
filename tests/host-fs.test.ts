@@ -45,7 +45,7 @@ describe('host folders', () => {
   it('expands ~ and refuses relative paths', () => {
     expect(expandHostPath('', '/home/u')).toBe('/home/u')
     expect(expandHostPath('~', '/home/u')).toBe('/home/u')
-    expect(expandHostPath('~/projects', '/home/u')).toBe('/home/u/projects')
+    expect(expandHostPath('~/projects', '/home/u')).toBe(path.join('/home/u', 'projects'))
     expect(() => expandHostPath('relative/dir', '/home/u')).toThrow(/absolute/)
   })
 
@@ -67,10 +67,10 @@ describe('repo discovery', () => {
     const found = await discoverHostRepos({ root })
     expect(found.root).toBe(root)
     expect(found.truncated).toBe(false)
-    expect(found.repos.map(r => path.relative(root, r.path))).toEqual(['projects/alpha', 'work/client/beta'])
+    expect(found.repos.map(r => path.relative(root, r.path))).toEqual([path.join('projects', 'alpha'), path.join('work', 'client', 'beta')])
     expect(found.repos[0].name).toBe('alpha')
     const deeper = await discoverHostRepos({ root, maxDepth: 4 })
-    expect(deeper.repos.map(r => path.relative(root, r.path))).toContain('work/client/deep/too-deep')
+    expect(deeper.repos.map(r => path.relative(root, r.path))).toContain(path.join('work', 'client', 'deep', 'too-deep'))
   })
 
   it('stops at its time limit and says so', async () => {
