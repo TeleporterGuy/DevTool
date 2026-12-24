@@ -1,5 +1,5 @@
 import { execFile } from 'child_process'
-import type { SshConfig, WorkspaceCreateRequest, WorkspaceDeleteRequest, WorkspaceDeleteResult, WorkspaceListBranchesRequest } from '../shared/types'
+import type { SshConfig, WorkspaceCreateRequest, WorkspaceDeleteRequest, WorkspaceDeleteResult, WorkspaceListBranchesRequest, WorkspaceRestoreRequest, WorkspaceRestoreResult } from '../shared/types'
 import { sshExecutable } from './resolve-agent-command'
 
 type RemoteWorkspaceResponse<T> =
@@ -138,6 +138,22 @@ try:
         raise RuntimeError(f'Invalid branch name: "{payload["name"]}"')
 
     worktree_path = os.path.join(repo_root, '.worktrees', payload['name'])
+
+    # A repo fresh from git init has an unborn branch: give it a first commit with
+    # what the folder already has (.gitignore respected, .worktrees left out).
+    def git_ok(args):
+        return subprocess.run(['git'] + args, cwd=repo_root, capture_output=True, text=True, timeout=5).returncode == 0
+    base = payload['baseBranch']
+    if not git_ok(['rev-parse', '--verify', '--quiet', base + '^{commit}']) and not git_ok(['rev-parse', '--verify', '--quiet', 'HEAD']):
+        head = subprocess.run(['git', 'symbolic-ref', '--short', '-q', 'HEAD'], cwd=repo_root, capture_output=True, text=True, timeout=5)
+        if head.returncode == 0 and head.stdout.strip() == base:
+            added = subprocess.run(['git', 'add', '-A', '--', '.', ':(exclude).worktrees'], cwd=repo_root, capture_output=True, text=True, timeout=60)
+            if added.returncode != 0:
+                git_ok(['reset', '-q'])
+            commit = ['commit', '--allow-empty', '--no-verify', '-m', 'Initial commit']
+            if not git_ok(commit):
+                git_ok(['-c', 'user.name=DevTool', '-c', 'user.email=devtool@localhost', '-c', 'commit.gpgsign=false'] + commit)
+
     try:
         subprocess.run(
             ['git', 'worktree', 'add', worktree_path, '-b', payload['name'], payload['baseBranch']],
@@ -165,6 +181,72 @@ try:
             'relativeProjectPath': relative_project_path
         }
     }))
+except Exception as err:
+    print(json.dumps({'ok': False, 'error': str(err)}))
+`
+    )
+  }
+
+  /** {@link WorkspaceManager.restore} over SSH. */
+  async restore(
+    socketPath: string,
+    request: WorkspaceRestoreRequest & { projectId: string; sshConfig: SshConfig }
+  ): Promise<WorkspaceRestoreResult> {
+    return this.runRemote(
+      socketPath,
+      request.projectId,
+      request.sshConfig,
+      {
+        projectDir: request.projectDir,
+        worktreePath: request.worktreePath,
+        branchName: request.branchName
+      },
+      `
+import os, subprocess
+
+def git(args, timeout=5, check=True):
+    return subprocess.run(['git'] + args, capture_output=True, text=True, timeout=timeout, check=check)
+
+def real_path(target):
+    try:
+        return os.path.realpath(target)
+    except Exception:
+        return os.path.abspath(target)
+
+try:
+    repo_root = subprocess.run(
+        ['git', 'rev-parse', '--show-toplevel'],
+        cwd=payload['projectDir'],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=True
+    ).stdout.strip()
+    rel = os.path.relpath(os.path.realpath(payload['projectDir']), os.path.realpath(repo_root))
+    if rel == '.':
+        rel = ''
+    worktree_path = payload['worktreePath']
+    branch = payload['branchName']
+    listing = git(['-C', repo_root, 'worktree', 'list', '--porcelain']).stdout
+    registered = [line[len('worktree '):].strip() for line in listing.splitlines() if line.startswith('worktree ')]
+    if os.path.exists(worktree_path) and any(real_path(entry) == real_path(worktree_path) for entry in registered if entry):
+        print(json.dumps({'ok': True, 'data': {'status': 'ok', 'worktreePath': worktree_path, 'branchName': branch, 'relativeProjectPath': rel}}))
+        raise SystemExit(0)
+    if git(['-C', repo_root, 'show-ref', '--verify', '--quiet', 'refs/heads/' + branch], check=False).returncode != 0:
+        print(json.dumps({'ok': True, 'data': {'status': 'branch-missing'}}))
+        raise SystemExit(0)
+    dest = os.path.join(repo_root, '.worktrees', branch) if os.path.exists(worktree_path) else worktree_path
+    if os.path.exists(dest):
+        raise RuntimeError('Cannot restore the worktree: "%s" already exists' % dest)
+    git(['-C', repo_root, 'worktree', 'prune'], check=False)
+    try:
+        git(['-C', repo_root, 'worktree', 'add', dest, branch], timeout=10)
+    except subprocess.CalledProcessError as err:
+        msg = err.stderr.strip() or err.stdout.strip() or str(err)
+        raise RuntimeError('Failed to restore the worktree: ' + msg)
+    print(json.dumps({'ok': True, 'data': {'status': 'ok', 'worktreePath': dest, 'branchName': branch, 'relativeProjectPath': rel}}))
+except SystemExit:
+    raise
 except Exception as err:
     print(json.dumps({'ok': False, 'error': str(err)}))
 `
@@ -206,6 +288,32 @@ def real_path(target):
     except Exception:
         return os.path.abspath(target)
 
+def branch_adds_nothing(repo_root, base, branch):
+    # The branch's work is already in base under other commits (a squash or
+    # rebase landing), which git branch --merged still counts as unmerged. Any
+    # one proves it: every commit has a same-patch twin on base; base once held
+    # exactly the branch's tree; merging would leave base's tree as it is.
+    # A git error or a merge conflict proves nothing, so it never hides work.
+    def run(args):
+        return subprocess.run(['git', '-C', repo_root] + args, capture_output=True, text=True, timeout=10)
+    try:
+        cherry = run(['cherry', base, branch])
+        if cherry.returncode == 0 and not any(line.startswith('+') for line in cherry.stdout.splitlines()):
+            return True
+        branch_tree = run(['rev-parse', branch + '^{tree}'])
+        merge_base = run(['merge-base', base, branch])
+        if branch_tree.returncode != 0 or merge_base.returncode != 0:
+            return False
+        base_trees = run(['log', '--format=%T', merge_base.stdout.strip() + '..' + base])
+        if base_trees.returncode == 0 and branch_tree.stdout.strip() in base_trees.stdout.splitlines():
+            return True
+        merged = run(['merge-tree', '--write-tree', base, branch])
+        base_tree = run(['rev-parse', base + '^{tree}'])
+        lines = merged.stdout.splitlines()
+        return merged.returncode == 0 and base_tree.returncode == 0 and bool(lines) and lines[0].strip() == base_tree.stdout.strip()
+    except Exception:
+        return False
+
 try:
     repo_root = subprocess.run(
         ['git', 'rev-parse', '--show-toplevel'],
@@ -246,7 +354,9 @@ try:
                 check=True
             ).stdout
             merged_branches = [line.strip().lstrip('*+ ').strip() for line in merged_stdout.splitlines()]
-            is_unmerged = payload['branchName'] not in merged_branches
+            is_unmerged = payload['branchName'] not in merged_branches and not branch_adds_nothing(
+                repo_root, payload['baseBranch'], payload['branchName']
+            )
         except Exception as err:
             emit({
                 'status': 'check-failed',

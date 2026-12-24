@@ -49,6 +49,7 @@ export class RelayPhone {
         if (message.t === 'challenge') {
           this.send(buildHello({
             role: 'phone',
+            hybrid: true,
             nonce: message.nonce,
             ed25519Priv: this.phone.ed.priv,
             ed25519Pub: this.phone.ed.pub,

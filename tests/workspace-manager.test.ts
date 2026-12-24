@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { WorkspaceManager, canonicalFilePath } from '../src/main/workspace-manager'
+import { LocalGitRunner, type GitRunner } from '../src/main/git-runner'
 import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
@@ -87,6 +88,34 @@ describe('WorkspaceManager', () => {
       )
     })
 
+    it('gives a repo with no commits yet its first commit, as New project leaves it', async () => {
+      const fresh = canonicalFilePath(fs.mkdtempSync(path.join(os.tmpdir(), 'ws-fresh-')))
+      try {
+        execFileSync('git', ['init', '-b', 'master', fresh])
+        // Work already in the folder goes into that commit; ignored files and .worktrees/ don't.
+        fs.writeFileSync(path.join(fresh, 'app.swift'), 'print(1)\n')
+        fs.writeFileSync(path.join(fresh, '.gitignore'), 'build/\n')
+        fs.mkdirSync(path.join(fresh, 'build'))
+        fs.writeFileSync(path.join(fresh, 'build', 'out.o'), 'x')
+        fs.mkdirSync(path.join(fresh, '.worktrees', 'stale'), { recursive: true })
+        fs.writeFileSync(path.join(fresh, '.worktrees', 'stale', 'f'), 'x')
+        // No identity on purpose: the commit must still be made.
+        const env = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', EMAIL: '', GIT_AUTHOR_EMAIL: '', GIT_COMMITTER_EMAIL: '' }
+        const local = new LocalGitRunner()
+        const runner: GitRunner = { kind: 'local', run: (args, options) => local.run(args, { ...options, env: { ...options.env, ...env } }) }
+        const isolated = new WorkspaceManager({ runner })
+        const result = await isolated.create(fresh, 'first-task', 'master')
+        expect(fs.existsSync(result.worktreePath)).toBe(true)
+        const count = execFileSync('git', ['-C', fresh, 'rev-list', '--count', 'master']).toString().trim()
+        expect(count).toBe('1')
+        const files = execFileSync('git', ['-C', fresh, 'ls-tree', '-r', '--name-only', 'master']).toString().trim().split('\n')
+        expect(files.sort()).toEqual(['.gitignore', 'app.swift'])
+        expect(fs.existsSync(path.join(result.worktreePath, 'app.swift'))).toBe(true)
+      } finally {
+        fs.rmSync(fresh, { recursive: true, force: true })
+      }
+    })
+
     it('rejects invalid branch names', async () => {
       await expect(manager.create(repoDir, 'invalid name with spaces', 'master')).rejects.toThrow()
     })
@@ -134,6 +163,78 @@ describe('WorkspaceManager', () => {
         branchName: result.branchName,
         baseBranch: 'master'
       })
+      expect(status.status).toBe('unmerged')
+      expect(fs.existsSync(result.worktreePath)).toBe(true)
+    })
+
+    it('deletes a branch whose changes reached base under other commits, as after a squash landing', async () => {
+      const result = await manager.create(repoDir, 'squashed-ws', 'master')
+      fs.writeFileSync(path.join(result.worktreePath, 'landed.txt'), 'content')
+      execFileSync('git', ['-C', result.worktreePath, 'add', '.'])
+      execFileSync('git', ['-C', result.worktreePath, 'commit', '-m', 'branch commit'])
+      // The same change lands on master as a different commit, and master moves on.
+      fs.writeFileSync(path.join(repoDir, 'landed.txt'), 'content')
+      execFileSync('git', ['-C', repoDir, 'add', 'landed.txt'])
+      execFileSync('git', ['-C', repoDir, 'commit', '-m', 'squash'])
+      fs.writeFileSync(path.join(repoDir, 'later.txt'), 'later')
+      execFileSync('git', ['-C', repoDir, 'add', 'later.txt'])
+      execFileSync('git', ['-C', repoDir, 'commit', '-m', 'later'])
+
+      const status = await manager.delete({
+        projectDir: repoDir,
+        worktreePath: result.worktreePath,
+        branchName: result.branchName,
+        baseBranch: 'master'
+      })
+
+      expect(status.status).toBe('ok')
+      expect(fs.existsSync(result.worktreePath)).toBe(false)
+      expect(await manager.listBranches(repoDir)).not.toContain('squashed-ws')
+    })
+
+    it('deletes a squashed branch whose work base took commit by commit and then edited further', async () => {
+      const result = await manager.create(repoDir, 'squash-of-ff-ws', 'master')
+      // Master takes the work as two commits; the branch holds them as one squash.
+      for (const line of ['one', 'two']) {
+        fs.appendFileSync(path.join(repoDir, 'work.txt'), `${line}\n`)
+        execFileSync('git', ['-C', repoDir, 'add', 'work.txt'])
+        execFileSync('git', ['-C', repoDir, 'commit', '-m', line])
+      }
+      fs.writeFileSync(path.join(result.worktreePath, 'work.txt'), 'one\ntwo\n')
+      execFileSync('git', ['-C', result.worktreePath, 'add', 'work.txt'])
+      execFileSync('git', ['-C', result.worktreePath, 'commit', '-m', 'squash'])
+      // Master then edits the same file, so a three-way merge would not come out as master.
+      fs.writeFileSync(path.join(repoDir, 'work.txt'), 'one\n')
+      execFileSync('git', ['-C', repoDir, 'add', 'work.txt'])
+      execFileSync('git', ['-C', repoDir, 'commit', '-m', 'drop two'])
+
+      const status = await manager.delete({
+        projectDir: repoDir,
+        worktreePath: result.worktreePath,
+        branchName: result.branchName,
+        baseBranch: 'master'
+      })
+
+      expect(status.status).toBe('ok')
+      expect(await manager.listBranches(repoDir)).not.toContain('squash-of-ff-ws')
+    })
+
+    it('still reports unmerged when base holds a different version of the change', async () => {
+      const result = await manager.create(repoDir, 'diverged-ws', 'master')
+      fs.writeFileSync(path.join(result.worktreePath, 'shared.txt'), 'branch version')
+      execFileSync('git', ['-C', result.worktreePath, 'add', '.'])
+      execFileSync('git', ['-C', result.worktreePath, 'commit', '-m', 'branch commit'])
+      fs.writeFileSync(path.join(repoDir, 'shared.txt'), 'master version')
+      execFileSync('git', ['-C', repoDir, 'add', 'shared.txt'])
+      execFileSync('git', ['-C', repoDir, 'commit', '-m', 'master commit'])
+
+      const status = await manager.delete({
+        projectDir: repoDir,
+        worktreePath: result.worktreePath,
+        branchName: result.branchName,
+        baseBranch: 'master'
+      })
+
       expect(status.status).toBe('unmerged')
       expect(fs.existsSync(result.worktreePath)).toBe(true)
     })
@@ -338,6 +439,46 @@ describe('WorkspaceManager', () => {
       expect(fs.existsSync(result.worktreePath)).toBe(false)
       // (The branch survives here only because a locked worktree also blocks `worktree prune`,
       // which is unchanged behaviour; the point of the case is that the directory still goes.)
+    })
+  })
+
+  describe('restore (reopening an archived stream)', () => {
+    it('checks the kept branch out again at the old path, with its commits', async () => {
+      const created = await manager.create(repoDir, 'rel-1', 'master')
+      fs.writeFileSync(path.join(created.worktreePath, 'work.txt'), 'kept')
+      execFileSync('git', ['-C', created.worktreePath, 'add', '.'])
+      execFileSync('git', ['-C', created.worktreePath, 'commit', '-m', 'work'])
+      await manager.delete({ projectDir: repoDir, ...created, baseBranch: 'master', force: true, keepBranch: true })
+      expect(fs.existsSync(created.worktreePath)).toBe(false)
+
+      const restored = await manager.restore(repoDir, created.worktreePath, 'rel-1')
+
+      expect(restored).toEqual({ status: 'ok', worktreePath: created.worktreePath, branchName: 'rel-1', relativeProjectPath: '' })
+      expect(fs.readFileSync(path.join(created.worktreePath, 'work.txt'), 'utf8')).toBe('kept')
+    })
+
+    it('reuses a worktree that is still there', async () => {
+      const created = await manager.create(repoDir, 'still-here', 'master')
+      const restored = await manager.restore(repoDir, created.worktreePath, 'still-here')
+      expect(restored).toMatchObject({ status: 'ok', worktreePath: created.worktreePath })
+    })
+
+    it('reports a discarded branch as branch-missing and creates nothing', async () => {
+      const created = await manager.create(repoDir, 'gone', 'master')
+      await manager.delete({ projectDir: repoDir, ...created, baseBranch: 'master', force: true })
+
+      const restored = await manager.restore(repoDir, created.worktreePath, 'gone')
+
+      expect(restored).toEqual({ status: 'branch-missing' })
+      expect(fs.existsSync(created.worktreePath)).toBe(false)
+    })
+
+    it('keeps the project folder inside the repository', async () => {
+      const sub = path.join(repoDir, 'apps', 'web')
+      fs.mkdirSync(sub, { recursive: true })
+      execFileSync('git', ['-C', repoDir, 'branch', 'nested'])
+      const restored = await manager.restore(sub, path.join(repoDir, '.worktrees', 'nested'), 'nested')
+      expect(restored).toMatchObject({ status: 'ok', relativeProjectPath: 'apps/web' })
     })
   })
 })

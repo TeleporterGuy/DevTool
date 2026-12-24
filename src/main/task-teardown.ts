@@ -1,5 +1,5 @@
-import type { Project, Task } from '../shared/types'
-import { joinWorkspaceDir } from '../shared/workspace-path'
+import type { Project, Tab, Task } from '../shared/types'
+import { taskDirectory, taskTabs } from '../shared/streams'
 
 /** The per-tab teardown a window would normally do, as main has to do it. */
 export interface TaskTeardownTargets {
@@ -9,13 +9,6 @@ export interface TaskTeardownTargets {
   forgetActivity(tabId: string): void
   /** Release this tab's Claude hook injection in `dir` (local or remote). */
   releaseHooks(project: Project, dir: string, tabId: string): Promise<void> | void
-}
-
-/** Where a task's tools run: the worktree for a workspace task, else the project dir. */
-export function taskDir(project: Project, task: Task): string {
-  const base = project.ssh ? project.ssh.remoteDir : project.directory
-  if (!task.workspace) return base
-  return joinWorkspaceDir(task.workspace.worktreePath, task.workspace.relativeProjectPath)
 }
 
 /**
@@ -32,8 +25,17 @@ export async function tearDownTaskTabs(
   task: Task,
   targets: TaskTeardownTargets
 ): Promise<string[]> {
-  const tabs = [...task.tabs.left, ...task.tabs.right]
-  const dir = taskDir(project, task)
+  return tearDownTabs(project, task, taskTabs(task), targets)
+}
+
+/** {@link tearDownTaskTabs} for some of a task's tabs: one closed from the phone. */
+export async function tearDownTabs(
+  project: Project,
+  task: Task,
+  tabs: Tab[],
+  targets: TaskTeardownTargets
+): Promise<string[]> {
+  const dir = taskDirectory(project, task)
 
   for (const tab of tabs) {
     targets.killPty(tab.id)

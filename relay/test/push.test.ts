@@ -64,7 +64,7 @@ function fakeSender(respond: (r: ApnsRequest) => ApnsResponse | Promise<ApnsResp
 }
 
 function registerBody(device: Device, ts: number, env: PushEnv = 'production', token = TOKEN) {
-  return signPushRegister(device.ed.priv, device.ed.pub, token, env, ts)
+  return signPushRegister(device.ed.priv, device.ed.pub, token, env, ts, true)
 }
 
 function makeGateway(opts: { sender?: ApnsSender; clock?: ReturnType<typeof fakeClock>; store?: MemoryStore } = {}) {

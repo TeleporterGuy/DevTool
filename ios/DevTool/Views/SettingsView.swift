@@ -158,6 +158,12 @@ private struct PairedDesktopRow: View {
                     .fill(model.state(of: desktop.id).dotColor)
                     .frame(width: 8, height: 8)
                 Text(desktop.name)
+                if desktop.isServer { ServerGlyph() }
+            }
+            if model.usesLegacyEncryption(desktop.id) {
+                Label("Legacy encryption. Update both devices for hybrid protection.", systemImage: "exclamationmark.shield")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
             }
             Text(detail)
                 .font(.caption)

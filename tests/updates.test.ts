@@ -33,7 +33,7 @@ describe('compareVersions', () => {
 })
 
 describe('parseLatestRelease', () => {
-  it('takes the tag and rebuilds the URL on the fork', () => {
+  it('takes the tag and rebuilds the URL on the repo', () => {
     expect(parseLatestRelease('https://github.com/TeleporterGuy/DevTool/releases/tag/v0.6.1')).toEqual({
       version: '0.6.1',
       url: `${RELEASES_URL}/tag/v0.6.1`
@@ -112,7 +112,7 @@ describe('createUpdates (manual mode)', () => {
     expect(await updates.check()).toMatchObject({ state: 'idle', available: null })
   })
 
-  it('treats a fork with no releases yet as up to date', async () => {
+  it('treats a repo with no releases yet as up to date', async () => {
     const { updates } = setup('https://github.com/TeleporterGuy/DevTool/releases')
     expect(await updates.check()).toMatchObject({ state: 'idle', available: null, checkedAt: 1234 })
   })

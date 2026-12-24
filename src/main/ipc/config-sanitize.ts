@@ -1,4 +1,4 @@
-import type { AppConfig } from '../../shared/types'
+import { PROMPT_BOX_AGENTS, type AppConfig } from '../../shared/types'
 import { isValidRelayUrl, normalizeRelayUrl, type MobileConfig } from '../../shared/mobile'
 import { IpcValidationError, isPlainRecord, v, type Validator } from './validate'
 
@@ -27,6 +27,11 @@ const CONFIG_FIELDS: { [K in keyof AppConfig]-?: Validator<AppConfig[K]> } = {
   fontFamily: str,
   fontSize: num,
   theme: v.literal('system', 'dark', 'light'),
+  uiScale: (value, path) => {
+    const n = num(value, path)
+    if (n < 0.75 || n > 1.5) throw new IpcValidationError(`Invalid IPC argument ${path}: interface size out of range`)
+    return n
+  },
   terminalTheme: v.literal('system', 'dark', 'light'),
   terminalColorScheme: v.literal('auto', 'solarized-dark', 'solarized-light', 'one-dark', 'dracula', 'monokai', 'classic'),
   defaultShell: str,
@@ -36,6 +41,7 @@ const CONFIG_FIELDS: { [K in keyof AppConfig]-?: Validator<AppConfig[K]> } = {
     return 'git-bash'
   },
   portableNodeDir: str,
+  projectsDir: str,
   copyOnSelect: bool,
   editorFontFamily: str,
   editorFontSize: num,
@@ -58,36 +64,52 @@ const CONFIG_FIELDS: { [K in keyof AppConfig]-?: Validator<AppConfig[K]> } = {
   enableClaude: bool,
   enableCodex: bool,
   enablePi: bool,
+  enableGemini: bool,
   claudeCommand: str,
   codexCommand: str,
   piCommand: str,
+  geminiCommand: str,
   lazyLoadClaude: bool,
   keepAwakeWhileWorking: bool,
+  doneRetentionDays: num,
   autoCheckUpdates: bool,
   claudeDefaultView: v.literal('terminal', 'chat'),
+  codexDefaultView: v.literal('terminal', 'chat'),
+  piDefaultView: v.literal('terminal', 'chat'),
+  geminiDefaultView: v.literal('terminal', 'chat'),
   lastProjectId: nullableStr,
   lastTaskId: nullableStr,
-  defaultSidebarTab: v.literal('projects', 'inbox'),
-  newTaskAutoOpen: v.literal('none', 'claude', 'codex', 'pi', 'browser', 'terminal'),
-  taskRecencyHighlight: v.object({
-    enabled: bool,
-    mode: v.literal('rank', 'time'),
-    rankCount: num,
-    timeWindowMinutes: num
-  }),
-  activityPanel: v.object({
-    enabled: bool,
-    heightPx: num
-  }),
-  idleTaskCleanup: v.object({
-    enabled: bool,
-    byAge: v.object({ enabled: bool, days: num }),
-    byCount: v.object({ enabled: bool, maxTasks: num }),
-    combine: v.literal('and', 'or'),
-    settledOnly: bool,
-    includeCleanWorkspaces: bool
-  }),
-  mobile: v.optional(mobileConfig)
+  inboxLayout: v.literal('flat', 'grouped'),
+  showProjectIcons: bool,
+  mainTaskWorktrees: bool,
+  mainTaskWorktreesAsked: bool,
+  autoWorktreeSetup: bool,
+  promptBoxAgent: v.literal(...PROMPT_BOX_AGENTS),
+  promptBoxMode: v.literal('', 'default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'),
+  promptBoxGeminiMode: v.literal('', 'default', 'autoEdit', 'auto', 'plan', 'yolo'),
+  promptBoxCodexMode: v.literal('', 'read-only', 'ask', 'ask-review', 'auto', 'full-access'),
+  promptBoxCodexModel: v.string({ max: 200 }),
+  promptBoxCodexEffort: v.string({ max: 40 }),
+  promptBoxCodexFast: bool,
+  deskAgent: v.literal(...PROMPT_BOX_AGENTS),
+  autopilotReview: bool,
+  leaveTaskOnSend: bool,
+  outputStyle: v.literal('standard', 'ste100'),
+  mobile: v.optional(mobileConfig),
+  hosts: v.optional(v.array(v.union(
+    v.object({
+      kind: v.literal('ssh'),
+      host: v.string({ nonEmpty: true, max: 255 }),
+      port: num,
+      username: v.string({ max: 255 }),
+      keyFile: v.optional(v.string({ max: 4096 }))
+    }),
+    v.object({
+      kind: v.literal('shell'),
+      name: v.string({ max: 200 }),
+      command: v.string({ nonEmpty: true, max: 4096 })
+    })
+  ), { max: 200 }))
 }
 
 /**

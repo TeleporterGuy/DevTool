@@ -55,6 +55,8 @@ public actor RelayDesktopConnection: DesktopConnection {
     /// A final answer (revoked, rejected, incompatible, unknown device): no more handshakes.
     private var terminal = false
     private var relayReady = false
+    private let pins: any SecretStore
+    private var offer: HybridOffer?
     private var handshake: HandshakeState?
     private var handshakeGeneration = 0
     private var handshakeRetry: Duration
@@ -68,6 +70,8 @@ public actor RelayDesktopConnection: DesktopConnection {
     private var lastSeen: Date?
     /// `features` of the last desktop hello (§8.1).
     private var features: Set<String> = []
+    /// Desktop or DevTool server, from the last hello's `app` (§4.3).
+    private var hostKind: HostKind = .desktop
 
     /// In-flight `request(_:params:timeout:)` calls by `req` id.
     private var pending: [Int64: PendingRequest] = [:]
@@ -91,12 +95,14 @@ public actor RelayDesktopConnection: DesktopConnection {
         deviceName: String,
         appVersion: String,
         timing: RelayTiming = .standard,
+        pins: any SecretStore = KeychainStore(),
         lastSeen: Date? = nil
     ) {
         desktopId = peer.desktopId
         self.peer = peer
         self.mode = mode
         self.identity = identity
+        self.pins = pins
         self.hub = hub
         self.deviceName = deviceName
         self.appVersion = appVersion
@@ -309,8 +315,15 @@ public actor RelayDesktopConnection: DesktopConnection {
         )
         let message: Data
         do {
-            var state = try HandshakeState.initiator(s: identity.x25519, rs: peer.x25519PublicKey)
-            message = try state.writeMessage(hello.json.jsonData)
+            let ephemeral = Primitives.generateX25519()
+            if #available(iOS 26, macOS 26, *) {
+                offer = try HybridOffer(hello: hello, identity: identity, responder: peer.x25519PublicKey,
+                                        ephemeral: ephemeral.pub)
+            } else if isPairing {
+                throw ProtocolError("New pairings require iOS 26 or later.")
+            }
+            var state = try HandshakeState.initiator(s: identity.x25519, rs: peer.x25519PublicKey, e: ephemeral)
+            message = try state.writeMessage((offer?.json ?? hello.json).jsonData)
             handshake = state
         } catch {
             finish(.failed("Couldn't start a secure session: \(error.localizedDescription)"))
@@ -361,8 +374,11 @@ public actor RelayDesktopConnection: DesktopConnection {
         handshake = nil
         retryTask?.cancel()
         let hello: DesktopHello
+        let payload: Data
+        let sent = offer
+        offer = nil
         do {
-            let payload = try state.readMessage(body)
+            payload = try state.readMessage(body)
             hello = try DesktopHello.parse(payload)
         } catch {
             log.error("Bad handshake answer: \(error.localizedDescription, privacy: .public)")
@@ -370,8 +386,22 @@ public actor RelayDesktopConnection: DesktopConnection {
             scheduleRetry()
             return
         }
+        // Authenticate even negative results before acting on them. A forged
+        // rejection must not revoke a pairing or change negotiated features.
+        let verifiedTransport: NoiseTransport?
+        do {
+            let accepting = hello.result == .ok || hello.result == .pending
+            let label = HybridPin.label(phone: identity.deviceId, host: desktopId)
+            let secret = try HybridOffer.finish(offer: sent, payload: payload, responderE: Data(body.prefix(32)),
+                                                pairing: isPairing, accepting: accepting, store: pins, label: label)
+            verifiedTransport = accepting ? try state.split(hybridSecret: secret) : nil
+        } catch {
+            finish(.failed("Secure connection refused: \(error.localizedDescription)"))
+            return
+        }
         desktopName = hello.desktopName.isEmpty ? desktopName : hello.desktopName
         features = Set(hello.features)
+        hostKind = hello.hostKind
         let negotiation = VersionNegotiation.negotiate(local: AppProtocol.local, remote: hello.version)
 
         switch hello.result {
@@ -382,12 +412,11 @@ public actor RelayDesktopConnection: DesktopConnection {
                 try? await sendFrame(.reset)
                 return
             }
-            do {
-                transport = try state.split()
-            } catch {
-                scheduleRetry()
+            guard let verifiedTransport else {
+                finish(.failed("Missing authenticated transport"))
                 return
             }
+            transport = verifiedTransport
             handshakeRetry = timing.initialBackoff
             lastSeq = -1
             inboxRequests = []
@@ -421,6 +450,7 @@ public actor RelayDesktopConnection: DesktopConnection {
             continuation.yield(.pairing(.accepted(desktopName: desktopName)))
         }
         lastSeen = Date()
+        continuation.yield(.hostKind(hostKind))
         continuation.yield(.features(features))
         set(.online)
         publishChat(.sessionStarted)
@@ -584,6 +614,7 @@ public actor RelayDesktopConnection: DesktopConnection {
         let hadSession = accepted
         transport = nil
         handshake = nil
+        offer = nil
         accepted = false
         reassembler.reset()
         for id in Array(pending.keys) { fail(id, DesktopConnectionError.connectionLost) }
@@ -621,15 +652,18 @@ public struct RelayDesktopConnectionFactory: DesktopConnectionFactory {
     /// `ios/<version>`, sent in the handshake.
     public let appVersion: String
     public let timing: RelayTiming
+    private let pins: any SecretStore
 
     public init(
         identity: DeviceIdentity,
         deviceName: String,
         appVersion: String,
         connector: any WebSocketConnector = URLSessionWebSocketConnector(),
-        timing: RelayTiming = .standard
+        timing: RelayTiming = .standard,
+        pins: any SecretStore = KeychainStore()
     ) {
         self.identity = identity
+        self.pins = pins
         self.deviceName = deviceName
         self.appVersion = appVersion
         self.timing = timing
@@ -641,7 +675,7 @@ public struct RelayDesktopConnectionFactory: DesktopConnectionFactory {
         return RelayDesktopConnection(
             peer: .init(desktopId: desktop.id, desktopName: desktop.name, relayURL: desktop.relayURL, x25519PublicKey: key),
             mode: .resume,
-            identity: identity, hub: hub, deviceName: deviceName, appVersion: appVersion, timing: timing,
+            identity: identity, hub: hub, deviceName: deviceName, appVersion: appVersion, timing: timing, pins: pins,
             lastSeen: desktop.lastSeen
         )
     }
@@ -651,7 +685,7 @@ public struct RelayDesktopConnectionFactory: DesktopConnectionFactory {
             peer: .init(desktopId: invite.desktopId, desktopName: invite.desktopName, relayURL: invite.relayURL,
                         x25519PublicKey: invite.desktopX25519PublicKey),
             mode: .pair(proof: invite.pairProof, relayToken: invite.relayToken),
-            identity: identity, hub: hub, deviceName: deviceName, appVersion: appVersion, timing: timing
+            identity: identity, hub: hub, deviceName: deviceName, appVersion: appVersion, timing: timing, pins: pins
         )
     }
 }

@@ -1,12 +1,12 @@
 import {
   DEVTOOL_NOISE_PROLOGUE,
   FrameKind,
+  HybridHandshake,
   FramedTransport,
   MAX_REASSEMBLED,
   MIN_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   ProtocolError,
-  createResponder,
   decodeEnvelope,
   encodeEnvelope,
   encodeJson,
@@ -22,6 +22,7 @@ import type { ChannelFactory, ChannelHooks, DesktopAppMessage, PhoneChannel } fr
 export interface NoiseChannelOptions {
   /** This desktop's Noise static keypair (read lazily: the identity loads on first use). */
   staticKey: () => KeyPair
+  signingSeed: () => Uint8Array
   /** e.g. `devtool/0.3.2`. */
   app: string
   desktopName: () => string
@@ -99,7 +100,8 @@ class NoisePhoneChannel implements PhoneChannel {
   private handshake(message: Uint8Array): void {
     // A new message 1 always replaces the old session (§4.2).
     if (this.transport) this.loseSession()
-    const responder = createResponder({ prologue: utf8Encode(DEVTOOL_NOISE_PROLOGUE), s: this.options.staticKey() })
+    const prologue = utf8Encode(DEVTOOL_NOISE_PROLOGUE)
+    const responder = new HybridHandshake(prologue, this.options.staticKey(), this.options.signingSeed())
     let payload: Uint8Array
     try {
       payload = responder.readMessage(message)
@@ -112,9 +114,20 @@ class NoisePhoneChannel implements PhoneChannel {
     let result: HandshakeResult
     try {
       const negotiation = negotiateVersion({ v: PROTOCOL_VERSION, min: MIN_PROTOCOL_VERSION }, parseHelloVersion(payload))
-      result = negotiation.ok
-        ? this.hooks.onHello({ hello: parsePhoneHello(payload), remoteStatic: responder.remoteStatic! })
-        : 'incompatible'
+      if (negotiation.ok) {
+        const hello = parsePhoneHello(payload)
+        const pqPub = responder.peerKey
+        if (hello.kind === 'pair' && !pqPub) {
+          this.hooks.onIncompatible?.({ update: 'phone', deviceName: hello.deviceName })
+          result = 'incompatible'
+        } else {
+          result = this.hooks.onHello({ hello, remoteStatic: responder.remoteStatic!, ...(pqPub ? { pqPub } : {}) })
+        }
+      } else {
+        // `remote`: the phone runs an older app ("Update DevTool on your iPhone").
+        this.hooks.onIncompatible?.({ update: negotiation.update === 'remote' ? 'phone' : 'desktop', deviceName: helloDeviceName(payload) })
+        result = 'incompatible'
+      }
     } catch (err) {
       if (!(err instanceof ProtocolError)) throw err
       this.options.log(`mobileChannel phone=${this.phoneId} bad hello: ${err.message}`)
@@ -172,6 +185,17 @@ class NoisePhoneChannel implements PhoneChannel {
 
   private sendEnvelope(kind: FrameKind, body?: Uint8Array): void {
     this.hooks.sendFrame(encodeEnvelope(kind, body))
+  }
+}
+
+/** The phone's name from a hello this desktop can't otherwise parse (another version's shape). */
+function helloDeviceName(payload: Uint8Array): string | undefined {
+  try {
+    const value: unknown = JSON.parse(new TextDecoder().decode(payload))
+    const name = typeof value === 'object' && value !== null ? (value as { deviceName?: unknown }).deviceName : undefined
+    return typeof name === 'string' && name.length > 0 ? name.slice(0, 100) : undefined
+  } catch {
+    return undefined
   }
 }
 

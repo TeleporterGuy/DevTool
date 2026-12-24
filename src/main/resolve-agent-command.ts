@@ -33,7 +33,7 @@ export function extraWindowsSearchDirs(env: NodeJS.ProcessEnv, pathMod: PathApi 
 
 export function missingCurlError(): Error {
   return new Error(
-    'Cannot find curl. Install Git for Windows (curl.exe lives in Git\\usr\\bin), then open the Claude tab again.'
+    'Cannot find curl. Install Git for Windows (curl.exe lives in Git\\usr\\bin), then open the Claude task again.'
   )
 }
 
@@ -212,11 +212,12 @@ export function conptySpawnArgv(
 
 export function agentCommandOverride(
   shell: string,
-  config: Pick<AppConfig, 'claudeCommand' | 'codexCommand' | 'piCommand'>
+  config: Pick<AppConfig, 'claudeCommand' | 'codexCommand' | 'piCommand' | 'geminiCommand'>
 ): string {
   if (shell === AI_TAB_META.claude.command) return config.claudeCommand
   if (shell === AI_TAB_META.codex.command) return config.codexCommand
   if (shell === AI_TAB_META.pi.command) return config.piCommand
+  if (shell === AI_TAB_META.gemini.command) return config.geminiCommand
   return ''
 }
 
@@ -224,6 +225,7 @@ export function isAiAgentCommand(shell: string): boolean {
   return (
     shell === AI_TAB_META.claude.command ||
     shell === AI_TAB_META.codex.command ||
-    shell === AI_TAB_META.pi.command
+    shell === AI_TAB_META.pi.command ||
+    shell === AI_TAB_META.gemini.command
   )
 }

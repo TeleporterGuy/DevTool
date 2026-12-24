@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Image</title>
+<style>
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: #141416; color: #eee; font: 13px system-ui; }
+  header { display: flex; align-items: center; gap: 4px; padding: 8px 12px; background: #242427; }
+  output { margin-right: auto; color: #ccc; }
+  button { color: inherit; background: transparent; border: 0; border-radius: 5px; font: inherit; padding: 4px 12px; cursor: pointer; }
+  button:hover { background: #39393e; }
+  button[aria-pressed=true] { background: #505057; }
+  main { flex: 1; display: flex; overflow: auto; }
+  img { flex: none; margin: auto; }
+  main.fit img { max-width: 100%; max-height: 100%; cursor: zoom-in; }
+</style>
+<header>
+  <output>Loading…</output>
+  <button aria-pressed="false" id="fit">Fit</button>
+  <button aria-pressed="true" id="actual">100%</button>
+</header>
+<main tabindex="0" aria-label="Image preview"><img alt="" draggable="false"></main>
+<script>
+  const viewport = document.querySelector('main')
+  const image = document.querySelector('img')
+  const info = document.querySelector('output')
+  const fit = document.querySelector('#fit')
+  const actual = document.querySelector('#actual')
+  image.onload = () => {
+    info.textContent = image.naturalWidth + ' × ' + image.naturalHeight
+    document.title = 'Image — ' + info.textContent
+    viewport.focus({ preventScroll: true })
+  }
+  image.onerror = () => { info.textContent = 'Could not load image' }
+
+  function setFit(enabled) {
+    viewport.classList.toggle('fit', enabled)
+    fit.setAttribute('aria-pressed', String(enabled))
+    actual.setAttribute('aria-pressed', String(!enabled))
+  }
+  fit.onclick = () => setFit(true)
+  actual.onclick = () => setFit(false)
+  image.onclick = event => {
+    if (!viewport.classList.contains('fit')) return
+    const x = event.offsetX / image.width
+    const y = event.offsetY / image.height
+    setFit(false)
+    viewport.scrollTo(x * image.width - viewport.clientWidth / 2, y * image.height - viewport.clientHeight / 2)
+  }
+</script>
+</html>

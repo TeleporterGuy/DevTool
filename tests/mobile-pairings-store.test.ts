@@ -39,6 +39,17 @@ describe('PairingsStore', () => {
     expect(new PairingsStore(dir).list()).toEqual([pairing('a'), pairing('b')])
   })
 
+  it('protects the signing key until the phone is unpaired', () => {
+    const store = new PairingsStore(dir)
+    store.add(pairing('a', { pqPub: 'original' }))
+    const next = new PairingsStore(dir)
+    expect(() => next.add(pairing('a'))).toThrow(/Unpair/)
+    expect(() => next.add(pairing('a', { pqPub: 'replacement' }))).toThrow(/Unpair/)
+    next.remove('a')
+    next.add(pairing('a', { pqPub: 'replacement' }))
+    expect(next.get('a')?.pqPub).toBe('replacement')
+  })
+
   it('replaces a pairing with the same id', () => {
     const store = new PairingsStore(dir)
     store.add(pairing('a'))

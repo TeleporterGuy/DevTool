@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DevTool · Shared artifact</title>
+  <link rel="stylesheet" href="/viewer.css">
+  <script type="module" src="/viewer.js"></script>
+</head>
+<body>
+  <header><span>DevTool</span><h1>Opening artifact…</h1><small id="mode"></small></header>
+  <main>
+    <section id="canvas"></section>
+    <aside hidden>
+      <h2>Your feedback</h2>
+      <p>Only the publisher can read your response.</p>
+      <form>
+        <label for="vote">Your choice</label>
+        <input id="vote" maxlength="160" placeholder="Choose in the preview or type here" list="choices">
+        <datalist id="choices"></datalist>
+        <label for="comment">Comment</label>
+        <textarea id="comment" rows="5" maxlength="2000" placeholder="What would you change?"></textarea>
+        <label for="name">Name (optional)</label>
+        <input id="name" maxlength="80" placeholder="Anonymous">
+        <button>Send feedback</button>
+      </form>
+      <p role="status"></p>
+    </aside>
+  </main>
+</body>
+</html>

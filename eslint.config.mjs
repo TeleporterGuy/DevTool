@@ -7,10 +7,12 @@ import globals from 'globals'
 export default tseslint.config(
   {
     ignores: ['out/**', 'dist/**', 'node_modules/**', '.claude/**', 'coverage/**',
-      // Committed esbuild bundle at the repo root, not source.
-      'index.js',
+      // Committed esbuild bundles, not source (site/server is npm run build:installer's).
+      'index.js', 'site/server/**',
       // The relay and the iOS app have their own tooling and lint configs.
-      'relay/**', 'ios/**']
+      'relay/**', 'ios/**',
+      // Task worktrees: full checkouts of other branches, linted in their own right.
+      '.worktrees/**']
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -47,6 +49,20 @@ export default tseslint.config(
       '@typescript-eslint/no-explicit-any': 'warn',
       // New in ESLint 10: rethrowing without `{ cause }`. Useful, but opt-in cleanup.
       'preserve-caught-error': 'warn'
+    }
+  },
+  {
+    // The host runs without Electron too (the DevTool server): it reaches the process
+    // through HostEnv and the windows through ClientHub, never through Electron itself.
+    // The desktop's server hub and the server itself are Electron-free as well.
+    files: ['src/main/host/**', 'src/main/servers/**', 'src/server/**'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        paths: [
+          { name: 'electron', message: 'src/main/host runs without Electron; add what you need to HostEnv or ClientHub.' },
+          { name: 'electron-updater', message: 'Updates are the desktop shell\'s (app-runtime.ts), not the host\'s.' }
+        ]
+      }]
     }
   },
   {

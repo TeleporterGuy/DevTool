@@ -1,20 +1,38 @@
+import { readFile, stat } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { chatFileLink } from '../../shared/chat-file-link'
 import { app, BrowserWindow, clipboard, dialog, nativeTheme, shell } from 'electron'
-import type { AppConfig, WindowViewState } from '../../shared/types'
+import type { AppConfig, ExternalEditor, WindowViewState } from '../../shared/types'
 import { detectExternalEditors, openFolderInEditor } from '../external-ide'
+import { openImageViewer } from '../image-viewer'
 import { resolveSafeProjectPath } from '../project-fs-path'
-import type { IpcRegistrar } from './registrar'
-import { str, windowViewState } from './schemas'
+import type { IpcContext, IpcRegistrar } from './registrar'
+import { LOCAL_HOST } from '../servers/host-router'
+import { fetchScreenshot, MAX_SCREENSHOT_BYTES } from '../servers/chat-screenshot'
+import { optSafeId, safeId, str, windowViewState } from './schemas'
 import { v } from './validate'
+
+/** A desktop call's context: the local window it came from. */
+export interface WindowIpcContext extends IpcContext {
+  window: BrowserWindow
+}
 
 export interface WindowDeps {
   /** The view state main holds for `windowId`, or a fresh one for an unknown window. */
-  loadViewState: (windowId: number | null) => WindowViewState
+  loadViewState: (windowId: number) => WindowViewState
   saveViewState: (window: BrowserWindow, viewState: WindowViewState) => void
   openWindow: (viewState: WindowViewState | null) => void
   getConfig: () => AppConfig
   /** Throws unless `folder` is a known local project/workspace directory. */
   assertAllowedDirectory: (folder: string) => Promise<string>
+  chatHost: (tabId: string) => string | undefined
+  screenshotChunk: (serverId: string, clientId: string, href: string, offset: number) => Promise<unknown>
+  isServerProject?: (projectId: string) => boolean
+  /** Opens a server project's folder over SSH (plan step 9); without it, server projects are refused. */
+  openOnServer?: (editor: ExternalEditor, projectId: string, folder: string) => Promise<void>
 }
+
+const NOT_ON_THIS_COMPUTER = 'This project is on a DevTool server; its folders aren\'t on this computer.'
 
 /** Only web URLs leave the app through the OS browser. */
 export function parseExternalUrl(url: string): URL {
@@ -31,16 +49,11 @@ export function parseExternalUrl(url: string): URL {
 }
 
 /** Window state, native dialogs, clipboard, theme, external links and IDE launching. */
-export function registerWindowHandlers(ipc: IpcRegistrar, deps: WindowDeps): void {
-  ipc.handle('load-window-state', [], (event) => {
-    const window = BrowserWindow.fromWebContents(event.sender)
-    return deps.loadViewState(window ? window.id : null)
-  })
+export function registerWindowHandlers(ipc: IpcRegistrar<WindowIpcContext>, deps: WindowDeps): void {
+  ipc.handle('load-window-state', [], (ctx) => deps.loadViewState(ctx.window.id))
 
-  ipc.handle('save-window-state', [windowViewState], (event, viewState) => {
-    const window = BrowserWindow.fromWebContents(event.sender)
-    if (!window) return undefined
-    deps.saveViewState(window, viewState)
+  ipc.handle('save-window-state', [windowViewState], (ctx, viewState) => {
+    deps.saveViewState(ctx.window, viewState)
     return undefined
   })
 
@@ -48,26 +61,18 @@ export function registerWindowHandlers(ipc: IpcRegistrar, deps: WindowDeps): voi
     deps.openWindow(viewState ?? null)
   })
 
-  ipc.handle('pick-directory', [], async (event) => {
-    // `showOpenDialog` is overloaded on arity, not on an optional owner, so the
-    // ownerless case has to be a separate call rather than passing undefined.
-    const owner = BrowserWindow.fromWebContents(event.sender)
+  ipc.handle('pick-directory', [], async (ctx) => {
     const options: Electron.OpenDialogOptions = { properties: ['openDirectory'] }
-    const result = owner
-      ? await dialog.showOpenDialog(owner, options)
-      : await dialog.showOpenDialog(options)
+    const result = await dialog.showOpenDialog(ctx.window, options)
     return result.canceled ? null : result.filePaths[0]
   })
 
-  ipc.handle('pick-file', [v.optional(v.string({ max: 500 }))], async (event, title) => {
-    const owner = BrowserWindow.fromWebContents(event.sender)
+  ipc.handle('pick-file', [v.optional(v.string({ max: 500 }))], async (ctx, title) => {
     const options: Electron.OpenDialogOptions = {
       title: title || 'Select file',
       properties: ['openFile', 'showHiddenFiles']
     }
-    const result = owner
-      ? await dialog.showOpenDialog(owner, options)
-      : await dialog.showOpenDialog(options)
+    const result = await dialog.showOpenDialog(ctx.window, options)
     return result.canceled ? null : result.filePaths[0]
   })
 
@@ -77,17 +82,40 @@ export function registerWindowHandlers(ipc: IpcRegistrar, deps: WindowDeps): voi
     return undefined
   })
   ipc.handle('clipboard-read-text', [], () => clipboard.readText())
+  ipc.handle('open-chat-file', [safeId, v.string({ max: 8192 }), optSafeId], async (ctx, tabId, href, serverId) => {
+    const host = deps.chatHost(tabId)
+    if (!host || host !== (serverId ?? LOCAL_HOST)) throw new Error('Chat host changed')
+    if (host !== LOCAL_HOST) {
+      const url = await fetchScreenshot(href, offset => deps.screenshotChunk(host, ctx.clientId, href, offset))
+      return openImageViewer(ctx.window, url)
+    }
+    const file = chatFileLink(href)
+    if (!file) throw new Error('Unsupported chat file')
+    const path = fileURLToPath(file.url)
+    const info = await stat(path)
+    if (!info.isFile()) throw new Error('Expected a regular file')
+    // HTML can contain active content. Let the user inspect it in their file manager.
+    if (!file.mime || info.size > MAX_SCREENSHOT_BYTES) return shell.showItemInFolder(path)
+    const data = await readFile(path, 'base64')
+    await openImageViewer(ctx.window, `data:${file.mime};base64,${data}`)
+  })
+  ipc.handle('open-image', [v.string({
+    max: 12_000_000,
+    pattern: /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/,
+    patternName: 'a base64 image'
+  })], (ctx, url) => openImageViewer(ctx.window, url))
   ipc.handle('open-external', [str], async (_event, url) => {
     await shell.openExternal(parseExternalUrl(url).toString())
   })
 
-  ipc.handle('app:open-devtools', [], (event) => {
-    BrowserWindow.fromWebContents(event.sender)?.webContents.openDevTools()
+  ipc.handle('app:open-devtools', [], (ctx) => {
+    ctx.window.webContents.openDevTools()
   })
   ipc.handle('app:quit', [], () => app.quit())
 
   // "Reveal in Finder": a project/workspace directory opens; a file or folder under one is selected in its parent.
-  ipc.handle('reveal-in-folder', [v.string({ nonEmpty: true }), v.optional(v.string())], async (_event, folder, relativePath) => {
+  ipc.handle('reveal-in-folder', [v.string({ nonEmpty: true }), v.optional(v.string()), optSafeId], async (_event, folder, relativePath, projectId) => {
+    if (projectId && deps.isServerProject?.(projectId)) throw new Error(NOT_ON_THIS_COMPUTER)
     const root = await deps.assertAllowedDirectory(folder)
     if (relativePath) {
       shell.showItemInFolder(resolveSafeProjectPath(root, relativePath))
@@ -99,9 +127,15 @@ export function registerWindowHandlers(ipc: IpcRegistrar, deps: WindowDeps): voi
   })
 
   ipc.handle('external-ide-detect', [], () => detectExternalEditors())
-  ipc.handle('open-in-ide', [v.string({ nonEmpty: true }), v.string({ nonEmpty: true })], async (_event, editorId, folder) => {
+  ipc.handle('open-in-ide', [v.string({ nonEmpty: true }), v.string({ nonEmpty: true, max: 4096 }), optSafeId], async (_event, editorId, folder, projectId) => {
     const editors = deps.getConfig().externalEditors?.editors ?? []
     const editor = editors.find((item) => item.id === editorId)
+    if (projectId && deps.isServerProject?.(projectId)) {
+      if (!deps.openOnServer) throw new Error(NOT_ON_THIS_COMPUTER)
+      if (!editor) throw new Error('That editor is not in Settings.')
+      await deps.openOnServer(editor, projectId, folder)
+      return undefined
+    }
     if (!editor) throw new Error('That editor is not in Settings.')
     await deps.assertAllowedDirectory(folder)
     await openFolderInEditor(editor, folder)

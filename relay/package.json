@@ -5,7 +5,7 @@
   "description": "DevTool mobile relay: authenticates devices and routes end-to-end encrypted frames between paired desktops and phones. No runtime dependencies.",
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": ">=24.7.0"
   },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/main.ts",

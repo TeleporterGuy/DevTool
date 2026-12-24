@@ -18,7 +18,7 @@ Persistent state lives in a config dir resolved in `src/main/config-dir.ts`: `~/
 
 Don't `chmod +s` `dist/chrome-sandbox` to chase sandbox errors — a setuid binary not owned by root makes Chromium reject it outright rather than fall back to the user-namespace sandbox.
 
-npm >=11.17 blocks dependency install scripts until they're approved, which would otherwise stop Electron from downloading at all. The `allowScripts` field in `package.json` covers `electron`, `esbuild` and `node-pty`; entries are pinned to exact versions, so bumping any of those needs a fresh `npm approve-scripts <pkg>`. `electron-winstaller` is deliberately left unapproved — portable Windows output is `npm run build:win` (`--win --dir`), not an installer, so `npm install` may warn about it harmlessly.
+npm >=11.17 blocks dependency install scripts until they're approved, which would otherwise stop Electron from downloading at all. The `allowScripts` field in `package.json` covers `electron`, `esbuild` and `node-pty`; entries are pinned to exact versions, so bumping any of those needs a fresh `npm approve-scripts <pkg>`. `electron-winstaller` is deliberately left unapproved — portable Windows output is `npm run build:win` (`--win --dir`), not an installer, so `npm install` may warn about it harmlessly. The same goes for `node-pty@1.2.0-beta.15`, installed under the `node-pty-server` alias only so `npm run build:server` can copy its prebuilt binaries into the server bundle: its install scripts must stay unapproved, and `@electron/rebuild` is limited to `-o node-pty`.
 
 ## Windows native rebuild (`node-pty`)
 
@@ -53,7 +53,9 @@ agent-browser click @e5
 ```
 
 Notes:
+- Several tasks may run dev at once, each in its own worktree. Give yours its own ports and config dir so it neither clashes with nor kills another's: `DEVTOOL_VITE_PORT=<free port> DEVTOOL_CDP_PORT=<free port> DEVTOOL_CONFIG_DIR=<scratch dir> npx electron-vite dev` (the renderer port is otherwise pinned to 5197 with `strictPort`, and one config dir allows one instance). Stop it by PID, never with `pkill -f electron-vite` or similar patterns that match other tasks' runs.
 - The CDP switch is opt-in; `npm run dev` and production builds do **not** open the port.
 - Multiple DevTool windows (Cmd+Shift+N) are separate CDP targets — switch via `agent-browser tab <index>`. One `agent-browser` instance handles all of them.
+- Stop the instance you started (dev server and Electron) before you finish. DevTool kills what an agent leaves behind only when its tab or task closes (`src/main/tab-processes.ts`), so a leftover stays open until then.
 - Terminal panes are xterm.js inside the same renderer, so they appear in the same snapshot — no separate `agent-browser` needed. xterm renders rows to DOM but the a11y tree is sparse; for *typing into* a terminal use `agent-browser keyboard type "..."` after focusing the pane, and for *reading* terminal output prefer reading the underlying buffer/log files rather than scraping xterm DOM.
 - An `agent-browser` running *inside* a DevTool terminal (e.g., Claude Code driving some other browser) is unrelated to the one driving DevTool itself — they're independent processes.

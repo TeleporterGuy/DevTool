@@ -14,6 +14,7 @@ function copyMainAssets(): Plugin {
     writeBundle(options) {
       const outDir = options.dir ?? resolve('out/main')
       mkdirSync(outDir, { recursive: true })
+      copyFileSync(resolve('resources/image-viewer.html'), resolve(outDir, 'image-viewer.html'))
       copyFileSync(
         resolve('resources/pi-status-extension.mjs'),
         resolve(outDir, 'pi-status-extension.mjs')
@@ -59,9 +60,10 @@ export default defineConfig({
   renderer: {
     plugins: [react(), tailwindcss(), devCsp()],
     root: resolve('src/renderer'),
-    // Fixed dev port so the window never picks up another project's vite server on 5173
+    // Fixed dev port so the window never picks up another project's vite server on 5173.
+    // DEVTOOL_VITE_PORT gives a second dev run (another task's worktree) its own.
     server: {
-      port: 5197,
+      port: Number(process.env.DEVTOOL_VITE_PORT) || 5197,
       strictPort: true
     },
     build: {

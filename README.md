@@ -20,7 +20,7 @@ Built with Electron, React, and TypeScript.
 
 **Editor Tabs** -- Monaco editor with syntax highlighting, configurable fonts, line numbers, minimap, word wrap, and auto-save.
 
-**Notebook Tabs** -- Native `.ipynb` editor. Only the focused cell mounts Monaco; idle code cells are syntax-highlighted read-only previews (not live editors). Run cells against ipykernel in the project's default conda env, or a per-notebook override (`jupyter_client`). Stream text, plain/text, PNG, and errors. Local projects only.
+**Notebook Tabs** -- Native `.ipynb` editor. Only the focused cell mounts Monaco; idle code cells are syntax-highlighted read-only previews. Run cells against ipykernel in the project's conda env, or a per-notebook override (`jupyter_client`). Stream text, plain text, PNG and errors. Collapsible cells, run all / run all above, clear outputs. Local projects only.
 
 **Agent Links** -- Cursor-style "add to chat": in an editor or notebook, Ctrl+L / ⌘L inserts an `@path (lines a-b)` or `@notebook.ipynb (cell N, id …)` link into the task's agent tab (Pi, Claude, Codex or Claude chat) without sending it; Ctrl+Shift+L / ⌘⇧L links the whole file. Also from the editor and file-tree context menus, the palette, and an "Add to agent" hint on a selection.
 
@@ -28,9 +28,21 @@ Built with Electron, React, and TypeScript.
 
 **AI Tool Integration** -- Dedicated tabs for Pi (primary), Claude Code, and Codex. Hook server enables bidirectional communication with AI tools running in terminals.
 
-**Conda environments** -- Pick a conda or micromamba env per local project (Project Settings). New Pi/Claude/Codex tabs prepend that env onto PATH (plus install `condabin`). New interactive terminals run a login shell, then `conda activate` for the project env (Windows Git Bash uses `--rcfile` so conda init in `.bash_profile` is not dropped). Notebook tabs start ipykernel with the same env. Already-open tabs keep their old env. DevTool does not create or delete envs.
+**Agent Tools (MCP)** -- Agents DevTool starts get a `devtool` MCP server (Claude terminal and chat tabs, Codex terminal and chat tabs; not Pi yet). An agent can start other tasks in its own project (`start_task`, in its own permission mode or a stricter one, on Autopilot by default when that mode is auto, in a worktree of their own when it would share a busy folder), list the project's tasks, read a task's state and last reply, message tasks it started, wait for tasks to finish, and ask you for a secret (`request_secret`, see below). DevTool allows the read-only tools, local artifact creation and `request_secret` without a permission prompt. The server runs on the hook server's `/mcp`, and each agent authenticates with its own tab token, so a token only lets that one tab act. Tasks started this way remember which task started them (`Task.delegatedFrom`). Code: `src/main/devtool-mcp.ts`.
+
+**Interactive artifacts** — In a Codex or Claude chat, ask for a design or type `/artifact Compare two settings layouts`. The agent can call `create_artifact` to open a standalone HTML preview beside the conversation or point the preview at a running project on localhost. Use the artifact selector to reopen a preview. Project previews require the project server to stay running. The agent chooses when to call the tool based on its instructions.
+
+Standalone pages live under `<config dir>/artifacts` on the chat host, outside the project. Reusing the same title in a chat replaces the page. Each page can contain up to 512 KiB of HTML with inline CSS, scripts and embedded assets. A button can call `window.devtool.select('Design A', 'Layout')`. Selecting another layout replaces that chip. Other groups can be combined. Add remarks or remove chips before pressing Send.
+
+Connect once in **Settings → Artifact Sharing** with the host’s HTTPS address and invitation code, or enter them the first time you share a preview. **Share** creates an encrypted snapshot on an [invitation-only artifact host](artifact-host/README.md). View only captures the visible area. Standalone previews also support interactive links and private feedback. Open Share again to load responses, attach selected comments to a draft or revoke a link. The complete link grants access to anyone who has it. Keep it private. Sharing requires an available OS keychain and a deployed host. The owner keys and publishing credentials stay on the desktop that created the link.
+
+**Secrets for agents** -- An agent that needs an API key, token or password calls `request_secret` (name + reason) instead of asking you to paste it into the chat. DevTool shows a masked field in the task's view and in its Inbox row. The value goes to a file in the task's folder that the agent names (`.env` by default, as `NAME=value`), and DevTool adds that file to `.git/info/exclude` if git doesn't already ignore it. It refuses a file git tracks. The agent gets only the file's path. With **Remember for this project** ticked, the value is kept encrypted with the OS keychain (Electron `safeStorage`, `<config dir>/secrets.json`), and the next request for that name offers **Use saved**. Project settings lists saved names and can forget them. Desktop chat Markdown shows masked values as black blocks. Click one to reveal it for 15 seconds. Click again, switch chats or move focus away from the window to hide it sooner. Anyone watching your screen can see the value while it is revealed. The desktop asks the attached chat host for the value on demand, so a server task needs a server that supports reveal. Missing or ambiguous values stay masked. Inbox previews, the phone and replies other agents read retain `[secret NAME]`. The phone shows "Needs secret NAME. Answer on desktop": a phone never sends a value. A task on a DevTool server asks the same way: the server pushes its open prompts to its desktops (`server-secret-requests-changed`, folded in by `DesktopRouting`), the desktop shows them with its own, and the answer goes back over the server's end-to-end encrypted link to be written on the server. Remember is hidden there (a server has no keychain). Not for SSH projects yet, and terminal scrollback isn't redacted. Code: `src/main/secrets/`, `src/shared/secrets.ts`.
+
+**Conda Environments** -- Pick a conda or micromamba env per local project (Project Settings). New agent tabs prepend that env onto PATH; new interactive terminals run a login shell, then `conda activate` the project env (Windows Git Bash uses `--rcfile` so conda init in `.bash_profile` is kept). Notebook tabs start ipykernel with the same env. Already-open tabs keep their env. DevTool does not create or delete envs.
 
 **Remote SSH Projects** -- Connect to remote machines via SSH with port forwarding, SOCKS proxy tunneling, key authentication, health checks, and auto-reconnection.
+
+**DevTool Servers** -- Run a project on another Linux or macOS machine as if it were local. Its terminals and agents keep running while your laptop sleeps. See [DevTool servers](#devtool-servers).
 
 **Git Worktree Management** -- Create and delete isolated git worktrees for branch work directly from the UI.
 
@@ -55,7 +67,7 @@ This installs dependencies and rebuilds native modules (`node-pty`) for Electron
 Compiling `node-pty` for Electron uses MSBuild. That needs **Visual Studio 2022 Build Tools** (or full VS) with the Desktop C++ workload, **Python** (for node-gyp), and **administrator rights** to install or modify those tools. Git Bash / MinGW cannot replace MSVC here. There is no portable Spectre CRT zip.
 
 1. Install [Build Tools for Visual Studio 2022](https://aka.ms/vs/17/release/vs_BuildTools.exe) if the Visual Studio Installer is missing. The installer itself requires admin.
-2. Modify the **same** VS instance node-gyp will use (on this fork that is often **Build Tools 2022**, not Community, if both are installed).
+2. Modify the **same** VS instance node-gyp will use (often **Build Tools 2022**, not Community, if both are installed).
 3. Workload: **Desktop development with C++**.
 4. Individual components → search **Spectre** → install **MSVC v143 - VS 2022 C++ x64/x86 Spectre-mitigated libs (Latest)** (`Microsoft.VisualStudio.Component.VC.Runtimes.x86.x64.Spectre`).
 
@@ -90,7 +102,7 @@ npx @electron/rebuild -m .
 
 Opening a Pi (or Claude/Codex) tab can fail with **Cannot create process, error code: 2** if Windows cannot find the CLI, or **error code: 193** if DevTool tries to CreateProcess a `.cmd` shim directly. Electron does not see Git Bash’s PATH, and npm’s `pi` is usually `pi.cmd`. Set **Settings → AI Tools → Command path** after enabling the tool, or put npm’s global bin on PATH (`%AppData%\npm`). DevTool wraps `.cmd` through `cmd.exe`.
 
-New **Terminal** tabs on Windows are **Git Bash** (`Git\bin\bash.exe --login -i`), including when you start `DevTool.exe` or `npm run dev` from Explorer or cmd — the app does not rely on an inherited `SHELL`. Leave the Git Bash path empty in **Settings → Terminal** to auto-detect, or Browse to a `bash.exe`. PowerShell and Command Prompt are out of scope on this fork. SSH tabs still use the remote `$SHELL`.
+New **Terminal** tabs on Windows are **Git Bash** (`Git\bin\bash.exe --login -i`), including when you start `DevTool.exe` or `npm run dev` from Explorer or cmd — the app does not rely on an inherited `SHELL`. Leave the Git Bash path empty in **Settings → Terminal** to auto-detect, or Browse to a `bash.exe`. PowerShell and Command Prompt are not offered. SSH tabs still use the remote `$SHELL`.
 
 Without admin, without the Visual Studio Installer, or without those Spectre libs, **from-source `npm install` cannot succeed** on Windows. Use a pre-built folder instead.
 
@@ -104,7 +116,7 @@ On the build machine (Windows x64, after a successful `npm install` as above):
 npm run build:win
 ```
 
-That writes a portable directory (typically `dist/win-unpacked`). Zip that folder and give it to the locked-down PC. Run `DevTool.exe` from inside it. Keep a portable Node zip next to it if you want `node` on PATH for terminals later (Settings → Node directory). Pick a conda env per project in Project Settings when you want that project's `python`.
+That writes a portable directory (typically `dist/win-unpacked`). Zip that folder and give it to the locked-down PC. Run `DevTool.exe` from inside it. Keep a portable Node zip next to it if you want `node` on PATH for terminals later (Settings → Node directory).
 
 Limits of this path:
 
@@ -142,9 +154,14 @@ Starts the app in development mode with hot reload. On Windows this still needs 
 npm run build          # Typecheck, then production JS/CSS bundle
 npm run build:win      # Portable Windows folder (dist/win-unpacked)
 npm run build:win:setup # Per-user Setup.exe + portable zip (dist/)
-npm run build:mac      # Package macOS app
+npm run build:mac      # Package macOS app, signed with your Developer ID (slow)
+npm run build:mac:dev  # Same, ad-hoc signed: ~25s instead of ~4.5 min, for local use only
 npm run build:linux    # Package Linux app
+npm run build:server   # DevTool server bundle (out/server/)
+npm run build:installer # Regenerate site/install and site/server/bootstrap.mjs
 ```
+
+`npm run build`, `npm run dev` and `npm run dev:cdp` also run `build:server`, so the app always carries a server bundle that matches it. Packaged builds ship it in `resources/server`. `build:server` fails if anything in the server's import graph reaches `electron`. `build:mac:dev` skips the Developer ID signature, which spends most of its time on Apple's timestamp server. An ad-hoc signature changes with every build, so macOS asks again for Keychain access (safeStorage) and the microphone after each one, and the app won't open on another Mac. Release builds use `build:mac`. Run `build:installer` after changing `scripts/server-install.sh` or `src/server/bootstrap.ts` and commit both generated files, since `install` pins the bootstrap's sha256.
 
 ### Install (build + system install)
 
@@ -153,6 +170,8 @@ npm run build:linux    # Package Linux app
 ```
 
 Builds and installs the app system-wide. Supports macOS (arm64) and Linux (x86_64, arm64). On macOS it copies to `/Applications`, on Linux it installs to `/opt/DevTool` with a desktop entry and `/usr/local/bin/devtool` symlink. Windows uses `npm run build:win` and copying `dist/win-unpacked` instead.
+
+`./scripts/install-dev.sh` does the same with `build:mac:dev`: no Developer ID signature, so it installs in well under a minute, but macOS asks again for Keychain and microphone access after each install. On Linux it is identical to `install.sh`.
 
 ### Test
 
@@ -165,7 +184,7 @@ npm run lint           # ESLint (eslint.config.mjs); warnings are allowed, error
 
 `npm install` sets `git config core.hooksPath .githooks`, so commits run `.githooks/pre-commit`: ESLint on the staged JS/TS files plus a full typecheck. Skip it once with `git commit --no-verify`.
 
-Live notebook kernel smoke (real `jupyter_client` / ipykernel, no Electron window). Needs a conda env with those packages. Git Bash:
+Live notebook kernel smoke (real `jupyter_client` / ipykernel, no Electron window). Needs a conda env with those packages:
 
 ```bash
 NOTEBOOK_LIVE=1 npm test -- tests/notebook-kernel.live.test.ts
@@ -174,7 +193,87 @@ NOTEBOOK_LIVE=1 npm test -- tests/notebook-kernel.live.test.ts
 CI (`.github/workflows/ci.yml`):
 
 - **test (macOS / Linux / Windows)** — typecheck and tests with Node 24, plus lint and `npm run build` on Linux. The Windows job adds the MSVC Spectre-mitigated libs to the runner's Visual Studio if they are missing, since `postinstall` compiles `node-pty`. Live kernel and live SSH (`DEMO_SSH=1`) stay skipped.
-- **notebook-live-windows** — the unit suite plus the live kernel smoke (`NOTEBOOK_LIVE_REQUIRED=1`) after Miniforge + `ipykernel` / `jupyter_client`. Skips the native rebuild (`npm ci --ignore-scripts`). Toolbar clicks and Monaco stay a human check on a Windows box.
+- **notebook-live-windows** — the unit suite plus the live kernel smoke (`NOTEBOOK_LIVE_REQUIRED=1`) after Miniforge + `ipykernel` / `jupyter_client`. Skips the native rebuild (`npm ci --ignore-scripts`).
+
+## DevTool servers
+
+A DevTool server is DevTool without a window, running on another machine. It owns the projects you put on it: their terminals, agents, Claude chats, files and git all live there, and DevTool on your desktop shows them in the sidebar next to your local projects, with a server glyph and the server's name. Close the laptop and the agents keep working. Open it again and the tabs reattach with their scrollback.
+
+Unlike Remote SSH projects, nothing runs over an SSH session from the desktop, and every panel works. All traffic goes through the relay, so the server needs no open ports.
+
+### Install
+
+**+** › **Add server…** (or Settings › Servers › **Add server**) shows a one-liner to paste on the machine:
+
+```bash
+curl -fsSL https://devtool.awantech.sk/install | DEVTOOL_TOKEN=<token> sh
+```
+
+It downloads Node 24 from nodejs.org (checked against `SHASUMS256.txt`) and a small bootstrap, pairs with your DevTool, receives the server from DevTool itself, installs a user service and says `Connected to <desktop>`. The dialog then offers the git repos it found in your home directory. Everything lands in `~/.devtool-server`; nothing needs root, and the installer refuses to run as root unless you add `--allow-root` after `sh -s --`.
+
+- **Install over SSH…** in the same dialog runs the one-liner for you when this computer can already `ssh` to the machine. It fills in targets from your SSH projects.
+- **I have a code** is the other direction. Run the installer without a token (`curl -fsSL https://devtool.awantech.sk/install | sh`) and it prints a pairing code to paste into DevTool. `devtool-server pair` on an installed server prints a new one, which is how a second desktop joins (or Settings › Servers › **Add another device** on the first).
+
+The token in the one-liner works once and expires after 15 minutes. It travels in the environment, never on a command line, so other users of the machine can't read it from `ps`.
+
+### What works on a server project
+
+Terminals, Claude Code, Codex and Pi tabs, Claude chat, the file browser, editor and diff tabs, the Git panel, notebooks, conda envs, streams with task worktrees and landing, and browser tabs. A browser tab resolves and connects from the server, so `localhost:3000` is the server's port 3000. Agent CLIs run on the server with the server's own logins. A missing one gets **Install**, which runs the official installer in a terminal tab, and `/login` in a chat asks for the pasted code. **Open in IDE** opens VS Code or Cursor over Remote-SSH, tunnelled through the relay to the server's own sshd (install `openssh-server` there). The first time, DevTool asks before it adds an `Include` line to `~/.ssh/config` and authorizes its key on the server. Reveal in Finder stays local only, and Windows desktops don't offer Open in IDE yet.
+
+### Direct connection
+
+Every connection to a server starts through the relay, so it works anywhere the relay does. Right after that, DevTool and the server try to open a direct path between them: a WebRTC data channel that punches through NAT from both sides, with the relay's STUN service telling each one its public address. No SSH, no open ports. When it works, Settings › Hosts says **Online, direct**, the traffic skips the relay, and the session keeps running even if the relay goes down. When it can't (both machines behind strict NATs, UDP blocked), everything stays on the relay, and DevTool tries again later. If the direct path drops, DevTool reconnects through the relay at once and tries direct again. A server downloads the small native library for this from npm on its first start; set `DEVTOOL_NO_DIRECT=1` to keep a machine on the relay.
+
+When a server goes offline its projects stay in the sidebar, greyed out, from the last snapshot. Open terminal and agent tabs say "<server> is offline, reconnecting…" and reattach when it's back.
+
+Add more projects with **+** › **Server project…**: pick a folder on the server, clone a repo there, or choose from the repos it found.
+
+### Settings › Servers and Relay
+
+Settings › Servers lists every paired server with its state, version and OS. From there you can rename it, add another device, pair a phone, push an update, restart into a staged update, and remove it. Settings › Relay holds the one relay URL that phones and servers share (default `wss://relay.devtool.awantech.sk`). Changing it with anything paired asks first, because every server and phone has to move with it.
+
+### Updates
+
+The server follows the desktop. DevTool carries the server bundle and sends it when it connects to a server running an older build. If no tab on the server is working, the server switches at once; otherwise the sidebar says "<server> has an update ready" with **Restart now**. It never downgrades: an older DevTool keeps working with a newer server as long as the protocol allows. A restart ends the server's terminals, as quitting DevTool does locally, and agent tabs resume their sessions.
+
+### Phones
+
+A server can pair with the iOS app directly: Settings › Servers › **Pair a phone** shows its QR code, or run `devtool-server pair --phone` on the machine for a QR code in the terminal. The phone lists the server like another desktop, with a server glyph, and keeps working with it while your laptop is closed.
+
+### Move an SSH project to a server
+
+Right-click an SSH project (or open its Project settings) and choose **Move to a DevTool server…**. DevTool checks the machine over the existing SSH connection, installs a server there if there isn't one (or reuses the one already paired), and recreates the project on it with its streams, tasks, notes, tags and archive. Open Claude Code and Pi tabs resume on the server, since their sessions already live on that machine.
+
+### The `devtool-server` command
+
+The installer links `devtool-server` into `~/.local/bin` when that directory is on your PATH; it's always at `~/.devtool-server/bin/devtool-server`.
+
+```
+devtool-server status            # running? version, paired desktops and phones, relay
+devtool-server logs [-f] [-n N]
+devtool-server pair [--phone]    # a code for another desktop, or a QR code for a phone
+devtool-server unpair <id|name>
+devtool-server restart           # also switches to a staged update
+devtool-server start
+devtool-server uninstall [--keep-data | --delete-data] [--yes]
+```
+
+### Platforms
+
+- Linux x64 and arm64 with glibc 2.28 or newer (no musl). It runs as a systemd user service with linger. Without user systemd it falls back to a background process plus an `@reboot` crontab line. If `loginctl enable-linger` is refused, the installer prints the `sudo` line to run.
+- macOS, as a LaunchAgent. If nobody is logged in to the Mac's desktop when you install (over SSH, say), the agent can't start at login, so run `devtool-server start` after a reboot.
+
+The desktop can be macOS, Linux or Windows.
+
+### Security
+
+New pairings require hybrid authentication on both devices, including iOS 26 or later for phones. Existing pairings can use classical encryption until both peers upgrade. DevTool then pins the new identity and rejects a downgrade. See the [hybrid rollout guide](protocol/HYBRID.md) for deployment order, compatibility and the limits of initial enrollment.
+
+Desktop and server talk over Noise IK, end to end encrypted through the relay, which sees device IDs, timing and sizes but no content. The server only answers: it never calls the desktop, and the desktop drops any event from a server that isn't about that server's own projects and tabs. Install tokens and pairing codes are single use and expire after 15 minutes. The server keeps its keys in `~/.devtool-server/data`, mode 0700.
+
+### Uninstall
+
+Settings › Servers › **Remove…** unpairs the server. With **Also uninstall DevTool from <server>** on (the default while it's online), it also stops the service and deletes `~/.devtool-server`, its unit or LaunchAgent and its crontab line. That ends its terminals and agents for every desktop paired with it. **Keep its data** (off by default) keeps the projects, settings and pairings in `~/.devtool-server/data` for a later install. If the server is offline, remove it in DevTool and run `devtool-server uninstall` on the machine.
 
 ## License
 

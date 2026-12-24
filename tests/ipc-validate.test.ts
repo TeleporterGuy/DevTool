@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { IpcValidationError, v, validateArgs } from '../src/main/ipc/validate'
-import { safeId, sshConfig, windowViewState, chatPromptResponse, revisionSave, projectsData } from '../src/main/ipc/schemas'
+import { safeId, sshConfig, windowViewState, chatPromptResponse, revisionSave, projectsData, chatTabConfig } from '../src/main/ipc/schemas'
 import { createDefaultWindowViewState } from '../src/shared/types'
 
 describe('validators', () => {
@@ -75,6 +75,13 @@ describe('validateArgs', () => {
 })
 
 describe('domain schemas', () => {
+  it('accepts every chat agent when attaching a chat', () => {
+    for (const agent of ['claude', 'codex', 'pi', 'gemini']) {
+      expect(chatTabConfig({ agent, cwd: '/tmp', sessionId: 's1' }, 'c').agent).toBe(agent)
+    }
+    expect(() => chatTabConfig({ agent: 'other', cwd: '/tmp', sessionId: 's1' }, 'c')).toThrow(IpcValidationError)
+  })
+
   it('rejects ids that could escape a directory', () => {
     expect(safeId('3f0c-1', 'id')).toBe('3f0c-1')
     expect(safeId('home-tab-abc', 'id')).toBe('home-tab-abc')
@@ -94,17 +101,31 @@ describe('domain schemas', () => {
   it('accepts a real window view state and refuses a malformed one', () => {
     const state = createDefaultWindowViewState()
     expect(windowViewState(state, 'w')).toEqual(state)
-    expect(() => windowViewState({ ...state, taskStates: { t: { splitOpen: true } } }, 'w')).toThrow(/activeTab/)
-    expect(() => windowViewState({ ...state, selectedTagIds: 'x' }, 'w')).toThrow(/selectedTagIds/)
+    expect(() => windowViewState({ ...state, taskStates: { t: { fileBrowserOpen: 'yes' } } }, 'w')).toThrow(/fileBrowserOpen/)
+    expect(() => windowViewState({ ...state, expandedProjectIds: 'x' }, 'w')).toThrow(/expandedProjectIds/)
   })
 
   it('checks the directories main reads out of a projects save', () => {
     const save = revisionSave(projectsData)
-    const data = { projects: [{ id: 'p', directory: '/x', tasks: [] }], tags: [], projectOrder: ['p'], pinnedItems: [] }
+    const data = { projects: [{ id: 'p', directory: '/x', streams: [{ id: 's', name: 'main', tasks: [] }] }], tags: [], projectOrder: ['p'], pinnedItems: [] }
     expect(save({ baseRevision: 1, data }, 's')).toEqual({ baseRevision: 1, data })
-    expect(() => save({ baseRevision: 1, data: { projects: [{ id: 'p', directory: 5, tasks: [] }] } }, 's')).toThrow(/directory/)
-    expect(() => save({ baseRevision: 1, data: { projects: [{ id: 'p', tasks: [{ id: 't', workspace: { worktreePath: 1 } }] }] } }, 's'))
+    expect(() => save({ baseRevision: 1, data: { projects: [{ id: 'p', directory: 5, streams: [] }] } }, 's')).toThrow(/directory/)
+    expect(() => save({ baseRevision: 1, data: { projects: [{ id: 'p', streams: [{ id: 's', workspace: { worktreePath: 1 }, tasks: [] }] }] } }, 's'))
       .toThrow(/worktreePath/)
+    // The pre-streams shape (tasks owning worktrees) is migrated on load and never saved.
+    expect(() => save({ baseRevision: 1, data: { projects: [{ id: 'p', directory: '/x', tasks: [] }] } }, 's')).toThrow(/streams/)
     expect(() => save({ baseRevision: -1, data }, 's')).toThrow(/baseRevision/)
+  })
+
+  it('keeps a task\'s own worktree and landing state, and checks the worktree path', () => {
+    const save = revisionSave(projectsData)
+    const workspace = { worktreePath: '/x/.worktrees/s--t', branchName: 's--t', baseBranch: 's', relativeProjectPath: '' }
+    const task = { id: 't', name: 't', panes: [], workspace, landing: { state: 'conflict', files: ['a.ts'] } }
+    const shared = { id: 'u', name: 'u', panes: [], sharesStreamWorktree: true }
+    const stream = { id: 's', name: 's', workspace: { ...workspace, worktreePath: '/x/.worktrees/s' }, taskWorktrees: true, tasks: [task, shared] }
+    const data = { projects: [{ id: 'p', directory: '/x', streams: [stream] }], tags: [], projectOrder: ['p'], pinnedItems: [] }
+    expect(save({ baseRevision: 1, data }, 's')).toEqual({ baseRevision: 1, data })
+    const bad = { ...data, projects: [{ id: 'p', directory: '/x', streams: [{ ...stream, tasks: [{ ...task, workspace: { worktreePath: 1 } }] }] }] }
+    expect(() => save({ baseRevision: 1, data: bad }, 's')).toThrow(/worktreePath/)
   })
 })

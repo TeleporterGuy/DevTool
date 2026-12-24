@@ -152,6 +152,10 @@ public actor RelayClient {
     /// The pairing finished (accepted or not): later hellos don't carry the token.
     public func clearPairToken(_ id: UUID) {
         subscribers[id]?.pairToken = nil
+        // The pairing was just accepted, so the host has authorized us at the
+        // relay. The relay ignored this id in earlier watches (it wasn't paired
+        // yet); watch again so presence arrives without waiting for a reconnect.
+        sendWatch()
     }
 
     /// Ends a running reconnect backoff now (the app came to the foreground,
@@ -268,7 +272,9 @@ public actor RelayClient {
                 role: .phone, nonce: nonce, ed25519: identity.ed25519,
                 pair: try pair.map { (to: $0.to, token: try Base64URL.decode($0.token).orThrow()) }
             )
-            try await socket.send(hello.text)
+            let auth = try HybridAuth.signed(hello.json, identity: identity,
+                                             message: RelayProtocol.authPayload(role: .phone, nonce: nonce))
+            try await socket.send(auth.jsonString)
             return false
         case .ready(let id):
             if id != identity.deviceId {

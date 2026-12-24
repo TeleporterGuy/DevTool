@@ -1,43 +1,67 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, Square, SquareTerminal, X } from 'lucide-react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { artifactPrompt, updateSelections, useArtifactSelections } from '../artifactSelections'
+import { ArrowUp, ListPlus, Navigation, Sparkles, Square, SquareTerminal } from 'lucide-react'
 import {
-  CHAT_PERMISSION_MODES,
+  CHAT_EFFORT_LEVELS,
+  chatAgentFeatures,
+  chatPromptKeywords,
+  CODEX_CHAT_MODES,
+  DEFAULT_CODEX_MODE,
+  DEFAULT_GEMINI_MODE,
+  LOGOUT_COMMAND,
+  PI_THINKING_LEVELS,
   PERMISSIONS_COMMAND,
   TERMINAL_ONLY_COMMANDS,
+  isPluginsCommand,
   findModelOption,
+  parseLoginCommand,
   parseSideQuestion,
+  type ChatAgent,
   type ChatCommand,
   type ChatImage,
+  type ChatLoginMethod,
   type ChatModelOption,
   type ChatSessionInfo,
   type ChatUsage
 } from '../../../shared/claude-chat'
 import ChipMenu from './ChipMenu'
+import { CodexFastChip } from './FastChip'
 import UsageMeter from './UsageMeter'
 import { menuCls } from '../ui'
 import { onAgentInsert } from '../../agentLink/linkToAgent'
-
-interface Attachment extends ChatImage {
-  id: string
-  preview: string
-}
+import { AttachmentStrip, toChatImages, useImageAttachments } from './imageAttachments'
+import type { ChatSendMode } from '../../../shared/chat-send-queue'
+import { desktopPlatform } from '../../hostPlatform'
 
 interface Props {
+  /** The agent the tab runs; Claude when absent. Claude's own commands and modes are Claude's only. */
+  agent?: ChatAgent
   busy: boolean
   disabled?: boolean
+  /** Why it is disabled, in the box's place ("Moving to Lab. Prompts wait until it is there."). */
+  disabledReason?: string
   info: ChatSessionInfo
   usage?: ChatUsage
   models: ChatModelOption[]
   commands: ChatCommand[]
   /** Loaded on the first `@`; the project's files as git lists them. */
   loadFiles: () => Promise<string[]>
-  onSend: (text: string, images: ChatImage[]) => void
+  /** `mode`: what a message sent mid-turn does (queue it, or steer the running turn). */
+  onSend: (text: string, images: ChatImage[], mode: ChatSendMode) => void
   /** `/btw <question>`: answered beside the conversation, not sent into it. */
   onSideQuestion: (question: string) => void
   /** `!command`: run in the project's shell; Claude gets it with the next message. */
   onBash: (command: string) => void
   /** `/permissions`: DevTool's own rules editor (the CLI's is terminal-only). */
   onPermissions: () => void
+  /** `/plugins` (or `/plugin`): DevTool's own plugin manager. */
+  onPlugins: () => void
+  /** `/login [console|sso]`: sign in through `claude auth login`. */
+  onLogin: (method: ChatLoginMethod) => void
+  /** `/logout`: sign out through `claude auth logout`. */
+  onLogout: () => void
+  /** Codex: `/skills` and `/import` open DevTool's dialogs (the other Codex commands are sent as text). */
+  onCodexDialog?: (dialog: 'skills' | 'import') => void
   onStop: () => void
   onSetModel: (model: string | undefined) => void
   onSetMode: (mode: string) => void
@@ -49,9 +73,42 @@ interface Props {
   tabId?: string
 }
 
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024
-const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max']
-const MODE_CYCLE = ['default', 'acceptEdits', 'plan', 'auto']
+/** Shift+Tab's cycle: Claude skips Bypass, like the CLI; Codex walks its presets. */
+const MODE_CYCLE: Record<ChatAgent, string[]> = {
+  claude: ['default', 'acceptEdits', 'plan', 'auto'],
+  codex: CODEX_CHAT_MODES.map((m) => m.value),
+  pi: [],
+  gemini: ['default', 'autoEdit', 'auto', 'plan', 'yolo']
+}
+const DEFAULT_MODE: Record<ChatAgent, string> = { claude: 'default', codex: DEFAULT_CODEX_MODE, pi: '', gemini: DEFAULT_GEMINI_MODE }
+
+const SEND_MODE_KEY = 'devtool.chat.busySendMode'
+
+/** What Enter does mid-turn: the last pick, else queue (it never derails the running turn). */
+export function readBusySendMode(): ChatSendMode {
+  try {
+    return window.localStorage.getItem(SEND_MODE_KEY) === 'steer' ? 'steer' : 'queue'
+  } catch {
+    return 'queue'
+  }
+}
+
+function writeBusySendMode(mode: ChatSendMode): void {
+  try { window.localStorage.setItem(SEND_MODE_KEY, mode) } catch { /* storage blocked: the default stays */ }
+}
+
+/**
+ * The mode a key press sends with: Enter takes the picked one, Cmd/Ctrl+Enter the
+ * other. Null when the key doesn't send (Shift/Alt+Enter is a newline).
+ */
+export function sendModeForKey(
+  e: { key: string; shiftKey: boolean; altKey: boolean; metaKey: boolean; ctrlKey: boolean; isComposing?: boolean },
+  picked: ChatSendMode
+): ChatSendMode | null {
+  if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.isComposing) return null
+  if (e.metaKey || e.ctrlKey) return picked === 'queue' ? 'steer' : 'queue'
+  return picked
+}
 
 type Suggest =
   | { kind: 'file'; start: number; query: string }
@@ -82,32 +139,26 @@ function rankFiles(files: string[], query: string): string[] {
   return scored.sort((a, b) => a.score - b.score).slice(0, 50).map((entry) => entry.file)
 }
 
-function readImage(file: File): Promise<Attachment | null> {
-  if (!file.type.startsWith('image/') || file.size > MAX_IMAGE_BYTES) return Promise.resolve(null)
-  return new Promise((resolve) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      const url = String(reader.result ?? '')
-      const comma = url.indexOf(',')
-      if (comma < 0) return resolve(null)
-      resolve({ id: `${Date.now()}-${Math.random()}`, mediaType: file.type, data: url.slice(comma + 1), preview: url })
-    }
-    reader.onerror = () => resolve(null)
-    reader.readAsDataURL(file)
-  })
-}
-
 export default function Composer(props: Props): React.ReactElement {
-  const { busy, disabled, info, usage, models, commands, loadFiles, onSend, onSideQuestion, onBash, onPermissions, onStop, onSetModel, onSetMode, onSetEffort, onOpenInTerminal, focusSignal, tabId } = props
+  const { agent = 'claude', busy, disabled, info, usage, models, commands, loadFiles, onSend, onSideQuestion, onBash, onPermissions, onPlugins, onLogin, onLogout, onStop, onSetModel, onSetMode, onSetEffort, onOpenInTerminal, focusSignal, tabId } = props
+  const features = chatAgentFeatures(agent)
+  const isClaude = agent === 'claude'
+  const selections = useArtifactSelections(tabId)
   const [text, setText] = useState('')
   const textRef = useRef(text)
   textRef.current = text
-  const [images, setImages] = useState<Attachment[]>([])
+  const attachments = useImageAttachments()
+  const { images } = attachments
   const [suggest, setSuggest] = useState<Suggest | null>(null)
   const [highlight, setHighlight] = useState(0)
   const [files, setFiles] = useState<string[] | null>(null)
   const filesLoading = useRef(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (selections.length) textareaRef.current?.focus()
+  }, [selections])
+  const [busyMode, setBusyMode] = useState<ChatSendMode>(readBusySendMode)
+  const modKey = desktopPlatform() === 'darwin' ? '⌘' : 'Ctrl+'
 
   useEffect(() => {
     if (focusSignal) textareaRef.current?.focus()
@@ -164,7 +215,7 @@ export default function Composer(props: Props): React.ReactElement {
       .map((command) => ({
         value: command.name,
         label: `/${command.name}${command.argumentHint ? ` ${command.argumentHint}` : ''}`,
-        description: TERMINAL_ONLY_COMMANDS.has(command.name) && command.name !== PERMISSIONS_COMMAND.name ? 'Terminal only — opens this session in a terminal tab' : command.description
+        description: TERMINAL_ONLY_COMMANDS.has(command.name) && command.name !== PERMISSIONS_COMMAND.name && !isPluginsCommand(command.name) ? 'Terminal only — continues this task in a terminal' : command.description
       }))
   }, [suggest, files, commands])
 
@@ -178,13 +229,31 @@ export default function Composer(props: Props): React.ReactElement {
     if (!suggest) return
     const el = textareaRef.current
     const caret = el?.selectionStart ?? text.length
-    if (suggest.kind === 'command' && value === PERMISSIONS_COMMAND.name) {
+    if (features.permissionsEditor && suggest.kind === 'command' && value === PERMISSIONS_COMMAND.name) {
       setSuggest(null)
       setText('')
       onPermissions()
       return
     }
-    if (suggest.kind === 'command' && TERMINAL_ONLY_COMMANDS.has(value)) {
+    if (features.plugins && suggest.kind === 'command' && isPluginsCommand(value)) {
+      setSuggest(null)
+      setText('')
+      onPlugins()
+      return
+    }
+    if (agent === 'codex' && suggest.kind === 'command' && (value === 'skills' || value === 'import') && props.onCodexDialog) {
+      setSuggest(null)
+      setText('')
+      props.onCodexDialog(value)
+      return
+    }
+    if (features.login && suggest.kind === 'command' && value === LOGOUT_COMMAND.name) {
+      setSuggest(null)
+      setText('')
+      onLogout()
+      return
+    }
+    if (isClaude && suggest.kind === 'command' && TERMINAL_ONLY_COMMANDS.has(value)) {
       setSuggest(null)
       onOpenInTerminal()
       return
@@ -200,9 +269,9 @@ export default function Composer(props: Props): React.ReactElement {
     })
   }
 
-  const submit = (): void => {
+  const submit = (mode: ChatSendMode = busyMode): void => {
     const trimmed = text.trim()
-    if (!trimmed && images.length === 0) return
+    if (!trimmed && images.length === 0 && !selections.length) return
     if (trimmed.startsWith('!')) {
       // Attached images stay for the next real message.
       const command = trimmed.slice(1).trim()
@@ -212,9 +281,49 @@ export default function Composer(props: Props): React.ReactElement {
       setSuggest(null)
       return
     }
-    const command = /^\/(\S+)/.exec(trimmed)?.[1]
+    const codexDialog = agent === 'codex' ? /^\/(skills|import)\s*$/.exec(trimmed)?.[1] : undefined
+    if ((codexDialog === 'skills' || codexDialog === 'import') && props.onCodexDialog) {
+      props.onCodexDialog(codexDialog)
+      setText('')
+      setSuggest(null)
+      return
+    }
+    const command = isClaude ? /^\/(\S+)/.exec(trimmed)?.[1] : undefined
+    // A Codex chat runs its own /permissions and /plugins dialogs too.
+    const own = !isClaude && (features.permissionsEditor || features.plugins) ? /^\/(\S+)\s*$/.exec(trimmed)?.[1] : undefined
+    if (own === PERMISSIONS_COMMAND.name && features.permissionsEditor) {
+      onPermissions()
+      setText('')
+      setSuggest(null)
+      return
+    }
+    if (isPluginsCommand(own) && features.plugins) {
+      onPlugins()
+      setText('')
+      setSuggest(null)
+      return
+    }
     if (command === PERMISSIONS_COMMAND.name) {
       onPermissions()
+      setText('')
+      setSuggest(null)
+      return
+    }
+    if (isPluginsCommand(command)) {
+      onPlugins()
+      setText('')
+      setSuggest(null)
+      return
+    }
+    if (command === LOGOUT_COMMAND.name || (!isClaude && features.login && /^\/logout\s*$/i.test(trimmed))) {
+      onLogout()
+      setText('')
+      setSuggest(null)
+      return
+    }
+    const login = features.login ? parseLoginCommand(trimmed, agent) : null
+    if (login) {
+      onLogin(login)
       setText('')
       setSuggest(null)
       return
@@ -223,7 +332,7 @@ export default function Composer(props: Props): React.ReactElement {
       onOpenInTerminal()
       return
     }
-    const side = parseSideQuestion(trimmed)
+    const side = isClaude ? parseSideQuestion(trimmed) : null
     if (side !== null) {
       // Text only: attached images stay for the next real message.
       if (!side) return
@@ -232,17 +341,12 @@ export default function Composer(props: Props): React.ReactElement {
       setSuggest(null)
       return
     }
-    onSend(trimmed, images.map(({ mediaType, data }) => ({ mediaType, data })))
+    onSend(isClaude || agent === 'codex' ? artifactPrompt(trimmed, selections) : trimmed, toChatImages(images), mode)
+    if (tabId && selections.length) updateSelections(tabId, [])
     setText('')
-    setImages([])
+    attachments.clear()
     setSuggest(null)
   }
-
-  const addFiles = useCallback(async (list: FileList | File[]): Promise<void> => {
-    const read = await Promise.all(Array.from(list).map(readImage))
-    const ok = read.filter((a): a is Attachment => a !== null)
-    if (ok.length) setImages((prev) => [...prev, ...ok])
-  }, [])
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
     if (suggest && options.length > 0) {
@@ -254,15 +358,17 @@ export default function Composer(props: Props): React.ReactElement {
       if (suggest) { e.preventDefault(); setSuggest(null); return }
       if (busy) { e.preventDefault(); onStop(); return }
     }
-    if (e.key === 'Tab' && e.shiftKey) {
+    if (e.key === 'Tab' && e.shiftKey && MODE_CYCLE[agent].length > 0) {
       e.preventDefault()
-      const current = MODE_CYCLE.indexOf(info.permissionMode ?? 'default')
-      onSetMode(MODE_CYCLE[(current + 1) % MODE_CYCLE.length])
+      const cycle = MODE_CYCLE[agent]
+      const current = cycle.indexOf(info.permissionMode ?? DEFAULT_MODE[agent])
+      onSetMode(cycle[(current + 1) % cycle.length])
       return
     }
-    if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing) {
+    const mode = sendModeForKey({ key: e.key, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey, isComposing: e.nativeEvent.isComposing }, busyMode)
+    if (mode) {
       e.preventDefault()
-      submit()
+      submit(mode)
     }
   }
 
@@ -277,25 +383,40 @@ export default function Composer(props: Props): React.ReactElement {
     ? modelName(info.model) ?? 'Model'
     : defaultModel ? `Model: Default (${defaultModel})` : 'Model: Default'
   const modelOptions = [
-    { value: '', label: defaultModel ? `Default (${defaultModel})` : 'Default', description: 'What your Claude settings pick' },
+    { value: '', label: defaultModel ? `Default (${defaultModel})` : 'Default', description: `What your ${features.label} settings pick` },
     ...pickable.map((m) => ({ value: m.value, label: m.displayName, description: m.description }))
   ]
-  const effortLevels = currentModel?.supportedEffortLevels?.length ? currentModel.supportedEffortLevels : EFFORT_LEVELS
+  const effortLevels = currentModel?.supportedEffortLevels?.length
+    ? currentModel.supportedEffortLevels
+    : agent === 'pi' ? PI_THINKING_LEVELS : CHAT_EFFORT_LEVELS
+  const effortWord = agent === 'pi' ? 'Thinking' : 'Effort'
   // `applied.effort` is null when no effort is sent (a model without effort levels).
   const defaultEffort = info.effort ? undefined : info.applied?.effort ?? undefined
-  const modeLabel = CHAT_PERMISSION_MODES.find((m) => m.value === info.permissionMode)?.label ?? 'Ask'
-  const canSend = !disabled && (text.trim().length > 0 || images.length > 0)
+  const modeValue = info.permissionMode ?? DEFAULT_MODE[agent]
+  const modeLabel = features.modes.find((m) => m.value === modeValue)?.label ?? 'Ask'
+  const modeHelp: Record<string, string | undefined> = isClaude ? MODE_HELP : agent === 'codex' ? CODEX_MODE_HELP : Object.fromEntries(features.modes.map((m) => [m.value, m.description]))
+  const canSend = !disabled && (text.trim().length > 0 || images.length > 0 || selections.length > 0)
   const bashMode = text.trimStart().startsWith('!')
+  const keywords = isClaude && !bashMode ? chatPromptKeywords(text) : []
+  const otherMode: ChatSendMode = busyMode === 'queue' ? 'steer' : 'queue'
+  const modeHelpText = (mode: ChatSendMode): string => mode === 'queue'
+    ? `queues it: sent when ${features.label} finishes this turn`
+    : `steers: ${features.label} reads it at its next step`
+  const pickBusyMode = (mode: ChatSendMode): void => {
+    setBusyMode(mode)
+    writeBusySendMode(mode)
+    textareaRef.current?.focus()
+  }
+  const placeholder = disabled && props.disabledReason ? props.disabledReason : !busy
+    ? `Message ${features.label} — @ for files, / for commands, ! for shell`
+    : busyMode === 'queue'
+      ? `Queue a message — sent when ${features.label} finishes (${modKey}↵ steers now)`
+      : `Steer ${features.label} — it reads this at its next step (${modKey}↵ queues)`
 
   return (
     <div
       className={`relative rounded-xl border-[0.5px] bg-field shadow-[0_1px_3px_rgba(0,0,0,0.12)] transition-colors duration-(--motion-fast) ${bashMode ? 'border-accent' : 'border-border-strong focus-within:border-border-focus'}`}
-      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault() }}
-      onDrop={(e) => {
-        if (e.dataTransfer.files.length === 0) return
-        e.preventDefault()
-        void addFiles(e.dataTransfer.files)
-      }}
+      {...attachments.dropProps}
     >
       {suggest && options.length > 0 && (
         <div className={`absolute bottom-full mb-1.5 left-0 right-0 z-(--z-menu) max-h-64 overflow-auto ${menuCls}`}>
@@ -313,29 +434,24 @@ export default function Composer(props: Props): React.ReactElement {
           ))}
         </div>
       )}
-      {images.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 px-2.5 pt-2.5">
-          {images.map((image) => (
-            <div key={image.id} className="relative group">
-              <img src={image.preview} alt="" className="h-14 w-14 object-cover rounded-md border-[0.5px] border-border" />
-              <button
-                type="button"
-                title="Remove"
-                onClick={() => setImages((prev) => prev.filter((i) => i.id !== image.id))}
-                className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full border-0 bg-surface-3 text-text flex items-center justify-center cursor-pointer opacity-0 group-hover:opacity-100"
-              >
-                <X size={10} />
-              </button>
-            </div>
+      {tabId && selections.length > 0 && (
+        <div className="flex flex-wrap gap-1 px-3 pt-2">
+          {selections.map((s, i) => (
+            <button type="button" className="max-w-full break-words rounded-lg bg-sel text-text px-2 py-1 text-xs cursor-pointer text-left"
+              key={i} title={s.title} aria-label={`Remove ${s.label}`}
+              onClick={() => updateSelections(tabId, selections.filter(v => v !== s))}>
+              {s.group && <span className="text-text-muted">{s.group} · </span>}{s.label} ×
+            </button>
           ))}
         </div>
       )}
+      <AttachmentStrip images={images} onRemove={attachments.remove} />
       <textarea
         ref={textareaRef}
         rows={1}
         value={text}
         disabled={disabled}
-        placeholder={busy ? 'Add to the conversation — Claude reads it at its next step' : 'Message Claude — @ for files, / for commands, ! for shell'}
+        placeholder={placeholder}
         onChange={(e) => {
           setText(e.target.value)
           refreshSuggest(e.target.value, e.target.selectionStart)
@@ -343,21 +459,21 @@ export default function Composer(props: Props): React.ReactElement {
         onSelect={(e) => refreshSuggest(e.currentTarget.value, e.currentTarget.selectionStart)}
         onBlur={() => setSuggest(null)}
         onKeyDown={onKeyDown}
-        onPaste={(e) => {
-          const pasted = Array.from(e.clipboardData.files).filter((file) => file.type.startsWith('image/'))
-          if (pasted.length > 0) {
-            e.preventDefault()
-            void addFiles(pasted)
-          }
-        }}
+        onPaste={attachments.onPaste}
         className="block w-full resize-none bg-transparent border-0 outline-none px-3 pt-2.5 pb-1 text-base text-text placeholder:text-text-subtle leading-[1.5] min-h-[38px] max-h-60"
       />
       <div className="flex items-center gap-0.5 px-1.5 pb-1.5">
         {bashMode && (
-          <span className="px-1.5 text-xs text-accent" title="Runs in the project's shell. Claude gets the command and its output with your next message.">
+          <span className="px-1.5 text-xs text-accent" title={`Runs in the project's shell. ${features.label} gets the command and its output with your next message.`}>
             Shell command
           </span>
         )}
+        {keywords.map((k) => (
+          <span key={k.word} className="inline-flex items-center gap-1 px-1.5 text-xs text-accent" title={k.description}>
+            <Sparkles size={11} />
+            {k.label}
+          </span>
+        ))}
         <ChipMenu
           label={modelLabel}
           title="Model"
@@ -365,25 +481,28 @@ export default function Composer(props: Props): React.ReactElement {
           value={info.modelPicked ? currentModel?.value ?? info.model ?? '' : ''}
           onChange={(value) => onSetModel(value || undefined)}
         />
+        {features.modes.length > 0 && (
+          <ChipMenu
+            label={modeLabel}
+            title="Permission mode (Shift+Tab cycles)"
+            options={features.modes.map((m) => ({ value: m.value, label: m.label, description: modeHelp[m.value] }))}
+            value={modeValue}
+            onChange={onSetMode}
+          />
+        )}
         <ChipMenu
-          label={modeLabel}
-          title="Permission mode (Shift+Tab cycles)"
-          options={CHAT_PERMISSION_MODES.map((m) => ({ value: m.value, label: m.label, description: MODE_HELP[m.value] }))}
-          value={info.permissionMode ?? 'default'}
-          onChange={onSetMode}
-        />
-        <ChipMenu
-          label={info.effort ? `Effort: ${info.effort}` : defaultEffort ? `Effort: Default (${defaultEffort})` : 'Effort: Default'}
+          label={info.effort ? `${effortWord}: ${info.effort}` : defaultEffort ? `${effortWord}: Default (${defaultEffort})` : `${effortWord}: Default`}
           title="Thinking effort"
           options={[{ value: '', label: defaultEffort ? `Default (${defaultEffort})` : 'Default' }, ...effortLevels.map((level) => ({ value: level, label: level }))]}
           value={info.effort ?? ''}
           onChange={(value) => onSetEffort(value || undefined)}
         />
+        {agent === 'codex' && tabId && <CodexFastChip tabId={tabId} info={info} models={models} />}
         <div className="flex-1" />
         <UsageMeter usage={usage ?? {}} />
         <button
           type="button"
-          title="Open this session in a terminal tab"
+          title="Continue this task in a terminal"
           onClick={onOpenInTerminal}
           className="w-6 h-6 inline-flex items-center justify-center rounded-md border-0 bg-transparent text-text-subtle cursor-pointer hover:bg-surface-3 hover:text-text"
         >
@@ -399,21 +518,36 @@ export default function Composer(props: Props): React.ReactElement {
             <Square size={10} fill="currentColor" />
           </button>
         )}
+        {busy && !bashMode && (
+          <button
+            type="button"
+            title={`While ${features.label} works, Enter ${modeHelpText(busyMode)}. ${modKey}↵ ${modeHelpText(otherMode)}. Click to make Enter ${otherMode}.`}
+            aria-label={`Enter ${busyMode === 'queue' ? 'queues' : 'steers'}; switch to ${otherMode}`}
+            onClick={() => pickBusyMode(otherMode)}
+            className="h-6 px-1.5 inline-flex items-center gap-1 rounded-md border-0 bg-transparent text-xs text-text-muted cursor-pointer hover:bg-surface-3 hover:text-text"
+          >
+            {busyMode === 'queue' ? <ListPlus size={12} /> : <Navigation size={11} />}
+            {busyMode === 'queue' ? 'Queue' : 'Steer'}
+          </button>
+        )}
         <button
           type="button"
-          title="Send (Enter)"
+          title={busy && !bashMode ? `${busyMode === 'queue' ? 'Queue' : 'Steer'} (Enter) · ${otherMode === 'queue' ? 'Queue' : 'Steer'} (${modKey}↵)` : 'Send (Enter)'}
           disabled={!canSend}
-          onClick={submit}
+          onClick={(e) => submit(e.metaKey || e.ctrlKey ? otherMode : busyMode)}
           className="w-6 h-6 inline-flex items-center justify-center rounded-md border-0 bg-accent text-accent-ink cursor-pointer hover:brightness-105 disabled:opacity-35 disabled:cursor-default"
         >
-          <ArrowUp size={14} strokeWidth={2.5} />
+          {busy && !bashMode && busyMode === 'queue' ? <ListPlus size={14} strokeWidth={2.5} /> : <ArrowUp size={14} strokeWidth={2.5} />}
         </button>
       </div>
     </div>
   )
 }
 
-const MODE_HELP: Record<string, string> = {
+/** Codex's presets, as its own `/approvals` describes them. */
+export const CODEX_MODE_HELP: Record<string, string> = Object.fromEntries(CODEX_CHAT_MODES.map((m) => [m.value, m.description]))
+
+export const MODE_HELP: Record<string, string> = {
   default: 'Ask before edits and commands your rules don’t allow',
   acceptEdits: 'Edit files without asking; still ask for commands',
   plan: 'Research and propose a plan; change nothing',

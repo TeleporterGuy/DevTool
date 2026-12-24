@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import {
+  backgroundWork,
   describeActivity,
   firstLine,
   reduceAgentActivity,
+  shellsRunning,
   summarizeTool,
   type AgentActivity
 } from '../src/shared/agent-activity'
@@ -57,7 +59,7 @@ describe('reduceAgentActivity', () => {
     ])
     expect(activity?.title).toBe('Inbox fix')
     expect(activity?.lastPrompt).toBe('Fix the inbox')
-    expect(describeActivity(activity, 'working')).toBe('Bash · npm test')
+    expect(describeActivity(activity, 'working')).toBe('Running tests · npm test')
 
     const done = fold([
       { hook_event_name: 'UserPromptSubmit', prompt: 'Fix it' },
@@ -72,6 +74,26 @@ describe('reduceAgentActivity', () => {
   it('shows "Thinking" between tools', () => {
     const { activity } = fold([{ hook_event_name: 'UserPromptSubmit', prompt: 'Go' }])
     expect(describeActivity(activity, 'working')).toBe('Thinking · Go')
+  })
+
+  it('keeps the real prompt when the harness injects a tagged turn', () => {
+    const { activity } = fold([
+      { hook_event_name: 'UserPromptSubmit', prompt: 'Check the new mail' },
+      { hook_event_name: 'Stop', last_assistant_message: 'Started.' },
+      { hook_event_name: 'UserPromptSubmit', prompt: '<task-notification>\n<task-id>a1</task-id>\n</task-notification>' }
+    ])
+    expect(describeActivity(activity, 'working')).toBe('Thinking · Check the new mail')
+
+    const fromAgent = fold([
+      { hook_event_name: 'UserPromptSubmit', prompt: 'Redesign the sub-classes' },
+      { hook_event_name: 'UserPromptSubmit', prompt: '<agent-message from="a8b837cd101625cb5">\nDone.\n</agent-message>' }
+    ]).activity
+    expect(fromAgent?.lastPrompt).toBe('Redesign the sub-classes')
+
+    const command = fold([
+      { hook_event_name: 'UserPromptSubmit', prompt: '<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>42</command-args>' }
+    ]).activity
+    expect(command?.lastPrompt).toBe('/review 42')
   })
 
   it('raises and resolves a permission dialog', () => {
@@ -127,6 +149,14 @@ describe('reduceAgentActivity', () => {
     expect(events).toEqual([null, 'hook-needs-input'])
     expect(describeActivity(activity, 'attention')).toBe('Rate limited')
     expect(activity?.turnStartedAt).toBeUndefined()
+  })
+
+  it('labels a failed turn with the error\'s own text when the session passes it', () => {
+    const { activity } = fold([
+      { hook_event_name: 'UserPromptSubmit', prompt: 'Go' },
+      { hook_event_name: 'StopFailure', error: 'bad_request', error_message: "The 'luna' model is not supported." }
+    ])
+    expect(describeActivity(activity, 'attention')).toBe("The 'luna' model is not supported.")
   })
 
   it('counts subagents and ignores their tool calls for the label', () => {
@@ -207,9 +237,138 @@ describe('TabActivityRegistry', () => {
     expect(registry.getStatus('tab')).toBe('working')
   })
 
+  it('keeps a turn that leaves background agents running working until they end', () => {
+    const registry = new TabActivityRegistry(() => 1)
+    const hook = (body: Record<string, unknown>): void => {
+      const update = registry.applyHook('tab', body)
+      if (update?.statusEvent) registry.statusEvent('tab', update.statusEvent)
+    }
+    hook({ hook_event_name: 'UserPromptSubmit', prompt: 'Run the eval' })
+    registry.working('tab')
+    hook({ hook_event_name: 'DevtoolBackgroundTasks', count: 1, tasks: [{ id: 'a1', type: 'local_agent', description: 'Review the diff' }] })
+    hook({ hook_event_name: 'Stop' })
+    registry.stopped('tab')
+    expect(registry.getStatus('tab')).toBe('working')
+    expect(describeActivity(registry.getActivity('tab') ?? undefined, 'working')).toBe('Waiting for Review the diff')
+
+    hook({ hook_event_name: 'DevtoolBackgroundTasks', count: 0 })
+    expect(registry.getStatus('tab')).toBeNull()
+  })
+
+  it('lets a turn end while background shells still run', () => {
+    const registry = new TabActivityRegistry(() => 1)
+    const hook = (body: Record<string, unknown>): void => {
+      const update = registry.applyHook('tab', body)
+      if (update?.statusEvent) registry.statusEvent('tab', update.statusEvent)
+    }
+    hook({ hook_event_name: 'UserPromptSubmit', prompt: 'Look at the logs' })
+    registry.working('tab')
+    hook({ hook_event_name: 'DevtoolBackgroundTasks', count: 1, tasks: [{ id: 'b1', type: 'local_bash', description: 'pmset -g thermlog' }] })
+    hook({ hook_event_name: 'Stop' })
+    registry.stopped('tab')
+    expect(registry.getStatus('tab')).toBeNull()
+    expect(shellsRunning(registry.getActivity('tab'))).toBe(1)
+
+    // An agent starting after the turn holds it; the shell alone never did.
+    hook({ hook_event_name: 'DevtoolBackgroundTasks', count: 2, tasks: [{ id: 'b1', type: 'local_bash', description: 'pmset -g thermlog' }, { id: 'a1', type: 'local_agent', description: 'Phone side' }] })
+    expect(registry.getStatus('tab')).toBe('working')
+    expect(describeActivity(registry.getActivity('tab') ?? undefined, 'working')).toBe('Waiting for Phone side +1')
+    hook({ hook_event_name: 'DevtoolBackgroundTasks', count: 1, tasks: [{ id: 'b1', type: 'local_bash', description: 'pmset -g thermlog' }] })
+    expect(registry.getStatus('tab')).toBeNull()
+  })
+
+  it('says a turn held only by its hooks is waiting for them', () => {
+    const registry = new TabActivityRegistry(() => 1)
+    const hook = (body: Record<string, unknown>): void => {
+      const update = registry.applyHook('tab', body)
+      if (update?.statusEvent) registry.statusEvent('tab', update.statusEvent)
+    }
+    hook({ hook_event_name: 'UserPromptSubmit', prompt: 'Fix it' })
+    registry.working('tab')
+    hook({ hook_event_name: 'DevtoolBackgroundTasks', count: 1, tasks: [{ id: 'hook:h1', type: 'hook', description: 'Stop hook' }] })
+    hook({ hook_event_name: 'Stop' })
+    registry.stopped('tab')
+    expect(registry.getStatus('tab')).toBe('working')
+    expect(backgroundWork(registry.getActivity('tab') ?? undefined)?.hooksOnly).toBe(true)
+    expect(describeActivity(registry.getActivity('tab') ?? undefined, 'working')).toBe('Waiting for Stop hook')
+
+    hook({ hook_event_name: 'DevtoolBackgroundTasks', count: 2, tasks: [{ id: 'hook:h1', type: 'hook', description: 'Stop hook' }, { id: 'b1', type: 'local_bash', description: 'npm test' }] })
+    expect(describeActivity(registry.getActivity('tab') ?? undefined, 'working')).toBe('Waiting for Stop hook +1')
+  })
+
+  it('leaves a running turn alone when its background tasks end', () => {
+    const { events } = fold([
+      { hook_event_name: 'UserPromptSubmit', prompt: 'Go' },
+      { hook_event_name: 'DevtoolBackgroundTasks', count: 1 },
+      { hook_event_name: 'DevtoolBackgroundTasks', count: 0 }
+    ])
+    expect(events).toEqual([null, null, null])
+  })
+
+  it('forgets background tasks when the process goes away', () => {
+    const registry = new TabActivityRegistry(() => 1)
+    registry.applyHook('tab', { hook_event_name: 'DevtoolBackgroundTasks', count: 2, tasks: [{ id: 'a', type: 'local_bash' }, { id: 'b', type: 'local_agent' }] })
+    registry.reset('tab')
+    expect(registry.backgroundTasks('tab')).toBe(0)
+    expect(registry.getActivity('tab')?.backgroundTasks).toBeUndefined()
+  })
+
   it('returns null for bodies that change nothing', () => {
     const registry = new TabActivityRegistry(() => 1)
     expect(registry.applyHook('tab', {})).toBeNull()
     expect(registry.getActivity('tab')).toBeNull()
+  })
+})
+
+describe('background tasks', () => {
+  const level = (tasks: { id: string; type: string; description?: string }[]): Record<string, unknown> =>
+    ({ hook_event_name: 'DevtoolBackgroundTasks', count: tasks.length, tasks })
+
+  it('keeps when each task was first seen and lists the oldest first', () => {
+    let activity = reduceAgentActivity(undefined, level([{ id: 'b1', type: 'local_bash', description: 'npm run dev' }]), 1000).activity
+    activity = reduceAgentActivity(activity, level([
+      { id: 'a1', type: 'local_agent', description: 'Review the diff' },
+      { id: 'b1', type: 'local_bash', description: 'npm run dev' }
+    ]), 5000).activity
+    expect(activity.backgroundTasks).toEqual([
+      { id: 'b1', type: 'local_bash', label: 'npm run dev', startedAt: 1000 },
+      { id: 'a1', type: 'local_agent', label: 'Review the diff', startedAt: 5000 }
+    ])
+  })
+
+  it('updates when one task replaces another at the same count, without a status event', () => {
+    const first = reduceAgentActivity(undefined, level([{ id: 'b1', type: 'local_agent', description: 'build' }]), 1000)
+    expect(first.statusEvent).toBe('background-started')
+    const swapped = reduceAgentActivity(first.activity, level([{ id: 'b2', type: 'local_agent', description: 'test' }]), 2000)
+    expect(swapped.changed).toBe(true)
+    expect(swapped.statusEvent).toBeNull()
+    expect(swapped.activity.backgroundTasks?.map((t) => t.id)).toEqual(['b2'])
+    const same = reduceAgentActivity(swapped.activity, level([{ id: 'b2', type: 'local_agent', description: 'test' }]), 3000)
+    expect(same.changed).toBe(false)
+  })
+
+  it('starts no status change for a shell alone', () => {
+    const first = reduceAgentActivity(undefined, level([{ id: 'b1', type: 'local_bash', description: 'build' }]), 1000)
+    expect(first.statusEvent).toBeNull()
+    expect(reduceAgentActivity(first.activity, level([]), 2000).statusEvent).toBeNull()
+  })
+
+  it('labels a task without a description by its kind', () => {
+    const { activity } = reduceAgentActivity(undefined, level([{ id: 'b1', type: 'local_bash' }]), 1000)
+    expect(activity.backgroundTasks?.[0].label).toBe('shell')
+  })
+
+  it('is the Background state only between turns and when nothing waits on you', () => {
+    const { activity } = fold([
+      { hook_event_name: 'UserPromptSubmit', prompt: 'Build it' },
+      level([{ id: 'b1', type: 'local_bash', description: 'xcodebuild' }, { id: 'a1', type: 'local_agent', description: 'Review' }])
+    ])
+    expect(backgroundWork(activity)).toBeNull()
+    const stopped = reduceAgentActivity(activity, { hook_event_name: 'Stop' }, 9000).activity
+    // The agent holds the task, so it names it; the shell still counts.
+    const [shell, agent] = stopped.backgroundTasks ?? []
+    expect(backgroundWork(stopped)).toEqual({ tasks: [agent, shell], label: 'Review +1', since: 1001, hooksOnly: false })
+    expect(backgroundWork({ ...stopped, waiting: { kind: 'error', label: 'x', since: 1 } })).toBeNull()
+    expect(backgroundWork(reduceAgentActivity(stopped, level([]), 9500).activity)).toBeNull()
   })
 })

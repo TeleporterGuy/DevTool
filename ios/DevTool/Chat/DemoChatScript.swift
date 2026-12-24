@@ -3,14 +3,52 @@ import DevToolKit
 import Foundation
 
 /// Scripted chat actions for screenshots and live runs without UI automation
-/// (`-demoToolDetail`, `-demoChatScript`; see `LaunchOptions`).
+/// (`-demoToolDetail`, `-demoChatScript`, `-demoComposerText`, `-demoCommandSheet`;
+/// see `LaunchOptions`).
 @MainActor
 enum DemoChatScript {
-    static func run(model: ChatModel, openDetail: (ChatItem) -> Void) async {
+    /// A sheet the `/` menu opens.
+    enum Sheet {
+        case permissions
+        case plugins
+        case btw(String)
+        /// The task list (§8.20), with that workflow's phases pushed when set.
+        case tasks(workflow: String?)
+    }
+
+    static func run(model: ChatModel, openDetail: (ChatItem) -> Void, setDraft: (String) -> Void, openSheet: (Sheet) -> Void,
+                    find: (String) -> Void = { _ in }) async {
         let options = LaunchOptions.current
-        guard options.demoToolDetail != nil || options.demoChatScript else { return }
+        guard options.demoToolDetail != nil || options.demoChatScript || options.demoComposerText != nil
+            || options.demoCommandSheet != nil || options.demoFind != nil else { return }
         while model.state == nil || model.showingCache {
             guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
+        }
+        if let query = options.demoFind {
+            guard (try? await Task.sleep(for: .milliseconds(500))) != nil else { return }
+            find(query)
+            for _ in 0..<(options.demoFindSteps ?? 0) {
+                guard (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
+                model.stepSearch(-1)
+            }
+        }
+        if let text = options.demoComposerText {
+            guard (try? await Task.sleep(for: .milliseconds(500))) != nil else { return }
+            setDraft(text)
+        }
+        switch options.demoCommandSheet {
+        case "permissions":
+            openSheet(.permissions)
+        case "plugins":
+            openSheet(.plugins)
+        case "btw":
+            openSheet(.btw(options.demoMessage ?? "Why does the expired-token test get a 500?"))
+        case "tasks":
+            openSheet(.tasks(workflow: nil))
+        case "workflow":
+            openSheet(.tasks(workflow: model.view?.status.tasks.first { $0.workflow != nil }?.id))
+        default:
+            break
         }
         if let itemId = options.demoToolDetail {
             guard (try? await Task.sleep(for: .milliseconds(700))) != nil else { return }

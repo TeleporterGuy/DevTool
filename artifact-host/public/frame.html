@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+  // Accept one payload, from the embedding viewer only. No token, fragment or owner data here.
+  const owner = window.parent
+  window.addEventListener('message', event => {
+    if (event.source !== owner || event.origin !== location.origin || typeof event.data !== 'string') return
+    document.open()
+    document.write(event.data)
+    document.close()
+  }, { once: true })
+</script>

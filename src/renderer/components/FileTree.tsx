@@ -1,13 +1,17 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
+import { confirmAction } from '../confirmAction'
 import type { DirectoryEntry, GitStatusResult, GitFileStatus } from '../../shared/types'
 import { ChevronRight, Folder, FileText, BookText } from 'lucide-react'
-import { FILE_BROWSER_REFRESH_MS } from '../hooks/fileBrowserRefresh'
+import { pollWhileVisible } from '../hooks/fileBrowserRefresh'
 import { posixRelativeJoin } from '../../shared/workspace-path'
 import { isNotebookFile } from '../../shared/notebook'
-import { revealInFolderLabel } from '../utils/revealLabel'
+import { revealInFolderLabel, revealInTerminalLabel } from '../utils/revealLabel'
+import { desktopPlatform } from '../hostPlatform'
 
 interface Props {
   projectDir: string
+  /** Routes the file calls to a DevTool server's project. */
+  projectId?: string
   gitStatus: GitStatusResult | null
   onFileClick: (filePath: string) => void
   filterQuery?: string
@@ -16,6 +20,10 @@ interface Props {
   onOpenInIde?: (editorId: string) => Promise<string | null>
   /** "Link to agent": insert an `@path` link into the task's agent tab. */
   onLinkToAgent?: (relativePath: string, isDirectory: boolean) => void
+  /** Reveal in Finder: only for folders on this computer (not a DevTool server's). */
+  canReveal?: boolean
+  /** The OS the project's terminals run on (a DevTool server's, or this desktop's). */
+  hostPlatform?: string
 }
 
 type StatusColor = 'var(--color-danger)' | 'var(--color-warn)' | 'var(--color-success)' | undefined
@@ -368,13 +376,16 @@ export type FileTreeHandle = {
 
 const FileTree = React.forwardRef<FileTreeHandle, Props>(function FileTree({
   projectDir,
+  projectId,
   gitStatus,
   onFileClick,
   filterQuery = '',
   onRevealInTerminal,
   ideEditors = [],
   onOpenInIde,
-  onLinkToAgent
+  onLinkToAgent,
+  canReveal = true,
+  hostPlatform = desktopPlatform()
 }, ref) {
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set())
   const [childrenCache, setChildrenCache] = useState<Record<string, DirectoryEntry[]>>({})
@@ -405,7 +416,7 @@ const FileTree = React.forwardRef<FileTreeHandle, Props>(function FileTree({
         return next
       })
       try {
-        const entries = await window.api.fbReadDirectory(projectDir, relativePath)
+        const entries = await window.api.fbReadDirectory(projectDir, relativePath, projectId)
         if (directoryVersion !== directoryVersionRef.current) return undefined
         setChildrenCache((prev) => ({ ...prev, [relativePath]: entries }))
         childrenCacheRef.current = { ...childrenCacheRef.current, [relativePath]: entries }
@@ -427,7 +438,7 @@ const FileTree = React.forwardRef<FileTreeHandle, Props>(function FileTree({
         })
       }
     },
-    [projectDir]
+    [projectDir, projectId]
   )
   const fetchDirectoryRef = React.useRef(fetchDirectory)
   fetchDirectoryRef.current = fetchDirectory
@@ -440,7 +451,7 @@ const FileTree = React.forwardRef<FileTreeHandle, Props>(function FileTree({
     const results = await Promise.all(
       paths.map(async (relativePath) => {
         try {
-          return { relativePath, entries: await window.api.fbReadDirectory(projectDir, relativePath) }
+          return { relativePath, entries: await window.api.fbReadDirectory(projectDir, relativePath, projectId) }
         } catch {
           return { relativePath, entries: null }
         }
@@ -504,7 +515,7 @@ const FileTree = React.forwardRef<FileTreeHandle, Props>(function FileTree({
       for (const relativePath of resolved) delete next[relativePath]
       return next
     })
-  }, [projectDir])
+  }, [projectDir, projectId])
 
   useEffect(() => {
     directoryVersionRef.current += 1
@@ -519,22 +530,22 @@ const FileTree = React.forwardRef<FileTreeHandle, Props>(function FileTree({
     return () => {
       directoryVersionRef.current += 1
     }
-  }, [projectDir])
+  }, [projectDir, projectId])
 
   useEffect(() => {
     if (!projectDir) return
     const run = (): void => { void refreshVisibleDirectories() }
 
-    const intervalId = window.setInterval(run, FILE_BROWSER_REFRESH_MS)
+    const stopPolling = pollWhileVisible(run)
     window.addEventListener('focus', run)
     window.addEventListener('file-saved', run)
 
     return () => {
-      window.clearInterval(intervalId)
+      stopPolling()
       window.removeEventListener('focus', run)
       window.removeEventListener('file-saved', run)
     }
-  }, [projectDir, refreshVisibleDirectories])
+  }, [projectDir, projectId, refreshVisibleDirectories])
 
   const handleToggleDir = useCallback(
     (relativePath: string) => {
@@ -635,20 +646,22 @@ const FileTree = React.forwardRef<FileTreeHandle, Props>(function FileTree({
     setMenu(null)
     if (!relativePath) return
     const name = relativePath.split('/').pop() ?? relativePath
-    const ok = window.confirm(
+    const ok = await confirmAction(
+      // Deleted from disk, not moved to the Trash: say so, and where.
       isDirectory
-        ? `Delete folder "${name}" and everything inside it?`
-        : `Delete "${name}"?`
+        ? `Delete folder "${name}" and everything inside it?\n\n${relativePath} is removed from disk. This can't be undone.`
+        : `Delete "${name}"?\n\n${relativePath} is removed from disk. This can't be undone.`,
+      { confirmLabel: 'Delete', danger: true }
     )
     if (!ok) return
     try {
-      await window.api.fbDelete(projectDir, relativePath)
+      await window.api.fbDelete(projectDir, relativePath, projectId)
       setActionError(null)
       notifyTreeChanged()
     } catch (error) {
       setActionError(fileActionErrorMessage(error))
     }
-  }, [projectDir, notifyTreeChanged])
+  }, [projectDir, projectId, notifyTreeChanged])
 
   const handleSubmitDraft = useCallback(async (name: string) => {
     const current = draft
@@ -662,14 +675,14 @@ const FileTree = React.forwardRef<FileTreeHandle, Props>(function FileTree({
     try {
       if (current.mode === 'create') {
         if (current.kind === 'directory') {
-          await window.api.fbCreateDirectory(projectDir, current.parent, trimmed)
+          await window.api.fbCreateDirectory(projectDir, current.parent, trimmed, projectId)
         } else {
-          await window.api.fbCreateFile(projectDir, current.parent, trimmed)
+          await window.api.fbCreateFile(projectDir, current.parent, trimmed, projectId)
         }
         const createdPath = posixRelativeJoin(current.parent, trimmed)
         setSelectedPath(createdPath)
       } else {
-        await window.api.fbRename(projectDir, current.relativePath, trimmed)
+        await window.api.fbRename(projectDir, current.relativePath, trimmed, projectId)
         const parent = parentDirOf(current.relativePath)
         setSelectedPath(posixRelativeJoin(parent, trimmed))
       }
@@ -685,7 +698,7 @@ const FileTree = React.forwardRef<FileTreeHandle, Props>(function FileTree({
         setDraft({ ...current, name: trimmed })
       }
     }
-  }, [draft, projectDir, notifyTreeChanged])
+  }, [draft, projectDir, projectId, notifyTreeChanged])
 
   const handleKeyDown = useCallback((event: React.KeyboardEvent) => {
     if (draft) return
@@ -839,17 +852,19 @@ const FileTree = React.forwardRef<FileTreeHandle, Props>(function FileTree({
                 </button>
               </>
             )}
-            <button
-              className={menuItemCls}
-              onClick={() => {
-                setMenu(null)
-                window.api.revealInFolder(projectDir, menu.relativePath || undefined)
-                  .then(() => setActionError(null))
-                  .catch((error: unknown) => setActionError(fileActionErrorMessage(error)))
-              }}
-            >
-              {revealInFolderLabel()}
-            </button>
+            {canReveal && (
+              <button
+                className={menuItemCls}
+                onClick={() => {
+                  setMenu(null)
+                  window.api.revealInFolder(projectDir, menu.relativePath || undefined, projectId)
+                    .then(() => setActionError(null))
+                    .catch((error: unknown) => setActionError(fileActionErrorMessage(error)))
+                }}
+              >
+                {revealInFolderLabel()}
+              </button>
+            )}
             {onRevealInTerminal && (
               <button
                 className={menuItemCls}
@@ -858,7 +873,7 @@ const FileTree = React.forwardRef<FileTreeHandle, Props>(function FileTree({
                   onRevealInTerminal(revealDir)
                 }}
               >
-                Reveal in Git Bash
+                {revealInTerminalLabel(hostPlatform)}
               </button>
             )}
             {onOpenInIde && ideEditors.map((editor) => (

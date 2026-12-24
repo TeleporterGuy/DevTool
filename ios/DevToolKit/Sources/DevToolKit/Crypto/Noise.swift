@@ -241,9 +241,14 @@ public struct HandshakeState: Sendable {
         return payload
     }
 
-    public func split() throws(ProtocolError) -> NoiseTransport {
+    public func split(hybridSecret: Data? = nil) throws(ProtocolError) -> NoiseTransport {
         guard step == 2, let rs else { throw ProtocolError("handshake not complete") }
-        let (c1, c2) = ss.split()
+        var keys = ss
+        if let hybridSecret {
+            guard hybridSecret.count == 32 else { throw ProtocolError("Invalid ML-KEM key length") }
+            keys.mixKey(hybridSecret + ss.handshakeHash)
+        }
+        let (c1, c2) = keys.split()
         let (send, recv) = isInitiator ? (c1, c2) : (c2, c1)
         return NoiseTransport(send: send, recv: recv, handshakeHash: ss.handshakeHash, remoteStatic: rs)
     }

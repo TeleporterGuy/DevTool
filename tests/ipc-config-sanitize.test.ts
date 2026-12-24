@@ -11,6 +11,12 @@ describe('sanitizeConfigUpdate', () => {
     expect(rejectedKeys).toEqual([])
   })
 
+  it('accepts every prompt-box agent, Gemini included', () => {
+    const { config, rejectedKeys } = sanitizeConfigUpdate({ promptBoxAgent: 'gemini-chat', deskAgent: 'gemini' })
+    expect(config).toEqual({ promptBoxAgent: 'gemini-chat', deskAgent: 'gemini' })
+    expect(rejectedKeys).toEqual([])
+  })
+
   it('knows every AppConfig key', () => {
     expect([...APP_CONFIG_KEYS].sort()).toEqual(Object.keys(DEFAULT_CONFIG).sort())
   })
@@ -39,16 +45,16 @@ describe('sanitizeConfigUpdate', () => {
       claudeCommand: ['rm', '-rf'],
       theme: 'neon',
       lastProjectId: 3,
-      idleTaskCleanup: { ...DEFAULT_CONFIG.idleTaskCleanup, byAge: { enabled: 'yes', days: 1 } },
+      inboxLayout: 'columns',
       externalEditors: { editors: [{ id: 'x', name: 'X', command: 5 }], defaultId: null },
       editorFontSize: 18,
       theme2: 'ignored'
     })
     expect(config).toEqual({ editorFontSize: 18 })
     expect(rejectedKeys.map(r => r.key).sort()).toEqual(
-      ['claudeCommand', 'externalEditors', 'fontSize', 'idleTaskCleanup', 'lastProjectId', 'theme']
+      ['claudeCommand', 'externalEditors', 'fontSize', 'inboxLayout', 'lastProjectId', 'theme']
     )
-    expect(rejectedKeys.find(r => r.key === 'idleTaskCleanup')!.reason).toMatch(/byAge.enabled/)
+    expect(rejectedKeys.find(r => r.key === 'externalEditors')!.reason).toMatch(/command/)
   })
 
   it('leaves the stored value in place for a rejected key when merged', () => {
@@ -66,11 +72,22 @@ describe('sanitizeConfigUpdate', () => {
   })
 
   it('strips unknown keys inside nested settings', () => {
-    const { config } = sanitizeConfigUpdate({ activityPanel: { enabled: true, heightPx: 10, extra: 1 } })
-    expect(config.activityPanel).toEqual({ enabled: true, heightPx: 10 })
+    const { config } = sanitizeConfigUpdate({
+      externalEditors: { editors: [], defaultId: null, extra: 1 }
+    })
+    expect(config.externalEditors).toEqual({ editors: [], defaultId: null })
   })
 
   it('coerces windowsTerminal like loadConfig does', () => {
     expect(sanitizeConfigUpdate({ windowsTerminal: 'powershell' }).config.windowsTerminal).toBe('git-bash')
+  })
+
+  it('keeps saved hosts and refuses a malformed one', () => {
+    const hosts = [
+      { kind: 'ssh', host: 'box', port: 22, username: 'me', keyFile: '/k' },
+      { kind: 'shell', name: 'web', command: 'docker exec -it web sh' }
+    ]
+    expect(sanitizeConfigUpdate({ hosts }).config.hosts).toEqual(hosts)
+    expect(sanitizeConfigUpdate({ hosts: [{ kind: 'ssh', host: '', port: 22, username: 'me' }] }).rejectedKeys.map(r => r.key)).toEqual(['hosts'])
   })
 })

@@ -2,13 +2,14 @@ import fs from 'fs'
 import path from 'path'
 import { atomicWriteFileSync } from '../storage'
 
-/** One paired phone. Keys are raw 32-byte public keys, base64url without padding. */
+/** One paired phone. Public keys are base64url without padding. */
 export interface MobilePairing {
   /** Device ID: hex of the first 16 bytes of SHA-256(ed25519Pub). */
   id: string
   name: string
   x25519Pub: string
   ed25519Pub: string
+  pqPub?: string
   pairedAt: number
   /** Epoch ms; null until the phone is seen after pairing. */
   lastSeen: number | null
@@ -104,8 +105,9 @@ export class PairingsStore {
 
   /** Adds, or replaces a pairing with the same id (the phone re-paired). */
   add(pairing: MobilePairing): void {
-    this.pairings = [...this.pairings.filter((p) => p.id !== pairing.id), { ...pairing }]
-    this.persist()
+    const pin = this.get(pairing.id)?.pqPub
+    if (pin !== undefined && pin !== pairing.pqPub) throw new Error('Unpair the phone before changing its hybrid key.')
+    this.persist([...this.pairings.filter((p) => p.id !== pairing.id), { ...pairing }])
   }
 
   /** False when there was no such pairing. */
@@ -172,9 +174,10 @@ export class PairingsStore {
     }
   }
 
-  private persist(): void {
+  private persist(next: MobilePairing[] = this.pairings): void {
     fs.mkdirSync(this.dir, { recursive: true })
     // Owner-only: push registrations carry each phone's payload key and capability.
-    atomicWriteFileSync(this.file, JSON.stringify(this.pairings, null, 2), 0o600)
+    atomicWriteFileSync(this.file, JSON.stringify(next, null, 2), 0o600)
+    this.pairings = next
   }
 }

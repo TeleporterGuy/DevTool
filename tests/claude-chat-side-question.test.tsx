@@ -43,6 +43,9 @@ function renderComposer() {
     onSideQuestion: vi.fn(),
     onBash: vi.fn(),
     onPermissions: vi.fn(),
+    onPlugins: vi.fn(),
+    onLogin: vi.fn(),
+    onLogout: vi.fn(),
     onStop: vi.fn(),
     onSetModel: vi.fn(),
     onSetMode: vi.fn(),
@@ -79,7 +82,7 @@ describe('Composer /btw', () => {
   it('still sends other messages', () => {
     const { props, submit } = renderComposer()
     submit('hello')
-    expect(props.onSend).toHaveBeenCalledWith('hello', [])
+    expect(props.onSend).toHaveBeenCalledWith('hello', [], 'queue')
     expect(props.onSideQuestion).not.toHaveBeenCalled()
   })
 })
@@ -104,6 +107,14 @@ describe('Composer ! and /permissions', () => {
     const { props, submit } = renderComposer()
     submit('/permissions')
     expect(props.onPermissions).toHaveBeenCalled()
+    expect(props.onOpenInTerminal).not.toHaveBeenCalled()
+    expect(props.onSend).not.toHaveBeenCalled()
+  })
+
+  it.each(['/plugins', '/plugin'])('opens the plugin manager for %s rather than a terminal', (command) => {
+    const { props, submit } = renderComposer()
+    submit(command)
+    expect(props.onPlugins).toHaveBeenCalled()
     expect(props.onOpenInTerminal).not.toHaveBeenCalled()
     expect(props.onSend).not.toHaveBeenCalled()
   })

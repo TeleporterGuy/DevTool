@@ -381,7 +381,7 @@ extension Optional where Wrapped == JSONValue {
         let sample = try #require(file["inboxWithUnknownFields"])
         let inbox = try Inbox.parse(try JSONValue.parse(sample["json"].str))
         #expect(inbox.json == sample["expected"])
-        #expect(inbox.projects[0].tasks[0].tabs[0].type == .unknown("gemini"))
+        #expect(inbox.projects[0].tasks[0].tabs[0].type == .unknown("cursor"))
         #expect(inbox.projects[0].tasks[0].tabs[0].status == .idle)
     }
 

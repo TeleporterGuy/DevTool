@@ -42,6 +42,17 @@ public struct CachedChat: Sendable, Equatable {
     }
 }
 
+/// The newest HTML and its optional JPEG thumbnail are replaced atomically.
+public struct CachedArtifact: Codable, Sendable, Equatable {
+    public let html: Data
+    public let image: Data?
+
+    public init(html: Data, image: Data?) {
+        self.html = html
+        self.image = image
+    }
+}
+
 /// Where the app keeps `CachedChat`s.
 public protocol ChatCacheStore: Sendable {
     func load(desktopId: String, tabId: String) -> CachedChat?
@@ -77,6 +88,27 @@ public struct FileChatCacheStore: ChatCacheStore {
         desktopDirectory(desktopId).appending(path: "\(Self.component(tabId)).json")
     }
 
+    private func artifactDirectory(desktopId: String, tabId: String) -> URL {
+        desktopDirectory(desktopId).appending(path: "\(Self.component(tabId)).artifacts", directoryHint: .isDirectory)
+    }
+
+    public func loadArtifact(_ artifact: ChatArtifact, desktopId: String, tabId: String) -> CachedArtifact? {
+        let file = artifactDirectory(desktopId: desktopId, tabId: tabId).appending(path: artifact.id)
+        guard let bytes = try? Data(contentsOf: file) else { return nil }
+        return try? PropertyListDecoder().decode(CachedArtifact.self, from: bytes)
+    }
+
+    public func saveArtifact(_ value: CachedArtifact, for artifact: ChatArtifact, desktopId: String, tabId: String) {
+        let folder = artifactDirectory(desktopId: desktopId, tabId: tabId)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try PropertyListEncoder().encode(value).write(to: folder.appending(path: artifact.id),
+                                                         options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } catch {
+            log.error("Could not cache artifact: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
     public func load(desktopId: String, tabId: String) -> CachedChat? {
         let url = url(desktopId: desktopId, tabId: tabId)
         guard let data = try? Data(contentsOf: url) else { return nil }
@@ -106,7 +138,7 @@ public struct FileChatCacheStore: ChatCacheStore {
     public func prune(desktopId: String, keeping tabIds: Set<String>) {
         let folder = desktopDirectory(desktopId)
         guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return }
-        let keep = Set(tabIds.map { "\(Self.component($0)).json" })
+        let keep = Set(tabIds.flatMap { ["\(Self.component($0)).json", "\(Self.component($0)).artifacts"] })
         for file in files where !keep.contains(file.lastPathComponent) {
             try? FileManager.default.removeItem(at: file)
         }

@@ -13,7 +13,7 @@ import { ChatBridge } from '../src/main/mobile/chat-bridge'
 import { PushEmitter } from '../src/main/mobile/push-emitter'
 import { TabActivityRegistry } from '../src/main/tab-activity-registry'
 import { DEFAULT_MOBILE_CONFIG, type MobileConfig } from '../src/shared/mobile'
-import { createHomeTask, type ProjectsData } from '../src/shared/types'
+import type { ProjectsData } from '../src/shared/types'
 import type { ChatPrompt } from '../src/shared/claude-chat'
 import { b64uEncode, openPushPayload, signPushRegister, type PushPayload } from '../protocol/ts/index.ts'
 import { startRelayServer, type RelayServer } from '../relay/src/server.ts'
@@ -22,6 +22,7 @@ import { createPushGateway } from '../relay/src/push/gateway.ts'
 import type { ApnsRequest, ApnsSender } from '../relay/src/push/apns.ts'
 import { RelayPhone, waitFor } from './helpers/relay-phone'
 import { FakeChats } from './helpers/fake-chats'
+import { fixtureProject } from './helpers/streams-fixtures'
 
 /**
  * Push end to end (SPEC.md §7): the phone registers with a real relay acting as the
@@ -37,14 +38,14 @@ const encryptor: SecretEncryptor = {
 }
 
 const PROJECTS: ProjectsData = {
-  projects: [{
+  projects: [fixtureProject({
     id: 'p1', name: 'api-server', directory: '/src/api',
-    tasks: [createHomeTask('p1').task, {
+    tasks: [{
       id: 't1', name: 'fix-auth',
-      tabs: { left: [{ id: 'tab-chat', type: 'claude-chat', title: 'Claude', sessionId: 'sess-e2e' }], right: [] },
-      activeTab: { left: 'tab-chat', right: null }, splitOpen: false, splitRatio: 0.5
+      tabs: { left: [{ id: 'tab-chat', type: 'claude-chat', title: 'Claude', sessionId: 'sess-e2e' }] },
+      activeTab: { left: 'tab-chat' }
     }]
-  }],
+  })],
   tags: [],
   projectOrder: ['p1'],
   pinnedItems: []
@@ -111,7 +112,7 @@ describe('mobile push end to end (real relay as gateway)', () => {
       getDesktopId: () => identity.peekId(),
       defaultDesktopName: () => 'e2e-desktop',
       createTransport: () => new RelayClient({ ed25519: () => identity.get().ed25519, deviceId: () => identity.get().id }),
-      channels: createNoiseChannelFactory({ staticKey: () => identity.get().x25519, app: 'devtool/test', desktopName: () => 'e2e-desktop', log: () => {} }),
+      channels: createNoiseChannelFactory({ staticKey: () => identity.get().x25519, signingSeed: () => identity.get().ed25519.priv, app: 'devtool/test', desktopName: () => 'e2e-desktop', log: () => {} }),
       createInvite: (options) => createInvite(identity.get(), options),
       broadcastState: () => {},
       log: () => {},
@@ -153,7 +154,7 @@ describe('mobile push end to end (real relay as gateway)', () => {
 
     // §7.1: the phone registers its APNs token with the gateway over HTTP.
     const token = 'ab'.repeat(32)
-    const body = signPushRegister(phone.phone.ed.priv, phone.phone.ed.pub, token, 'sandbox', Math.floor(Date.now() / 1000))
+    const body = signPushRegister(phone.phone.ed.priv, phone.phone.ed.pub, token, 'sandbox', Math.floor(Date.now() / 1000), true)
     const http = relay.url.replace(/^ws/, 'http')
     const registered = await fetch(`${http}/v1/push/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     expect(registered.status).toBe(200)

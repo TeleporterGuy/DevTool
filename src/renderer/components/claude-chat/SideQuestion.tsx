@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react'
 import { X } from 'lucide-react'
-import { renderChatMarkdown } from './markdown'
+import { handleChatLinkClick, renderChatMarkdown } from './markdown'
 
 export interface SideQuestionState {
   id: number
@@ -24,18 +24,13 @@ export default function SideQuestion({ side, onDismiss, onOpenLink }: Props): Re
   const html = useMemo(() => (side.answer ? renderChatMarkdown(side.answer) : ''), [side.answer])
   return (
     <div
-      className="rounded-lg border-[0.5px] border-border bg-surface-2 px-3 py-2 max-h-[40vh] overflow-y-auto"
+      className="rounded-lg border-[0.5px] border-border bg-surface-2 py-2 max-h-[40vh] flex flex-col"
       role="region"
       aria-label="Side question"
-      onClick={(e) => {
-        // Links open in a browser tab, as in the timeline; never in this window.
-        const href = (e.target as HTMLElement).closest('a')?.getAttribute('href')
-        if (!href) return
-        e.preventDefault()
-        if (/^https?:\/\//i.test(href)) onOpenLink(href)
-      }}
+      onClick={(e) => handleChatLinkClick(e, onOpenLink)}
     >
-      <div className="flex items-start gap-2">
+      {/* The header stays put while the answer scrolls, so Dismiss is always in reach. */}
+      <div className="flex items-start gap-2 px-3 shrink-0">
         <div className="flex-1 min-w-0 text-sm text-text-muted break-words">
           <span className="text-accent font-medium mr-1.5">/btw</span>
           {side.question}
@@ -49,7 +44,7 @@ export default function SideQuestion({ side, onDismiss, onOpenLink }: Props): Re
           <X size={12} />
         </button>
       </div>
-      <div className="mt-1.5">
+      <div className="mt-1.5 px-3 min-h-0 overflow-y-auto">
         {side.status === 'asking' && <div className="text-sm text-text-subtle italic">Thinking…</div>}
         {side.status === 'error' && <div className="text-sm text-danger whitespace-pre-wrap break-words">{side.error}</div>}
         {side.status === 'done' && (
@@ -58,8 +53,8 @@ export default function SideQuestion({ side, onDismiss, onOpenLink }: Props): Re
             dangerouslySetInnerHTML={{ __html: html }}
           />
         )}
+        <div className="mt-1.5 text-xs text-text-subtle">Not added to the conversation</div>
       </div>
-      <div className="mt-1.5 text-xs text-text-subtle">Not added to the conversation</div>
     </div>
   )
 }

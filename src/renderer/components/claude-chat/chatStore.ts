@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { emptyChatState, reduceChat, type ChatEvent, type ChatState } from '../../../shared/claude-chat'
+import { emptyChatState, reduceChat, type ChatAgent, type ChatEvent, type ChatState } from '../../../shared/claude-chat'
 import type { SshConfig } from '../../../shared/types'
 
 /**
@@ -60,6 +60,7 @@ function ensureListening(): void {
 }
 
 export interface ChatAttachConfig {
+  agent?: ChatAgent
   cwd: string
   sessionId: string
   projectId?: string

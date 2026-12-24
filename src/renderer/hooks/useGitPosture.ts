@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { GitPostureResult } from '../../shared/types'
-import { FILE_BROWSER_REFRESH_MS } from './fileBrowserRefresh'
+import { pollWhileVisible } from './fileBrowserRefresh'
 
-export function useGitPosture(projectDir: string, enabled: boolean): GitPostureResult | null {
+/** `projectId` routes the calls to a DevTool server's project. */
+export function useGitPosture(projectDir: string, enabled: boolean, projectId?: string): GitPostureResult | null {
   const [posture, setPosture] = useState<GitPostureResult | null>(null)
   const requestIdRef = useRef(0)
 
@@ -14,10 +15,10 @@ export function useGitPosture(projectDir: string, enabled: boolean): GitPostureR
     }
     const requestId = requestIdRef.current + 1
     requestIdRef.current = requestId
-    window.api.gitProjectPosture(projectDir)
+    window.api.gitProjectPosture(projectDir, projectId)
       .then(result => { if (requestId === requestIdRef.current) setPosture(result) })
       .catch(() => { if (requestId === requestIdRef.current) setPosture(null) })
-  }, [enabled, projectDir])
+  }, [enabled, projectDir, projectId])
 
   useEffect(() => {
     if (!enabled || !projectDir) {
@@ -26,12 +27,12 @@ export function useGitPosture(projectDir: string, enabled: boolean): GitPostureR
       return
     }
     fetchPosture()
-    const intervalId = window.setInterval(fetchPosture, FILE_BROWSER_REFRESH_MS)
+    const stopPolling = pollWhileVisible(fetchPosture)
     const onFocus = () => fetchPosture()
     window.addEventListener('focus', onFocus)
     return () => {
       requestIdRef.current += 1
-      window.clearInterval(intervalId)
+      stopPolling()
       window.removeEventListener('focus', onFocus)
     }
   }, [enabled, projectDir, fetchPosture])

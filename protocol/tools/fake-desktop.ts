@@ -27,8 +27,7 @@ import type { DesktopIdentity, PairingRequest, StoredPairing } from './fake-desk
  *
  *   node protocol/tools/fake-desktop.ts [relayUrl] [--manual] [--name NAME] [--state DIR]
  *
- * Node 23.6+ runs this directly (type stripping is on by default; older 22.x needs
- * --experimental-strip-types). `npx tsx protocol/tools/fake-desktop.ts` also works.
+ * Node 24.7+ runs this directly and supports the hybrid handshake.
  */
 
 const USAGE = `usage: node protocol/tools/fake-desktop.ts [relayUrl] [options]

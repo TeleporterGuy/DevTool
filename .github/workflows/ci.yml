@@ -86,9 +86,19 @@ jobs:
       - name: Test
         run: npm test
 
+      # Image build also checks browser ML-KEM/X25519 against Node's implementation.
+      - name: Check encrypted artifact viewer
+        if: runner.os == 'Linux'
+        run: docker build artifact-host
+
       - name: Build
         if: runner.os == 'Linux'
         run: npm run build
+
+      # Fails if the server's graph reaches electron; --check runs a PTY on the bundled node-pty.
+      - name: Build server bundle
+        if: runner.os == 'Linux'
+        run: npm run build:server && node out/server/main.js --check
 
   # Native notebooks run their kernel through conda + jupyter_client. This job
   # installs a real conda env and fails if the live kernel smoke cannot run.

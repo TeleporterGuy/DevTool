@@ -1,6 +1,7 @@
-import { emptyChatState, type ChatEvent, type ChatPromptResponse, type ChatSnapshot, type ChatState } from '../../src/shared/claude-chat'
+import { emptyChatState, type ChatEvent, type ChatPromptResponse, type ChatSideAnswer, type ChatSnapshot, type ChatState } from '../../src/shared/claude-chat'
 import type { ChatTabConfigShape } from '../../src/shared/chat-tab-config'
 import type { ChatBridgeChats } from '../../src/main/mobile/chat-bridge'
+import type { ChatQueueOp } from '../../src/shared/chat-send-queue'
 
 type Listener = (seq: number, event: ChatEvent, state: ChatState) => void
 
@@ -46,16 +47,80 @@ export class FakeChats implements ChatBridgeChats {
     return runtime ? { seq: runtime.seq, state: runtime.state } : null
   }
 
-  async send(tabId: string, text: string): Promise<void> {
+  /** Each send's `mode` (§8.24), undefined when none was given. */
+  readonly sendModes: (string | undefined)[] = []
+
+  async send(tabId: string, text: string, _images?: unknown, mode?: string): Promise<void> {
+    this.sendModes.push(mode)
     this.sent.push({ tabId, text })
     this.update(tabId, (s) => ({ ...s, busy: true, items: [...s.items, { kind: 'user', id: `u${this.sent.length}`, text, images: 0 }] }))
+  }
+
+  readonly queueOps: { tabId: string; op: ChatQueueOp }[] = []
+  /** Ids `queueOp` knows; any other answers false. */
+  queuedIds = new Set<string>()
+
+  async queueOp(tabId: string, op: ChatQueueOp): Promise<boolean> {
+    if (!this.queuedIds.has(op.id)) return false
+    this.queueOps.push({ tabId, op })
+    if (op.op !== 'edit') this.queuedIds.delete(op.id)
+    return true
+  }
+
+  readonly modes: { tabId: string; mode: string }[] = []
+
+  async setPermissionMode(tabId: string, mode: string): Promise<void> {
+    this.modes.push({ tabId, mode })
+    this.update(tabId, (s) => ({ ...s, info: { ...s.info, permissionMode: mode } }))
+  }
+
+  readonly settings: { tabId: string; model?: string; effort?: string }[] = []
+
+  async setModel(tabId: string, model: string | undefined): Promise<void> {
+    this.settings.push({ tabId, model })
+    this.update(tabId, (s) => ({ ...s, info: { ...s.info, model, modelPicked: model !== undefined } }))
+  }
+
+  async setEffort(tabId: string, effort: string | undefined): Promise<void> {
+    this.settings.push({ tabId, effort })
+    this.update(tabId, (s) => ({ ...s, info: { ...s.info, effort } }))
   }
 
   async interrupt(tabId: string): Promise<void> {
     this.interrupts.push(tabId)
   }
 
-  respond(tabId: string, promptId: string, response: ChatPromptResponse): boolean {
+  readonly sideQuestions: { tabId: string; question: string }[] = []
+  sideAnswer: ChatSideAnswer = { response: 'An answer' }
+
+  async askSideQuestion(tabId: string, question: string): Promise<ChatSideAnswer> {
+    this.sideQuestions.push({ tabId, question })
+    return this.sideAnswer
+  }
+
+  readonly bashCommands: { tabId: string; command: string }[] = []
+
+  async runBash(tabId: string, command: string): Promise<void> {
+    this.bashCommands.push({ tabId, command })
+  }
+
+  readonly stoppedTasks: { tabId: string; taskId: string }[] = []
+  stopTaskResult = true
+
+  async stopTask(tabId: string, taskId: string): Promise<boolean> {
+    this.stoppedTasks.push({ tabId, taskId })
+    return this.stopTaskResult
+  }
+
+  readonly pluginReloads: string[] = []
+  pluginReload = { reloaded: true, errorCount: 0 }
+
+  async reloadPlugins(tabId: string): Promise<{ reloaded: boolean; errorCount: number }> {
+    this.pluginReloads.push(tabId)
+    return this.pluginReload
+  }
+
+    respond(tabId: string, promptId: string, response: ChatPromptResponse): boolean {
     const runtime = this.runtimes.get(tabId)
     if (!runtime || !runtime.state.pending.some((p) => p.id === promptId)) return false
     this.responses.push({ tabId, promptId, response })

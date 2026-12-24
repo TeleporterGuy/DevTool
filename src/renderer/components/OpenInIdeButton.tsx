@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { ArrowUpRight, ChevronDown } from 'lucide-react'
+import { ChevronDown, CodeXml } from 'lucide-react'
 import type { ExternalEditor } from '../../shared/types'
 import { resolveDefaultExternalEditor } from '../../shared/external-editors'
 import { openWorkspaceInIde } from '../openWorkspaceInIde'
@@ -11,10 +11,14 @@ interface Props {
   editors: ExternalEditor[]
   defaultId: string | null
   folder: string | null
+  /** The folder's project. */
+  projectId?: string
+  /** The project's DevTool server: its folder opens over SSH (first use asks). */
+  serverId?: string
   onError: (message: string | null) => void
 }
 
-export default function OpenInIdeButton({ editors, defaultId, folder, onError }: Props): React.ReactElement {
+export default function OpenInIdeButton({ editors, defaultId, folder, projectId, serverId, onError }: Props): React.ReactElement {
   const [menuOpen, setMenuOpen] = useState(false)
   const defaultEditor = resolveDefaultExternalEditor({ editors, defaultId })
   const empty = editors.length === 0
@@ -29,14 +33,14 @@ export default function OpenInIdeButton({ editors, defaultId, folder, onError }:
   const launch = (editorId: string): void => {
     setMenuOpen(false)
     if (!folder) return
-    void openWorkspaceInIde(editorId, folder).then((message) => onError(message))
+    void openWorkspaceInIde(editorId, folder, projectId, serverId).then((message) => onError(message))
   }
 
   return (
     <div className="relative inline-flex items-center shrink-0">
       <button
         type="button"
-        className={`${btnCls} gap-0.5 px-1.5`}
+        className={`${btnCls} w-[28px] h-[26px]`}
         disabled={disabled || !defaultEditor}
         title={tooltip}
         aria-label={tooltip}
@@ -44,8 +48,7 @@ export default function OpenInIdeButton({ editors, defaultId, folder, onError }:
           if (defaultEditor) launch(defaultEditor.id)
         }}
       >
-        <span className="text-xs font-medium tracking-wide">IDE</span>
-        <ArrowUpRight size={12} strokeWidth={2} />
+        <CodeXml size={15} />
       </button>
       {editors.length > 1 && (
         <button
