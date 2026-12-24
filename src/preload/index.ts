@@ -450,6 +450,8 @@ const api = {
   streamPrsGet: (projectId: string): Promise<ProjectPrs> => ipcRenderer.invoke('stream-prs-get', projectId),
   /** Ask GitHub now. */
   streamPrsRefresh: (projectId: string): Promise<ProjectPrs> => ipcRenderer.invoke('stream-prs-refresh', projectId),
+  /** Compare one listed PR's CI failures with its base commit's; `key` is `owner/name#number`. */
+  streamPrsCompare: (projectId: string, key: string): Promise<ProjectPrs> => ipcRenderer.invoke('stream-prs-compare', projectId, key),
   onStreamPrsChanged: (callback: (projectId: string, state: ProjectPrs) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, projectId: string, state: ProjectPrs) => callback(projectId, state)
     ipcRenderer.on('stream-prs-changed', handler)

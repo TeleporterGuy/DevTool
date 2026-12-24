@@ -1,8 +1,8 @@
 import type { Task } from './types'
 
 /**
- * The open pull request of a stream's branch and where its CI stands
- * (`src/main/stream-prs.ts`). Failures are compared with CI on the commit the
+ * The open pull request of a stream's branch, all the project's open ones, and
+ * where their CI stands (`src/main/stream-prs.ts`). Failures are compared with CI on the commit the
  * PR branches off, so a base branch that was red already doesn't read as the
  * PR's fault.
  */
@@ -63,6 +63,13 @@ export interface StreamPr {
   compareNote?: string
   /** When GitHub last answered (ms). */
   checkedAt: number
+  /** Who opened it. */
+  author?: string
+  /** Opened by the login `gh` uses. */
+  mine?: boolean
+  updatedAt?: number
+  /** `ci` is `unknown` only because nobody asked yet: the failures weren't compared, or (without `jobs`) the checks weren't loaded. */
+  uncompared?: boolean
 }
 
 /** Why no PR can be shown for a project whose remote is on GitHub. */
@@ -71,6 +78,10 @@ export type StreamPrProblem = 'no-gh' | 'signed-out'
 /** A project's streams' PRs, by stream id; streams without one are absent. */
 export interface ProjectPrs {
   prs: Record<string, StreamPr>
+  /** Every open PR of the project's repositories and the ones they were forked from: yours first, then the latest updated. Absent until GitHub answered. */
+  all?: StreamPr[]
+  /** A repository has more open PRs than were asked for. */
+  more?: boolean
   problem?: StreamPrProblem
 }
 
@@ -128,7 +139,9 @@ export function streamPrShort(pr: StreamPr): string {
     case 'passed': return 'CI passed'
     case 'known': return 'nothing new failing'
     case 'new': return plural(streamPrNewCount(pr), 'new failure')
-    case 'unknown': return pr.jobs.some(job => job.state === 'failed') ? 'CI failed' : 'CI cancelled'
+    case 'unknown':
+      if (pr.uncompared && pr.jobs.length === 0) return 'CI not loaded'
+      return pr.jobs.some(job => job.state === 'failed') ? 'CI failed' : 'CI cancelled'
   }
 }
 
@@ -140,9 +153,11 @@ export function streamPrVerdict(pr: StreamPr): string {
     case 'passed': return pr.jobs.length === 1 ? 'The check passed' : `All ${pr.jobs.length} checks passed`
     case 'known': return `Nothing new fails; ${pr.baseBranch} was already failing`
     case 'new': return `${plural(streamPrNewCount(pr), 'new failure')} from this PR`
-    case 'unknown': return pr.jobs.some(job => job.state === 'failed')
-      ? `CI failed; can't compare with ${pr.baseBranch}`
-      : 'CI was cancelled'
+    case 'unknown':
+      if (pr.uncompared) return pr.jobs.length === 0 ? 'Its checks aren\'t loaded yet' : `CI failed; not compared with ${pr.baseBranch} yet`
+      return pr.jobs.some(job => job.state === 'failed')
+        ? `CI failed; can't compare with ${pr.baseBranch}`
+        : 'CI was cancelled'
   }
 }
 

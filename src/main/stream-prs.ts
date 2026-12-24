@@ -3,7 +3,7 @@ import { mapTaskInProject } from '../shared/streams'
 import { lastActivityAt } from '../shared/inbox-state'
 import { inboxWithEvent } from '../shared/inbox-transitions'
 import { streamPrAlertText, streamPrKey, type ProjectPrs, type StreamPr, type StreamPrJob, type StreamPrProblem } from '../shared/stream-pr'
-import type { GhFailure, GhRunner } from './gh-runner'
+import type { GhFailure, GhResult, GhRunner } from './gh-runner'
 import type { GitRunner } from './git-runner'
 import { ciOfJobs, compareWithBase, jobsOfRollup, type Comparison, type PrJob, type RollupEntry } from './pr-ci'
 import { locateStreamBranch, pushTarget } from './stream-push'
@@ -16,6 +16,10 @@ import { locateStreamBranch, pushTarget } from './stream-push'
  * when its head commit is on the stream's branch: an agent may push the branch
  * under another name. Only PRs from the project's own remotes count, looked for
  * in those repositories and the ones they were forked from.
+ *
+ * The project page also lists every open PR of those repositories. Comparing a
+ * failure downloads CI logs, so that happens by itself for streams' PRs and
+ * your own; anyone else's waits until its details are opened.
  */
 
 export interface StreamPrsDeps {
@@ -53,7 +57,12 @@ const TURN_GAP_MS = 45_000
 /** How far back a PR's head is looked for on a stream's branch. */
 const HISTORY = 200
 
-const PR_FIELDS = 'number,title,url,isDraft,isCrossRepository,headRefName,headRefOid,headRepositoryOwner,baseRefName,baseRefOid'
+/** Open PRs asked for per repository. */
+const LIST_LIMIT = 100
+/** A repository whose checks GitHub couldn't list in one go is listed without them for this long. */
+const PLAIN_MS = 30 * 60_000
+
+const PR_FIELDS = 'number,title,url,isDraft,isCrossRepository,headRefName,headRefOid,headRepositoryOwner,baseRefName,baseRefOid,author,updatedAt'
 
 interface ListedPr {
   number: number
@@ -66,6 +75,10 @@ interface ListedPr {
   headRepositoryOwner: { login?: string } | null
   baseRefName: string
   baseRefOid: string
+  author?: { login?: string } | null
+  updatedAt?: string
+  /** Absent when GitHub couldn't list the checks along with the PRs. */
+  statusCheckRollup?: RollupEntry[] | null
 }
 
 /** `owner/name` of a github.com remote URL (https, ssh or scp-like); null for anything else. */
@@ -104,6 +117,15 @@ export function matchPrs<T extends ListedPr>(prs: readonly T[], streams: readonl
   return out
 }
 
+const repoOf = (pr: ListedPr): string | null => /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(pr.url)?.[1] ?? null
+const failedKey = (jobs: readonly StreamPrJob[]): string =>
+  jobs.filter(job => job.state === 'failed').map(job => job.url ?? job.name).sort().join(' ')
+
+/** Yours first, then the latest updated. */
+export function sortPrs(prs: readonly StreamPr[]): StreamPr[] {
+  return [...prs].sort((a, b) => Number(!!b.mine) - Number(!!a.mine) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || b.number - a.number)
+}
+
 const publicJob = ({ workflow: _workflow, jobId: _jobId, ...job }: PrJob): StreamPrJob => job
 
 export class StreamPrs {
@@ -118,6 +140,14 @@ export class StreamPrs {
   private readonly headSeen = new Map<string, number>()
   /** The repository a repo was forked from; null for none. */
   private readonly parents = new Map<string, string | null>()
+  /** Each project's PRs as GitHub last listed them, by {@link streamPrKey}. */
+  private readonly listings = new Map<string, ReadonlyMap<string, ListedPr>>()
+  /** Comparisons under way, by project and PR. */
+  private readonly comparing = new Map<string, Promise<void>>()
+  /** Repositories listed without their checks, until when. */
+  private readonly plainUntil = new Map<string, number>()
+  /** The login `gh` uses. */
+  private me: string | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
   private stopped = false
   private ticking = false
@@ -165,6 +195,24 @@ export class StreamPrs {
     return this.states.get(projectId) ?? { prs: {} }
   }
 
+  /** Compares one listed PR's failures with its base commit's CI (its details were opened, or it is yours). */
+  async compare(projectId: string, key: string): Promise<ProjectPrs> {
+    const listed = this.listings.get(projectId)?.get(key)
+    if (listed) {
+      const id = `${projectId} ${key}`
+      let running = this.comparing.get(id)
+      if (!running) {
+        running = this.status(listed)
+          .then(status => { if (status) this.replaceListed(projectId, [status]) })
+          .catch((err: unknown) => { this.deps.log?.(`streamPrs compare failed pr=${key} ${String(err)}`) })
+          .finally(() => { this.comparing.delete(id) })
+        this.comparing.set(id, running)
+      }
+      await running
+    }
+    return this.states.get(projectId) ?? { prs: {} }
+  }
+
   /** Looks at every project whose time has come (the timer, or a test). */
   async tick(): Promise<void> {
     if (this.ticking || this.stopped) return
@@ -172,7 +220,11 @@ export class StreamPrs {
     try {
       const projects = this.deps.peek().projects
       const known = new Set(projects.map(project => project.id))
-      for (const id of [...this.states.keys()]) if (!known.has(id)) this.states.delete(id)
+      for (const id of [...this.states.keys()]) {
+        if (known.has(id)) continue
+        this.states.delete(id)
+        this.listings.delete(id)
+      }
       for (const project of projects) {
         if (this.stopped) return
         if (!this.eligible(project) || (this.due.get(project.id) ?? 0) > this.now()) continue
@@ -231,6 +283,9 @@ export class StreamPrs {
     const matched = matchPrs(prs, tips)
 
     const before = this.states.get(projectId)?.prs ?? {}
+    // The list shows at once; comparing failures below can take a while.
+    if (!this.live(projectId)) return
+    const uncompared = await this.publishList(projectId, listed.prs, listed.more)
     const next: Record<string, StreamPr> = {}
     const checked: CheckedStream[] = []
     let retry = false
@@ -251,10 +306,71 @@ export class StreamPrs {
       checked.push({ streamId: stream.id, pr: status, commits: await this.ownCommits(project.directory, pr, commits) })
     }
     // Pushed or moved while GitHub answered: this answer is about what was there before.
-    if (this.stopped || !this.deps.peek().projects.some(candidate => candidate.id === projectId)) return
-    this.publish(projectId, { prs: next })
+    if (!this.live(projectId)) return
+    this.publish(projectId, { ...this.states.get(projectId), prs: next })
+    this.replaceListed(projectId, Object.values(next))
     this.deps.onChecked(projectId, checked)
-    this.due.set(projectId, Math.min(this.due.get(projectId) ?? Infinity, this.now() + this.interval(projectId, Object.values(next), retry)))
+    const mine = (this.states.get(projectId)?.all ?? []).filter(pr => pr.mine)
+    this.due.set(projectId, Math.min(this.due.get(projectId) ?? Infinity, this.now() + this.interval(projectId, [...Object.values(next), ...mine], retry)))
+
+    const ofStreams = new Set(Object.values(next).map(streamPrKey))
+    void this.compareEach(projectId, uncompared.filter(pr => pr.mine && !ofStreams.has(streamPrKey(pr))).map(streamPrKey))
+  }
+
+  private live(projectId: string): boolean {
+    return !this.stopped && this.deps.peek().projects.some(candidate => candidate.id === projectId)
+  }
+
+  /** One after another: each may download several logs. */
+  private async compareEach(projectId: string, keys: readonly string[]): Promise<void> {
+    for (const key of keys) {
+      if (!this.live(projectId)) return
+      await this.compare(projectId, key)
+    }
+  }
+
+  /** Publishes every open PR with what is known without asking again; returns those whose failures still need comparing. */
+  private async publishList(projectId: string, listed: readonly ListedPr[], more: boolean): Promise<StreamPr[]> {
+    if (listed.length > 0 && this.me === null) {
+      const answer = await this.deps.gh.run(['api', 'user', '--jq', '.login'])
+      if (answer.ok) this.me = answer.stdout.trim().toLowerCase()
+      if (!this.live(projectId)) return []
+    }
+    const state = this.states.get(projectId)
+    const before = new Map((state?.all ?? []).map(pr => [streamPrKey(pr), pr]))
+    const listings = new Map<string, ListedPr>()
+    const uncompared: StreamPr[] = []
+    const all: StreamPr[] = []
+    for (const pr of listed) {
+      const repo = repoOf(pr)
+      if (!repo) continue
+      const now = this.quickStatus(pr, repo)
+      const key = streamPrKey(now)
+      listings.set(key, pr)
+      if (now.uncompared) uncompared.push(now)
+      // The last result stands until it is compared again; checks that weren't listed may have moved on unless they were through.
+      const old = before.get(key)
+      const stands = now.uncompared && old && !old.uncompared && old.headSha === now.headSha
+        && (now.jobs.length === 0 ? old.ci !== 'running' && old.ci !== 'none' : failedKey(old.jobs) === failedKey(now.jobs))
+      all.push(stands ? { ...now, uncompared: undefined, ci: old.ci, jobs: old.jobs, startedAt: old.startedAt, endedAt: old.endedAt, baseSha: old.baseSha, compareNote: old.compareNote, checkedAt: old.checkedAt } : now)
+    }
+    this.listings.set(projectId, listings)
+    this.publish(projectId, { prs: state?.prs ?? {}, all: sortPrs(all), ...(more ? { more } : {}) })
+    return uncompared
+  }
+
+  /** Puts fresh statuses in the project's list, where it still shows the same commit. */
+  private replaceListed(projectId: string, fresh: readonly StreamPr[]): void {
+    const state = this.states.get(projectId)
+    if (!state?.all || fresh.length === 0 || !this.live(projectId)) return
+    const byKey = new Map(fresh.map(pr => [streamPrKey(pr), pr]))
+    this.publish(projectId, {
+      ...state,
+      all: state.all.map(pr => {
+        const status = byKey.get(streamPrKey(pr))
+        return status && (status.headSha === pr.headSha || pr.uncompared) ? status : pr
+      })
+    })
   }
 
   private interval(projectId: string, prs: readonly StreamPr[], retry: boolean): number {
@@ -286,7 +402,7 @@ export class StreamPrs {
   }
 
   /** The open PRs of `repos` and of what they were forked from. Fails only when no repository answered. */
-  private async openPrs(repos: ReadonlySet<string>): Promise<{ ok: true; prs: ListedPr[] } | { ok: false; failure: GhFailure }> {
+  private async openPrs(repos: ReadonlySet<string>): Promise<{ ok: true; prs: ListedPr[]; more: boolean } | { ok: false; failure: GhFailure }> {
     const places = new Set(repos)
     for (const repo of repos) {
       if (!this.parents.has(repo)) {
@@ -297,9 +413,9 @@ export class StreamPrs {
       const parent = this.parents.get(repo)
       if (parent) places.add(parent)
     }
-    const answers = await Promise.all([...places].map(repo =>
-      this.deps.gh.run(['pr', 'list', '-R', repo, '--state', 'open', '--limit', '100', '--json', PR_FIELDS])))
+    const answers = await Promise.all([...places].map(repo => this.listRepo(repo)))
     const byUrl = new Map<string, ListedPr>()
+    let more = false
     for (const answer of answers) {
       if (!answer.ok) {
         // A repository this login can't see has no PRs for us; anything else may hide one.
@@ -307,12 +423,27 @@ export class StreamPrs {
         continue
       }
       try {
-        for (const pr of JSON.parse(answer.stdout) as ListedPr[]) byUrl.set(pr.url, pr)
+        const prs = JSON.parse(answer.stdout) as ListedPr[]
+        if (prs.length >= LIST_LIMIT) more = true
+        for (const pr of prs) byUrl.set(pr.url, pr)
       } catch {
         return { ok: false, failure: 'failed' }
       }
     }
-    return { ok: true, prs: [...byUrl.values()] }
+    return { ok: true, prs: [...byUrl.values()], more }
+  }
+
+  /** One repository's open PRs with their checks; without them when that is more than GitHub answers in one go. */
+  private async listRepo(repo: string): Promise<GhResult> {
+    const list = (fields: string): Promise<GhResult> =>
+      this.deps.gh.run(['pr', 'list', '-R', repo, '--state', 'open', '--limit', String(LIST_LIMIT), '--json', fields])
+    if ((this.plainUntil.get(repo) ?? 0) <= this.now()) {
+      const full = await list(`${PR_FIELDS},statusCheckRollup`)
+      if (full.ok || (full.failure !== 'failed' && full.failure !== 'timeout')) return full
+    }
+    const plain = await list(PR_FIELDS)
+    if (plain.ok && (this.plainUntil.get(repo) ?? 0) <= this.now()) this.plainUntil.set(repo, this.now() + PLAIN_MS)
+    return plain
   }
 
   private async streamTips(project: Project, remotes: ReadonlyMap<string, string>): Promise<StreamTip[]> {
@@ -339,24 +470,56 @@ export class StreamPrs {
     return result.code === 0 ? result.stdout.split('\n').filter(Boolean) : [pr.headRefOid]
   }
 
+  /** What the list alone says of a PR, with its comparison when that was made before. */
+  private quickStatus(listed: ListedPr, repo: string): StreamPr {
+    if (!listed.statusCheckRollup) return { ...this.describe(listed, repo, listed.headRefOid), ci: 'unknown', jobs: [], uncompared: true }
+    const jobs = jobsOfRollup(listed.statusCheckRollup)
+    const base = { ...this.describe(listed, repo, listed.headRefOid), ...timesOf(jobs) }
+    const ci = ciOfJobs(jobs)
+    if (ci) return { ...base, ci, jobs: jobs.map(publicJob) }
+    const comparison = this.compared.get(comparisonKey(base, jobs))
+    return comparison ? withComparison(base, comparison) : { ...base, ci: 'unknown', jobs: jobs.map(publicJob), uncompared: true }
+  }
+
   /** The PR with its checks, its failures compared once CI is through; null when GitHub didn't answer. */
   private async status(listed: ListedPr): Promise<StreamPr | null> {
-    const repo = /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(listed.url)?.[1]
+    const repo = repoOf(listed)
     if (!repo) return null
-    const answer = await this.deps.gh.run(['pr', 'view', String(listed.number), '-R', repo, '--json', 'headRefOid,statusCheckRollup'])
-    if (!answer.ok) return null
-    let view: { headRefOid: string; statusCheckRollup: RollupEntry[] | null }
-    try {
-      view = JSON.parse(answer.stdout) as typeof view
-    } catch {
-      return null
+    let headSha = listed.headRefOid
+    let rollup = listed.statusCheckRollup
+    if (!rollup) {
+      const answer = await this.deps.gh.run(['pr', 'view', String(listed.number), '-R', repo, '--json', 'headRefOid,statusCheckRollup'])
+      if (!answer.ok) return null
+      try {
+        const view = JSON.parse(answer.stdout) as { headRefOid: string; statusCheckRollup: RollupEntry[] | null }
+        headSha = view.headRefOid || headSha
+        rollup = view.statusCheckRollup ?? []
+      } catch {
+        return null
+      }
     }
-    const headSha = view.headRefOid || listed.headRefOid
+    const jobs = jobsOfRollup(rollup)
+    const base = { ...this.describe(listed, repo, headSha), ...timesOf(jobs) }
+    const ci = ciOfJobs(jobs)
+    if (ci) return { ...base, ci, jobs: jobs.map(publicJob) }
+
+    const key = comparisonKey(base, jobs)
+    let comparison = this.compared.get(key)
+    if (!comparison) {
+      comparison = await compareWithBase(this.deps.gh, { repo, baseOid: listed.baseRefOid, headSha, jobs })
+      this.deps.log?.(`streamPrs compared pr=${repo}#${listed.number} head=${headSha.slice(0, 7)} base=${comparison.baseSha?.slice(0, 7) ?? '-'} ci=${comparison.ci}${comparison.note ? ` note=${comparison.note}` : ''}`)
+      if (!comparison.retry) this.compared.set(key, comparison)
+    }
+    return withComparison(base, comparison)
+  }
+
+  /** A PR without its CI. */
+  private describe(listed: ListedPr, repo: string, headSha: string): Omit<StreamPr, 'ci' | 'jobs'> {
     const seenKey = `${repo}#${listed.number}@${headSha}`
     if (!this.headSeen.has(seenKey)) this.headSeen.set(seenKey, this.now())
-
-    const jobs = jobsOfRollup(view.statusCheckRollup ?? [])
-    const base = {
+    const author = listed.author?.login
+    const updatedAt = Date.parse(listed.updatedAt ?? '')
+    return {
       repo,
       number: listed.number,
       title: listed.title,
@@ -366,34 +529,34 @@ export class StreamPrs {
       fromFork: listed.isCrossRepository,
       baseBranch: listed.baseRefName,
       headSha,
-      checkedAt: this.now()
-    }
-    const starts = jobs.flatMap(job => job.startedAt ?? [])
-    const ends = jobs.flatMap(job => job.endedAt ?? [])
-    const times = {
-      ...(starts.length > 0 ? { startedAt: Math.min(...starts) } : {}),
-      ...(ends.length > 0 && jobs.every(job => job.state !== 'running') ? { endedAt: Math.max(...ends) } : {})
-    }
-    const ci = ciOfJobs(jobs)
-    if (ci) return { ...base, ...times, ci, jobs: jobs.map(publicJob) }
-
-    const key = `${seenKey}:${jobs.filter(job => job.state === 'failed').map(job => job.url ?? job.name).sort().join(' ')}`
-    let comparison = this.compared.get(key)
-    if (!comparison) {
-      comparison = await compareWithBase(this.deps.gh, { repo, baseOid: listed.baseRefOid, headSha, jobs })
-      this.deps.log?.(`streamPrs compared pr=${repo}#${listed.number} head=${headSha.slice(0, 7)} base=${comparison.baseSha?.slice(0, 7) ?? '-'} ci=${comparison.ci}${comparison.note ? ` note=${comparison.note}` : ''}`)
-      if (!comparison.retry) this.compared.set(key, comparison)
-    }
-    return {
-      ...base,
-      ...times,
-      ci: comparison.ci,
-      jobs: comparison.jobs.map(publicJob),
-      ...(comparison.baseSha ? { baseSha: comparison.baseSha } : {}),
-      ...(comparison.note ? { compareNote: comparison.note } : {})
+      checkedAt: this.now(),
+      // Bots come as "app/dependabot".
+      ...(author ? { author: author.replace(/^app\//, '') } : {}),
+      ...(author && author.toLowerCase() === this.me ? { mine: true } : {}),
+      ...(updatedAt > 0 ? { updatedAt } : {})
     }
   }
 }
+
+function timesOf(jobs: readonly PrJob[]): Pick<StreamPr, 'startedAt' | 'endedAt'> {
+  const starts = jobs.flatMap(job => job.startedAt ?? [])
+  const ends = jobs.flatMap(job => job.endedAt ?? [])
+  return {
+    ...(starts.length > 0 ? { startedAt: Math.min(...starts) } : {}),
+    ...(ends.length > 0 && jobs.every(job => job.state !== 'running') ? { endedAt: Math.max(...ends) } : {})
+  }
+}
+
+const comparisonKey = (pr: Pick<StreamPr, 'repo' | 'number' | 'headSha'>, jobs: readonly PrJob[]): string =>
+  `${streamPrKey(pr)}@${pr.headSha}:${failedKey(jobs)}`
+
+const withComparison = (base: Omit<StreamPr, 'ci' | 'jobs'>, comparison: Comparison): StreamPr => ({
+  ...base,
+  ci: comparison.ci,
+  jobs: comparison.jobs.map(publicJob),
+  ...(comparison.baseSha ? { baseSha: comparison.baseSha } : {}),
+  ...(comparison.note ? { compareNote: comparison.note } : {})
+})
 
 // ---- the Inbox: a new failure puts the PR's task under Needs you ---------------
 

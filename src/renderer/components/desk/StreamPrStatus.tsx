@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, ExternalLink, GitPullRequest, RefreshCw } from 'lucide-react'
-import { streamPrJobLine, streamPrShort, streamPrVerdict, type StreamPr, type StreamPrCi, type StreamPrJob, type StreamPrProblem } from '../../../shared/stream-pr'
+import { streamPrJobLine, streamPrKey, streamPrShort, streamPrVerdict, type StreamPr, type StreamPrCi, type StreamPrJob, type StreamPrProblem } from '../../../shared/stream-pr'
 import { formatRelativeAge, formatWaitTime } from '../inbox'
-import { refreshStreamPrs } from '../../streamPrs'
+import { compareStreamPr, refreshStreamPrs } from '../../streamPrs'
 
 /** Green passed, amber red before this PR too, red new or undecided, grey under way. */
 export const PR_TONE: Record<StreamPrCi, { dot: string; text: string; border: string }> = {
@@ -13,6 +13,9 @@ export const PR_TONE: Record<StreamPrCi, { dot: string; text: string; border: st
   new: { dot: 'bg-crashed', text: 'text-crashed', border: 'border-[color-mix(in_srgb,var(--color-crashed)_45%,transparent)]' },
   unknown: { dot: 'bg-crashed', text: 'text-crashed', border: 'border-[color-mix(in_srgb,var(--color-crashed)_45%,transparent)]' }
 }
+
+/** A PR's colours; grey while its checks aren't loaded. */
+export const prTone = (pr: StreamPr): (typeof PR_TONE)[StreamPrCi] => PR_TONE[pr.uncompared && pr.jobs.length === 0 ? 'none' : pr.ci]
 
 const PROBLEM: Record<StreamPrProblem, { label: string; title: string }> = {
   'no-gh': { label: 'PR status needs gh', title: 'Install the GitHub CLI (gh) and sign in with "gh auth login" to see pull requests and CI here' },
@@ -75,7 +78,10 @@ function JobRow({ job, now }: { job: StreamPrJob; now: number }): React.ReactEle
   )
 }
 
-/** A PR's details under its stream's row: from where to where, the verdict, and each job against the base commit. */
+/**
+ * A PR's details under its row: from where to where, the verdict, and each job
+ * against the base commit. Opening them compares failures nobody compared yet.
+ */
 export function StreamPrDetails({ projectId, pr }: { projectId: string; pr: StreamPr }): React.ReactElement {
   const [now, setNow] = useState(() => Date.now())
   const [checking, setChecking] = useState(false)
@@ -88,6 +94,20 @@ export function StreamPrDetails({ projectId, pr }: { projectId: string; pr: Stre
     setChecking(true)
     void refreshStreamPrs(projectId).finally(() => setChecking(false))
   }
+  const [comparing, setComparing] = useState(false)
+  const latest = useRef(pr)
+  latest.current = pr
+  const wanted = pr.uncompared ? `${streamPrKey(pr)}@${pr.headSha}` : null
+  useEffect(() => {
+    if (!wanted) return
+    let gone = false
+    setComparing(true)
+    void compareStreamPr(projectId, latest.current).finally(() => { if (!gone) setComparing(false) })
+    return () => { gone = true }
+  }, [projectId, wanted])
+  const verdict = comparing && pr.uncompared
+    ? pr.jobs.length === 0 ? 'Loading its checks…' : `CI failed; comparing with ${pr.baseBranch}…`
+    : streamPrVerdict(pr)
   const age = formatRelativeAge(now - pr.checkedAt)
   const foot = [
     pr.compareNote ?? (pr.baseSha && `Compared with ${pr.baseSha.slice(0, 7)}`),
@@ -114,7 +134,7 @@ export function StreamPrDetails({ projectId, pr }: { projectId: string; pr: Stre
           <RefreshCw size={13} className={checking ? 'animate-spin' : ''} />
         </button>
       </div>
-      <div className={`py-2 font-medium ${PR_TONE[pr.ci].text}`} data-testid="stream-pr-verdict">{streamPrVerdict(pr)}</div>
+      <div className={`py-2 font-medium ${prTone(pr).text}`} data-testid="stream-pr-verdict">{verdict}</div>
       {pr.jobs.map((job, i) => <JobRow key={`${job.name}:${i}`} job={job} now={now} />)}
       <div className="flex items-center gap-3 pt-2 border-t border-hair">
         <span className="flex-1 min-w-0 truncate text-text-subtle" title={foot}>{foot}</span>

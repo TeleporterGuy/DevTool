@@ -3142,7 +3142,11 @@ export class HostServices {
       requests: { list: () => this.allSecretRequests(), answer: (id, answer) => this.secretRequests.answer(id, answer) }
     })
     registerProjectSecretHandlers(projectIpc, this.projectSecretsIpcDeps())
-    registerStreamPrsHandlers(ipc, { get: (projectId) => this.streamPrs.get(projectId), refresh: (projectId) => this.streamPrs.refresh(projectId) })
+    registerStreamPrsHandlers(ipc, {
+      get: (projectId) => this.streamPrs.get(projectId),
+      refresh: (projectId) => this.streamPrs.refresh(projectId),
+      compare: (projectId, key) => this.streamPrs.compare(projectId, key)
+    })
     registerTokenUsageHandlers(ipc, { projectUsage: (projectId) => this.projectTokenUsage(projectId) })
     // A server answers its own logins (its desktop merges them); a desktop every one it knows.
     // A server keeps its ChatGPT logins to their own channel: an older desktop would take them for Claude's.
