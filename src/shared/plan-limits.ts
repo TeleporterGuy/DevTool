@@ -7,19 +7,19 @@ import type { ChatLimitWindow, ChatModelLimitWindow } from './claude-chat'
  * hosts show once.
  */
 
-/** Whose plan a login is: absent for a claude.ai login, `codex` for a ChatGPT one (Codex chats). */
-export type PlanAgent = 'codex'
+/** Whose plan a login is: absent for a claude.ai login, `codex` for a ChatGPT one (Codex chats), `agy` for Antigravity's Google one. */
+export type PlanAgent = 'codex' | 'agy'
 
 /** One claude.ai (or ChatGPT) login's plan windows, as the hosts that use it last read them. */
 export interface PlanAccount {
-  /** Absent: a claude.ai login (older hosts send only those). `codex`: a ChatGPT login. */
+  /** Absent: a claude.ai login (older hosts send only those). `codex`: a ChatGPT login. `agy`: Antigravity's Google login. */
   agent?: PlanAgent
   email: string
   /** `max`, `pro`, `team`… as the CLI reports it (`plus`, `pro`… for ChatGPT). */
   plan?: string
   fiveHour?: ChatLimitWindow
   sevenDay?: ChatLimitWindow
-  /** Per-model weekly windows (Fable…). */
+  /** Per-model weekly windows (Fable…); for Antigravity, each model group's windows, named with their window. */
   models?: ChatModelLimitWindow[]
   /** When a host last read the windows (ms). */
   readAt: number
@@ -45,7 +45,7 @@ export function mergePlanAccounts(lists: ReadonlyArray<readonly PlanAccount[]>):
       byKey.set(key, account.readAt > seen.readAt ? { ...account, hosts } : { ...seen, hosts })
     }
   }
-  // Claude's logins first, then ChatGPT's; by email within each.
+  // Claude's logins first, then Antigravity's, then ChatGPT's; by email within each.
   return [...byKey.values()].sort((a, b) => (a.agent ?? '').localeCompare(b.agent ?? '') || a.email.localeCompare(b.email))
 }
 

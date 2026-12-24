@@ -72,6 +72,7 @@ import { PlanLimits } from '../plan-limits'
 import { CodexLimitsPoller } from '../codex-limits'
 import { readCodexTranscript } from '../agent-chat/codex-session'
 import { probeCodexAccount } from '../agent-chat/codex-account'
+import { probeAgyAccount } from '../agent-chat/agy-account'
 import { probeClaudeAccount } from '../claude-chat/claude-account'
 import { registerPlanLimitsHandlers } from '../ipc/plan-limits'
 import { ClaudeModels } from '../claude-models'
@@ -436,6 +437,8 @@ export class HostServices {
   private readonly codexLimits: CodexLimitsPoller
   /** Reads the claude.ai login's windows now and then while no Claude chat does. */
   private readonly claudeLimits: CodexLimitsPoller
+  /** Reads Antigravity's quota now and then: no chat reports it, so this is its only source. */
+  private readonly agyLimits: CodexLimitsPoller
   /** The models Claude Code last offered, for the New task box's model chip. */
   private readonly claudeModels: ClaudeModels
   private readonly geminiModels: ClaudeModels
@@ -478,6 +481,25 @@ export class HostServices {
       },
       report: (account, usage) => this.planLimits.report(undefined, account, usage),
       lastRead: () => this.planLimits.lastRead(undefined)
+    })
+    // Desktop only: a server sends its desktop Claude's and Codex's logins, not Antigravity's.
+    this.agyLimits = new CodexLimitsPoller({
+      probe: async () => {
+        if (this.isServer || !this.config.enableGemini) return null
+        const executable = findAgentCli(agentCommandOverride('agy', this.config).trim() || 'agy', getShellEnv())
+        if (!executable) return null
+        return probeAgyAccount({
+          executable,
+          env: getShellEnv(),
+          wrap: (file, args) => conptySpawnArgv(file, args, { env: getShellEnv() }),
+          log: (message) => this.logDebug(message)
+        })
+      },
+      report: (account, usage) => this.planLimits.report('agy', account, usage),
+      lastRead: () => this.planLimits.lastRead('agy'),
+      // Two quick commands, and nothing else keeps the chip current.
+      intervalMs: 5 * 60_000,
+      idleMs: 30 * 60_000
     })
     this.onTaskArchived = onTaskArchived ?? (() => {})
     const configDir = env.configDir
@@ -891,6 +913,7 @@ export class HostServices {
     })
     this.codexLimits.start()
     this.claudeLimits.start()
+    this.agyLimits.start()
     this.mobileService = this.createMobileService()
     this.registerEventForwarders()
     void this.taskLanding.reconcile()
@@ -1751,6 +1774,7 @@ export class HostServices {
     this.taskUsage.stop()
     this.codexLimits.stop()
     this.claudeLimits.stop()
+    this.agyLimits.stop()
     this.missingFoldersUnsub?.()
     this.missingFolders.stop()
     this.taskDiffs.stop()
