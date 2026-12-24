@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { githubRepoOf, matchPrs, StreamPrs, syncPrAlerts, taskOfPr, type CheckedStream } from '../src/main/stream-prs'
 import type { GhResult, GhRunner } from '../src/main/gh-runner'
 import type { GitResult, GitRunner } from '../src/main/git-runner'
-import { prNeedsYou, streamPrAlertText, streamPrJobLine, streamPrResultKey, streamPrShort, type ProjectPrs, type StreamPr } from '../src/shared/stream-pr'
+import { openPrsFor, prNeedsYou, streamPrAlertText, streamPrJobLine, streamPrResultKey, streamPrShort, type ProjectPrs, type StreamPr } from '../src/shared/stream-pr'
 import { reopenedTask } from '../src/shared/streams'
 import type { Project, ProjectsData, Stream, Task } from '../src/shared/types'
 import { partitionInbox } from '../src/renderer/components/inbox'
@@ -56,7 +56,7 @@ describe('finding a stream\'s PR', () => {
 })
 
 /** A repo `me/app` forked from `up/app`, whose stream `main` holds PR 9's head. */
-function rig(options: { rollup: () => unknown[]; list?: () => unknown[]; gh?: (args: readonly string[]) => GhResult | null }) {
+function rig(options: { rollup: () => unknown[]; list?: () => unknown[]; gh?: (args: readonly string[]) => GhResult | null; git?: (args: readonly string[]) => string | null }) {
   let clock = NOW
   const calls: string[] = []
   const project = projectWith([{ id: 'main', name: 'main', isMain: true, tasks: [] }])
@@ -65,6 +65,8 @@ function rig(options: { rollup: () => unknown[]; list?: () => unknown[]; gh?: (a
     kind: 'local',
     run: async (args): Promise<GitResult> => {
       const ok = (stdout: string): GitResult => ({ stdout, stderr: '', code: 0 })
+      const custom = options.git?.(args)
+      if (custom != null) return ok(custom)
       if (args[0] === 'remote') return ok(args[1] === '-v' ? 'origin\thttps://github.com/me/app.git (fetch)\norigin\thttps://github.com/me/app.git (push)\n' : 'origin\n')
       if (args[0] === 'symbolic-ref') return ok('master\n')
       if (args[0] === 'rev-list') return ok(args.includes('--not') ? 'h1\n' : 'h1\nbase\n')
@@ -77,7 +79,7 @@ function rig(options: { rollup: () => unknown[]; list?: () => unknown[]; gh?: (a
       const custom = options.gh?.(args)
       if (custom) return custom
       const ok = (value: unknown): GhResult => ({ ok: true, stdout: typeof value === 'string' ? value : JSON.stringify(value) })
-      if (args[0] === 'api' && args[1] === 'repos/me/app') return ok('up/app\n')
+      if (args[0] === 'api' && args[1] === 'repos/me/app') return ok('me/app\nup/app\n')
       if (args[1] === 'list') {
         return ok(args[3] === 'up/app' ? options.list?.() ?? [
           { number: 9, title: 'Chip', url: 'https://github.com/up/app/pull/9', isDraft: false, isCrossRepository: true, headRefName: 'chip', headRefOid: 'h1', headRepositoryOwner: { login: 'me' }, baseRefName: 'master', baseRefOid: 'base' },
@@ -159,6 +161,46 @@ describe('watching PRs', () => {
     expect(await prs.refresh('p1')).toEqual({ prs: {}, problem: 'signed-out' })
     failure = 'missing'
     expect(await prs.refresh('p1')).toEqual({ prs: {}, problem: 'no-gh' })
+  })
+})
+
+describe('which repository is the project\'s own', () => {
+  const remotes = 'origin\thttps://github.com/Me/app.git (fetch)\nupstream\thttps://github.com/up/app.git (fetch)\nupstream\tDISABLED (push)\n'
+  const git = (tracks: string | null) => (args: readonly string[]): string | null => {
+    if (args[0] === 'remote' && args[1] === '-v') return remotes
+    if (args[0] === 'config' && tracks && args.at(-1) === 'branch.master.remote') return `${tracks}\n`
+    if (args[0] === 'config' && tracks && args.at(-1) === 'branch.master.merge') return 'refs/heads/master\n'
+    return null
+  }
+  const gh = (args: readonly string[]): GhResult | null => args[1] === 'repos/Me/app' ? { ok: true, stdout: 'me/app\nup/app\n' } : args[1] === 'repos/up/app' ? { ok: true, stdout: 'up/app\n\n' } : null
+
+  it('goes by the remote its branch follows, else origin, under GitHub\'s name for it', async () => {
+    for (const [tracks, repo] of [['upstream', 'up/app'], ['origin', 'me/app'], [null, 'me/app']] as const) {
+      const { prs } = rig({ rollup: () => [run('COMPLETED', 'SUCCESS')], git: git(tracks), gh })
+      const state = await prs.refresh('p1')
+      expect(state.repo, String(tracks)).toBe(repo)
+      expect(state.all, String(tracks)).toHaveLength(2)
+    }
+  })
+
+  it('doesn\'t take a PR merged into the branch for the branch\'s own', async () => {
+    const { prs } = rig({ rollup: () => [run('COMPLETED', 'SUCCESS')], git: args => args[0] === 'rev-list' && args.includes('--first-parent') ? 'merge\nbase\n' : null })
+    const state = await prs.refresh('p1')
+    expect(state.prs).toEqual({})
+    expect(state.all).toHaveLength(2)
+  })
+
+  it('shows its own PRs, and the other repositories\' once each: its own remotes first, then other projects\'', () => {
+    const projects = [{ id: 'other', name: 'Other' }, { id: 'up', name: 'Upstream' }, { id: 'fork', name: 'Fork' }]
+    const states = {
+      fork: { prs: {}, repo: 'me/app', all: [pr({ repo: 'up/app', number: 1 }), pr({ repo: 'me/app', number: 2 })], more: ['up/app'] },
+      up: { prs: {}, repo: 'up/app', all: [pr({ repo: 'up/app', number: 1 }), pr({ repo: 'me/app', number: 2 })] },
+      other: { prs: {}, repo: 'x/y', all: [pr({ repo: 'x/y', number: 3 })] }
+    }
+    const { own, ownMore, others } = openPrsFor('fork', projects, states)
+    expect([own.map(one => one.number), ownMore]).toEqual([[2], false])
+    expect(others.map(group => [group.repo, group.projectId, group.projectName, group.prs.length, group.more])).toEqual([['up/app', 'fork', 'Upstream', 1, true], ['x/y', 'other', 'Other', 1, false]])
+    expect(openPrsFor('up', projects, states).own.map(one => one.number)).toEqual([1])
   })
 })
 

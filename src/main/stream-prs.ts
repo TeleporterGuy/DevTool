@@ -13,11 +13,12 @@ import { locateStreamBranch, pushTarget } from './stream-push'
  * `gh`: often while CI runs or right after a push, rarely otherwise.
  *
  * A PR is a stream's when it comes from the branch the stream pushes to, or
- * when its head commit is on the stream's branch: an agent may push the branch
- * under another name. Only PRs from the project's own remotes count, looked for
+ * when its head commit is one of the stream's branch's own: an agent may push
+ * the branch under another name, but a PR merged into the branch isn't its PR. Only PRs from the project's own remotes count, looked for
  * in those repositories and the ones they were forked from.
  *
- * The project page also lists every open PR of those repositories. Comparing a
+ * The project page also lists every open PR of those repositories, its own
+ * repository's apart from the others'. Comparing a
  * failure downloads CI logs, so that happens by itself for streams' PRs and
  * your own; anyone else's waits until its details are opened.
  */
@@ -91,8 +92,13 @@ interface StreamTip {
   streamId: string
   /** `owner:branch` a push goes to, lower case owner. */
   pushesTo: string | null
-  /** The branch's latest commits, newest first. */
+  /** The branch's own latest commits, newest first: not those that came with a merge. */
   commits: string[]
+}
+
+interface LocatedTip extends StreamTip {
+  /** Its latest commits with the merged ones. */
+  history: string[]
 }
 
 const headOf = (pr: ListedPr): string => `${(pr.headRepositoryOwner?.login ?? '').toLowerCase()}:${pr.headRefName}`
@@ -138,8 +144,8 @@ export class StreamPrs {
   private readonly compared = new Map<string, Comparison>()
   /** When each PR head was first seen: a fresh one's checks are about to appear. */
   private readonly headSeen = new Map<string, number>()
-  /** The repository a repo was forked from; null for none. */
-  private readonly parents = new Map<string, string | null>()
+  /** Each repo by its remote's `owner/name`: what GitHub calls it, and what it was forked from. */
+  private readonly repos = new Map<string, { name: string; parent: string | null }>()
   /** Each project's PRs as GitHub last listed them, by {@link streamPrKey}. */
   private readonly listings = new Map<string, ReadonlyMap<string, ListedPr>>()
   /** Comparisons under way, by project and PR. */
@@ -270,6 +276,7 @@ export class StreamPrs {
       return
     }
     const own = new Set(remotes.values())
+    const home = await this.homeRepo(project.directory, remotes)
     const listed = await this.openPrs(own)
     if (!listed.ok) {
       // Offline or a hiccup: what was known stays, and is dated by `checkedAt`.
@@ -285,7 +292,7 @@ export class StreamPrs {
     const before = this.states.get(projectId)?.prs ?? {}
     // The list shows at once; comparing failures below can take a while.
     if (!this.live(projectId)) return
-    const uncompared = await this.publishList(projectId, listed.prs, listed.more)
+    const uncompared = await this.publishList(projectId, listed.prs, home && (this.repos.get(home)?.name ?? home), listed.more)
     const next: Record<string, StreamPr> = {}
     const checked: CheckedStream[] = []
     let retry = false
@@ -302,7 +309,7 @@ export class StreamPrs {
         continue
       }
       next[stream.id] = status
-      const commits = tips.find(tip => tip.streamId === stream.id)?.commits ?? []
+      const commits = tips.find(tip => tip.streamId === stream.id)?.history ?? []
       checked.push({ streamId: stream.id, pr: status, commits: await this.ownCommits(project.directory, pr, commits) })
     }
     // Pushed or moved while GitHub answered: this answer is about what was there before.
@@ -330,7 +337,7 @@ export class StreamPrs {
   }
 
   /** Publishes every open PR with what is known without asking again; returns those whose failures still need comparing. */
-  private async publishList(projectId: string, listed: readonly ListedPr[], more: boolean): Promise<StreamPr[]> {
+  private async publishList(projectId: string, listed: readonly ListedPr[], repo: string | null, more: readonly string[]): Promise<StreamPr[]> {
     if (listed.length > 0 && this.me === null) {
       const answer = await this.deps.gh.run(['api', 'user', '--jq', '.login'])
       if (answer.ok) this.me = answer.stdout.trim().toLowerCase()
@@ -342,9 +349,9 @@ export class StreamPrs {
     const uncompared: StreamPr[] = []
     const all: StreamPr[] = []
     for (const pr of listed) {
-      const repo = repoOf(pr)
-      if (!repo) continue
-      const now = this.quickStatus(pr, repo)
+      const inRepo = repoOf(pr)
+      if (!inRepo) continue
+      const now = this.quickStatus(pr, inRepo)
       const key = streamPrKey(now)
       listings.set(key, pr)
       if (now.uncompared) uncompared.push(now)
@@ -355,7 +362,7 @@ export class StreamPrs {
       all.push(stands ? { ...now, uncompared: undefined, ci: old.ci, jobs: old.jobs, startedAt: old.startedAt, endedAt: old.endedAt, baseSha: old.baseSha, compareNote: old.compareNote, checkedAt: old.checkedAt } : now)
     }
     this.listings.set(projectId, listings)
-    this.publish(projectId, { prs: state?.prs ?? {}, all: sortPrs(all), ...(more ? { more } : {}) })
+    this.publish(projectId, { prs: state?.prs ?? {}, all: sortPrs(all), ...(repo ? { repo } : {}), ...(more.length > 0 ? { more: [...more] } : {}) })
     return uncompared
   }
 
@@ -401,21 +408,30 @@ export class StreamPrs {
     return out
   }
 
+  /** The remote repository the project is about: where the branch checked out in its folder is pushed to, else `origin`. */
+  private async homeRepo(cwd: string, remotes: ReadonlyMap<string, string>): Promise<string | null> {
+    const head = await this.deps.git.run(['symbolic-ref', '--short', '-q', 'HEAD'], { cwd })
+    const to = head.code === 0 ? await pushTarget(this.deps.git, cwd, head.stdout.trim()) : null
+    return remotes.get(to?.remote ?? 'origin') ?? remotes.get('origin') ?? [...remotes.values()][0] ?? null
+  }
+
   /** The open PRs of `repos` and of what they were forked from. Fails only when no repository answered. */
-  private async openPrs(repos: ReadonlySet<string>): Promise<{ ok: true; prs: ListedPr[]; more: boolean } | { ok: false; failure: GhFailure }> {
+  private async openPrs(repos: ReadonlySet<string>): Promise<{ ok: true; prs: ListedPr[]; more: string[] } | { ok: false; failure: GhFailure }> {
     const places = new Set(repos)
     for (const repo of repos) {
-      if (!this.parents.has(repo)) {
-        const parent = await this.deps.gh.run(['api', `repos/${repo}`, '--jq', '.parent.full_name // ""'])
-        if (parent.ok) this.parents.set(repo, parent.stdout.trim() || null)
-        else if (parent.failure === 'missing' || parent.failure === 'signed-out') return { ok: false, failure: parent.failure }
+      if (!this.repos.has(repo)) {
+        const answer = await this.deps.gh.run(['api', `repos/${repo}`, '--jq', '.full_name, (.parent.full_name // "")'])
+        if (answer.ok) {
+          const [name, parent] = answer.stdout.split('\n').map(line => line.trim())
+          this.repos.set(repo, { name: name || repo, parent: parent || null })
+        } else if (answer.failure === 'missing' || answer.failure === 'signed-out') return { ok: false, failure: answer.failure }
       }
-      const parent = this.parents.get(repo)
+      const parent = this.repos.get(repo)?.parent
       if (parent) places.add(parent)
     }
     const answers = await Promise.all([...places].map(repo => this.listRepo(repo)))
     const byUrl = new Map<string, ListedPr>()
-    let more = false
+    const more = new Set<string>()
     for (const answer of answers) {
       if (!answer.ok) {
         // A repository this login can't see has no PRs for us; anything else may hide one.
@@ -424,13 +440,14 @@ export class StreamPrs {
       }
       try {
         const prs = JSON.parse(answer.stdout) as ListedPr[]
-        if (prs.length >= LIST_LIMIT) more = true
         for (const pr of prs) byUrl.set(pr.url, pr)
+        const repo = prs.length >= LIST_LIMIT ? repoOf(prs[0]) : null
+        if (repo) more.add(repo)
       } catch {
         return { ok: false, failure: 'failed' }
       }
     }
-    return { ok: true, prs: [...byUrl.values()], more }
+    return { ok: true, prs: [...byUrl.values()], more: [...more] }
   }
 
   /** One repository's open PRs with their checks; without them when that is more than GitHub answers in one go. */
@@ -446,18 +463,22 @@ export class StreamPrs {
     return plain
   }
 
-  private async streamTips(project: Project, remotes: ReadonlyMap<string, string>): Promise<StreamTip[]> {
-    const tips: StreamTip[] = []
+  private async streamTips(project: Project, remotes: ReadonlyMap<string, string>): Promise<LocatedTip[]> {
+    const tips: LocatedTip[] = []
     for (const stream of project.streams) {
       const at = await locateStreamBranch({ projects: { peek: () => this.deps.peek() }, runner: this.deps.git }, project.id, stream.id)
       if (typeof at === 'string') continue
       const to = await pushTarget(this.deps.git, at.cwd, at.branch)
       const repo = to.remote ? remotes.get(to.remote) : undefined
-      const log = await this.deps.git.run(['rev-list', `--max-count=${HISTORY}`, `refs/heads/${at.branch}`], { cwd: at.cwd })
+      const log = async (...flags: string[]): Promise<string[]> => {
+        const result = await this.deps.git.run(['rev-list', ...flags, `--max-count=${HISTORY}`, `refs/heads/${at.branch}`], { cwd: at.cwd })
+        return result.code === 0 ? result.stdout.split('\n').filter(Boolean) : []
+      }
       tips.push({
         streamId: stream.id,
         pushesTo: repo ? `${repo.split('/')[0].toLowerCase()}:${to.remoteBranch}` : null,
-        commits: log.code === 0 ? log.stdout.split('\n').filter(Boolean) : []
+        commits: await log('--first-parent'),
+        history: await log()
       })
     }
     return tips
