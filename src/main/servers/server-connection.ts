@@ -286,7 +286,9 @@ export class ServerConnection {
     const channel = this.channel
     const session = this.session
     if (!channel || !session) {
-      this.sendEnvelope(FrameKind.Reset)
+      // While a handshake is out, this is the ended session's last traffic. The server replaces
+      // that session on message 1, so a reset sent after it would end the new one instead.
+      if (!this.initiator) this.sendEnvelope(FrameKind.Reset)
       return
     }
     let plaintext: Uint8Array | null

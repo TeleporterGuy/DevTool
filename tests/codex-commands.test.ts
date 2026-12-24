@@ -20,6 +20,7 @@ import { chatCommands } from '../src/main/mobile/chat-bridge'
 import { autoReviewNotice, codexHistoryRows } from '../src/main/agent-chat/codex-translate'
 import { ClaudeChatManager, type ChatManagerDeps, type ChatTabConfig } from '../src/main/claude-chat/chat-manager'
 import { filterSkills } from '../src/renderer/components/claude-chat/CodexSkillsDialog'
+import { removeTempDir } from './helpers/files'
 
 describe('parseCodexCommand', () => {
   it('reads the commands main runs and the desktop dialogs', () => {
@@ -207,7 +208,7 @@ const dirs: string[] = []
 const managers: ClaudeChatManager[] = []
 afterEach(() => {
   for (const chats of managers.splice(0)) chats.closeAll()
-  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+  for (const dir of dirs.splice(0)) removeTempDir(dir)
 })
 
 function manager(forkChat?: ChatManagerDeps['forkChat'], env: Record<string, string> = {}) {

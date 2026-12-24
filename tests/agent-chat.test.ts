@@ -12,6 +12,7 @@ import { piExtraArgs } from '../src/main/agent-chat/pi-session'
 import { JsonlReader } from '../src/main/agent-chat/session'
 import { acpAgentMode, acpAutoAllows, acpDevtoolMode, acpEffectiveMode, acpFlavor, acpPickOption, acpTool, geminiTerminalArgs } from '../src/main/agent-chat/acp-translate'
 import { acpLaunchArgs } from '../src/main/agent-chat/acp-session'
+import { removeTempDir } from './helpers/files'
 
 function fold(events: ChatEvent[], start: ChatState = emptyChatState()): ChatState {
   return events.reduce(reduceChat, start)
@@ -164,7 +165,7 @@ const dirs: string[] = []
 const managers: ClaudeChatManager[] = []
 afterEach(() => {
   for (const chats of managers.splice(0)) chats.closeAll()
-  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+  for (const dir of dirs.splice(0)) removeTempDir(dir)
 })
 
 function manager(redact?: ChatManagerDeps['redact']) {
@@ -207,7 +208,8 @@ describe('codex chat session', () => {
     await expect.poll(() => chats.snapshot('tab')?.state.process).toBe('running')
     const ready = chats.snapshot('tab')?.state
     expect(ready?.info).toMatchObject({ agent: 'codex', sessionId: 'thread-new', permissionMode: 'ask-review', autoReview: true })
-    expect(ready?.models).toEqual([{
+    // Codex answers model/list after it runs.
+    await expect.poll(() => chats.snapshot('tab')?.state.models).toEqual([{
       value: 'gpt-x', displayName: 'GPT X', description: 'fast', supportedEffortLevels: ['low', 'high'],
       defaultEffort: 'medium', isDefault: true, serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x speed' }]
     }])

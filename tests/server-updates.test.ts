@@ -20,6 +20,7 @@ import { BUNDLE_STREAM_KIND, ServerUpdater, bundleDirName } from '../src/server/
 import { respawnCommand } from '../src/server/restart'
 import { serverPaths } from '../src/server/server-env'
 import { startTestDesktop, startTestRelay, startTestServer, waitFor, type TestDesktop, type TestServer } from './helpers/host-link'
+import { expectMode } from './helpers/files'
 
 const dirs: string[] = []
 function tempDir(prefix = 'devtool-bundle-'): string {
@@ -71,7 +72,7 @@ describe('bundle archive', () => {
     // Odd chunk sizes cross every boundary in the archive.
     expect(await unpackBundle(chunked(bytes, 997), dest)).toMatchObject({ files: 5 })
     expect(verifyBundle(dest, bundle.manifest.sha256)).toEqual(bundle.manifest)
-    expect(fs.statSync(path.join(dest, 'node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper')).mode & 0o777).toBe(0o755)
+    expectMode(path.join(dest, 'node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper'), 0o755)
     expect(fs.statSync(path.join(dest, 'main.js')).mode & 0o111).toBe(0)
     expect(readLocalBundle(dest)?.manifest.sha256).toBe(bundle.manifest.sha256)
   })
@@ -123,8 +124,8 @@ describe('update policy', () => {
 
   it('respawns the installed layout from node/current and current/main.js', () => {
     const paths = serverPaths({ DEVTOOL_SERVER_HOME: '/h' })
-    expect(respawnCommand(paths, ['/h/node/24.21.0/bin/node', '/h/current/main.js'], '/usr/bin/node')).toEqual({ command: '/usr/bin/node', args: ['/h/current/main.js'] })
-    expect(respawnCommand(paths, ['/x/node', '/repo/out/server/main.js', '--relay', 'ws://r'], '/x/node')).toEqual({ command: '/x/node', args: ['/repo/out/server/main.js', '--relay', 'ws://r'] })
+    expect(respawnCommand(paths, ['/h/node/24.21.0/bin/node', '/h/current/main.js'], '/usr/bin/node')).toEqual({ command: '/usr/bin/node', args: [path.resolve('/h/current/main.js')] })
+    expect(respawnCommand(paths, ['/x/node', '/repo/out/server/main.js', '--relay', 'ws://r'], '/x/node')).toEqual({ command: '/x/node', args: [path.resolve('/repo/out/server/main.js'), '--relay', 'ws://r'] })
   })
 })
 
