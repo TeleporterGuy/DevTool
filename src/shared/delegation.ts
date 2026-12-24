@@ -10,6 +10,7 @@
  * shows as waiting in one place and idle in another.
  */
 import { autopilotActive, autopilotNeedsYou } from './autopilot'
+import { prNeedsYou } from './stream-pr'
 import { landingNeedsYou, taskStatus, statusTabs } from './inbox-state'
 import type { Project, TabStatusValue, Task } from './types'
 
@@ -27,9 +28,9 @@ export function ownStatus(task: Task, statusOf: StatusOf): TabStatusValue {
   return taskStatus(task, statuses)
 }
 
-/** Waits on the user: a question or permission, a stopped landing, an Autopilot run handed back. */
+/** Waits on the user: a question or permission, a stopped landing, an Autopilot run handed back, a new CI failure. */
 export function taskNeedsYou(task: Task, statusOf: StatusOf): boolean {
-  return ownStatus(task, statusOf) === 'attention' || landingNeedsYou(task) || autopilotNeedsYou(task)
+  return ownStatus(task, statusOf) === 'attention' || landingNeedsYou(task) || autopilotNeedsYou(task) || prNeedsYou(task)
 }
 
 /**

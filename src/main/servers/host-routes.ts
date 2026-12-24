@@ -235,6 +235,9 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   'stream-merge-unblock': project0,
   'stream-push': project0,
   'stream-push-status': project0,
+  // streams' PRs and CI (ipc/stream-prs.ts): a server asks GitHub with its own gh login
+  'stream-prs-get': project0,
+  'stream-prs-refresh': project0,
   // Project Home's queue (ipc/prompt-queue.ts)
   'prompt-queue-run': project0,
   // schedules (ipc/schedules.ts): a server project's schedules are its server's to run
@@ -369,6 +372,7 @@ export const SERVER_EVENTS: Readonly<Record<string, ServerEventScope>> = {
   'archive-changed': 'server-project',
   'stream-run-state': 'server-project',
   'stream-pushed': 'server-project',
+  'stream-prs-changed': 'server-project',
   'tasks-removed': 'removal',
   'tabs-removed': 'removal',
   'tabs-restart': 'tab-list',

@@ -50,6 +50,8 @@ Connect once in **Settings → Artifact Sharing** with the host’s HTTPS addres
 
 **Git Status** -- Display current branch, changed files, and diffs.
 
+**Pull Request and CI Status** -- A stream whose branch has an open GitHub PR shows it on the project page, with each CI job. Failures are compared with CI on the commit the PR branches off, so only what the PR broke counts as new: Vitest failures test by test, anything else by job and step. Running CI shows in the dock under the Inbox, and a new failure puts its task under Needs you. Uses your GitHub CLI login (`gh auth login`); github.com remotes only, not SSH projects.
+
 **Multi-Window** -- Open multiple application windows with independent state.
 
 ### Install

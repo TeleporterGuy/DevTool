@@ -123,6 +123,7 @@ describe('closing a stream whose tasks have worktrees of their own', () => {
         return result
       }),
       taskWorktreeClose: vi.fn().mockResolvedValue({ status: 'removed' } satisfies TaskLandingResult),
+      streamPrsGet: vi.fn().mockResolvedValue({ prs: {} }),
       // The stream's own worktree: clean and merged, so its pre-flight removes it.
       workspaceDelete: vi.fn().mockResolvedValue({ status: 'ok' }),
       archiveAddStream: vi.fn().mockImplementation(async (_p: string, entry: ArchivedStream) => ({ version: 1, tasks: [], streams: [entry] }))

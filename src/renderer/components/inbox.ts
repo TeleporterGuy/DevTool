@@ -15,6 +15,7 @@ import {
 } from '../../shared/inbox-state'
 import { describeActivity, type AgentActivity } from '../../shared/agent-activity'
 import { autopilotBusy, autopilotNeedsYou } from '../../shared/autopilot'
+import { prNeedsYou } from '../../shared/stream-pr'
 
 // The triage predicates themselves moved to shared/inbox-state.ts when idle
 // cleanup moved into main — both processes must answer them identically. They
@@ -161,7 +162,8 @@ export function partitionInbox(
       partition.working.push(entry)
     } else if (isSnoozed(task, now)) partition.snoozed.push(entry)
     else {
-      entry.yourTurn = isYourTurn(task, status)
+      // A new CI failure on its PR is your turn too, once nothing else has the task.
+      entry.yourTurn = isYourTurn(task, status) || prNeedsYou(task)
       if (entry.yourTurn) yourTurn.push(entry)
       else idle.push(entry)
     }

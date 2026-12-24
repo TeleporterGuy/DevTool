@@ -91,7 +91,7 @@ import { MobileMoveFeed } from '../mobile/moves'
 import { moveStreamKinds } from './link/move-streams'
 import type { StreamHandler } from './link/stream'
 import { detectAgentClis } from '../agent-clis'
-import { CHAT_TAB_LABEL, chatTabAgent, chatTabTypeFor, isChatTabType, isRemoteProject, isShellCommandProject, type AiTabType, type TaskForkResult } from '../../shared/types'
+import { CHAT_TAB_LABEL, chatTabAgent, chatTabTypeFor, isAgentTabType, isChatTabType, isRemoteProject, isShellCommandProject, type AiTabType, type TaskForkResult } from '../../shared/types'
 import {
   archiveTasksInData, archivedTabIds, archivedTaskEntry, doneRetentionCutoff, pruneArchive, syncArchiveCounts, vanishedProjectIds, withArchivedStream,
   withArchivedTasks, type ProjectArchive
@@ -125,7 +125,7 @@ import { JUDGE_LABEL } from '../../shared/loop'
 import { runCodexReview } from '../codex-review'
 import { agentCommandFor, findAgentCli } from '../agent-clis'
 import { featureUnavailableReason } from '../../shared/project-features'
-import { canHaveMainTaskWorktrees, currentStreamId, findMainStream, findStreamOfTask, findTaskInProject, streamTakesLandings, mapTaskInProject, removeTaskFromProject, streamDirectory, streamGivesTaskWorktrees, taskDirectory, taskTabs, taskWorktreesSupported } from '../../shared/streams'
+import { canHaveMainTaskWorktrees, currentStreamId, findMainStream, findStreamOfTask, findTaskInProject, streamTakesLandings, mapTaskInProject, projectTasks, removeTaskFromProject, streamDirectory, streamGivesTaskWorktrees, taskDirectory, taskTabs, taskWorktreesSupported } from '../../shared/streams'
 import { projectRunCommands } from '../../shared/stream-run'
 import { chatTabConfig } from '../../shared/chat-tab-config'
 import { MobileService } from '../mobile/mobile-service'
@@ -161,6 +161,9 @@ import { suggestRunCommands, type RunCommandSuggestResult, type SuggestedRunComm
 import { renameTaskIfStill } from '../../shared/task-name'
 import { registerTaskNameHandlers } from '../ipc/task-names'
 import { registerTokenUsageHandlers } from '../ipc/token-usage'
+import { registerStreamPrsHandlers } from '../ipc/stream-prs'
+import { GhCli } from '../gh-runner'
+import { StreamPrs, syncPrAlerts } from '../stream-prs'
 import { TokenUsageIndex } from '../token-usage-index'
 import { readCodexModelOptions, readCodexModels, type AgentModel } from '../agent-models'
 import { codexEffortFor, codexStartTier } from '../../shared/codex-options'
@@ -381,6 +384,21 @@ export class HostServices {
   /** Tasks' worktrees landing back into their streams. */
   private readonly taskLanding: TaskLandingManager
   private readonly gitRunner = new LocalGitRunner()
+  /** The open PR of each stream's branch and its CI, read with this host's `gh` login. */
+  private readonly streamPrs = new StreamPrs({
+    peek: () => this.projectsStore.peek(),
+    git: this.gitRunner,
+    gh: new GhCli({ executable: () => findAgentCli('gh', getShellEnv()), env: () => getShellEnv() }),
+    onChange: (projectId, state) => this.clients.broadcast('stream-prs-changed', projectId, state),
+    onChecked: (projectId, checked) => {
+      const data = this.projectsStore.peek()
+      const next = syncPrAlerts(data, projectId, checked, Date.now())
+      if (next !== data) this.commitProjects(next)
+    },
+    paused: (projectId) => this.moves.freezes.isFrozen(projectId),
+    log: (message) => this.logDebug(message)
+  })
+  private streamPrsUnsub: (() => void) | null = null
   /** Projects' secrets on this host, encrypted with its key (`<configDir>/project-secrets.json`). */
   private readonly projectSecrets: ProjectSecretStore
   /** Hands each task its project's secrets before its processes start (`secrets/task-delivery.ts`). */
@@ -928,6 +946,8 @@ export class HostServices {
     this.taskDiffs.start()
     this.missingFoldersUnsub = this.projectsStore.subscribe(() => { void this.missingFolders.refresh() })
     this.streamRunsUnsub = this.projectsStore.subscribe(() => this.streamRuns.reconcile())
+    this.streamPrs.start()
+    this.streamPrsUnsub = this.watchTurnsForPrs()
     this.mobileService.start()
     void this.externalMcp?.start()
     this.startTaskSecrets()
@@ -1455,7 +1475,21 @@ export class HostServices {
       log: (message) => this.logDebug(message)
     }, projectId, streamId)
     this.clients.broadcast('stream-pushed', projectId, streamId)
+    if (result.status === 'pushed') this.streamPrs.pushed(projectId)
     return result
+  }
+
+  /** An agent that just ended its turn may have pushed or opened a PR: its project's are looked up again. */
+  private watchTurnsForPrs(): () => void {
+    const working = new Set<string>()
+    return this.activityRegistry.subscribe((tabId) => {
+      if (this.activityRegistry.getStatus(tabId) === 'working') working.add(tabId)
+      else if (working.delete(tabId)) {
+        const project = this.projectsStore.peek().projects.find(candidate =>
+          projectTasks(candidate).some(task => taskTabs(task).some(tab => tab.id === tabId && isAgentTabType(tab.type))))
+        if (project) this.streamPrs.turnEnded(project.id)
+      }
+    })
   }
 
   /**
@@ -1779,6 +1813,8 @@ export class HostServices {
     this.missingFolders.stop()
     this.taskDiffs.stop()
     this.streamRunsUnsub?.()
+    this.streamPrsUnsub?.()
+    this.streamPrs.stop()
     this.promptQueue.dispose()
     this.queuedTasks.dispose()
     this.schedules.dispose()
@@ -3106,6 +3142,7 @@ export class HostServices {
       requests: { list: () => this.allSecretRequests(), answer: (id, answer) => this.secretRequests.answer(id, answer) }
     })
     registerProjectSecretHandlers(projectIpc, this.projectSecretsIpcDeps())
+    registerStreamPrsHandlers(ipc, { get: (projectId) => this.streamPrs.get(projectId), refresh: (projectId) => this.streamPrs.refresh(projectId) })
     registerTokenUsageHandlers(ipc, { projectUsage: (projectId) => this.projectTokenUsage(projectId) })
     // A server answers its own logins (its desktop merges them); a desktop every one it knows.
     // A server keeps its ChatGPT logins to their own channel: an older desktop would take them for Claude's.

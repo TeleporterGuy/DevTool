@@ -1,0 +1,167 @@
+import type { Task } from './types'
+
+/**
+ * The open pull request of a stream's branch and where its CI stands
+ * (`src/main/stream-prs.ts`). Failures are compared with CI on the commit the
+ * PR branches off, so a base branch that was red already doesn't read as the
+ * PR's fault.
+ */
+
+/**
+ * What the PR's checks add up to:
+ *  - `none`: the PR has no checks (yet)
+ *  - `running`: at least one is still going
+ *  - `passed`: all passed or were skipped
+ *  - `known`: some failed, and everything that failed also fails on the base commit
+ *  - `new`: something fails that doesn't on the base commit
+ *  - `unknown`: some failed (or were cancelled) and the base commit can't tell whose fault it is
+ */
+export type StreamPrCi = 'none' | 'running' | 'passed' | 'known' | 'new' | 'unknown'
+
+export type StreamPrJobState = 'running' | 'passed' | 'skipped' | 'cancelled' | 'failed'
+
+export interface StreamPrJob {
+  name: string
+  state: StreamPrJobState
+  /** Its page on GitHub, or on the CI service that reports it. */
+  url?: string
+  startedAt?: number
+  endedAt?: number
+  /** The step that failed, when GitHub Actions names one. */
+  failedStep?: string
+  /** Tests that failed, as its log lists them; absent when the log names none. */
+  failedTests?: number
+  /** What fails here and nowhere on the base commit: tests, or the failed step. At most {@link STREAM_PR_LISTED}. */
+  newFailures?: string[]
+  newCount?: number
+  /** Of `failedTests`, how many the base commit fails in another job only. */
+  elsewhere?: number
+  /** Failed, and every failure is on the base commit too. */
+  known?: boolean
+}
+
+export interface StreamPr {
+  /** `owner/name` of the repository the PR is in. */
+  repo: string
+  number: number
+  title: string
+  url: string
+  isDraft: boolean
+  /** `owner:branch` the PR takes commits from. */
+  head: string
+  /** The PR comes from another repository than the one it is in (a fork). */
+  fromFork: boolean
+  baseBranch: string
+  headSha: string
+  ci: StreamPrCi
+  jobs: StreamPrJob[]
+  startedAt?: number
+  endedAt?: number
+  /** The base commit failures were compared with, once they were. */
+  baseSha?: string
+  /** Why they couldn't be compared, when `ci` is `unknown`. */
+  compareNote?: string
+  /** When GitHub last answered (ms). */
+  checkedAt: number
+}
+
+/** Why no PR can be shown for a project whose remote is on GitHub. */
+export type StreamPrProblem = 'no-gh' | 'signed-out'
+
+/** A project's streams' PRs, by stream id; streams without one are absent. */
+export interface ProjectPrs {
+  prs: Record<string, StreamPr>
+  problem?: StreamPrProblem
+}
+
+/**
+ * On a task: its stream's PR got a CI failure the base commit doesn't have.
+ * Main sets it and takes it off once the PR has new commits, no new failure left, or closes.
+ */
+export interface TaskPrAlert {
+  /** `owner/name#number`. */
+  pr: string
+  headSha: string
+  /** "1 new failure in test (ubuntu-latest)". */
+  text: string
+  at: number
+}
+
+/** New failures listed per job; the count is always whole. */
+export const STREAM_PR_LISTED = 20
+
+export function streamPrKey(pr: Pick<StreamPr, 'repo' | 'number'>): string {
+  return `${pr.repo}#${pr.number}`
+}
+
+/** One CI result of one head: dismissing it hides that result only. */
+export function streamPrResultKey(pr: StreamPr): string {
+  return `${streamPrKey(pr)}@${pr.headSha}:${pr.ci}`
+}
+
+/**
+ * The task waits for you over a CI failure: until you write to its agent. The
+ * caller checks a live agent and snooze first, so both put it away.
+ */
+export function prNeedsYou(task: Task): boolean {
+  return !!task.prAlert && task.prAlert.at > (task.lastInteractedAt ?? 0)
+}
+
+const plural = (count: number, one: string): string => `${count} ${one}${count === 1 ? '' : 's'}`
+
+export function streamPrNewCount(pr: StreamPr): number {
+  return pr.jobs.reduce((sum, job) => sum + (job.newCount ?? 0), 0)
+}
+
+export function streamPrProgress(pr: StreamPr): { done: number; total: number } {
+  return { done: pr.jobs.filter(job => job.state !== 'running').length, total: pr.jobs.length }
+}
+
+/** "1 of 4 done", "nothing new failing", "2 new failures", "CI passed": the chip, after the PR's number. */
+export function streamPrShort(pr: StreamPr): string {
+  switch (pr.ci) {
+    case 'none': return 'no CI yet'
+    case 'running': {
+      const { done, total } = streamPrProgress(pr)
+      return `${done} of ${total} done`
+    }
+    case 'passed': return 'CI passed'
+    case 'known': return 'nothing new failing'
+    case 'new': return plural(streamPrNewCount(pr), 'new failure')
+    case 'unknown': return pr.jobs.some(job => job.state === 'failed') ? 'CI failed' : 'CI cancelled'
+  }
+}
+
+/** The details' headline. */
+export function streamPrVerdict(pr: StreamPr): string {
+  switch (pr.ci) {
+    case 'none': return 'No checks have run on this PR yet'
+    case 'running': return 'CI is running'
+    case 'passed': return pr.jobs.length === 1 ? 'The check passed' : `All ${pr.jobs.length} checks passed`
+    case 'known': return `Nothing new fails; ${pr.baseBranch} was already failing`
+    case 'new': return `${plural(streamPrNewCount(pr), 'new failure')} from this PR`
+    case 'unknown': return pr.jobs.some(job => job.state === 'failed')
+      ? `CI failed; can't compare with ${pr.baseBranch}`
+      : 'CI was cancelled'
+  }
+}
+
+/** A finished job's words: "5 failed · all on base", "1 new of 5 failed", "Typecheck failed · also on base". */
+export function streamPrJobLine(job: StreamPrJob): string {
+  if (job.state !== 'failed') return { running: 'Running', passed: 'Passed', skipped: 'Skipped', cancelled: 'Cancelled' }[job.state]
+  const tests = job.failedTests
+  if (!tests) {
+    const what = job.failedStep ? `${job.failedStep} failed` : 'Failed'
+    return job.known ? `${what} · also on base` : job.newCount ? `${what} · new` : what
+  }
+  if (job.known) return `${tests} failed · ${job.elsewhere ? `${job.elsewhere} in another job on base` : 'all on base'}`
+  if (job.newCount) return job.newCount === tests ? `${tests} failed · all new` : `${job.newCount} new of ${tests} failed`
+  return `${tests} failed`
+}
+
+/** The Inbox row's line: which job has the new failures. */
+export function streamPrAlertText(pr: StreamPr): string {
+  const jobs = pr.jobs.filter(job => job.newCount)
+  const count = plural(streamPrNewCount(pr), 'new failure')
+  return jobs.length === 1 ? `${count} in ${jobs[0].name}` : `${count} in ${jobs.length} jobs`
+}

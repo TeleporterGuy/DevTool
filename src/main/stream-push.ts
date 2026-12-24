@@ -31,14 +31,15 @@ const PUSH_TIMEOUT_MS = 120_000
 
 const pushing = new Set<string>()
 
-interface Located {
+/** A stream's branch and the folder it is checked out in. */
+export interface StreamBranch {
   project: Project
   stream: Stream
   cwd: string
   branch: string
 }
 
-interface Target {
+export interface PushTarget {
   remote: string | null
   /** The branch name on the remote. */
   remoteBranch: string
@@ -52,7 +53,8 @@ async function config(runner: GitRunner, cwd: string, key: string): Promise<stri
   return result.code === 0 && value ? value : null
 }
 
-async function locate(deps: StreamPushDeps, projectId: string, streamId: string): Promise<Located | string> {
+/** Where a stream's branch is; a string says why it has none. */
+export async function locateStreamBranch(deps: Pick<StreamPushDeps, 'projects' | 'runner'>, projectId: string, streamId: string): Promise<StreamBranch | string> {
   const project = deps.projects.peek().projects.find(p => p.id === projectId)
   const stream = project?.streams.find(candidate => candidate.id === streamId)
   if (!project || !stream) return 'No such stream'
@@ -70,7 +72,8 @@ async function locate(deps: StreamPushDeps, projectId: string, streamId: string)
   return { project, stream, cwd, branch }
 }
 
-async function target(runner: GitRunner, cwd: string, branch: string): Promise<Target> {
+/** The remote and branch a push of `branch` goes to. */
+export async function pushTarget(runner: GitRunner, cwd: string, branch: string): Promise<PushTarget> {
   const branchRemote = await config(runner, cwd, `branch.${branch}.remote`)
   const merge = await config(runner, cwd, `branch.${branch}.merge`)
   if (branchRemote && branchRemote !== '.' && merge?.startsWith('refs/heads/')) {
@@ -104,10 +107,10 @@ async function counts(runner: GitRunner, cwd: string, branch: string, remote: st
 
 /** Where the stream's branch stands against its remote; null when it can't tell (no such stream, not a repo, SSH). */
 export async function streamPushStatus(deps: StreamPushDeps, projectId: string, streamId: string): Promise<StreamPushStatus | null> {
-  const at = await locate(deps, projectId, streamId)
+  const at = await locateStreamBranch(deps, projectId, streamId)
   if (typeof at === 'string') return null
   try {
-    const to = await target(deps.runner, at.cwd, at.branch)
+    const to = await pushTarget(deps.runner, at.cwd, at.branch)
     if (!to.remote) return { branch: at.branch, remote: null, upstream: null, ahead: 0, behind: 0 }
     return { branch: at.branch, remote: to.remote, ...await counts(deps.runner, at.cwd, at.branch, to.remote, to.remoteBranch) }
   } catch {
@@ -137,9 +140,9 @@ export async function pushStream(deps: StreamPushDeps, projectId: string, stream
   if (pushing.has(streamId)) return { status: 'failed', error: 'This stream is already being pushed' }
   pushing.add(streamId)
   try {
-    const at = await locate(deps, projectId, streamId)
+    const at = await locateStreamBranch(deps, projectId, streamId)
     if (typeof at === 'string') return { status: 'failed', error: at }
-    const to = await target(deps.runner, at.cwd, at.branch)
+    const to = await pushTarget(deps.runner, at.cwd, at.branch)
     if (!to.remote) return { status: 'no-remote' }
     const before = await counts(deps.runner, at.cwd, at.branch, to.remote, to.remoteBranch)
     const args = [

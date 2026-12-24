@@ -1,4 +1,5 @@
 import { refetchStreamRuns } from '../streamRuns'
+import { refetchStreamPrs } from '../streamPrs'
 import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { useApp } from '../context/AppContext'
 import { useTabStatusStore } from '../context/TabStatusContext'
@@ -140,7 +141,9 @@ export default function Sidebar(): React.ReactElement {
     if (!before) return
     const back = [...online].filter(id => !before.has(id))
     if (back.length === 0) return
-    refetchStreamRuns(projects.filter(p => p.host && back.includes(p.host)).map(p => p.id))
+    const projectIds = projects.filter(p => p.host && back.includes(p.host)).map(p => p.id)
+    refetchStreamRuns(projectIds)
+    refetchStreamPrs(projectIds)
   }, [onlineServerIds]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const isPinned = useCallback((item: PinnedItem) => {
