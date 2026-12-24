@@ -80,8 +80,10 @@ export interface ProjectPrs {
   prs: Record<string, StreamPr>
   /** Every open PR of the project's repositories and the ones they were forked from: yours first, then the latest updated. Absent until GitHub answered. */
   all?: StreamPr[]
-  /** A repository has more open PRs than were asked for. */
-  more?: boolean
+  /** The project's own repository, `owner/name`: where the branch in its folder is pushed to. `all` holds the others' PRs too. */
+  repo?: string
+  /** Repositories with more open PRs than were asked for. */
+  more?: string[]
   problem?: StreamPrProblem
 }
 
@@ -122,6 +124,55 @@ const plural = (count: number, one: string): string => `${count} ${one}${count =
 
 export function streamPrNewCount(pr: StreamPr): number {
   return pr.jobs.reduce((sum, job) => sum + (job.newCount ?? 0), 0)
+}
+
+/** One repository's open PRs. */
+export interface RepoPrs {
+  repo: string
+  /** The project that knows them: it is asked to compare or refresh them. */
+  projectId: string
+  /** The name of the project the repository belongs to, when there is one. */
+  projectName?: string
+  prs: StreamPr[]
+  more: boolean
+}
+
+const sameRepo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+
+/**
+ * Open PRs as a project's page shows them: those of its own repository, and
+ * apart from them every other repository's with open ones, the project's own
+ * remotes first, then the other projects'.
+ */
+export function openPrsFor(projectId: string, projects: readonly { id: string; name: string }[], states: Readonly<Record<string, ProjectPrs>>): { own: StreamPr[]; ownMore: boolean; others: RepoPrs[] } {
+  const here = states[projectId] ?? { prs: {} }
+  const isOwn = (repo: string): boolean => !here.repo || sameRepo(repo, here.repo)
+  const own = (here.all ?? []).filter(pr => isOwn(pr.repo))
+  const others = new Map<string, RepoPrs>()
+  const order = [projectId, ...projects.map(project => project.id).filter(id => id !== projectId)]
+  for (const id of order) {
+    const state = states[id]
+    const found = new Map<string, RepoPrs>()
+    for (const pr of state?.all ?? []) {
+      const key = pr.repo.toLowerCase()
+      if ((here.repo && sameRepo(pr.repo, here.repo)) || (id === projectId && isOwn(pr.repo)) || others.has(key)) continue
+      const group = found.get(key) ?? {
+        repo: pr.repo, projectId: id, prs: [], more: !!state?.more?.some(repo => sameRepo(repo, pr.repo)),
+        projectName: projects.find(project => project.id !== projectId && sameRepo(states[project.id]?.repo ?? '', pr.repo))?.name
+      }
+      group.prs.push(pr)
+      found.set(key, group)
+    }
+    for (const [key, group] of found) others.set(key, group)
+  }
+  return { own, ownMore: !!here.more?.some(isOwn), others: [...others.values()] }
+}
+
+const URGENCY: readonly StreamPrCi[] = ['new', 'unknown', 'running', 'known', 'none', 'passed']
+
+/** Of your PRs, the one whose CI most needs a look; undefined when none is yours. */
+export function mostUrgentOfYours(prs: readonly StreamPr[]): StreamPr | undefined {
+  return prs.filter(pr => pr.mine).sort((a, b) => URGENCY.indexOf(a.ci) - URGENCY.indexOf(b.ci))[0]
 }
 
 export function streamPrProgress(pr: StreamPr): { done: number; total: number } {

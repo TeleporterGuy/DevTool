@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import OpenPrList from '../src/renderer/components/desk/OpenPrList'
 import { StreamPrChip, StreamPrDetails } from '../src/renderer/components/desk/StreamPrStatus'
-import type { StreamPr } from '../src/shared/stream-pr'
+import type { ProjectPrs, StreamPr } from '../src/shared/stream-pr'
 
 const pr: StreamPr = {
   repo: 'join3r/devtool', number: 9, title: 'Quota chip', url: 'https://github.com/join3r/devtool/pull/9', isDraft: false,
@@ -65,9 +65,10 @@ describe('a stream\'s PR on the project page', () => {
     expect(streamPrsRefresh).toHaveBeenCalledWith('p1')
   })
 
-  const list = (all: StreamPr[] | undefined, more = false) => act(async () => root.render(
-    <OpenPrList projectId="p1" prs={{ prs: { s1: pr }, all, more }} streamName={() => 'main'} headCls="" now={Date.now()} />
+  const page = (states: Record<string, ProjectPrs>) => act(async () => root.render(
+    <OpenPrList projectId="p1" projects={[{ id: 'p1', name: 'Fork' }, { id: 'p2', name: 'Upstream' }]} states={states} streamName={() => 'main'} headCls="" now={Date.now()} />
   ))
+  const list = (all: StreamPr[] | undefined, more = false) => page({ p1: { prs: { s1: pr }, all, repo: 'join3r/devtool', ...(more ? { more: ['join3r/devtool'] } : {}) } })
   const rows = () => [...host.querySelectorAll<HTMLElement>('[data-testid="open-pr-row"]')]
 
   it('lists every open PR in a box that scrolls, naming the stream of those that have one', async () => {
@@ -83,6 +84,20 @@ describe('a stream\'s PR on the project page', () => {
     await act(async () => rows()[0].click())
     expect($('stream-pr-details')).toBeTruthy()
     expect(streamPrsCompare).toHaveBeenCalledExactlyOnceWith('p1', 'join3r/devtool#9')
+  })
+
+  it('keeps other repositories\' PRs behind a chip that names their project', async () => {
+    const all = [{ ...pr, mine: true }, { ...pr, number: 12, ci: 'passed' as const, jobs: [] }]
+    await page({ p1: { prs: {}, all, repo: 'me/devtool' }, p2: { prs: { s2: pr }, all, repo: 'join3r/devtool' } })
+    expect($('open-prs-title').textContent).toBe('No open pull requests')
+    expect(rows()).toHaveLength(0)
+    const chips = () => [...host.querySelectorAll<HTMLElement>('[data-testid="other-prs-chip"]')]
+    expect(chips().map(chip => chip.textContent)).toEqual(['Upstream2'])
+    expect(chips()[0].title).toContain('Yours: PR 9, 21 new failures')
+    await act(async () => { chips()[0].click() })
+    expect($('other-prs-list').querySelectorAll('[data-testid="open-pr-row"]')).toHaveLength(2)
+    await act(async () => { chips()[0].click() })
+    expect(rows()).toHaveLength(0)
   })
 
   it('says there are none only once GitHub answered', async () => {

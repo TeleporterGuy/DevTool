@@ -36,7 +36,7 @@ import { useDoneRowActions } from '../sidebar/doneActions'
 import { ContextMenu, type ContextMenuItem } from '../ui'
 import type { GraphSegment } from '../gitGraphLayout'
 import { aheadBehindLine, plural, projectGraph, projectHostLabel, quietFor, recentWeeks, streamAheadBehind, streamTip, type GraphRow, type ProjectGraph } from './projectMap'
-import { setOpenStreamPr, useOpenStreamPr, useProjectPrs } from '../../streamPrs'
+import { setOpenStreamPr, useAllStreamPrs, useOpenStreamPr, useProjectPrs } from '../../streamPrs'
 import type { StreamPr, StreamPrProblem } from '../../../shared/stream-pr'
 import { StreamPrChip, StreamPrDetails, StreamPrProblemNote } from './StreamPrStatus'
 import OpenPrList from './OpenPrList'
@@ -551,6 +551,7 @@ export default function DeskProjectMap({ projectId }: { projectId: string }): Re
   const statusSince = useAllTabStatusSince()
   const allRuns = useAllStreamRuns(project ? [project.id] : [])
   const prs = useProjectPrs(projectId, !!project && !project.ssh && !isShellCommandProject(project))
+  const allPrs = useAllStreamPrs(useMemo(() => projects.map(p => p.id), [projects]))
   const [now, setNow] = useState(() => Date.now())
   const [history, setHistory] = useState(false)
   const archive = useProjectArchive(project?.id ?? null, !!project)
@@ -668,7 +669,7 @@ export default function DeskProjectMap({ projectId }: { projectId: string }): Re
         />
       ))}
       <div className="px-6 py-2"><ArchivedStreamsLine project={project} /></div>
-      <OpenPrList projectId={project.id} prs={prs} streamName={streamName} headCls={headCls} now={now} />
+      <OpenPrList projectId={project.id} projects={projects} states={allPrs} streamName={streamName} headCls={headCls} now={now} />
 
       <div className="flex items-center gap-3 px-7 pt-3 pb-1.5">
         <span className={headCls}>{shownGraph ? 'Branches · newest first' : 'Open tasks'}</span>
