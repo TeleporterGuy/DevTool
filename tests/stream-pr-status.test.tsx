@@ -3,6 +3,7 @@ import React from 'react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import OpenPrList from '../src/renderer/components/desk/OpenPrList'
 import { StreamPrChip, StreamPrDetails } from '../src/renderer/components/desk/StreamPrStatus'
 import type { StreamPr } from '../src/shared/stream-pr'
 
@@ -20,11 +21,12 @@ describe('a stream\'s PR on the project page', () => {
   let root: Root
   const openExternal = vi.fn(async () => {})
   const streamPrsRefresh = vi.fn(async () => ({ prs: {} }))
+  const streamPrsCompare = vi.fn(async () => ({ prs: {} }))
   const $ = (id: string): HTMLElement => host.querySelector(`[data-testid="${id}"]`)!
 
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-    ;(window as unknown as { api: unknown }).api = { openExternal, streamPrsRefresh, onStreamPrsChanged: () => () => {} }
+    ;(window as unknown as { api: unknown }).api = { openExternal, streamPrsRefresh, streamPrsCompare, onStreamPrsChanged: () => () => {} }
     host = document.body.appendChild(document.createElement('div'))
     root = createRoot(host)
   })
@@ -61,5 +63,32 @@ describe('a stream\'s PR on the project page', () => {
     expect(openExternal).toHaveBeenCalledWith(pr.url)
     await act(async () => { $('stream-pr-refresh').click() })
     expect(streamPrsRefresh).toHaveBeenCalledWith('p1')
+  })
+
+  const list = (all: StreamPr[] | undefined, more = false) => act(async () => root.render(
+    <OpenPrList projectId="p1" prs={{ prs: { s1: pr }, all, more }} streamName={() => 'main'} headCls="" now={Date.now()} />
+  ))
+  const rows = () => [...host.querySelectorAll<HTMLElement>('[data-testid="open-pr-row"]')]
+
+  it('lists every open PR in a box that scrolls, naming the stream of those that have one', async () => {
+    await list([{ ...pr, mine: true, author: 'me' }, { ...pr, number: 12, title: 'Theirs', author: 'zoe', ci: 'passed', jobs: [] }], true)
+    expect($('open-prs-title').textContent).toBe('Open pull requests · 2+')
+    expect($('open-prs-list').className).toContain('overflow-y-auto')
+    expect(rows().map(row => row.textContent)).toEqual([expect.stringMatching(/PR 9Quota chipmainyou21 new failures/), expect.stringMatching(/PR 12TheirszoeCI passed/)])
+  })
+
+  it('opens one PR\'s details, comparing its failures if nobody did yet', async () => {
+    await list([{ ...pr, ci: 'unknown', uncompared: true }])
+    expect(streamPrsCompare).not.toHaveBeenCalled()
+    await act(async () => rows()[0].click())
+    expect($('stream-pr-details')).toBeTruthy()
+    expect(streamPrsCompare).toHaveBeenCalledExactlyOnceWith('p1', 'join3r/devtool#9')
+  })
+
+  it('says there are none only once GitHub answered', async () => {
+    await list(undefined)
+    expect($('open-prs')).toBeNull()
+    await list([])
+    expect($('open-prs').textContent).toBe('No open pull requests')
   })
 })

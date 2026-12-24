@@ -39,6 +39,7 @@ import { aheadBehindLine, plural, projectGraph, projectHostLabel, quietFor, rece
 import { setOpenStreamPr, useOpenStreamPr, useProjectPrs } from '../../streamPrs'
 import type { StreamPr, StreamPrProblem } from '../../../shared/stream-pr'
 import { StreamPrChip, StreamPrDetails, StreamPrProblemNote } from './StreamPrStatus'
+import OpenPrList from './OpenPrList'
 import { CommitHoverDetails, DoneHoverDetails, HoverCard, TaskHoverDetails, useHoverCard } from './GraphHoverCard'
 
 const GRAPH_LIMIT = 150
@@ -525,7 +526,7 @@ function RecentHeat({ project, commits }: { project: Project; commits: string[] 
 
 /**
  * The desk's Project page: its streams, each a row with its branch's state
- * and commands, then the project's branches on one graph with the open tasks
+ * and commands, then the open pull requests, the project's branches on one graph with the open tasks
  * at their tips (done tasks on demand), then the activity. The year heatmap
  * opens from Activity › History.
  */
@@ -667,6 +668,7 @@ export default function DeskProjectMap({ projectId }: { projectId: string }): Re
         />
       ))}
       <div className="px-6 py-2"><ArchivedStreamsLine project={project} /></div>
+      <OpenPrList projectId={project.id} prs={prs} streamName={streamName} headCls={headCls} now={now} />
 
       <div className="flex items-center gap-3 px-7 pt-3 pb-1.5">
         <span className={headCls}>{shownGraph ? 'Branches · newest first' : 'Open tasks'}</span>

@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react'
-import { streamPrResultKey, type ProjectPrs, type StreamPr } from '../shared/stream-pr'
+import { streamPrKey, streamPrResultKey, type ProjectPrs, type StreamPr } from '../shared/stream-pr'
 import { showToast } from './toasts'
 
 /**
@@ -69,9 +69,18 @@ export function refetchStreamPrs(projectIds: readonly string[]): void {
 }
 
 /** The details' Refresh: asks GitHub now. */
-export async function refreshStreamPrs(projectId: string): Promise<void> {
+export function refreshStreamPrs(projectId: string): Promise<void> {
+  return ask(projectId, () => window.api.streamPrsRefresh(projectId))
+}
+
+/** Compares a PR's CI failures with its base commit's: its details were opened. */
+export function compareStreamPr(projectId: string, pr: StreamPr): Promise<void> {
+  return ask(projectId, () => window.api.streamPrsCompare(projectId, streamPrKey(pr)))
+}
+
+async function ask(projectId: string, request: () => Promise<ProjectPrs>): Promise<void> {
   try {
-    const state = await window.api.streamPrsRefresh(projectId)
+    const state = await request()
     states = { ...states, [projectId]: state }
     notify()
   } catch (err) {

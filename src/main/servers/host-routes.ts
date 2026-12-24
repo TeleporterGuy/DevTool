@@ -238,6 +238,7 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   // streams' PRs and CI (ipc/stream-prs.ts): a server asks GitHub with its own gh login
   'stream-prs-get': project0,
   'stream-prs-refresh': project0,
+  'stream-prs-compare': project0,
   // Project Home's queue (ipc/prompt-queue.ts)
   'prompt-queue-run': project0,
   // schedules (ipc/schedules.ts): a server project's schedules are its server's to run

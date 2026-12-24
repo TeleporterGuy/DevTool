@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { githubRepoOf, matchPrs, StreamPrs, syncPrAlerts, taskOfPr, type CheckedStream } from '../src/main/stream-prs'
 import type { GhResult, GhRunner } from '../src/main/gh-runner'
 import type { GitResult, GitRunner } from '../src/main/git-runner'
@@ -56,7 +56,7 @@ describe('finding a stream\'s PR', () => {
 })
 
 /** A repo `me/app` forked from `up/app`, whose stream `main` holds PR 9's head. */
-function rig(options: { rollup: () => unknown[]; gh?: (args: readonly string[]) => GhResult | null }) {
+function rig(options: { rollup: () => unknown[]; list?: () => unknown[]; gh?: (args: readonly string[]) => GhResult | null }) {
   let clock = NOW
   const calls: string[] = []
   const project = projectWith([{ id: 'main', name: 'main', isMain: true, tasks: [] }])
@@ -79,7 +79,7 @@ function rig(options: { rollup: () => unknown[]; gh?: (args: readonly string[]) 
       const ok = (value: unknown): GhResult => ({ ok: true, stdout: typeof value === 'string' ? value : JSON.stringify(value) })
       if (args[0] === 'api' && args[1] === 'repos/me/app') return ok('up/app\n')
       if (args[1] === 'list') {
-        return ok(args[3] === 'up/app' ? [
+        return ok(args[3] === 'up/app' ? options.list?.() ?? [
           { number: 9, title: 'Chip', url: 'https://github.com/up/app/pull/9', isDraft: false, isCrossRepository: true, headRefName: 'chip', headRefOid: 'h1', headRepositoryOwner: { login: 'me' }, baseRefName: 'master', baseRefOid: 'base' },
           { number: 10, title: 'Theirs', url: 'https://github.com/up/app/pull/10', isDraft: false, isCrossRepository: true, headRefName: 'master', headRefOid: 'h1', headRepositoryOwner: { login: 'stranger' }, baseRefName: 'master', baseRefOid: 'base' }
         ] : [])
@@ -159,6 +159,62 @@ describe('watching PRs', () => {
     expect(await prs.refresh('p1')).toEqual({ prs: {}, problem: 'signed-out' })
     failure = 'missing'
     expect(await prs.refresh('p1')).toEqual({ prs: {}, problem: 'no-gh' })
+  })
+})
+
+describe('every open PR', () => {
+  const listed = (number: number, author: string, updatedAt: string, extra: Record<string, unknown> = {}) => ({
+    number, title: `PR ${number}`, url: `https://github.com/up/app/pull/${number}`, isDraft: false, isCrossRepository: true, headRefName: `b${number}`, headRefOid: `h${number}`,
+    headRepositoryOwner: { login: author }, baseRefName: 'master', baseRefOid: 'base', author: { login: author }, updatedAt, statusCheckRollup: [run('COMPLETED', 'SUCCESS')], ...extra
+  })
+  const failed = { ...run('COMPLETED', 'FAILURE'), detailsUrl: 'https://github.com/up/app/actions/runs/1/job/2' }
+  const me = (args: readonly string[]): GhResult | null => args[1] === 'user' ? { ok: true, stdout: 'Me\n' } : null
+  const compares = (calls: string[]) => calls.filter(call => call.includes('/compare/'))
+
+  it('lists them all with their CI from one answer, yours first, then the latest updated', async () => {
+    const { prs, calls } = rig({
+      rollup: () => [], gh: me,
+      list: () => [listed(3, 'zoe', '2026-12-20T00:00:00Z'), listed(4, 'app/bot', '2026-12-21T00:00:00Z', { statusCheckRollup: [run('IN_PROGRESS')] }), listed(1, 'me', '2026-12-01T00:00:00Z')]
+    })
+    const { all, prs: ofStreams } = await prs.refresh('p1')
+    expect(all!.map(pr => [pr.number, pr.author, pr.mine, pr.ci])).toEqual([[1, 'me', true, 'passed'], [4, 'bot', undefined, 'running'], [3, 'zoe', undefined, 'passed']])
+    expect(ofStreams.main?.number).toBe(1)
+    expect(calls.filter(call => call.startsWith('pr view'))).toEqual([])
+  })
+
+  it('compares your failures by itself, and anyone else\'s only when asked', async () => {
+    const { prs, calls } = rig({
+      rollup: () => [], gh: me,
+      list: () => [listed(7, 'me', '2026-12-01T00:00:00Z', { headRefOid: 'mine7', statusCheckRollup: [failed] }), listed(8, 'zoe', '2026-12-01T00:00:00Z', { headRefOid: 'zoe8', statusCheckRollup: [failed] })]
+    })
+    await prs.refresh('p1')
+    await vi.waitFor(() => expect(prs.get('p1').all!.find(pr => pr.number === 7)!.uncompared).toBeFalsy())
+    expect(compares(calls)).toEqual([expect.stringContaining('base...mine7')])
+    const other = () => prs.get('p1').all!.find(pr => pr.number === 8)!
+    expect(other()).toMatchObject({ ci: 'unknown', uncompared: true })
+    expect(streamPrShort(other())).toBe('CI failed')
+    await prs.compare('p1', 'up/app#8')
+    expect(compares(calls)).toHaveLength(2)
+    expect(other().uncompared).toBeFalsy()
+    // The next look keeps what was found instead of falling back to "not compared".
+    await prs.refresh('p1')
+    expect(other().uncompared).toBeFalsy()
+  })
+
+  it('lists them without checks when GitHub can\'t answer both at once, and loads one\'s when asked', async () => {
+    const { prs, calls, advance } = rig({
+      rollup: () => [run('COMPLETED', 'SUCCESS')],
+      gh: args => me(args) ?? (args[1] === 'list' && args.at(-1)!.includes('statusCheckRollup') ? { ok: false, failure: 'failed', error: 'HTTP 502' } : null),
+      list: () => [listed(8, 'zoe', '2026-12-01T00:00:00Z', { headRefOid: 'h1', statusCheckRollup: undefined })]
+    })
+    const first = (await prs.refresh('p1')).all![0]
+    expect(streamPrShort(first)).toBe('CI not loaded')
+    expect((await prs.compare('p1', 'up/app#8')).all![0].ci).toBe('passed')
+    const heavy = () => calls.filter(call => call.startsWith('pr list') && call.includes('statusCheckRollup')).length
+    const before = heavy()
+    advance(60_000)
+    expect((await prs.refresh('p1')).all![0].ci).toBe('passed')
+    expect(heavy()).toBe(before)
   })
 })
 
