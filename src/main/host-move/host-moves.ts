@@ -348,8 +348,10 @@ export class HostMoves {
 
   async probe(targetPath: string, remoteUrl?: string): Promise<MoveProbe> {
     const host = this.deps.moveHost()
-    const targetDir = resolveMoveTarget(targetPath, host.homeDir)
-    if (!path.isAbsolute(targetDir)) throw new Error('The target folder must be an absolute path or start with ~/.')
+    const target = resolveMoveTarget(targetPath, host.homeDir)
+    if (!path.isAbsolute(target)) throw new Error('The target folder must be an absolute path or start with ~/.')
+    // `~/x` is joined with a slash; the project records this path, so spell it this host's way.
+    const targetDir = path.resolve(target)
     const probe: MoveProbe = {
       homeDir: host.homeDir, targetDir, folderExists: false, folderFree: false,
       remoteReachable: null, freeBytes: null, agents: {}

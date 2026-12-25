@@ -17,6 +17,7 @@ import {
   validFileSecretName,
   validValueSecretName
 } from '../src/shared/project-secrets'
+import { expectMode } from './helpers/files'
 
 /** Reversible and visibly not plaintext, like safeStorage's output. */
 function fakeEncryptor(available = true) {
@@ -31,7 +32,6 @@ function fakeEncryptor(available = true) {
   }
 }
 
-const mode = (file: string): string => (fs.statSync(file).mode & 0o777).toString(8)
 
 let dir: string
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'devtool-project-secrets-')) })
@@ -85,8 +85,8 @@ describe('key providers', () => {
     const a = new KeyFileProvider(keyPath)
     const blob = a.encrypt(Buffer.from('hello'), 'p|N')
     expect(fs.readFileSync(keyPath).length).toBe(32)
-    expect(mode(keyPath)).toBe('600')
-    expect(mode(path.dirname(keyPath))).toBe('700')
+    expectMode(keyPath, 0o600)
+    expectMode(path.dirname(keyPath), 0o700)
     expect(blob.includes(Buffer.from('hello'))).toBe(false)
     const b = new KeyFileProvider(keyPath)
     expect(b.decrypt(blob, 'p|N').toString()).toBe('hello')
@@ -118,7 +118,7 @@ describe('ProjectSecretStore', () => {
     store.setValue('p1', 'API_TOKEN', 'tok-123456789', { now: 5, savedBy: 'mac' })
     store.setFile('p1', 'aws-credentials', '~/.aws//credentials', '[default]\nkey=v\n', { now: 6 })
     const file = path.join(dir, 'data', 'project-secrets.json')
-    expect(mode(file)).toBe('600')
+    expectMode(file, 0o600)
     expect(fs.readFileSync(file, 'utf-8')).not.toContain('tok-123456789')
     expect(store.list('p1')).toEqual([
       { name: 'API_TOKEN', kind: 'value', confirm: false, size: 13, savedAt: 5, savedBy: 'mac' },
@@ -255,10 +255,10 @@ describe('task delivery', () => {
       DOCKER_CONFIG: path.join(taskHome, 'docker')
     })
     expect(fs.readFileSync(path.join(worktree, '.env'), 'utf-8')).toBe('A=1\n')
-    expect(mode(path.join(worktree, '.env'))).toBe('600')
+    expectMode(path.join(worktree, '.env'), 0o600)
     expect(execFileSync('git', ['status', '--porcelain'], { cwd: worktree }).toString()).toBe('')
-    expect(mode(path.join(configDir, 'task-secrets', 't1'))).toBe('700')
-    expect(mode(path.join(taskHome, 'aws', 'credentials'))).toBe('600')
+    expectMode(path.join(configDir, 'task-secrets', 't1'), 0o700)
+    expectMode(path.join(taskHome, 'aws', 'credentials'), 0o600)
     expect(fs.existsSync(path.join(home, '.aws'))).toBe(false)
     // Again: the same answer.
     expect(await run([
@@ -294,7 +294,7 @@ describe('task delivery', () => {
     let out = await run([secret('netrc', 'machine a', { target: '~/.netrc' })])
     expect(out.conflicts).toEqual([])
     expect(fs.readFileSync(netrc, 'utf-8')).toBe('machine a')
-    expect(mode(netrc)).toBe('600')
+    expectMode(netrc, 0o600)
 
     // A second project wanting different content is refused; the same content is shared.
     const other = await run([secret('netrc', 'machine b', { target: '~/.netrc' })], { projectId: 'q', taskId: 't2' })

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { DESKTOP_KEY_OPTIONS, authorizeDesktopKey, cleanKeyComment, parseEd25519PublicKey, readHostKeys, revokeDesktopKey, type SshKeyHome } from '../src/main/host-ssh-keys'
 import { registerHostSshHandlers } from '../src/main/ipc/host-ssh'
 import type { IpcRegistrar } from '../src/main/ipc/registrar'
+import { expectMode } from './helpers/files'
 
 /** Open in IDE's key on a server: the authorized_keys host channel (plan step 9). */
 
@@ -29,7 +30,6 @@ function ed25519Pub(seed: number, comment = 'devtool-test'): string {
   return `ssh-ed25519 ${blob.toString('base64')} ${comment}`
 }
 
-const mode = (file: string) => fs.statSync(file).mode & 0o777
 
 describe('authorized_keys on a server', () => {
   it('accepts only one well-formed ssh-ed25519 key', () => {
@@ -45,8 +45,8 @@ describe('authorized_keys on a server', () => {
     const result = authorizeDesktopKey({ publicKey: ed25519Pub(1), comment: 'devtool-mac' }, where)
     expect(result).toMatchObject({ user: 'dev', home: where.home, added: true, hostKeys: [] })
     const file = path.join(where.home, '.ssh', 'authorized_keys')
-    expect(mode(path.join(where.home, '.ssh'))).toBe(0o700)
-    expect(mode(file)).toBe(0o600)
+    expectMode(path.join(where.home, '.ssh'), 0o700)
+    expectMode(file, 0o600)
     const blob = parseEd25519PublicKey(ed25519Pub(1))
     expect(fs.readFileSync(file, 'utf8')).toBe(`${DESKTOP_KEY_OPTIONS} ssh-ed25519 ${blob} devtool-mac\n`)
   })
@@ -61,8 +61,8 @@ describe('authorized_keys on a server', () => {
     const lines = fs.readFileSync(file, 'utf8').split('\n')
     expect(lines[0]).toBe('ssh-ed25519 AAAAexisting someone')
     expect(lines.filter((l) => l.includes(parseEd25519PublicKey(ed25519Pub(2))))).toHaveLength(1)
-    expect(mode(file)).toBe(0o640)
-    expect(mode(path.join(where.home, '.ssh'))).toBe(0o755)
+    expectMode(file, 0o640)
+    expectMode(path.join(where.home, '.ssh'), 0o755)
     // A key the user added by hand (no options) counts as there.
     fs.appendFileSync(file, `${ed25519Pub(3)}\n`)
     expect(authorizeDesktopKey({ publicKey: ed25519Pub(3), comment: 'x' }, where).added).toBe(false)
@@ -85,7 +85,7 @@ describe('authorized_keys on a server', () => {
     expect(revokeDesktopKey(ed25519Pub(4), where)).toEqual({ removed: false })
     expect(fs.readFileSync(file, 'utf8')).not.toContain(parseEd25519PublicKey(ed25519Pub(4)))
     expect(fs.readFileSync(file, 'utf8')).toContain(parseEd25519PublicKey(ed25519Pub(5)))
-    expect(mode(file)).toBe(0o600)
+    expectMode(file, 0o600)
   })
 
   it('matches keys by their bytes, never their comment: two desktops with one name stay apart', () => {

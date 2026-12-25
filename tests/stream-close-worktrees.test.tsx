@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import React from 'react'
+import React, { useLayoutEffect } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { DEFAULT_CONFIG, type Project, type ProjectsData, type Stream, type Tab, type Task, type TaskLandingPreview, type TaskLandingResult, type WorkspaceConfig } from '../src/shared/types'
 import type { ArchivedStream } from '../src/shared/archive'
 import { removeTaskFromProject } from '../src/shared/streams'
 import { fixtureProject, fixtureTask } from './helpers/streams-fixtures'
-import { AppProvider } from '../src/renderer/context/AppContext'
+import { AppProvider, useApp } from '../src/renderer/context/AppContext'
 import { TabStatusProvider } from '../src/renderer/context/TabStatusContext'
 import Sidebar from '../src/renderer/components/Sidebar'
 import EntityActionsHost from '../src/renderer/components/EntityActionsHost'
@@ -180,6 +180,23 @@ describe('closing a stream whose tasks have worktrees of their own', () => {
     expect(api.taskWorktreeClose.mock.calls).toEqual([['p1', 't3', 'discard', { archive: false }]])
     expect(archivedStream().stream.tasks.map(task => task.id)).toEqual(['t3'])
     await waitFor(() => expect(lastStreams()).not.toContain('stream-rel'))
+  })
+
+  it('closes a stream asked for in the very commit that shows it, before passive effects run', async () => {
+    function CloseOnArrival(): null {
+      const arrived = useApp().projects.length > 0
+      useLayoutEffect(() => { if (arrived) requestCloseStream('p1', 'stream-rel') }, [arrived])
+      return null
+    }
+    render(
+      <TabStatusProvider>
+        <AppProvider>
+          <EntityActionsHost />
+          <CloseOnArrival />
+        </AppProvider>
+      </TabStatusProvider>
+    )
+    expect(await screen.findByTestId('stream-close-tasks')).toBeTruthy()
   })
 
   it('Land all stops at the first conflict and leaves the stream open', async () => {

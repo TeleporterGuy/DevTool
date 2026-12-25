@@ -422,6 +422,43 @@ describe('WorkspaceManager', () => {
       expect(fs.existsSync(path.join(strayDir, 'keep-me.txt'))).toBe(true)
     })
 
+    it('removes a worktree with a linked node_modules, and leaves what the link points to', async () => {
+      const shared = path.join(repoDir, 'node_modules')
+      fs.mkdirSync(shared)
+      fs.writeFileSync(path.join(shared, 'keep-me.txt'), 'precious')
+      const result = await manager.create(repoDir, 'linked-ws', 'master')
+      // As worktree setup links it. On Windows git exits 0 and leaves the folder with the junction.
+      fs.symlinkSync(shared, path.join(result.worktreePath, 'node_modules'), 'junction')
+
+      const status = await manager.delete({ projectDir: repoDir, ...result, baseBranch: 'master', force: true })
+
+      expect(status.status).toBe('ok')
+      expect(fs.existsSync(result.worktreePath)).toBe(false)
+      expect(fs.readFileSync(path.join(shared, 'keep-me.txt'), 'utf8')).toBe('precious')
+      expect(await manager.listBranches(repoDir)).not.toContain('linked-ws')
+    })
+
+    it.each([0, 255])('removes what git leaves behind after dropping the worktree (exit %i, as on Windows)', async (code) => {
+      const inner = new LocalGitRunner()
+      const leaving = new WorkspaceManager({
+        runner: {
+          kind: 'local',
+          run: async (args, options) => {
+            const result = await inner.run(args, options)
+            if (args[0] !== 'worktree' || args[1] !== 'remove') return result
+            fs.mkdirSync(path.join(args[3], 'left'), { recursive: true })
+            return { ...result, code }
+          }
+        }
+      })
+      const result = await leaving.create(repoDir, 'left-ws', 'master')
+
+      const status = await leaving.delete({ projectDir: repoDir, ...result, baseBranch: 'master', force: true })
+
+      expect(status.status).toBe('ok')
+      expect(fs.existsSync(result.worktreePath)).toBe(false)
+    })
+
     it('still falls back to a recursive removal for a genuine worktree', async () => {
       const result = await manager.create(repoDir, 'locked-ws', 'master')
       // A locked worktree makes `git worktree remove --force` fail, exercising the fallback.
