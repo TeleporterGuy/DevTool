@@ -7,3 +7,6 @@ protocol/vectors/** text eol=lf
 site/install text eol=lf
 site/server/bootstrap.mjs text eol=lf
 scripts/server-install.sh text eol=lf
+
+# vitest can't load a script whose `#!` line ends in CRLF (SyntaxError), and tests import some of these.
+scripts/*.mjs text eol=lf

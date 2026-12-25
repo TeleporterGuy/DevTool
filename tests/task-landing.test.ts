@@ -505,6 +505,26 @@ describe('TaskLandingManager', () => {
     expect(taskOf('t1')?.landing).toBeUndefined()
   })
 
+  it('lands when the agent goes on and stops while its question is still being looked into', async () => {
+    const ws = taskWorktree('t1')
+    write(ws.worktreePath, 'a.txt', 'task\n')
+    write(streamPath, 'a.txt', 'task\n')
+    setTasks([task('t1', 'Edit a', ws)])
+    expect((await manager.landTask('p1', 't1')).status).toBe('blocked')
+    await manager.fixWithAgent('p1', 't1')
+
+    // All before the git check that `attention` starts can finish: nothing here awaits.
+    activity.set('tab-t1', 'working')
+    activity.set('tab-t1', 'attention')
+    activity.set('tab-t1', 'working')
+    commitAll(streamPath, 'same change')
+    activity.set('tab-t1', null)
+
+    await expect.poll(() => resumed.length).toBe(1)
+    expect(resumed[0].result.status).toMatch(/landed|nothing/)
+    expect(taskOf('t1')?.landing).toBeUndefined()
+  })
+
   it('moves untracked stream files in the way aside, then lands', async () => {
     const aside = fs.mkdtempSync(path.join(os.tmpdir(), 'task-land-aside-'))
     try {

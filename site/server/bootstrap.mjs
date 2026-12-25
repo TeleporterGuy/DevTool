@@ -762,12 +762,12 @@ var TASK_NEW_OP = "task.new";
 var TASK_NEW_MODES = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"];
 var TASK_NEW_AGENT_MODES = {
   claude: TASK_NEW_MODES,
-  codex: ["read-only", "ask", "auto", "full-access"],
+  codex: ["read-only", "ask", "ask-review", "auto", "full-access"],
   gemini: ["default", "autoEdit", "auto", "plan", "yolo"],
   pi: []
 };
 var TASK_NEW_AGENTS = Object.keys(TASK_NEW_AGENT_MODES);
-var CHAT_SETTINGS_MODES = [...TASK_NEW_MODES, "read-only", "ask", "full-access"];
+var CHAT_SETTINGS_MODES = [...TASK_NEW_MODES, "read-only", "ask", "ask-review", "full-access"];
 var TASK_CLOSE_OP = "task.close";
 var TASK_LAND_OP = "task.land";
 var TASK_DRAFT_START_OP = "task.draft.start";
@@ -810,6 +810,7 @@ var SCHEDULE_RUN_OP = "schedule.run";
 var BRANCHES_LIST_OP = "branches.list";
 var TOKENS_USAGE_OP = "tokens.usage";
 var CHAT_SETTINGS_OP = "chat.settings";
+var CHAT_ARTIFACT_OP = "chat.artifact";
 var CHAT_IMAGE_OP = "chat.image";
 var CHAT_COMMANDS_OP = "chat.commands";
 var CHAT_BTW_OP = "chat.btw";
@@ -866,6 +867,7 @@ var AppOp = {
   BranchesList: BRANCHES_LIST_OP,
   TokensUsage: TOKENS_USAGE_OP,
   ChatSettings: CHAT_SETTINGS_OP,
+  ChatArtifact: CHAT_ARTIFACT_OP,
   ChatImage: CHAT_IMAGE_OP,
   ChatCommands: CHAT_COMMANDS_OP,
   ChatBtw: CHAT_BTW_OP,
@@ -3172,6 +3174,16 @@ var LinkStream = class extends Duplex {
     const chunk = super.read(size);
     this.grant();
     return chunk;
+  }
+  /**
+   * `for await` stops at the peer's EOF and leaves the stream open, so a handler can
+   * read everything and then answer (`end()` is a half-close). Node's own iterator
+   * destroys the stream there from 24.23 on, which aborted every such answer.
+   * Leaving a loop early doesn't destroy the stream either: do that yourself, with
+   * the reason the peer should see.
+   */
+  [Symbol.asyncIterator]() {
+    return this.iterator({ destroyOnReturn: false });
   }
   _destroy(error, callback) {
     if (!this.silenced && !(this.endSent && this.remoteEnded)) {

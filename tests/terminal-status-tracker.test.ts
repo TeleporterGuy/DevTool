@@ -94,7 +94,8 @@ describe('PtySessions with host-side status', () => {
       hookInjector: () => ({ inject: vi.fn() }) as never,
       hookPort: () => 1,
       hookToken: () => 'tok',
-      getConfig: () => DEFAULT_CONFIG,
+      // Windows looks an agent up before starting it; any file that exists will do, nothing is spawned.
+      getConfig: () => ({ ...DEFAULT_CONFIG, claudeCommand: process.execPath, codexCommand: process.execPath }),
       broadcastAgentActivity: () => {},
       sendToClient: () => {},
       log: () => {},
