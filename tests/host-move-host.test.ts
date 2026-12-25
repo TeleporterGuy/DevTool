@@ -14,6 +14,7 @@ import { guardMovingProjects, guardMovingTabs, registerHostMoveHandlers } from '
 import { ClientRegistry } from '../src/server/client-registry'
 import { ScheduleRunner } from '../src/main/schedule-runner'
 import { v } from '../src/main/ipc/validate'
+import { expectMode } from './helpers/files'
 
 /** A host's part in a project move (plan 2026-11-26 step 2): quiesce, the freeze, and the host channels. */
 
@@ -237,7 +238,7 @@ describe('host move channels', { timeout: 60_000 }, () => {
 
     const packed = await source.call('move-pack', { moveId: 'm1', projectId: 'p', choices: {} }) as { bytes: number; sha256: string }
     expect(packed.bytes).toBeGreaterThan(0)
-    expect(fs.statSync(moveStagingDir(path.join(root, 'cfg-a'), 'm1')).mode & 0o777).toBe(0o700)
+    expectMode(moveStagingDir(path.join(root, 'cfg-a'), 'm1'), 0o700)
 
     // The bytes travel (here: a copy, as a Local endpoint does).
     expect(await targetHost.call('move-staged-bytes', { moveId: 'm1' })).toEqual({ bytes: 0, complete: false })

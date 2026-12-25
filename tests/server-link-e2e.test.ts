@@ -161,26 +161,37 @@ describe.skipIf(process.platform === 'win32')('host link end to end (real relay)
   })
 
   it('holds a flooding PTY back while the relay throttles it, and delivers every byte in order', { timeout: 120_000 }, async () => {
-    // 1 MiB/s for hosts: the flood is far faster, so the server's socket backs up.
-    const r = await relay({ hostBytesPerSecond: 1024 * 1024, hostBytesBurst: 256 * 1024 })
+    // 512 KiB/s for hosts. With everything in this one process a PTY floods at little more
+    // than 1 MB/s, so the limit must be well below that for the server's socket to back up.
+    const r = await relay({ hostBytesPerSecond: 512 * 1024, hostBytesBurst: 256 * 1024 })
     const s = await server(r.url)
     const d = desktop(r.url)
     await pairByCode(d, s)
     const states = trackStates(d, s.id)
     const cwd = tempDir()
     let maxBuffered = 0
-    const sampler = setInterval(() => { maxBuffered = Math.max(maxBuffered, s.link.socketBuffered()) }, 2)
-    // About 4.6 MB: more than loopback socket buffers absorb, so the WebSocket's own
-    // queue (what the server watches) really grows past its high-water mark.
-    const lines = 600_000
+    // The kernel's loopback socket buffers fill before the WebSocket's own queue (what the
+    // server watches) grows, and they take anything from under 1 MB to several MB depending on
+    // the OS and its autotuning. So flood until the link has held the PTY back, not a fixed size.
+    const enough = path.join(cwd, 'enough')
+    const sampler = setInterval(() => {
+      maxBuffered = Math.max(maxBuffered, s.link.socketBuffered())
+      if (s.link.stats.holds > 0 && !fs.existsSync(enough)) fs.writeFileSync(enough, '')
+    }, 2)
+    const batch = 100_000
+    // About 23 MB: gives up here if nothing ever holds the PTY back. (-f: macOS writes 1e+06 otherwise.)
+    const maxLines = 30 * batch
     const started = Date.now()
-    await d.hub.call(s.id, 'win:1', 'pty-spawn', shTab('flood', cwd, `seq 1 ${lines}; echo flood-done`))
+    await d.hub.call(s.id, 'win:1', 'pty-spawn', shTab('flood', cwd,
+      `n=0; while [ $n -lt ${maxLines} ] && [ ! -e enough ]; do seq -f %.0f $((n + 1)) $((n + ${batch})); n=$((n + ${batch})); done; echo flood-done`))
     await waitFor(() => d.ptyText('flood').includes('flood-done'), 'the whole flood', 90_000)
     clearInterval(sampler)
     const seconds = (Date.now() - started) / 1000
     const numbers = d.ptyText('flood').replace(/\r/g, '').trim().split('\n')
     expect(numbers.pop()).toBe('flood-done')
-    expect(numbers.length).toBe(lines)
+    const lines = numbers.length
+    expect(lines).toBeGreaterThan(0)
+    expect(lines % batch).toBe(0)
     for (let i = 0; i < lines; i++) if (numbers[i] !== String(i + 1)) throw new Error(`line ${i + 1} is ${numbers[i]}`)
     expect(s.link.stats.holds).toBeGreaterThan(0)
     expect(s.link.stats.releases).toBeGreaterThan(0)

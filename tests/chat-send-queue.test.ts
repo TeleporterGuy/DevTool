@@ -6,6 +6,7 @@ import { emptyChatState, reduceChat, type ChatEvent, type ChatState } from '../s
 import { CHAT_QUEUE_LIMIT, ChatSendQueue, holdsSend, turnEnd } from '../src/shared/chat-send-queue'
 import { ClaudeChatManager, type ChatManagerDeps } from '../src/main/claude-chat/chat-manager'
 import { sendModeForKey } from '../src/renderer/components/claude-chat/Composer'
+import { removeTempDir } from './helpers/files'
 
 const image = { mediaType: 'image/png', data: 'AAAA' }
 
@@ -107,7 +108,7 @@ const dirs: string[] = []
 const managers: ClaudeChatManager[] = []
 afterEach(() => {
   for (const chats of managers.splice(0)) chats.closeAll()
-  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+  for (const dir of dirs.splice(0)) removeTempDir(dir)
 })
 
 async function piChat() {

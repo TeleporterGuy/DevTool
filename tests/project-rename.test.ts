@@ -141,7 +141,7 @@ describe('renameProject', () => {
     // git follows: the worktree knows its repo, and the repo its worktree.
     const newWorktree = path.join(to, '.worktrees', 'rel')
     expect(git(newWorktree, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('rel')
-    expect(git(to, 'worktree', 'list', '--porcelain')).toContain(`worktree ${newWorktree}`)
+    expect(git(to, 'worktree', 'list', '--porcelain')).toContain(`worktree ${newWorktree.split(path.sep).join('/')}`)
     expect(env.deps.moveAgentHistory).toHaveBeenCalledWith(env.dir, to, [env.worktree])
   })
 

@@ -22,6 +22,7 @@ import { checkSecretFile, writeSecretFile } from '../src/main/secrets/secret-fil
 import { LocalGitRunner } from '../src/main/git-runner'
 import { reduceAgentActivity, describeActivity } from '../src/shared/agent-activity'
 import { phoneActivityLabel } from '../src/main/mobile/inbox'
+import { expectMode } from './helpers/files'
 
 /** Reversible and visibly not plaintext, like safeStorage's output. */
 function fakeEncryptor(available = true) {
@@ -132,7 +133,7 @@ describe('SecretStore', () => {
     const raw = fs.readFileSync(path.join(dir, 'secrets.json'), 'utf-8')
     expect(raw).not.toContain('sk-live-123456789')
     expect(raw).toContain('"KEY"')
-    expect((fs.statSync(path.join(dir, 'secrets.json')).mode & 0o777).toString(8)).toBe('600')
+    expectMode(path.join(dir, 'secrets.json'), 0o600)
 
     const fresh = new SecretStore(dir, fakeEncryptor())
     expect(fresh.list('p1')).toEqual([{ name: 'KEY', savedAt: 1000 }, { name: 'OTHER', savedAt: 2000 }])
@@ -345,7 +346,7 @@ describe('secret files', () => {
     await writeSecretFile(dir, 'secrets/token.txt', 'TOKEN', 'tok-123456789', git)
     const full = path.join(dir, 'secrets/token.txt')
     expect(fs.readFileSync(full, 'utf-8')).toBe('tok-123456789')
-    expect((fs.statSync(full).mode & 0o777).toString(8)).toBe('600')
+    expectMode(full, 0o600)
     expect(execFileSync('git', ['status', '--porcelain'], { cwd: dir }).toString()).toBe('')
   })
 

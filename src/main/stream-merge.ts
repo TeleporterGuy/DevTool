@@ -1,3 +1,4 @@
+import path from 'path'
 import type { Project, ProjectsData, StreamMergeResult } from '../shared/types'
 import { streamDirectory, taskWorktreesSupported } from '../shared/streams'
 import { gitErrorText, gitOutput, type GitRunner } from './git-runner'
@@ -105,18 +106,18 @@ export async function mergeStream(deps: StreamMergeDeps, projectId: string, stre
 async function streamInCheckout(runner: GitRunner, project: Project, checkout: string): Promise<string | undefined> {
   for (const stream of project.streams) {
     const top = await runner.run(['rev-parse', '--show-toplevel'], { cwd: streamDirectory(project, stream) })
-    if (top.code === 0 && top.stdout.trim() === checkout) return stream.id
+    if (top.code === 0 && path.normalize(top.stdout.trim()) === checkout) return stream.id
   }
   return undefined
 }
 
-/** The worktree that has `branch` checked out, or null. */
+/** The worktree that has `branch` checked out, or null. Git prints forward slashes on Windows too. */
 async function worktreeOn(runner: GitRunner, cwd: string, branch: string): Promise<string | null> {
   const out = await gitOutput(runner, ['worktree', 'list', '--porcelain', '-z'], { cwd })
   let current: string | null = null
   for (const line of splitNul(out)) {
     if (line.startsWith('worktree ')) current = line.slice('worktree '.length)
-    else if (line === `branch refs/heads/${branch}` && current) return current
+    else if (line === `branch refs/heads/${branch}` && current) return path.normalize(current)
   }
   return null
 }
