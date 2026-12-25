@@ -18,7 +18,12 @@ export class ClaudeModels {
 
   observe(_tabId: string, event: ChatEvent, state: ChatState): void {
     if (event.t !== 'meta' || !event.models?.length || (state.info.agent ?? 'claude') !== this.agent) return
-    const next = event.models.map(clean)
+    this.set(event.models)
+  }
+
+  /** A list read outside any chat (`ClaudeModelsRefresher`), or a chat's own. */
+  set(models: ChatModelOption[]): void {
+    const next = models.map(clean)
     if (JSON.stringify(next) === JSON.stringify(this.models)) return
     this.models = next
     try { atomicWriteFileSync(this.file, JSON.stringify(next, null, 2)) } catch { /* the list still serves this run */ }

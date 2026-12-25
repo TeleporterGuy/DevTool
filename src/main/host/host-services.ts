@@ -72,9 +72,10 @@ import { PlanLimits } from '../plan-limits'
 import { CodexLimitsPoller } from '../codex-limits'
 import { readCodexTranscript } from '../agent-chat/codex-session'
 import { probeCodexAccount } from '../agent-chat/codex-account'
-import { probeClaudeAccount } from '../claude-chat/claude-account'
+import { probeClaudeAccount, probeClaudeModels } from '../claude-chat/claude-account'
 import { registerPlanLimitsHandlers } from '../ipc/plan-limits'
 import { ClaudeModels } from '../claude-models'
+import { ClaudeModelsRefresher } from '../claude-models-refresher'
 import { registerClaudeModelsHandlers } from '../ipc/claude-models'
 import { registerTaskUsageHandlers } from '../ipc/task-usage'
 import { registerOutputStyleHandlers } from '../ipc/output-style'
@@ -438,6 +439,8 @@ export class HostServices {
   private readonly claudeLimits: CodexLimitsPoller
   /** The models Claude Code last offered, for the New task box's model chip. */
   private readonly claudeModels: ClaudeModels
+  /** Rereads that list at startup and when the installed `claude` changes. */
+  private readonly claudeModelsRefresher: ClaudeModelsRefresher
   private readonly geminiModels: ClaudeModels
   /** What a Codex chat last listed, for when its models cache can't be read. */
   private readonly codexModels: ClaudeModels
@@ -482,6 +485,14 @@ export class HostServices {
     this.onTaskArchived = onTaskArchived ?? (() => {})
     const configDir = env.configDir
     this.claudeModels = new ClaudeModels(path.join(configDir, 'claude-models.json'))
+    this.claudeModelsRefresher = new ClaudeModelsRefresher({
+      executable: () => {
+        if (!this.isServer && !this.config.enableClaude) return null
+        return findAgentCli(agentCommandOverride('claude', this.config).trim() || 'claude', getShellEnv())
+      },
+      probe: (executable) => probeClaudeModels({ executable, env: getShellEnv(), log: (message) => this.logDebug(message) }),
+      report: (models) => this.claudeModels.set(models)
+    })
     this.geminiModels = new ClaudeModels(path.join(configDir, 'gemini-models.json'), 'gemini')
     this.codexModels = new ClaudeModels(path.join(configDir, 'codex-models.json'), 'codex')
     const identity = new IdentityStore(path.join(configDir, 'mobile'), env.secrets, (message) => this.logDebug(message))
@@ -891,6 +902,7 @@ export class HostServices {
     })
     this.codexLimits.start()
     this.claudeLimits.start()
+    this.claudeModelsRefresher.start()
     this.mobileService = this.createMobileService()
     this.registerEventForwarders()
     void this.taskLanding.reconcile()
@@ -1751,6 +1763,7 @@ export class HostServices {
     this.taskUsage.stop()
     this.codexLimits.stop()
     this.claudeLimits.stop()
+    this.claudeModelsRefresher.stop()
     this.missingFoldersUnsub?.()
     this.missingFolders.stop()
     this.taskDiffs.stop()
