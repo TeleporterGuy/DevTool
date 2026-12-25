@@ -72,6 +72,7 @@ import { PlanLimits } from '../plan-limits'
 import { CodexLimitsPoller } from '../codex-limits'
 import { readCodexTranscript } from '../agent-chat/codex-session'
 import { probeCodexAccount } from '../agent-chat/codex-account'
+import { AgyLimits } from '../agy-limits'
 import { probeAgyAccount } from '../agent-chat/agy-account'
 import { probeClaudeAccount } from '../claude-chat/claude-account'
 import { registerPlanLimitsHandlers } from '../ipc/plan-limits'
@@ -438,7 +439,7 @@ export class HostServices {
   /** Reads the claude.ai login's windows now and then while no Claude chat does. */
   private readonly claudeLimits: CodexLimitsPoller
   /** Reads Antigravity's quota now and then: no chat reports it, so this is its only source. */
-  private readonly agyLimits: CodexLimitsPoller
+  private readonly agyLimits: AgyLimits
   /** The models Claude Code last offered, for the New task box's model chip. */
   private readonly claudeModels: ClaudeModels
   private readonly geminiModels: ClaudeModels
@@ -483,23 +484,15 @@ export class HostServices {
       lastRead: () => this.planLimits.lastRead(undefined)
     })
     // Desktop only: a server sends its desktop Claude's and Codex's logins, not Antigravity's.
-    this.agyLimits = new CodexLimitsPoller({
-      probe: async () => {
-        if (this.isServer || !this.config.enableGemini) return null
-        const executable = findAgentCli(agentCommandOverride('agy', this.config).trim() || 'agy', getShellEnv())
-        if (!executable) return null
-        return probeAgyAccount({
-          executable,
-          env: getShellEnv(),
-          wrap: (file, args) => conptySpawnArgv(file, args, { env: getShellEnv() }),
-          log: (message) => this.logDebug(message)
-        })
-      },
-      report: (account, usage) => this.planLimits.report('agy', account, usage),
-      lastRead: () => this.planLimits.lastRead('agy'),
-      // Two quick commands, and nothing else keeps the chip current.
-      intervalMs: 5 * 60_000,
-      idleMs: 30 * 60_000
+    this.agyLimits = new AgyLimits(this.planLimits, async () => {
+      const executable = findAgentCli(agentCommandOverride('agy', this.config).trim() || 'agy', getShellEnv())
+      if (!executable) return null
+      return probeAgyAccount({
+        executable,
+        env: getShellEnv(),
+        wrap: (file, args) => conptySpawnArgv(file, args, { env: getShellEnv() }),
+        log: (message) => this.logDebug(message)
+      })
     })
     this.onTaskArchived = onTaskArchived ?? (() => {})
     const configDir = env.configDir
@@ -913,7 +906,7 @@ export class HostServices {
     })
     this.codexLimits.start()
     this.claudeLimits.start()
-    this.agyLimits.start()
+    this.agyLimits.setEnabled(!this.isServer && this.config.enableGemini)
     this.mobileService = this.createMobileService()
     this.registerEventForwarders()
     void this.taskLanding.reconcile()
@@ -1774,7 +1767,7 @@ export class HostServices {
     this.taskUsage.stop()
     this.codexLimits.stop()
     this.claudeLimits.stop()
-    this.agyLimits.stop()
+    this.agyLimits.setEnabled(false)
     this.missingFoldersUnsub?.()
     this.missingFolders.stop()
     this.taskDiffs.stop()
@@ -3232,6 +3225,7 @@ export class HostServices {
   private applyConfig(patch: Partial<AppConfig>): void {
     const retention = this.config.doneRetentionDays
     this.config = { ...this.config, ...patch }
+    this.agyLimits.setEnabled(!this.isServer && this.config.enableGemini)
     if (this.config.doneRetentionDays !== retention) this.scheduleDonePrune(0)
     this.storage.saveConfig(this.config)
     setPortableNodeDir(this.config.portableNodeDir)

@@ -88,14 +88,14 @@ export interface AgyProbeOptions {
 
 /**
  * One read of the login and its quota from two short-lived `agy` commands, for
- * the status bar. Neither sends a prompt, so it spends nothing. Null when there
- * is no login or no quota could be read.
+ * the status bar. Neither sends a prompt, so it spends nothing. Null means unknown login. A known login
+ * still supersedes the old one if the quota command fails.
  */
-export async function probeAgyAccount(options: AgyProbeOptions): Promise<{ account: ChatAccount; usage: ChatUsage } | null> {
+export async function probeAgyAccount(options: AgyProbeOptions): Promise<{ account: ChatAccount; usage: ChatUsage } | 'signed-out' | null> {
   const timeout = options.timeoutMs ?? 30_000
   const run = options.run ?? ((file: string, args: string[]) => new Promise<string>((resolve, reject) => {
-    execFile(file, args, { cwd: os.homedir(), env: options.env, timeout, windowsHide: true, maxBuffer: 1024 * 1024 }, (err, stdout) => {
-      if (err) reject(err)
+    execFile(file, args, { cwd: os.homedir(), env: options.env, timeout, windowsHide: true, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) reject(Object.assign(err, { stdout, stderr }))
       else resolve(String(stdout))
     })
   }))
@@ -103,14 +103,27 @@ export async function probeAgyAccount(options: AgyProbeOptions): Promise<{ accou
     const { file, args: argv } = options.wrap ? options.wrap(options.executable, args) : { file: options.executable, args }
     return run(file, argv)
   }
+  let status: string
   try {
-    const account = agyAccount(await call(['login', '--status']))
-    if (!account) return null
-    const usage = agyUsage(await call(['usage', '--json']))
-    return usage.fiveHour || usage.sevenDay ? { account, usage } : null
+    status = await call(['login', '--status'])
   } catch (err) {
-    // Signed out (`login --status` exits 1), no such subcommand in an older agy, or a timeout.
-    options.log(`agyLimits probe failed: ${err instanceof Error ? err.message : String(err)}`)
+    // Signed-out status exits 1. An arbitrary command failure is inconclusive.
+    const failure = obj(err)
+    if (failure?.code === 1 && signedOut(`${failure.stdout ?? ''}\n${failure.stderr ?? ''}`)) return 'signed-out'
+    options.log(`agyLimits status failed: ${err instanceof Error ? err.message : String(err)}`)
     return null
   }
+  if (signedOut(status)) return 'signed-out'
+  const account = agyAccount(status)
+  if (!account) return null
+  try {
+    return { account, usage: agyUsage(await call(['usage', '--json'])) }
+  } catch (err) {
+    options.log(`agyLimits usage failed: ${err instanceof Error ? err.message : String(err)}`)
+    return { account, usage: {} }
+  }
+}
+
+function signedOut(status: string): boolean {
+  return /^\s*(?:not signed in|not logged in|signed out)\b/im.test(status)
 }
