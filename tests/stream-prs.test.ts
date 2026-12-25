@@ -56,7 +56,7 @@ describe('finding a stream\'s PR', () => {
 })
 
 /** A repo `me/app` forked from `up/app`, whose stream `main` holds PR 9's head. */
-function rig(options: { rollup: () => unknown[]; list?: () => unknown[]; gh?: (args: readonly string[]) => GhResult | null; git?: (args: readonly string[]) => string | null }) {
+function rig(options: { rollup: () => unknown[]; list?: () => unknown[]; gh?: (args: readonly string[]) => GhResult | Promise<GhResult> | null; git?: (args: readonly string[]) => string | null }) {
   let clock = NOW
   const calls: string[] = []
   const project = projectWith([{ id: 'main', name: 'main', isMain: true, tasks: [] }])
@@ -241,6 +241,31 @@ describe('every open PR', () => {
     // The next look keeps what was found instead of falling back to "not compared".
     await prs.refresh('p1')
     expect(other().uncompared).toBeFalsy()
+  })
+
+  it('isolates pending comparisons across listings and accepts a newer head from a fresh view', async () => {
+    let head = 'old'
+    const views: ((answer: GhResult) => void)[] = []
+    const { prs } = rig({
+      rollup: () => [],
+      gh: args => args[1] === 'view' ? new Promise<GhResult>(resolve => views.push(resolve)) : me(args),
+      list: () => [listed(8, 'zoe', '', { headRefOid: head, statusCheckRollup: undefined })]
+    })
+    const answer = (headRefOid: string): GhResult => ({
+      ok: true, stdout: JSON.stringify({ headRefOid, statusCheckRollup: [run('COMPLETED', 'SUCCESS')] })
+    })
+    await prs.refresh('p1')
+    const old = prs.compare('p1', 'up/app#8')
+    head = 'current'
+    await prs.refresh('p1')
+    const current = prs.compare('p1', 'up/app#8')
+    views[0](answer('old'))
+    expect((await old).all![0]).toMatchObject({ headSha: 'current', uncompared: true })
+    const duplicate = prs.compare('p1', 'up/app#8')
+    expect(views).toHaveLength(2)
+    views[1](answer('newer'))
+    await Promise.all([current, duplicate])
+    expect(prs.get('p1').all![0]).toMatchObject({ headSha: 'newer', ci: 'passed' })
   })
 
   it('lists them without checks when GitHub can\'t answer both at once, and loads one\'s when asked', async () => {

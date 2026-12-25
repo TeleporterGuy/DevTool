@@ -117,6 +117,19 @@ describe('comparing with the base commit', () => {
     expect(result).toMatchObject({ ci: 'new', jobs: [{ newCount: 1 }] })
   })
 
+  it('requires both logs for a matching step and retries transient failures', async () => {
+    for (const [prLog, baseLog] of [[null, ''], ['', null], [null, null]] as const) {
+      const gh = fakeGh({ pr: [{ id: 1, name: 'ubuntu', log: prLog }], base: [{ id: 11, name: 'ubuntu', log: baseLog }] })
+      expect(await compare(gh, [check('ubuntu', 1)])).toMatchObject({ ci: 'unknown', retry: false })
+    }
+    const gh = fakeGh({ pr: [{ id: 1, name: 'ubuntu' }], base: [{ id: 11, name: 'ubuntu' }] })
+    for (const id of [1, 11]) {
+      const flaky: GhRunner = { run: args => args[1].endsWith(`/jobs/${id}/logs`)
+        ? Promise.resolve({ ok: false, failure: 'timeout', error: 'slow' }) : gh.run(args) }
+      expect(await compare(flaky, [check('ubuntu', 1)])).toMatchObject({ ci: 'unknown', retry: true })
+    }
+  })
+
   it('compares by step when the log names no tests', async () => {
     const typecheck = (base: string) => compare(fakeGh({
       pr: [{ id: 1, name: 'ubuntu', step: 'Typecheck', log: 'error TS1' }],
