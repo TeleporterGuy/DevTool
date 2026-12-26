@@ -39,7 +39,7 @@ If “an AI CLI with the developer’s credentials, on company source” is alre
 | **Local** process or another user on the same machine | Hook POSTs need a per-process token, but the server is still plaintext HTTP on `127.0.0.1`. Config/scrollback are plaintext. |
 | Process on an **SSH remote** (shared Linux box) | Hook port is reverse-forwarded (`ssh -R`). Inbox POSTs need the process token. Pi extension lives under `$HOME/.devtool-remote/`. |
 | **Network** MITM on first SSH connect | `StrictHostKeyChecking=accept-new` trusts the first host key it sees. |
-| **Supply chain / stale Chromium** | Keep Electron on a supported line (now **43.6.0**). Windows `DevTool.exe` is still **unsigned**. |
+| **Supply chain / stale Chromium** | Keep Electron on a supported line (now **45.8.2**). Windows `DevTool.exe` is still **unsigned**. |
 | The **agent itself** | By design it can read `.env`, run commands, and `git push`. Policy problem, not a missing `if`. |
 
 Out of scope for this snapshot: a full dependency CVE dump, physical theft of an unlocked laptop (same as any editor), and “make Pi unable to see the repo.”
