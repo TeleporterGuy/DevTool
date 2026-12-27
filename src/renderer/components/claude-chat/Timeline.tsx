@@ -171,10 +171,11 @@ function BashRow({ item }: { item: ChatBashItem }): React.ReactElement {
   )
 }
 
+/** Tinted, with a solid edge, so your own messages stand out when scrolling a long chat. */
 function UserMessage({ item }: { item: Extract<ChatItem, { kind: 'user' }> }): React.ReactElement {
   return (
     <div className={`mt-3 first:mt-0 flex gap-2 ${item.queued ? 'opacity-60' : ''}`} data-chat-item={item.id}>
-      <div className="flex-1 min-w-0 rounded-lg bg-surface-2 border-[0.5px] border-border px-3 py-2 text-base text-text whitespace-pre-wrap break-words">
+      <div className="flex-1 min-w-0 rounded-lg bg-user-msg border border-user-msg-line border-l-4 border-l-info px-3 py-2 text-base text-text whitespace-pre-wrap break-words">
         {item.text || (item.images > 0 ? '' : ' ')}
         {item.pictures && item.pictures.length > 0 && (
           <ToolImages images={item.pictures} className={item.text ? 'mt-2' : ''} />
