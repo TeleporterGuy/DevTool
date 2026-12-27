@@ -6,8 +6,8 @@ import type { Project, ProjectsData, RevisionSaveResult } from './types'
  * so the renderer runs one compare-and-swap client per source and a save goes to
  * one store only (plan step 0 note 3): a refusal replays only that source's slice.
  *
- * - The local slice is the projects without `host`, plus `tags`, `projectOrder`
- *   and `pinnedItems` (which may name server projects too).
+ * - The local slice is the projects without `host`, plus `tags`, `projectOrder`,
+ *   `pinnedItems` and `taskFolders` (which may name server projects' too).
  * - A server's slice is that server's projects, each with `host` set to its id.
  *   The other fields are empty: the server keeps its own, which a desktop never sends.
  */
@@ -52,7 +52,8 @@ export function sliceOf(data: ProjectsData, source: string): ProjectsData {
       projects: data.projects.filter(p => !p.host),
       tags: data.tags ?? [],
       projectOrder: data.projectOrder ?? [],
-      pinnedItems: data.pinnedItems ?? []
+      pinnedItems: data.pinnedItems ?? [],
+      ...(data.taskFolders ? { taskFolders: data.taskFolders } : {})
     }
   }
   return { projects: data.projects.filter(p => p.host === source), tags: [], projectOrder: [], pinnedItems: [] }
@@ -66,7 +67,8 @@ export function withSlice(data: ProjectsData, source: string, slice: ProjectsDat
       projects: [...slice.projects.filter(p => !p.host), ...data.projects.filter(p => p.host)],
       tags: slice.tags ?? [],
       projectOrder: slice.projectOrder ?? [],
-      pinnedItems: slice.pinnedItems ?? []
+      pinnedItems: slice.pinnedItems ?? [],
+      taskFolders: slice.taskFolders
     }
   }
   return {

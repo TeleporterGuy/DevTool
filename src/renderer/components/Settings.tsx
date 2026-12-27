@@ -734,6 +734,17 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
                 />
                 <HelperText>By project puts each tab's tasks under a header per project, pinned projects first. The button beside the tabs switches it too.</HelperText>
               </SetBlock>
+              <SetBlock label="Rows">
+                <SegCtl
+                  options={[
+                    { value: 'project-first', label: 'Project first' },
+                    { value: 'one-line', label: 'One line' }
+                  ] as const}
+                  value={config.inboxRow}
+                  onChange={(inboxRow) => updateConfig({ inboxRow })}
+                />
+                <HelperText>One line fits about twice as many tasks, but cuts long titles. Hover a task for the rest.</HelperText>
+              </SetBlock>
             </FormGroup>
 
             <Group>

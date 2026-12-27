@@ -51,7 +51,7 @@ import {
 import { removeTaskView, selectNewTaskView } from './viewState'
 import { reportRefusedWorkspaceDelete } from './useProjects'
 import { resolveLandingTaskId } from '../taskNavigation'
-import { renameTaskIfStill } from '../../../shared/task-name'
+import { markAutoTitle, renameTaskIfStill } from '../../../shared/task-name'
 import { refuseWhileMoving } from '../../projectMoves'
 
 /** A reopened stream's worktree came back, but its setup failed or waits for approval. */
@@ -222,10 +222,11 @@ export function useTasks(
   }, [confirmDiscardDirty, mutateProjects, updateWindowViewState])
 
   const renameTask = useCallback((projectId: string, taskId: string, name: string) => {
-    mutateProjects(prev => mapTask(prev, projectId, taskId, task => ({ ...task, name })))
+    mutateProjects(prev => mapTask(prev, projectId, taskId, ({ autoTitle: _auto, ...task }) => ({ ...task, name })))
   }, [mutateProjects])
 
   const titleTaskFromPrompt = useCallback((taskId: string, from: string, prompt: string) => {
+    mutateProjects(prev => markAutoTitle(prev, taskId, from))
     void window.api.taskNameSuggest(prompt).then((name) => {
       if (name) mutateProjects(prev => renameTaskIfStill(prev, taskId, from, name))
     }, () => {})

@@ -272,6 +272,12 @@ export interface Task {
   id: string
   name: string
   /**
+   * The name DevTool gave the task from its first prompt. While it is still the
+   * task's name, main retitles the task once from the conversation, after the
+   * agent's first answer (`main/task-titles.ts`), and drops this.
+   */
+  autoTitle?: string
+  /**
    * The agent (or terminal) tab the task is about. Absent while the task has no tab
    * yet (a new task on its prompt box) or holds neither an agent nor a terminal.
    */
@@ -921,6 +927,17 @@ export interface ProjectsData {
   tags: Tag[]
   projectOrder: string[]
   pinnedItems: PinnedItem[]
+  /** The Inbox column's folders, in order (`shared/task-folders.ts`). */
+  taskFolders?: TaskFolder[]
+}
+
+/** A folder in the Inbox column. Its tasks stay in it whatever state they are in. */
+export interface TaskFolder {
+  id: string
+  name: string
+  /** Tasks of any project, server projects included. */
+  taskIds: string[]
+  collapsed?: true
 }
 
 /**
@@ -1095,6 +1112,8 @@ export interface AppConfig {
   lastTaskId: string | null
   /** The inbox column's rows by status (Needs you, Answered…), or under a heading per project. */
   inboxLayout: 'flat' | 'grouped'
+  /** An inbox row: project above the title, or everything on one line. */
+  inboxRow: 'project-first' | 'one-line'
   /** A project's tile beside its name in the sidebar and the task header. */
   showProjectIcons: boolean
   /**
@@ -1430,6 +1449,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   lastProjectId: null,
   lastTaskId: null,
   inboxLayout: 'flat',
+  inboxRow: 'project-first',
   showProjectIcons: false,
   mainTaskWorktrees: false,
   mainTaskWorktreesAsked: true,

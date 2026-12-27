@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, MoreHorizontal, Play } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { agentOfTab, AI_TAB_META, chatTabTypeFor, isChatTabType, pinnedItemKey } from '../../shared/types'
+import { openTaskTitles } from '../taskTitles'
 import type { PinnedItem, Project, Stream, Task } from '../../shared/types'
 import { ContextMenu, type ContextMenuItem } from './ui'
 import type { MenuAnchor } from '../hooks/useMenuPosition'
@@ -159,6 +160,7 @@ export default function TaskHeader({
     const runEntry = taskRunMenuEntry(project, stream, task, streamRuns, { x: menu.x, y: menu.y })
     if (runEntry) items.push({ label: runEntry.label, hint: runEntry.hint, dividerBefore: items.length > 0, onSelect: runEntry.onSelect })
     items.push({ label: 'Rename', dividerBefore: items.length > 0, onSelect: () => setRenaming(task.name) })
+    if (agentTab) items.push({ label: 'New title…', onSelect: () => openTaskTitles({ x: menu.x, y: menu.y, projectId: project.id, taskId: task.id }) })
     const pin: PinnedItem = { type: 'task', projectId: project.id, streamId: stream?.id ?? '', taskId: task.id }
     const pinned = (pinnedItems ?? []).some(item => pinnedItemKey(item) === pinnedItemKey(pin))
     items.push({ label: pinned ? 'Unpin' : 'Pin', onSelect: () => togglePinnedItem(pin) })

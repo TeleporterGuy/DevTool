@@ -111,7 +111,8 @@ export const projectsData = v.object({
   projects: v.array(projectShape),
   tags: v.optional(v.array(v.plainObject())),
   projectOrder: v.optional(stringList),
-  pinnedItems: v.optional(v.array(v.plainObject()))
+  pinnedItems: v.optional(v.array(v.plainObject())),
+  taskFolders: v.optional(v.array(v.plainObject()))
 }, 'passthrough') as unknown as Validator<ProjectsData>
 
 /** A server's slice as a desktop saves it: its projects only (shared/projects-sources.ts). */

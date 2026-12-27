@@ -47,8 +47,54 @@ export function renameTaskIfStill(data: ProjectsData, taskId: string, from: stri
     mapTaskInProject(project, taskId, (task) => {
       if (task.name !== from || task.name === name) return task
       changed = true
-      return { ...task, name }
+      // Still DevTool's own title: it may be improved once more after the first answer.
+      return { ...task, name, ...(task.autoTitle === from ? { autoTitle: name } : {}) }
     })
   )
   return changed ? { ...data, projects } : data
 }
+
+/** Remember that `name` is DevTool's own title for the task, not one a person or an agent chose. */
+export function markAutoTitle(data: ProjectsData, taskId: string, name: string): ProjectsData {
+  return mapNamedTask(data, taskId, (task) => (task.name === name && task.autoTitle !== name ? { ...task, autoTitle: name } : task))
+}
+
+/** The one retitle after the first answer: `title` replaces DevTool's own, and the task is left alone from then on. */
+export function settleAutoTitle(data: ProjectsData, taskId: string, title: string): ProjectsData {
+  return mapNamedTask(data, taskId, (task) => {
+    if (task.autoTitle === undefined) return task
+    const { autoTitle, ...rest } = task
+    return autoTitle === task.name ? { ...rest, name: title } : rest
+  })
+}
+
+function mapNamedTask(data: ProjectsData, taskId: string, map: (task: Task) => Task): ProjectsData {
+  let changed = false
+  const projects = data.projects.map((project) =>
+    mapTaskInProject(project, taskId, (task) => {
+      const next = map(task)
+      if (next !== task) changed = true
+      return next
+    })
+  )
+  return changed ? { ...data, projects } : data
+}
+
+/** How many titles "New title" offers. */
+export const TASK_TITLE_CHOICES = 3
+
+/** A model's reply as titles to pick from: one a line, numbering dropped, no repeats and not the name it has. */
+export function parseTaskTitles(raw: string, current: string): string[] {
+  const seen = new Set([current.trim().toLowerCase()])
+  const titles: string[] = []
+  for (const line of raw.split('\n')) {
+    const title = cleanTaskTitle(line.replace(/^\s*(?:\d+[.)]|[-•*])\s+/, ''))
+    if (!title || seen.has(title.toLowerCase())) continue
+    seen.add(title.toLowerCase())
+    titles.push(title)
+  }
+  return titles.slice(0, TASK_TITLE_CHOICES)
+}
+
+/** What "New title" answers. */
+export type TaskTitlesResult = { ok: true; titles: string[] } | { ok: false; error: string }

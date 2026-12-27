@@ -46,6 +46,7 @@ import type {
   WorktreeSetupOfferAnswer,
   HostTabStatus
 } from '../shared/types'
+import type { TaskTitlesResult } from '../shared/task-name'
 import type { ArchivedStream, ArchivedTask, ProjectArchive } from '../shared/archive'
 import type { CondaListResult } from '../shared/conda'
 import type { NotebookKernelCondaOverride, NotebookKernelEvent } from '../shared/notebook'
@@ -616,6 +617,9 @@ const api = {
   /** A short title for a task's first prompt, or null when none could be had (main's `task-namer.ts`). */
   taskNameSuggest: (prompt: string): Promise<string | null> =>
     ipcRenderer.invoke('task-name-suggest', prompt),
+  /** Titles to pick from for a task, from its conversation so far. */
+  taskTitleChoices: (projectId: string, taskId: string): Promise<TaskTitlesResult> =>
+    ipcRenderer.invoke('task-title-choices', projectId, taskId),
 
   // Secrets agents ask for (`request_secret`). No channel ever returns a value to a window.
   secretRequestsGet: (): Promise<SecretRequest[]> => ipcRenderer.invoke('secret-requests-get'),

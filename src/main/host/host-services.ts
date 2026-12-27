@@ -157,9 +157,10 @@ import { agentModeFor, delegatedPermissions, delegatedMode, handleMcpMessage, li
 import { autopilotActive, autopilotSupported, stoppedAutopilot } from '../../shared/autopilot'
 import { statusTabs, taskStatus } from '../../shared/inbox-state'
 import { HOOK_TAB_ID_HEADER, HOOK_TOKEN_HEADER } from '../../shared/hook-protocol'
-import { suggestTaskName } from '../task-namer'
+import { improveTaskTitle, suggestTaskName, suggestTaskTitles, type TaskNamerDeps } from '../task-namer'
+import { TaskTitles } from '../task-titles'
 import { suggestRunCommands, type RunCommandSuggestResult, type SuggestedRunCommand } from '../run-command-suggester'
-import { renameTaskIfStill, shouldSuggestTaskName } from '../../shared/task-name'
+import { markAutoTitle, renameTaskIfStill, shouldSuggestTaskName } from '../../shared/task-name'
 import { registerTaskNameHandlers } from '../ipc/task-names'
 import { registerTokenUsageHandlers } from '../ipc/token-usage'
 import { TokenUsageIndex } from '../token-usage-index'
@@ -429,6 +430,7 @@ export class HostServices {
   /** Autopilot tasks, from their first turn to Done (desk redesign decision 7). */
   private readonly autopilot: AutopilotRunner
   private readonly delegation: DelegationDelivery
+  private readonly taskTitles: TaskTitles
   private readonly notesStore: RevisionStore<NotesRecord>
   private config: AppConfig
   private readonly env: HostEnv
@@ -682,6 +684,18 @@ export class HostServices {
         lastReply: async (project, task, tab) =>
           (await this.fullLastReply(tab, taskDirectory(project, task))) ?? this.activityRegistry.getActivity(tab.id)?.lastAnswer ?? null
       },
+      log: (message) => this.logDebug(message)
+    })
+    this.taskTitles = new TaskTitles({
+      peek: () => this.projectsStore.peek(),
+      commit: (data) => { this.commitProjects(data) },
+      chatItems: (tabId) => this.chatManager.snapshot(tabId)?.state.items ?? null,
+      transcript: readLocalTranscript,
+      activityOf: (tabId) => this.activityRegistry.getActivity(tabId),
+      redact: (text) => redactDeep(text, this.secretRequests.redactionList()),
+      unavailable: () => (!this.isServer && !this.config.enableClaude ? 'Claude is turned off in Settings' : null),
+      suggest: (current, conversation) => suggestTaskTitles(current, conversation, this.taskNamerDeps()),
+      improve: (current, conversation) => improveTaskTitle(current, conversation, this.taskNamerDeps()),
       log: (message) => this.logDebug(message)
     })
     this.delegation = new DelegationDelivery({
@@ -2759,6 +2773,7 @@ export class HostServices {
     this.dispatchHook(endpoint, tabId, body)
     this.finishedMarks.hook(tabId, body)
     this.logBackgroundFlip(tabId, event, before, (prior?.subagents ?? 0) + (prior?.background ?? 0) > 0)
+    if (endpoint === 'stopped') void this.taskTitles.turnEnded(tabId)
   }
 
   /**
@@ -2835,11 +2850,15 @@ export class HostServices {
   /** A short title for a task's first prompt from the user's `claude`; null when Claude is off. */
   private suggestTaskName(prompt: string): Promise<string | null> {
     if (!this.isServer && !this.config.enableClaude) return Promise.resolve(null)
-    return suggestTaskName(prompt, {
+    return suggestTaskName(prompt, this.taskNamerDeps())
+  }
+
+  private taskNamerDeps(): TaskNamerDeps {
+    return {
       executable: () => resolveAgentCommand(agentCommandOverride('claude', this.config).trim() || 'claude'),
       env: () => getShellEnv(),
       log: (message) => this.logDebug(message)
-    })
+    }
   }
 
   /**
@@ -2876,6 +2895,8 @@ export class HostServices {
     const task = findTaskInProject(project, taskId)
     if (!task || !shouldSuggestTaskName(task)) return
     const from = task.name
+    const marked = markAutoTitle(this.projectsStore.peek(), taskId, from)
+    if (marked !== this.projectsStore.peek()) this.commitProjects(marked)
     void this.suggestTaskName(prompt).then((name) => {
       if (!name) return
       const data = this.projectsStore.peek()
@@ -3124,7 +3145,10 @@ export class HostServices {
       },
       run: (projectId, scheduleId) => this.runScheduleNow(projectId, scheduleId)
     })
-    registerTaskNameHandlers(ipc, { suggest: (prompt) => this.suggestTaskName(prompt) })
+    registerTaskNameHandlers(ipc, {
+      suggest: (prompt) => this.suggestTaskName(prompt),
+      titles: (projectId, taskId) => this.taskTitles.choices(projectId, taskId)
+    })
     registerSecretHandlers(ipc, {
       requests: { list: () => this.allSecretRequests(), answer: (id, answer) => this.secretRequests.answer(id, answer) }
     })

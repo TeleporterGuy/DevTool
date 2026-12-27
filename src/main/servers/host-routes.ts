@@ -261,6 +261,8 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   'output-style-set': 'local',
   // a task's title from its first prompt (ipc/task-names.ts): this desktop's claude names it
   'task-name-suggest': 'local',
+  // titles from its conversation: the host that has the agent's session
+  'task-title-choices': project0,
   // an agent's request_secret prompts (ipc/secrets.ts): this desktop's list already holds its servers'
   // (DesktopRouting folds them in); an answer goes to the host of the request's tab (the third argument).
   'secret-requests-get': 'local',

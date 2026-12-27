@@ -1,4 +1,6 @@
 // src/renderer/palette/sources/commands.ts
+import { taskAgentTab } from '../../components/taskHeaderState'
+import { openTaskTitles } from '../../taskTitles'
 import { commandRegistry } from '../CommandRegistry'
 import type { AppCtx } from '../types'
 import { getPaletteReturnFocus, paletteEvents } from '../paletteEvents'
@@ -287,6 +289,20 @@ commandRegistry.register({
   run: ctx => {
     const { project, isPinned } = currentPinTargets(ctx.actions)
     if (project && isPinned(project)) ctx.actions.togglePinnedItem(project)
+  }
+})
+
+commandRegistry.register({
+  id: 'cmd.newTaskTitle',
+  title: 'New Title for Current Task',
+  aliases: ['regenerate title', 'rename task'],
+  when: ctx => !!ctx.actions.selectedTask && !!taskAgentTab(ctx.actions.selectedTask),
+  run: ctx => {
+    const { task } = currentPinTargets(ctx.actions)
+    if (task?.type !== 'task') return
+    // Under the task's row, or near the top when it isn't listed.
+    const row = document.querySelector(`[data-testid="desk-row"][data-task-id="${task.taskId}"]`)?.getBoundingClientRect()
+    openTaskTitles({ x: row ? row.left + 24 : 120, y: row ? row.bottom : 80, projectId: task.projectId, taskId: task.taskId })
   }
 })
 

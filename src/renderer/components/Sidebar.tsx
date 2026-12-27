@@ -20,6 +20,7 @@ import { useMissingProjectDirs } from '../hooks/useMissingProjectDirs'
 import { paletteEvents, type NewTaskFormRequest } from '../palette/paletteEvents'
 import type { SidebarContextMenuState } from './sidebar/SidebarContextMenu'
 import { useStreamAheadPolling } from '../taskLanding'
+import TaskTitleMenu from './TaskTitleMenu'
 import SidebarContextMenu from './sidebar/SidebarContextMenu'
 import { useCloseTask } from './sidebar/useCloseTask'
 import { useCloseStream } from './sidebar/useCloseStream'
@@ -293,6 +294,8 @@ export default function Sidebar(): React.ReactElement {
         beginEdit={beginEdit}
         isPinned={isPinned}
       />
+
+      <TaskTitleMenu />
 
       <ServerNotices onOpenSettings={(tab) => { setSettingsTab(tab); setSettingsOpen(true) }} />
 
