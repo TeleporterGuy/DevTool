@@ -120,7 +120,7 @@ export default function TaskPromptBox({ project, taskId, taskName, projectDir, v
     if (shouldNameTask(taskName)) {
       const placeholder = taskNameFromPrompt(text)
       renameTask(project.id, taskId, placeholder)
-      titleTaskFromPrompt(taskId, placeholder, text)
+      titleTaskFromPrompt(taskId, placeholder, text, agent)
     }
     updateConfig({ promptBoxAgent: agent, ...(takesMode ? rememberModePatch(family, currentMode) : {}), ...(isCodexAgent(agent) ? codex.remember() : {}) })
     setDraft('')

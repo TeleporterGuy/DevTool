@@ -92,7 +92,7 @@ import { MobileMoveFeed } from '../mobile/moves'
 import { moveStreamKinds } from './link/move-streams'
 import type { StreamHandler } from './link/stream'
 import { detectAgentClis } from '../agent-clis'
-import { CHAT_TAB_LABEL, chatTabAgent, chatTabTypeFor, isChatTabType, isRemoteProject, isShellCommandProject, type AiTabType, type TaskForkResult } from '../../shared/types'
+import { agentOfTab, CHAT_TAB_LABEL, chatTabAgent, chatTabTypeFor, isChatTabType, isRemoteProject, isShellCommandProject, type AiTabType, type TaskForkResult } from '../../shared/types'
 import {
   archiveTasksInData, archivedTabIds, archivedTaskEntry, doneRetentionCutoff, pruneArchive, syncArchiveCounts, vanishedProjectIds, withArchivedStream,
   withArchivedTasks, type ProjectArchive
@@ -700,9 +700,8 @@ export class HostServices {
       transcript: readLocalTranscript,
       activityOf: (tabId) => this.activityRegistry.getActivity(tabId),
       redact: (text) => redactDeep(text, this.secretRequests.redactionList()),
-      unavailable: () => (!this.isServer && !this.config.enableClaude ? 'Claude is turned off in Settings' : null),
-      suggest: (current, conversation) => suggestTaskTitles(current, conversation, this.taskNamerDeps()),
-      improve: (current, conversation) => improveTaskTitle(current, conversation, this.taskNamerDeps()),
+      suggest: (current, conversation, agent) => suggestTaskTitles(current, conversation, this.taskNamerDeps(agent)),
+      improve: (current, conversation, agent) => improveTaskTitle(current, conversation, this.taskNamerDeps(agent)),
       log: (message) => this.logDebug(message)
     })
     this.delegation = new DelegationDelivery({
@@ -1690,6 +1689,16 @@ export class HostServices {
     return { project, task, tab }
   }
 
+  private agentEnabled(agent: AiTabType): boolean {
+    if (this.isServer) return true
+    switch (agent) {
+      case 'claude': return this.config.enableClaude
+      case 'codex': return this.config.enableCodex
+      case 'pi': return this.config.enablePi
+      case 'gemini': return this.config.enableGemini
+    }
+  }
+
   /**
    * The agents a phone's New task can start here (§4.4 `agents`): the one the
    * prompt boxes last started first, then the others turned on. A server has no
@@ -1699,7 +1708,7 @@ export class HostServices {
     const all: TaskNewAgent[] = ['claude', 'codex', 'gemini', 'pi']
     const on = (agent: TaskNewAgent): boolean => {
       if (this.isServer) return agent === 'claude' || !!findAgentCli(agentCommandFor(agent, this.config), getShellEnv())
-      return agent === 'claude' ? this.config.enableClaude : agent === 'codex' ? this.config.enableCodex : agent === 'gemini' ? this.config.enableGemini : this.config.enablePi
+      return this.agentEnabled(agent)
     }
     const last = this.config.promptBoxAgent.replace(/-chat$/, '') as TaskNewAgent
     const ordered = all.includes(last) ? [last, ...all.filter(a => a !== last)] : all
@@ -2876,15 +2885,14 @@ export class HostServices {
     return { rows: this.tokenUsage.rowsFor(roots, others), scannedAt: this.tokenUsage.scannedAt }
   }
 
-  /** A short title for a task's first prompt from the user's `claude`; null when Claude is off. */
-  private suggestTaskName(prompt: string): Promise<string | null> {
-    if (!this.isServer && !this.config.enableClaude) return Promise.resolve(null)
-    return suggestTaskName(prompt, this.taskNamerDeps())
+  private suggestTaskName(prompt: string, agent: AiTabType | null): Promise<string | null> {
+    return suggestTaskName(redactDeep(prompt, this.secretRequests.redactionList()), this.taskNamerDeps(agent))
   }
 
-  private taskNamerDeps(): TaskNamerDeps {
+  private taskNamerDeps(agent: AiTabType | null): TaskNamerDeps {
     return {
-      executable: () => resolveAgentCommand(agentCommandOverride('claude', this.config).trim() || 'claude'),
+      agent: agent && this.agentEnabled(agent) ? agent : null,
+      executable: () => agent && findAgentCli(agentCommandFor(agent, this.config), getShellEnv()),
       env: () => getShellEnv(),
       log: (message) => this.logDebug(message)
     }
@@ -2926,7 +2934,9 @@ export class HostServices {
     const from = task.name
     const marked = markAutoTitle(this.projectsStore.peek(), taskId, from)
     if (marked !== this.projectsStore.peek()) this.commitProjects(marked)
-    void this.suggestTaskName(prompt).then((name) => {
+    const tabs = taskTabs(task)
+    const tab = tabs.find(t => t.id === task.mainTabId) ?? tabs.find(t => agentOfTab(t.type))
+    void this.suggestTaskName(prompt, tab ? agentOfTab(tab.type) : null).then((name) => {
       if (!name) return
       const data = this.projectsStore.peek()
       const next = renameTaskIfStill(data, taskId, from, name)
@@ -3175,7 +3185,7 @@ export class HostServices {
       run: (projectId, scheduleId) => this.runScheduleNow(projectId, scheduleId)
     })
     registerTaskNameHandlers(ipc, {
-      suggest: (prompt) => this.suggestTaskName(prompt),
+      suggest: (prompt, agent) => this.suggestTaskName(prompt, agent),
       titles: (projectId, taskId) => this.taskTitles.choices(projectId, taskId)
     })
     registerSecretHandlers(ipc, {

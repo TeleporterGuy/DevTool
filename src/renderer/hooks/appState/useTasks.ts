@@ -1,7 +1,7 @@
 import { useCallback, useEffect } from 'react'
 import { v4 as uuid } from 'uuid'
 import { isEphemeralProject } from '../../../shared/types'
-import type { PendingWorktreeSetup, Project, ProjectsData, RunCommand, Stream, Tab, Task, TaskLandingResult, WorkspaceConfig } from '../../../shared/types'
+import type { PendingWorktreeSetup, PromptBoxAgent, Project, ProjectsData, RunCommand, Stream, Tab, Task, TaskLandingResult, WorkspaceConfig } from '../../../shared/types'
 import type { AppStateCore } from './useAppStateCore'
 import {
   findStreamOfTask,
@@ -82,7 +82,7 @@ export interface TasksActions {
    * Ask main for a short title for a task started from `prompt` and rename the task
    * to it, unless it no longer has the name `from` it was given (a rename wins).
    */
-  titleTaskFromPrompt: (taskId: string, from: string, prompt: string) => void
+  titleTaskFromPrompt: (taskId: string, from: string, prompt: string, agent: PromptBoxAgent) => void
   /**
    * Move a task to `toIndex` of stream `toStreamId` (counted without the task).
    * `restart` is for a move into another directory: its sessions are copied
@@ -225,9 +225,9 @@ export function useTasks(
     mutateProjects(prev => mapTask(prev, projectId, taskId, ({ autoTitle: _auto, ...task }) => ({ ...task, name })))
   }, [mutateProjects])
 
-  const titleTaskFromPrompt = useCallback((taskId: string, from: string, prompt: string) => {
+  const titleTaskFromPrompt = useCallback((taskId: string, from: string, prompt: string, agent: PromptBoxAgent) => {
     mutateProjects(prev => markAutoTitle(prev, taskId, from))
-    void window.api.taskNameSuggest(prompt).then((name) => {
+    void window.api.taskNameSuggest(prompt, agent).then((name) => {
       if (name) mutateProjects(prev => renameTaskIfStill(prev, taskId, from, name))
     }, () => {})
   }, [mutateProjects])

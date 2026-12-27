@@ -22,7 +22,6 @@ function setup(initial: ProjectsData, over: Partial<TaskTitlesDeps> = {}) {
     transcript: async () => [],
     activityOf: () => undefined,
     redact: (text) => text.replaceAll('hunter2', '***'),
-    unavailable: () => null,
     suggest: vi.fn(async () => ['Relay drops on sleep']),
     improve: vi.fn(async () => 'Relay drops on sleep'),
     log: () => {},
@@ -79,7 +78,17 @@ describe('TaskTitles', () => {
   it('offers titles from the conversation, secrets masked', async () => {
     const { titles, deps } = setup(data())
     expect(await titles.choices('p', 't')).toEqual({ ok: true, titles: ['Relay drops on sleep'] })
-    expect(deps.suggest).toHaveBeenCalledWith('Old', 'User: Fix it\n\nAgent: The relay drops on sleep. The key is ***.')
+    expect(deps.suggest).toHaveBeenCalledWith('Old', 'User: Fix it\n\nAgent: The relay drops on sleep. The key is ***.', 'claude')
+  })
+
+  it('uses the conversation’s agent for choices and the first answer', async () => {
+    const initial = data({ autoTitle: 'Old' })
+    taskOf(initial).panes[0].tabs = [{ ...tab, type: 'codex-chat' }]
+    const { titles, deps } = setup(initial)
+    await titles.choices('p', 't')
+    await titles.turnEnded('tab')
+    expect(deps.suggest).toHaveBeenCalledWith('Old', expect.any(String), 'codex')
+    expect(deps.improve).toHaveBeenCalledWith('Old', expect.any(String), 'codex')
   })
 
   it('masks a secret that a cut would split', async () => {
@@ -96,9 +105,8 @@ describe('TaskTitles', () => {
   it('reads the transcript when the chat is not running, and says why it cannot', async () => {
     const { titles, deps } = setup(data(), { chatItems: () => null, transcript: async () => [{ type: 'user', message: { content: 'From disk' } }] })
     await titles.choices('p', 't')
-    expect(deps.suggest).toHaveBeenCalledWith('Old', 'User: From disk')
+    expect(deps.suggest).toHaveBeenCalledWith('Old', 'User: From disk', 'claude')
     expect(await setup(data(), { chatItems: () => [] }).titles.choices('p', 't')).toMatchObject({ ok: false })
-    expect(await setup(data(), { unavailable: () => 'Off' }).titles.choices('p', 't')).toEqual({ ok: false, error: 'Off' })
     expect(await titles.choices('p', 'gone')).toMatchObject({ ok: false })
   })
 

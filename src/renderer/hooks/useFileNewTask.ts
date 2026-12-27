@@ -37,7 +37,7 @@ export function useFileNewTask(): (submission: NewTaskSubmission) => Task {
         })
       }
       const task = addTask(target.projectId, name, [tab], streamId, { queued, ...(inStreamFolder ? { sharesStreamWorktree: true } : {}) })
-      titleTaskFromPrompt(task.id, name, start.prompt.text)
+      titleTaskFromPrompt(task.id, name, start.prompt.text, start.agent)
       return task
     }
     let tabs: ReturnType<typeof createTab>[] = []
@@ -55,7 +55,7 @@ export function useFileNewTask(): (submission: NewTaskSubmission) => Task {
         autopilot: { phase: 'judging', loop: newLoop(autopilot.loop, start.prompt.text, start.prompt.mode) },
         ...(ownWorktree ? { ownWorktree: true } : {})
       })
-      titleTaskFromPrompt(task.id, name, start.prompt.text)
+      titleTaskFromPrompt(task.id, name, start.prompt.text, start.agent)
       return task
     } else if (start) {
       const tab = createTab(start.agent)
@@ -76,7 +76,7 @@ export function useFileNewTask(): (submission: NewTaskSubmission) => Task {
         ...(ownWorktree ? { ownWorktree: true } : {}),
         ...(inStreamFolder && !ownWorktree ? { sharesStreamWorktree: true } : {})
       })
-    if (start) titleTaskFromPrompt(task.id, name, start.prompt.text)
+    if (start) titleTaskFromPrompt(task.id, name, start.prompt.text, start.agent)
     return task
   }, [addTask, addTaskInDirectory, titleTaskFromPrompt, updateConfig])
 }

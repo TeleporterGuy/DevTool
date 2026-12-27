@@ -259,7 +259,7 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   'loop-shot-read': task0,
   // the response style (ipc/output-style.ts): a desktop sets it on its servers itself, never routed
   'output-style-set': 'local',
-  // a task's title from its first prompt (ipc/task-names.ts): this desktop's claude names it
+  // a task's title from its first prompt (ipc/task-names.ts): use the desktop's selected agent
   'task-name-suggest': 'local',
   // titles from its conversation: the host that has the agent's session
   'task-title-choices': project0,

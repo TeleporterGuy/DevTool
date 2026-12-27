@@ -5,6 +5,7 @@ import type { StreamRunAction, StreamRunState } from '../shared/stream-run'
 import { contextBridge, ipcRenderer, webFrame } from 'electron'
 import type {
   AppConfig,
+  PromptBoxAgent,
   CommitHistoryResult,
   GitBranchGraph,
   DirectoryEntry,
@@ -615,8 +616,8 @@ const api = {
   // Landing a task's worktree into its stream (main's TaskLandingManager). A stop is also on `Task.landing`.
   /** Close (default): land, stop the task's tabs, remove the worktree and branch, and archive the task (main does). `keepWorktree`: the Land action. */
   /** A short title for a task's first prompt, or null when none could be had (main's `task-namer.ts`). */
-  taskNameSuggest: (prompt: string): Promise<string | null> =>
-    ipcRenderer.invoke('task-name-suggest', prompt),
+  taskNameSuggest: (prompt: string, agent: PromptBoxAgent): Promise<string | null> =>
+    ipcRenderer.invoke('task-name-suggest', prompt, agent),
   /** Titles to pick from for a task, from its conversation so far. */
   taskTitleChoices: (projectId: string, taskId: string): Promise<TaskTitlesResult> =>
     ipcRenderer.invoke('task-title-choices', projectId, taskId),

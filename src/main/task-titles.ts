@@ -1,6 +1,6 @@
 import type { ChatItem } from '../shared/claude-chat'
 import type { AgentActivity } from '../shared/agent-activity'
-import type { Project, ProjectsData, Tab, Task } from '../shared/types'
+import type { AiTabType, Project, ProjectsData, Tab, Task } from '../shared/types'
 import { agentOfTab } from '../shared/types'
 import { statusTabs } from '../shared/inbox-state'
 import { findTaskInProject, taskDirectory, taskTabs } from '../shared/streams'
@@ -81,10 +81,8 @@ export interface TaskTitlesDeps {
   activityOf: (tabId: string) => AgentActivity | null | undefined
   /** Secrets the agent repeated never leave for the namer. */
   redact: (text: string) => string
-  /** Why no title can be had here (Claude turned off), or null. */
-  unavailable: () => string | null
-  suggest: (current: string, conversation: string) => Promise<string[]>
-  improve: (current: string, conversation: string) => Promise<string | null>
+  suggest: (current: string, conversation: string, agent: AiTabType | null) => Promise<string[]>
+  improve: (current: string, conversation: string, agent: AiTabType | null) => Promise<string | null>
   log: (message: string) => void
 }
 
@@ -99,28 +97,26 @@ export class TaskTitles {
   constructor(private readonly deps: TaskTitlesDeps) {}
 
   async choices(projectId: string, taskId: string): Promise<TaskTitlesResult> {
-    const why = this.deps.unavailable()
-    if (why) return { ok: false, error: why }
     const project = this.deps.peek().projects.find(p => p.id === projectId)
     const task = findTaskInProject(project, taskId)
     if (!project || !task) return { ok: false, error: 'The task is gone' }
     const conversation = await this.conversation(project, task)
     if (!conversation) return { ok: false, error: 'Nothing was said in this task yet' }
-    const titles = await this.deps.suggest(task.name, conversation)
-    return titles.length > 0 ? { ok: true, titles } : { ok: false, error: 'Claude gave no usable title' }
+    const titles = await this.deps.suggest(task.name, conversation.text, conversation.agent)
+    return titles.length > 0 ? { ok: true, titles } : { ok: false, error: 'Could not generate a different title' }
   }
 
   /** An agent's turn ended in `tabId`. Failing leaves the mark, so the next answer tries again. */
   async turnEnded(tabId: string): Promise<void> {
     const found = this.findAutoTitled(tabId)
-    if (!found || this.improving.has(found.task.id) || this.deps.unavailable()) return
+    if (!found || this.improving.has(found.task.id)) return
     const { project, task } = found
     this.improving.add(task.id)
     try {
       // A turn that failed or was stopped said nothing to go by: the next one tries.
       const conversation = await this.conversation(project, task, true)
       if (!conversation) return
-      const title = await this.deps.improve(task.name, conversation)
+      const title = await this.deps.improve(task.name, conversation.text, conversation.agent)
       if (!title) return
       const data = this.deps.peek()
       const next = settleAutoTitle(data, task.id, title)
@@ -143,17 +139,17 @@ export class TaskTitles {
     return null
   }
 
-  private async conversation(project: Project, task: Task, answered = false): Promise<string> {
+  private async conversation(project: Project, task: Task, answered = false): Promise<{ text: string; agent: AiTabType | null } | null> {
     const tabs = taskTabs(task).filter(tab => agentOfTab(tab.type) !== null)
     // The task's main agent first; a second one only when that said nothing.
     const ordered = [...tabs.filter(tab => tab.id === task.mainTabId), ...tabs.filter(tab => tab.id !== task.mainTabId)]
     for (const tab of ordered) {
       const said = await this.said(project, task, tab)
-      if (answered ? said.some(message => message.who === 'agent') : said.length > 0) return this.digest(said)
+      if (answered ? said.some(message => message.who === 'agent') : said.length > 0) return { text: this.digest(said), agent: agentOfTab(tab.type) }
     }
     // A task whose agent isn't running and whose session can't be read here: its last answer beats nothing.
     const preview = task.inbox?.preview
-    return preview ? this.digest([{ who: 'agent', text: preview }]) : ''
+    return preview ? { text: this.digest([{ who: 'agent', text: preview }]), agent: null } : null
   }
 
   /** Masked before it is cut: half a secret at a cut would no longer be recognised. */
