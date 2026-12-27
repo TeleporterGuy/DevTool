@@ -22,6 +22,8 @@ final class AppModel {
     var pinError: String?
     /// A failed Snooze or Mark read/unread (§8.11); `RootView` shows it and clears it.
     var triageError: String?
+    /// A failed folder change (§8.35); `RootView` shows it and clears it.
+    var folderError: String?
     /// A failed queue change or Run now (§8.16); `RootView` shows it and clears it.
     var queueError: String?
     /// Queued prompts whose Run now is in flight (`desktopId/itemId`).
@@ -313,6 +315,166 @@ final class AppModel {
         guard var inbox = inboxes[desktopId], inbox.isPinned(pin) != pinned else { return }
         if pinned { inbox.pinned.append(pin) } else { inbox.pinned.removeAll { $0.key == pin.key } }
         inboxes[desktopId] = inbox
+    }
+
+    // MARK: - Inbox folders (§8.35)
+
+    /// The hosts that keep folders, desktops before servers.
+    private var folderHosts: [DesktopRecord] {
+        let able = desktops.filter { supports(DesktopFeature.folders, on: $0.id) }
+        return able.filter { !$0.isServer } + able.filter(\.isServer)
+    }
+
+    /// Every host's folders, in the order the Inbox shows them.
+    func inboxFolders() -> [(desktopId: String, folder: InboxFolder)] {
+        folderHosts.flatMap { host in (inboxes[host.id]?.folders ?? []).map { (host.id, $0) } }
+    }
+
+    /// The hosts whose folders can hold a task: a desktop's task goes in that
+    /// desktop's. A server's goes in a desktop's too, where its row shows on
+    /// the desktop; in the server's own only while no paired desktop keeps
+    /// folders, or when it already has some.
+    private func folderHosts(for taskHost: String) -> [String] {
+        guard isServer(taskHost) else {
+            return supports(DesktopFeature.folders, on: taskHost) ? [taskHost] : []
+        }
+        let desktops = folderHosts.filter { !$0.isServer }.map(\.id)
+        let own = supports(DesktopFeature.folders, on: taskHost)
+            && (desktops.isEmpty || inboxes[taskHost]?.folders.isEmpty == false)
+        return desktops + (own ? [taskHost] : [])
+    }
+
+    /// Whether some host could file the task: Move to folder shows.
+    func canFile(_ ref: TaskRef) -> Bool { !folderHosts(for: ref.desktopId).isEmpty }
+
+    /// Whether one of them is reachable: Move to folder is enabled.
+    func canFileNow(_ ref: TaskRef) -> Bool { folderHosts(for: ref.desktopId).contains { !isOffline($0) } }
+
+    /// The folders the task can go in.
+    func foldersFor(_ ref: TaskRef) -> [(desktopId: String, folder: InboxFolder)] {
+        let hosts = folderHosts(for: ref.desktopId)
+        return inboxFolders().filter { hosts.contains($0.desktopId) }
+    }
+
+    /// The folder the task is in, as the Inbox shows it: the first one naming it.
+    func folder(of ref: TaskRef) -> (desktopId: String, folder: InboxFolder)? {
+        inboxFolders().first { $0.folder.taskIds.contains(ref.taskId) }
+    }
+
+    /// Move to folder: files the task in `folderId` of `host`, out of any other.
+    func fileTask(_ ref: TaskRef, in folderId: String, host: String) async {
+        do {
+            try await updateFolder(.file(taskId: ref.taskId, folderId: folderId), on: host)
+            try await takeOut(ref.taskId, except: host)
+        } catch {
+            folderError = message(for: error, desktopId: host)
+        }
+    }
+
+    /// Takes the task out of whatever folder it is in.
+    func unfileTask(_ ref: TaskRef) async {
+        do {
+            try await takeOut(ref.taskId, except: nil)
+        } catch {
+            folderError = message(for: error, desktopId: ref.desktopId)
+        }
+    }
+
+    /// New folder with the task in it. A desktop that doesn't know a server's
+    /// task (it isn't linked to that server) passes it on to the next host.
+    func addFolder(named name: String, task ref: TaskRef) async {
+        var hosts = folderHosts(for: ref.desktopId).filter { !isOffline($0) }
+        if !hosts.contains(ref.desktopId), supports(DesktopFeature.folders, on: ref.desktopId), !hosts.isEmpty { hosts.append(ref.desktopId) }
+        guard !hosts.isEmpty else {
+            folderError = DesktopConnectionError.desktopOffline.localizedDescription
+            return
+        }
+        for host in hosts {
+            do {
+                try await updateFolder(.add(name: name, taskIds: [ref.taskId]), on: host)
+                try await takeOut(ref.taskId, except: host)
+                return
+            } catch let error as DesktopConnectionError where error.remoteCode == AppErrorCode.notFound && host != hosts.last {
+                continue
+            } catch {
+                folderError = message(for: error, desktopId: host)
+                return
+            }
+        }
+    }
+
+    func renameFolder(_ folderId: String, to name: String, host: String) async {
+        do {
+            try await updateFolder(.rename(folderId: folderId, name: name), on: host)
+        } catch {
+            folderError = message(for: error, desktopId: host)
+        }
+    }
+
+    /// The folder goes; its tasks go back to the Inbox's groups.
+    func removeFolder(_ folderId: String, host: String) async {
+        do {
+            try await updateFolder(.remove(folderId: folderId), on: host)
+        } catch {
+            folderError = message(for: error, desktopId: host)
+        }
+    }
+
+    /// Takes the task out of every folder that names it, but `host`'s.
+    private func takeOut(_ taskId: String, except host: String?) async throws {
+        for other in folderHosts where other.id != host && inboxes[other.id]?.folders.folder(of: taskId) != nil {
+            try await updateFolder(.file(taskId: taskId, folderId: nil), on: other.id)
+        }
+    }
+
+    /// `folder.update` (§8.35). The Inbox changes at once and the next inbox
+    /// confirms it; a failure puts it back, unless an inbox has replaced it meanwhile.
+    private func updateFolder(_ action: FolderUpdateParams.Action, on host: String) async throws {
+        guard let connection = connections[host] else { throw DesktopConnectionError.notConnected }
+        let before = inboxes[host]?.folders ?? []
+        let applied = before.applying(action, newId: "new-\(UUID().uuidString)")
+        inboxes[host]?.folders = applied
+        do {
+            try await connection.updateFolder(action)
+        } catch {
+            if inboxes[host]?.folders == applied { inboxes[host]?.folders = before }
+            throw error
+        }
+    }
+
+    /// What to tell the user: the host's own words, or to update a host too old for this.
+    private func message(for error: any Error, desktopId: String) -> String {
+        if case DesktopConnectionError.remote(AppErrorCode.unsupported, let text) = error, text.isEmpty || text.hasPrefix("Unknown op") {
+            return "Update DevTool on \(desktop(desktopId)?.name ?? "the desktop") to do this from the phone."
+        }
+        return error.localizedDescription
+    }
+
+    // MARK: - Task titles (§8.36)
+
+    /// `task.titles`: titles Claude suggests from the conversation. Throws a message to show.
+    func taskTitles(_ ref: TaskRef) async throws -> [String] {
+        guard let connection = connections[ref.desktopId] else { throw DesktopConnectionError.notConnected }
+        do {
+            return try await connection.taskTitles(taskId: ref.taskId)
+        } catch {
+            throw TitleError(message: message(for: error, desktopId: ref.desktopId))
+        }
+    }
+
+    /// `task.rename`: the new title shows at once and the next inbox confirms it.
+    func renameTask(_ ref: TaskRef, to name: String) async throws {
+        guard let connection = connections[ref.desktopId] else { throw DesktopConnectionError.notConnected }
+        do {
+            try await connection.renameTask(taskId: ref.taskId, name: name)
+        } catch {
+            throw TitleError(message: message(for: error, desktopId: ref.desktopId))
+        }
+        updateTask(ref) { task in
+            var task = task
+            task.name = name
+            return task
+        }
     }
 
     /// `task.triage` (§8.11). The row moves at once and the next inbox
@@ -859,9 +1021,16 @@ final class AppModel {
     }
 }
 
-struct TaskRef: Hashable, Sendable {
+struct TaskRef: Hashable, Sendable, Identifiable {
     var desktopId: String
     var taskId: String
+    var id: String { "\(desktopId)/\(taskId)" }
+}
+
+/// Why a title couldn't be had or set, in words for the user.
+struct TitleError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
 }
 
 /// An open secret prompt (§8.32) with where it comes from, for the Inbox's Secrets group.
@@ -928,6 +1097,7 @@ extension AppModel {
                 ]),
             ]),
         ]
+        cached.folders = []
         let store = InMemoryAppStore(desktops: [online, offline], inboxes: [mockOfflineId: cached])
         let factory = MockDesktopConnectionFactory(acceptAfter: .seconds(2), offline: [mockOfflineId: lastSeen])
         // The offline desktop's chat was opened before: its transcript shows read-only.

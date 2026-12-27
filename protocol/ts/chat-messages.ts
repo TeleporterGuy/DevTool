@@ -314,6 +314,40 @@ export const PIN_FEATURE = 'pin'
 
 export interface PinSetParams { projectId: string; streamId?: string; taskId?: string; pinned: boolean }
 
+/** `folder.update` (SPEC.md §8.35): one edit to the Inbox's folders. */
+export const FOLDER_UPDATE_OP = 'folder.update'
+/** The handshake feature (§8.1) a desktop lists when it answers `folder.update` and sends `folders`. */
+export const FOLDERS_FEATURE = 'folders'
+/** Longest folder name, in UTF-16 code units, after trimming and collapsing whitespace. */
+export const FOLDER_NAME_LIMIT = 60
+/** Most tasks one `add` files. */
+export const FOLDER_ADD_TASKS_LIMIT = 100
+
+export type FolderUpdateParams =
+  /** A new folder at the end of the list, with `taskIds` moved into it. */
+  | { action: 'add'; name: string; taskIds?: string[] }
+  | { action: 'rename'; folderId: string; name: string }
+  /** The folder goes; its tasks stay, back in the Inbox's groups. */
+  | { action: 'remove'; folderId: string }
+  /** Moves a task into `folderId`, out of the one it was in; without `folderId`, out of any. */
+  | { action: 'file'; taskId: string; folderId?: string }
+
+/** `folderId` is the folder the edit was about; absent for a `file` out of any folder. */
+export interface FolderUpdateResult { folderId?: string }
+
+/** `task.titles` and `task.rename` (SPEC.md §8.36): titles to pick from, and giving the task one. */
+export const TASK_TITLES_OP = 'task.titles'
+export const TASK_RENAME_OP = 'task.rename'
+/** The handshake feature (§8.1) a desktop lists when it answers both. */
+export const TASK_TITLES_FEATURE = 'task.titles'
+/** Longest task name `task.rename` takes, in UTF-16 code units, after trimming and collapsing whitespace. */
+export const TASK_RENAME_LIMIT = 200
+
+export interface TaskTitlesParams { taskId: string }
+/** Best first, at least one, none of them the task's name. */
+export interface TaskTitlesResult { titles: string[] }
+export interface TaskRenameParams { taskId: string; name: string }
+
 /**
  * `task.triage` (SPEC.md §8.11): the desktop inbox's Mark read, Mark unread, Snooze
  * and Unsnooze, for one task.
@@ -1691,6 +1725,62 @@ export function parsePinSetParams(params: unknown): PinSetParams {
   const taskId = optStr(o, 'taskId')
   if (taskId !== undefined) out.taskId = taskId
   return out
+}
+
+/** A name on one line: trimmed, runs of whitespace one space, not blank and at most `limit` long. */
+function nameLine(o: Obj, limit: number): string {
+  const name = str(o, 'name').replace(/\s+/g, ' ').trim()
+  if (!name) fail('name is empty')
+  if (name.length > limit) fail(`name over ${limit} characters`)
+  return name
+}
+
+/**
+ * `folder.update` params (the desktop's side). Throws ProtocolError — `bad-request` — on an
+ * unknown `action`, a missing id, or a blank or overlong `name`. Fields of other actions are dropped.
+ */
+export function parseFolderUpdateParams(params: unknown): FolderUpdateParams {
+  const o = obj(params, 'params')
+  const id = (key: string): string => str(o, key) || fail(`${key} is empty`)
+  const action = str(o, 'action')
+  switch (action) {
+    case 'add': {
+      const out: FolderUpdateParams = { action, name: nameLine(o, FOLDER_NAME_LIMIT) }
+      if (absent(o, 'taskIds')) return out
+      const taskIds = [...new Set(arr(o, 'taskIds').map((value) => (typeof value === 'string' && value ? value : fail('taskIds must be task ids'))))]
+      if (taskIds.length > FOLDER_ADD_TASKS_LIMIT) fail(`more than ${FOLDER_ADD_TASKS_LIMIT} taskIds`)
+      if (taskIds.length > 0) out.taskIds = taskIds
+      return out
+    }
+    case 'rename':
+      return { action, folderId: id('folderId'), name: nameLine(o, FOLDER_NAME_LIMIT) }
+    case 'remove':
+      return { action, folderId: id('folderId') }
+    case 'file':
+      return absent(o, 'folderId') ? { action, taskId: id('taskId') } : { action, taskId: id('taskId'), folderId: id('folderId') }
+    default:
+      return fail(`unknown action ${action}`)
+  }
+}
+
+export function parseFolderUpdateResult(result: unknown): FolderUpdateResult {
+  const folderId = optStr(obj(result, 'result'), 'folderId')
+  return folderId === undefined ? {} : { folderId }
+}
+
+export function parseTaskTitlesParams(params: unknown): TaskTitlesParams {
+  return { taskId: str(obj(params, 'params'), 'taskId') }
+}
+
+export function parseTaskTitlesResult(result: unknown): TaskTitlesResult {
+  const titles = arr(obj(result, 'result'), 'titles').map((title) => (typeof title === 'string' ? title : fail('titles must be strings')))
+  if (titles.length === 0) fail('titles is empty')
+  return { titles }
+}
+
+export function parseTaskRenameParams(params: unknown): TaskRenameParams {
+  const o = obj(params, 'params')
+  return { taskId: str(o, 'taskId'), name: nameLine(o, TASK_RENAME_LIMIT) }
 }
 
 /**

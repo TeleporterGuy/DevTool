@@ -793,6 +793,9 @@ var ProjectSecretLimits = {
 };
 var TAB_CLOSE_OP = "tab.close";
 var PIN_SET_OP = "pin.set";
+var FOLDER_UPDATE_OP = "folder.update";
+var TASK_TITLES_OP = "task.titles";
+var TASK_RENAME_OP = "task.rename";
 var TASK_TRIAGE_OP = "task.triage";
 var STREAM_NEW_OP = "stream.new";
 var PROJECT_NEW_OP = "project.new";
@@ -840,6 +843,9 @@ var AppOp = {
   TaskClose: TASK_CLOSE_OP,
   TabClose: TAB_CLOSE_OP,
   PinSet: PIN_SET_OP,
+  FolderUpdate: FOLDER_UPDATE_OP,
+  TaskTitles: TASK_TITLES_OP,
+  TaskRename: TASK_RENAME_OP,
   QueueUpdate: QUEUE_UPDATE_OP,
   QueueRun: QUEUE_RUN_OP,
   ScheduleUpdate: SCHEDULE_UPDATE_OP,

@@ -25,6 +25,7 @@ import type {
   TaskLanding as WireLanding,
   Inbox as MobileInbox,
   InboxPin as MobileInboxPin,
+  InboxFolder as MobileInboxFolder,
   InboxPlanLimit as MobileInboxPlanLimit,
   InboxQueuedPrompt as MobileQueuedPrompt,
   InboxSchedule as MobileSchedule,
@@ -377,7 +378,9 @@ export function buildInbox(
   /** Open secret prompts of this host's tasks (§8.32 `secrets`). */
   secretRequests: readonly SecretRequest[] = [],
   /** The agents `task.new` can start (§4.4 `agents`). */
-  agents: readonly MobileInboxAgent[] = []
+  agents: readonly MobileInboxAgent[] = [],
+  /** The Inbox's folders (§8.35), already cut to what the phone may see (`mobileFolders`). */
+  folders: readonly MobileInboxFolder[] = []
 ): MobileInbox {
   const visible = orderedProjects(data).filter(isVisibleOnMobile)
   const inbox: MobileInbox = {
@@ -387,6 +390,7 @@ export function buildInbox(
   }
   const pinned = buildPinned(data, visible)
   if (pinned.length > 0) inbox.pinned = pinned
+  if (folders.length > 0) inbox.folders = [...folders]
   // ChatGPT logins (Codex) go in a field of their own: an older phone would take them for claude.ai ones.
   const limits = planAccounts.filter((account) => !account.agent).map(wirePlanLimit)
   if (limits.length > 0) inbox.limits = limits
@@ -436,5 +440,5 @@ export function wirePlanLimit(account: PlanAccount): MobileInboxPlanLimit {
 
 /** Everything but `generatedAt`: equal keys mean the phone would see nothing new. */
 export function inboxContentKey(inbox: MobileInbox): string {
-  return JSON.stringify({ desktop: inbox.desktop, projects: inbox.projects, pinned: inbox.pinned, limits: inbox.limits, codexLimits: inbox.codexLimits, agents: inbox.agents, secrets: inbox.secrets })
+  return JSON.stringify({ desktop: inbox.desktop, projects: inbox.projects, pinned: inbox.pinned, folders: inbox.folders, limits: inbox.limits, codexLimits: inbox.codexLimits, agents: inbox.agents, secrets: inbox.secrets })
 }

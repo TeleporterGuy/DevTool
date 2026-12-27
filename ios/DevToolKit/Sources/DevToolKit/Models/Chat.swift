@@ -899,6 +899,12 @@ public enum TaskOp {
     public static let closeTab = "tab.close"
     /// `pin.set` (§8.10): pin or unpin a project or task.
     public static let setPin = "pin.set"
+    /// `folder.update` (§8.35): make, rename, remove or fill the Inbox's folders.
+    public static let updateFolder = "folder.update"
+    /// `task.titles` (§8.36): titles to pick from, read from the conversation.
+    public static let titles = "task.titles"
+    /// `task.rename` (§8.36).
+    public static let rename = "task.rename"
     /// `task.triage` (§8.11): read, unread, snooze and unsnooze.
     public static let triage = "task.triage"
     /// `stream.new` (§8.12): a stream on a new worktree or in the project folder.

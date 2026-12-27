@@ -168,9 +168,10 @@ extension TabStatus {
 /// What a task row says under its name: its agent when that isn't the Claude
 /// chat, then what it needs or is doing.
 enum TaskText {
-    static func line(_ task: InboxTask, now: Date) -> String {
+    /// `naming`: starts with the agent when it isn't the Claude chat (a row without its logo).
+    static func line(_ task: InboxTask, now: Date, naming: Bool = true) -> String {
         var parts: [String] = []
-        if let agent = task.agentTab, agent.type != .claudeChat { parts.append(agent.type.displayName) }
+        if naming, let agent = task.agentTab, agent.type != .claudeChat { parts.append(agent.type.displayName) }
         // A landing says where it is, as the desktop's row does (§4.4).
         if let landing = task.landing, task.status != .attention {
             parts.append(landing.label(streamName: task.streamName))

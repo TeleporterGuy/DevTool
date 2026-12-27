@@ -1,6 +1,6 @@
 import { b64uDecode, utf8Decode, utf8Encode } from './encoding.ts'
 import { ProtocolError } from './errors.ts'
-import { BRANCHES_LIST_OP, PROJECT_SECRETS_DELETE_OP, PROJECT_SECRETS_IMPORT_CANDIDATES_OP, PROJECT_SECRETS_IMPORT_OP, PROJECT_SECRETS_LIST_OP, PROJECT_SECRETS_SET_CONFIRM_OP, PROJECT_SECRETS_SET_FILE_OP, PROJECT_SECRETS_SET_VALUE_OP, SECRET_ANSWER_OP, CHAT_BASH_OP, CHAT_FORK_OP, CHAT_SEARCH_OP, CHAT_QUEUE_OP, CHAT_BTW_OP, CHAT_COMMANDS_OP, CHAT_ARTIFACT_OP, CHAT_IMAGE_OP, CHAT_PERMISSIONS_OP, CHAT_PERMISSIONS_UPDATE_OP, CHAT_PLUGINS_OP, CHAT_PLUGINS_CHANGE_OP, CHAT_CODEX_PERMISSIONS_OP, CHAT_CODEX_PERMISSIONS_UPDATE_OP, CHAT_SETTINGS_OP, CHAT_TASK_STOP_OP, ChatOp, PIN_SET_OP, QUEUE_RUN_OP, QUEUE_UPDATE_OP, PROJECT_NEW_OP, STREAM_COMMANDS_GET_OP, STREAM_COMMANDS_SET_OP, STREAM_COMMANDS_SUGGEST_OP, STREAM_LOGS_OP, STREAM_NEW_OP, STREAM_PUSH_OP, STREAM_PUSH_STATUS_OP, STREAM_RUN_OP, TAB_CLOSE_OP, TASK_CLOSE_OP, TASK_LAND_OP, TASK_DRAFT_START_OP, TASK_NEW_OP, TASK_TRIAGE_OP, TOKENS_USAGE_OP, parseChatViewEvent, parseLimitWindow, parseModelLimitWindows, parseTaskLanding, SCHEDULE_RUN_OP, SCHEDULE_UPDATE_OP } from './chat-messages.ts'
+import { BRANCHES_LIST_OP, PROJECT_SECRETS_DELETE_OP, PROJECT_SECRETS_IMPORT_CANDIDATES_OP, PROJECT_SECRETS_IMPORT_OP, PROJECT_SECRETS_LIST_OP, PROJECT_SECRETS_SET_CONFIRM_OP, PROJECT_SECRETS_SET_FILE_OP, PROJECT_SECRETS_SET_VALUE_OP, SECRET_ANSWER_OP, CHAT_BASH_OP, CHAT_FORK_OP, CHAT_SEARCH_OP, CHAT_QUEUE_OP, CHAT_BTW_OP, CHAT_COMMANDS_OP, CHAT_ARTIFACT_OP, CHAT_IMAGE_OP, CHAT_PERMISSIONS_OP, CHAT_PERMISSIONS_UPDATE_OP, CHAT_PLUGINS_OP, CHAT_PLUGINS_CHANGE_OP, CHAT_CODEX_PERMISSIONS_OP, CHAT_CODEX_PERMISSIONS_UPDATE_OP, CHAT_SETTINGS_OP, CHAT_TASK_STOP_OP, ChatOp, PIN_SET_OP, FOLDER_UPDATE_OP, TASK_TITLES_OP, TASK_RENAME_OP, QUEUE_RUN_OP, QUEUE_UPDATE_OP, PROJECT_NEW_OP, STREAM_COMMANDS_GET_OP, STREAM_COMMANDS_SET_OP, STREAM_COMMANDS_SUGGEST_OP, STREAM_LOGS_OP, STREAM_NEW_OP, STREAM_PUSH_OP, STREAM_PUSH_STATUS_OP, STREAM_RUN_OP, TAB_CLOSE_OP, TASK_CLOSE_OP, TASK_LAND_OP, TASK_DRAFT_START_OP, TASK_NEW_OP, TASK_TRIAGE_OP, TOKENS_USAGE_OP, parseChatViewEvent, parseLimitWindow, parseModelLimitWindows, parseTaskLanding, SCHEDULE_RUN_OP, SCHEDULE_UPDATE_OP } from './chat-messages.ts'
 import type { ChatViewEvent, ChatViewLimitWindow, ChatViewModelLimitWindow, TaskLanding } from './chat-messages.ts'
 import { PushOp } from './push.ts'
 
@@ -299,6 +299,20 @@ export interface InboxPin {
 }
 
 /**
+ * A folder of the desktop's Inbox (§8.35), holding tasks of any project. A task
+ * is in one folder at most. `taskIds` may name tasks of a DevTool server's
+ * projects, which are in that server's inbox and not in this one.
+ */
+export interface InboxFolder {
+  id: string
+  name: string
+  /** In the order they were filed; empty for a folder with nothing in it. */
+  taskIds: string[]
+  /** Folded in the desktop's column: what a phone starts from until it is opened or closed there. */
+  collapsed?: true
+}
+
+/**
  * An agent the desktop's `task.new` can start (§4.4 `agents`, §8.4 `agent`):
  * `claude`, `codex`, `pi`, `agy`, or a newer one a phone keeps as a string,
  * with the modes it can start in, in the desktop picker's order ([] for none).
@@ -314,6 +328,8 @@ export interface Inbox {
   projects: InboxProject[]
   /** The desktop sidebar's Pinned list, in its order; absent when nothing is pinned (§4.4). */
   pinned?: InboxPin[]
+  /** The Inbox's folders, in their order; absent when there are none (§8.35). */
+  folders?: InboxFolder[]
   /** Claude plan windows per claude.ai login, sorted by `account`; absent when none is known (§4.4). */
   limits?: InboxPlanLimit[]
   /** Codex's ChatGPT plan windows per ChatGPT login, in `limits`' shape, sorted by `account`; absent when none is known (§4.4). */
@@ -420,6 +436,9 @@ export const AppOp = {
   TaskClose: TASK_CLOSE_OP,
   TabClose: TAB_CLOSE_OP,
   PinSet: PIN_SET_OP,
+  FolderUpdate: FOLDER_UPDATE_OP,
+  TaskTitles: TASK_TITLES_OP,
+  TaskRename: TASK_RENAME_OP,
   QueueUpdate: QUEUE_UPDATE_OP,
   QueueRun: QUEUE_RUN_OP,
   ScheduleUpdate: SCHEDULE_UPDATE_OP,
@@ -844,6 +863,17 @@ function parsePin(value: unknown): InboxPin {
   return pin
 }
 
+function parseFolder(value: unknown): InboxFolder {
+  const o = obj(value, 'folder')
+  const folder: InboxFolder = {
+    id: str(o, 'id'),
+    name: str(o, 'name'),
+    taskIds: arr(o, 'taskIds').map((id) => (typeof id === 'string' ? id : fail('folder.taskIds must be strings')))
+  }
+  if (o.collapsed === true) folder.collapsed = true
+  return folder
+}
+
 function parsePlanLimit(value: unknown): InboxPlanLimit {
   const o = obj(value, 'limit')
   const account = str(o, 'account')
@@ -880,6 +910,10 @@ export function parseInbox(value: unknown): Inbox {
   if (o.pinned !== undefined && o.pinned !== null) {
     const pinned = arr(o, 'pinned').map(parsePin)
     if (pinned.length > 0) inbox.pinned = pinned
+  }
+  if (o.folders !== undefined && o.folders !== null) {
+    const folders = arr(o, 'folders').map(parseFolder)
+    if (folders.length > 0) inbox.folders = folders
   }
   if (o.limits !== undefined && o.limits !== null) {
     const limits = arr(o, 'limits').map(parsePlanLimit)

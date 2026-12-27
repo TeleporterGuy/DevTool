@@ -193,6 +193,47 @@ import Testing
         }
     }
 
+    @Test func folderUpdateParams() throws {
+        let file = try Vectors.load("chat-messages.json")
+        let update = try #require(file["folderUpdate"])
+        #expect(!update["params"].array.isEmpty)
+        for sample in update["params"].array {
+            let parsed = try FolderUpdateParams.parse(try JSONValue.parse(sample["json"].str))
+            #expect(parsed.json == sample["expected"], "\(sample["json"].str)")
+        }
+        for json in update["invalid"]["params"].array {
+            #expect(throws: (any Error).self, "\(json.str)") { _ = try FolderUpdateParams.parse(try JSONValue.parse(json.str)) }
+        }
+        for sample in update["results"].array {
+            #expect(try FolderUpdateParams.parseResult(try JSONValue.parse(sample["json"].str)) == sample["expected"]["folderId"]?.stringValue)
+        }
+        for json in update["invalid"]["results"].array {
+            #expect(throws: (any Error).self, "\(json.str)") { _ = try FolderUpdateParams.parseResult(try JSONValue.parse(json.str)) }
+        }
+    }
+
+    @Test func taskTitlesAndRename() throws {
+        let file = try Vectors.load("chat-messages.json")
+        let titles = try #require(file["taskTitles"])
+        for sample in titles["results"].array {
+            let parsed = try TaskTitlesResult.parse(try JSONValue.parse(sample["json"].str))
+            #expect(JSONValue.object(["titles": .array(parsed.map(JSONValue.string))]) == sample["expected"])
+        }
+        for json in titles["invalid"]["results"].array {
+            #expect(throws: (any Error).self, "\(json.str)") { _ = try TaskTitlesResult.parse(try JSONValue.parse(json.str)) }
+        }
+        #expect(!titles["renameParams"].array.isEmpty)
+        for sample in titles["renameParams"].array {
+            #expect(try TaskRenameParams.parse(try JSONValue.parse(sample["json"].str)).json == sample["expected"])
+        }
+        for json in titles["invalid"]["renameParams"].array {
+            #expect(throws: (any Error).self, "\(json.str)") { _ = try TaskRenameParams.parse(try JSONValue.parse(json.str)) }
+        }
+        #expect(NameLine.clean("  a \n b ", limit: 60) == "a b")
+        #expect(NameLine.clean(" \n ", limit: 60) == nil)
+        #expect(NameLine.clean(String(repeating: "x", count: 61), limit: 60)?.count == 60)
+    }
+
     @Test func taskTriageParams() throws {
         let file = try Vectors.load("chat-messages.json")
         let triage = try #require(file["taskTriage"])
@@ -457,6 +498,50 @@ import Testing
         await connection.stop()
     }
 
+    @Test func foldersAndTitlesWhenListed() async throws {
+        let rig = RelayConnectionTests.Rig()
+        let desktop = await rig.desktop()
+        desktop.features = [DesktopFeature.folders, DesktopFeature.taskTitles]
+        desktop.pairings[rig.phone.deviceId] = rig.phone.x25519.pub
+        let connection = rig.factory.connection(for: rig.record(for: desktop))
+        let events = EventRecorder(connection)
+        await connection.start()
+        try await events.waitFor(RelayConnectionTests.isInbox)
+
+        #expect(try await connection.updateFolder(.add(name: "Release", taskIds: ["t"])) == "f-new")
+        #expect(desktop.requests.last?.op == "folder.update")
+        #expect(desktop.requests.last?.params == .object(["action": "add", "name": "Release", "taskIds": .array(["t"])]))
+        #expect(try await connection.updateFolder(.file(taskId: "t", folderId: nil)) == nil)
+        #expect(desktop.requests.last?.params == .object(["action": "file", "taskId": "t"]))
+        #expect(desktop.folderUpdateParams.map(\.action) == [.add(name: "Release", taskIds: ["t"]), .file(taskId: "t", folderId: nil)])
+
+        #expect(try await connection.taskTitles(taskId: "t") == ["One", "Two"])
+        try await connection.renameTask(taskId: "t", name: "One")
+        #expect(desktop.taskRenameParams == [TaskRenameParams(taskId: "t", name: "One")])
+        await connection.stop()
+    }
+
+    @Test func mockFilesTasksAndSuggestsTitles() async throws {
+        let mock = MockDesktopConnection(desktopId: "d", desktopName: "desk", flipInterval: .seconds(60), streamStep: .milliseconds(1), suggestDelay: .zero)
+        let events = EventRecorder(mock)
+        await mock.start()
+        try await events.waitFor(RelayConnectionTests.isInbox)
+        let id = try #require(try await mock.updateFolder(.add(name: "Now", taskIds: ["t-auth"])))
+        try await events.waitFor { event in
+            guard case .inbox(let inbox) = event else { return false }
+            return inbox.folders.last == InboxFolder(id: id, name: "Now", taskIds: ["t-auth"]) && inbox.folders.first?.taskIds == ["t-rate", "t-k8s"]
+        }
+        await #expect(throws: DesktopConnectionError.self) { try await mock.updateFolder(.rename(folderId: "gone", name: "x")) }
+        #expect(try await mock.taskTitles(taskId: "t-auth").count == 3)
+        await #expect(throws: DesktopConnectionError.self) { try await mock.taskTitles(taskId: "t-tail") }
+        try await mock.renameTask(taskId: "t-auth", name: "Fix login")
+        try await events.waitFor { event in
+            guard case .inbox(let inbox) = event else { return false }
+            return inbox.projects.flatMap(\.tasks).contains { $0.id == "t-auth" && $0.name == "Fix login" }
+        }
+        await mock.stop()
+    }
+
     @Test func taskTriageWhenListed() async throws {
         let rig = RelayConnectionTests.Rig()
         let desktop = await rig.desktop()
@@ -622,7 +707,7 @@ import Testing
         try await events.waitFor { $0 == .features([
             DesktopFeature.taskNew, DesktopFeature.chatSettings, DesktopFeature.chatFast,
             DesktopFeature.taskClose, DesktopFeature.taskCloseChoice, DesktopFeature.tabClose, DesktopFeature.chatImage,
-            DesktopFeature.pin, DesktopFeature.taskTriage,
+            DesktopFeature.pin, DesktopFeature.folders, DesktopFeature.taskTitles, DesktopFeature.taskTriage,
             DesktopFeature.streamNew, DesktopFeature.branchesList, DesktopFeature.chatCommands,
             DesktopFeature.taskLand, DesktopFeature.sendImages, DesktopFeature.taskBusy, DesktopFeature.taskFolder, DesktopFeature.taskAgent, DesktopFeature.queue,
             DesktopFeature.chatBash, DesktopFeature.chatQueue, DesktopFeature.projectNew, DesktopFeature.streamRun,

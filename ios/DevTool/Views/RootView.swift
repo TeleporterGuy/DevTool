@@ -71,6 +71,11 @@ struct RootView: View {
         } message: {
             Text(model.triageError ?? "")
         }
+        .alert("Couldn't change the folder", isPresented: Binding(get: { model.folderError != nil }, set: { if !$0 { model.folderError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.folderError ?? "")
+        }
         .alert("Couldn't run the app", isPresented: Binding(get: { model.runError != nil }, set: { if !$0 { model.runError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -281,7 +286,7 @@ struct RootView: View {
         case .settings:
             try? await Task.sleep(for: .milliseconds(400))
             showSettings = true
-        case .tokenUsage:
+        case .tokenUsage, .title:
             break // InboxView puts the sheet up.
         case .chat, .taskInfo:
             demoInfo = demoRoute == .taskInfo

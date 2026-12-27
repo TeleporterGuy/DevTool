@@ -280,6 +280,27 @@ extension DesktopConnection {
         _ = try await request(TaskOp.setPin, params: PinSetParams(pin: pin, pinned: pinned).json)
     }
 
+    /// `folder.update` (§8.35), behind `DesktopFeature.folders`. Returns the
+    /// folder's id (a new one's for `add`); nil for a task taken out of any.
+    @discardableResult
+    public func updateFolder(_ action: FolderUpdateParams.Action) async throws -> String? {
+        let result = try await request(TaskOp.updateFolder, params: FolderUpdateParams(action).json)
+        return try decode(result, FolderUpdateParams.parseResult)
+    }
+
+    /// `task.titles` (§8.36), behind `DesktopFeature.taskTitles`: the desktop
+    /// asks Claude, which reads the conversation for a while. Its refusals
+    /// (Claude turned off, nothing said yet) come with a message to show.
+    public func taskTitles(taskId: String) async throws -> [String] {
+        let result = try await request(TaskOp.titles, params: .object(["taskId": .string(taskId)]), timeout: .seconds(45))
+        return try decode(result, TaskTitlesResult.parse)
+    }
+
+    /// `task.rename` (§8.36), behind `DesktopFeature.taskTitles`.
+    public func renameTask(taskId: String, name: String) async throws {
+        _ = try await request(TaskOp.rename, params: TaskRenameParams(taskId: taskId, name: name).json)
+    }
+
     /// `task.triage` (§8.11): mark a task read or unread, snooze or unsnooze
     /// it. The new state comes back in the next inbox.
     public func triage(taskId: String, _ action: TaskTriageParams.Action) async throws {

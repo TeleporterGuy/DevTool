@@ -221,6 +221,10 @@ public enum DesktopFeature {
     public static let chatImageUser = "chat.image.user"
     /// The desktop answers `pin.set` (§8.10).
     public static let pin = "pin"
+    /// The desktop's inbox carries `folders`, and it answers `folder.update` (§8.35).
+    public static let folders = "folders"
+    /// The desktop answers `task.titles` and `task.rename` (§8.36).
+    public static let taskTitles = "task.titles"
     /// The desktop answers `task.triage` and sends the triage fields (§8.11, §4.4).
     public static let taskTriage = "task.triage"
     /// The desktop answers `stream.new` (§8.12).
@@ -396,6 +400,7 @@ extension Inbox {
             generatedAt: try o.int("generatedAt"),
             projects: try o.array("projects").map { (v) throws(ProtocolError) in try parseProject(v) },
             pinned: o.isUnset("pinned") ? [] : try o.array("pinned").map { (v) throws(ProtocolError) in try parsePin(v) },
+            folders: o.isUnset("folders") ? [] : try o.array("folders").map { (v) throws(ProtocolError) in try parseFolder(v) },
             // A malformed account is dropped, not the inbox.
             limits: o.isUnset("limits") ? nil : (try? o.array("limits"))?.compactMap { try? parsePlanLimit($0) },
             codexLimits: o.isUnset("codexLimits") ? nil : (try? o.array("codexLimits"))?.compactMap { try? parsePlanLimit($0) },
@@ -404,6 +409,17 @@ extension Inbox {
             moves: o.isUnset("moves") ? [] : try o.array("moves").map { (v) throws(ProtocolError) in try parseMove(v) },
             secrets: o.isUnset("secrets") ? [] : try o.array("secrets").map { (v) throws(ProtocolError) in try parseSecretRequest(v) }
         )
+    }
+
+    /// A folder of the Inbox (§8.35).
+    private static func parseFolder(_ value: JSONValue) throws(ProtocolError) -> InboxFolder {
+        let o = try Fields(value, "folder")
+        var taskIds: [String] = []
+        for id in try o.array("taskIds") {
+            guard let id = id.stringValue else { throw ProtocolError("taskIds must be strings") }
+            taskIds.append(id)
+        }
+        return InboxFolder(id: try o.str("id"), name: try o.str("name"), taskIds: taskIds, collapsed: o.flag("collapsed"))
     }
 
     /// One of New task's agents (§4.4 `agents`); nil for one this build doesn't know.
@@ -610,6 +626,7 @@ extension Inbox {
             "projects": .array(projects.map(\.json)),
         ]
         if !pinned.isEmpty { o["pinned"] = .array(pinned.map(\.json)) }
+        if !folders.isEmpty { o["folders"] = .array(folders.map(\.json)) }
         if let limits, !limits.isEmpty { o["limits"] = .array(limits.map(\.json)) }
         if let codexLimits, !codexLimits.isEmpty { o["codexLimits"] = .array(codexLimits.map(\.json)) }
         if !agents.isEmpty {
@@ -619,6 +636,14 @@ extension Inbox {
         }
         if !moves.isEmpty { o["moves"] = .array(moves.map(\.json)) }
         if !secrets.isEmpty { o["secrets"] = .array(secrets.map(\.json)) }
+        return .object(o)
+    }
+}
+
+extension InboxFolder {
+    var json: JSONValue {
+        var o: JSONObject = ["id": .string(id), "name": .string(name), "taskIds": .array(taskIds.map(JSONValue.string))]
+        if collapsed { o["collapsed"] = true }
         return .object(o)
     }
 }

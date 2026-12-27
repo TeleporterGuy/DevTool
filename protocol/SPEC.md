@@ -243,6 +243,7 @@ Desktop rules (a server follows them too):
     }]
   }],
   "pinned": [{ "projectId": "…" }, { "projectId": "…", "streamId": "…" }, { "projectId": "…", "streamId": "…", "taskId": "…" }],
+  "folders": [{ "id": "…", "name": "Release", "taskIds": ["…"], "collapsed": true }],
   "limits": [{ "account": "me@example.com", "plan": "max",
                "fiveHour": { "used": 42, "resetsAt": 1793412000000 },
                "sevenDay": { "used": 61, "resetsAt": 1793700000000 },
@@ -283,6 +284,7 @@ Desktop rules (a server follows them too):
 - `codexLimits` is the same for Codex: the ChatGPT plan windows of every ChatGPT login the desktop's Codex chats run on (this machine and its DevTool servers), in `limits`' shape. `account` is the ChatGPT login's email and `plan` the ChatGPT plan as Codex names it (`plus`, `pro`, `team`…). A plan may have only some of the windows (a weekly one only, say). A desktop also reads them now and then while no Codex chat is open. It is a separate field so that a phone that doesn't know it never mistakes a ChatGPT login for a claude.ai one; such a phone shows Claude's tiles only. The field is absent when no ChatGPT login is known.
 - `agents` (a desktop that lists `"task.agent"`, §8.1) is the agents the phone's New task may start here (§8.4 `agent`), the desktop's default first (the one its prompt boxes last started), then the others it has turned on: `[{ agent, modes: [{ value, label }] }]`, `agent` being `claude`, `codex`, `pi` or `gemini` and `modes` the ones it can start in, in the desktop picker's order ([] for Pi). A phone skips an agent it doesn't know. Absent from a desktop that only starts Claude.
 - `pinned` is the desktop sidebar's Pinned list in its order: a project, a stream when `streamId` is set, or a task when `taskId` is set (its `streamId` is then the stream holding the task now). A pin whose project, stream or task isn't in `projects` (hidden, spent, archived, gone) is left out, and the field is absent when nothing is left. A phone ignores a pin it can't resolve. A pinned stream shows its tasks under it; its tasks are not pinned by themselves.
+- `folders` (a desktop that lists `"folders"`, §8.35) is the Inbox's folders in their order, each with the ids of the tasks in it.
 
 ## 5. Test vectors (`protocol/vectors/`)
 - `noise-ik.json`: fixed static and ephemeral keys for both sides, prologue, payloads, and the expected message 1 and message 2 bytes, then 3 transport messages each way with their expected ciphertexts. The TS implementation must *also* pass the official cacophony `Noise_IK_25519_AESGCM_SHA256` vectors, which ensures the generated vectors aren't just self-consistent.
@@ -494,7 +496,7 @@ Only chat tabs (`claude-chat`, and Codex/Pi chats flagged `chat`, §4.4) in proj
 
 ### 8.1 Features in the handshake
 
-The `features` array of both hellos (§4.3) names optional ops a side supports, so a newer phone can hide what an older desktop can't do. A desktop that implements §8.4 sends `"task.new"`, and one that implements §8.5 adds `"chat.settings"`. §8.7 adds `"task.close"` and `"task.close.choice"`, §8.8 `"tab.close"`, §8.9 `"chat.image"` (and `"chat.image.user"` when it serves user items' images), §8.10 `"pin"`, §8.11 `"task.triage"`, §8.12 `"stream.new"`, §8.13 `"branches.list"`, §8.14 `"chat.commands"`, §8.15 `"task.land"`, §8.16 `"queue"`, §8.17 `"chat.bash"`, §8.18 `"project.new"`, §8.19 `"stream.run"` (and `"stream.run.task"` when it takes `taskId`, `"stream.run.commands"` when streams have named commands) §8.20 `"chat.tasks"`, §8.21 `"stream.commands"`, §8.22 `"tokens.usage"`, §8.23 `"chat.search"`, §8.24 `"chat.queue"`, §8.25 `"schedules"`, §8.26 `"task.children"`, §8.27 `"chat.fork"`, §8.28 `"chat.plugins"`, §8.29 `"stream.push"`, §8.30 `"project.move"`, §8.31 `"task.draft"`, §8.32 `"project.secrets"` and `"secret.answer"`, and §8.33 `"chat.codex.permissions"` and `"chat.plugins.codex"`. `"chat.fast"` marks a desktop whose `chat.settings` takes `fast` (§8.5). `"send.images"` marks a desktop whose `chat.send` and `task.new` take `images` (§8.4), `"task.busy"` one whose `task.new` takes `start` (§8.4), `"task.folder"` one whose `task.new` takes `streamFolder` (§8.4), and `"task.agent"` one whose `task.new` takes `agent` and whose inbox lists `agents` (§8.4, §4.4). (Version 1's `"task.workspace"`, §8.6, is gone, and so is `"chat.new"`, §8.2: a current desktop doesn't list it.) A phone shows "New task" only for a desktop that lists `task.new`, "New stream" only for one that lists `stream.new`, and the close actions only for one that lists the matching op. A desktop answers an op it doesn't know `unsupported` anyway. Unknown feature strings are ignored.
+The `features` array of both hellos (§4.3) names optional ops a side supports, so a newer phone can hide what an older desktop can't do. A desktop that implements §8.4 sends `"task.new"`, and one that implements §8.5 adds `"chat.settings"`. §8.7 adds `"task.close"` and `"task.close.choice"`, §8.8 `"tab.close"`, §8.9 `"chat.image"` (and `"chat.image.user"` when it serves user items' images), §8.10 `"pin"`, §8.11 `"task.triage"`, §8.12 `"stream.new"`, §8.13 `"branches.list"`, §8.14 `"chat.commands"`, §8.15 `"task.land"`, §8.16 `"queue"`, §8.17 `"chat.bash"`, §8.18 `"project.new"`, §8.19 `"stream.run"` (and `"stream.run.task"` when it takes `taskId`, `"stream.run.commands"` when streams have named commands) §8.20 `"chat.tasks"`, §8.21 `"stream.commands"`, §8.22 `"tokens.usage"`, §8.23 `"chat.search"`, §8.24 `"chat.queue"`, §8.25 `"schedules"`, §8.26 `"task.children"`, §8.27 `"chat.fork"`, §8.28 `"chat.plugins"`, §8.29 `"stream.push"`, §8.30 `"project.move"`, §8.31 `"task.draft"`, §8.35 `"folders"`, §8.36 `"task.titles"`, §8.32 `"project.secrets"` and `"secret.answer"`, and §8.33 `"chat.codex.permissions"` and `"chat.plugins.codex"`. `"chat.fast"` marks a desktop whose `chat.settings` takes `fast` (§8.5). `"send.images"` marks a desktop whose `chat.send` and `task.new` take `images` (§8.4), `"task.busy"` one whose `task.new` takes `start` (§8.4), `"task.folder"` one whose `task.new` takes `streamFolder` (§8.4), and `"task.agent"` one whose `task.new` takes `agent` and whose inbox lists `agents` (§8.4, §4.4). (Version 1's `"task.workspace"`, §8.6, is gone, and so is `"chat.new"`, §8.2: a current desktop doesn't list it.) A phone shows "New task" only for a desktop that lists `task.new`, "New stream" only for one that lists `stream.new`, and the close actions only for one that lists the matching op. A desktop answers an op it doesn't know `unsupported` anyway. Unknown feature strings are ignored.
 
 ### 8.2 `chat.new` (retired)
 
@@ -1077,6 +1079,41 @@ Hosts advertising `chat.artifact` include `artifact: { key, title }` on complete
 The phone requests `{ tabId, itemId, known? }`. The host resolves the item in the permitted chat and reads its current document. No URL or path is accepted from the phone. The result is `{ digest, data? }`, where `digest` is the lowercase SHA-256 hex of the UTF-8 HTML (at most 512 KiB) and `data` is its base64 encoding, omitted when `known` matches. Missing or ineligible items return `not-found`. A new tool item for the same key prompts revalidation.
 
 The phone caches the latest document and thumbnail alongside the chat. Selections are untrusted local drafts and reach the host only through an explicit `chat.send`.
+
+### 8.35 Inbox folders (`folders`, `folder.update`)
+
+The desktop's Inbox can group tasks of any project in folders the user makes. Folders belong to the host's own data, like pins.
+
+- `folders: [{ id, name, taskIds, collapsed? }]` (§4.4) lists them in their order. A task is in one folder at most; `taskIds` is in the order the tasks were filed, and is empty for a folder with nothing in it. The field is absent when there are none.
+- A desktop's folder may hold tasks of its DevTool servers' projects. Those ids are in `taskIds` and the tasks are in the server's own inbox, when the phone is paired with it. A phone ignores an id no inbox of its hosts has.
+- A task in a project hidden from mobile is left out of `taskIds`, wherever the project lives, and a folder holding only such tasks is not sent at all.
+- `collapsed: true` is present while the folder is folded in the desktop's column. A phone may start from it; opening or closing a folder on the phone stays on the phone.
+- A task in a folder stays there in every state: a phone lists it in its folder, not in its group, also when it needs the user, and marks the folder with the most urgent state in it (needs you, then unread, then working). A snoozed task is with the snoozed ones until it wakes. Tasks another listed task started (§8.26) stay under that one.
+
+| op | params | result |
+|---|---|---|
+| `folder.update` | `{ action: "add", name, taskIds? }` | `{ folderId }` |
+| | `{ action: "rename", folderId, name }` | `{ folderId }` |
+| | `{ action: "remove", folderId }` | `{ folderId }` |
+| | `{ action: "file", taskId, folderId? }` | `{ folderId? }` |
+
+- `add` makes a folder at the end of the list and moves `taskIds` (at most 100) into it. `rename` gives it another name. `remove` takes the folder away and keeps its tasks, which go back to their groups. `file` moves the task to the end of `folderId`, out of the folder it was in; without `folderId` it takes it out of any.
+- Names are put on one line (trimmed, whitespace collapsed) and are 1 to 60 characters. An edit that changes nothing still answers. The desktop saves the change as a main-side projects commit, and the new list arrives in the next `inbox` event.
+- A task may be one of the host's own or, on a desktop, one of its servers'. A phone paired with both a desktop and a server keeps a server's task in the desktop's folders, so that the desktop shows them too; a server lists the feature for phones with no such desktop.
+- Errors: an unknown folder (or one that isn't sent), an unknown or archived task, or a task in a project hidden from mobile → `not-found`. An unknown `action`, a missing id or a blank or overlong name → `bad-request`.
+- A host that sends `folders` and answers this op lists `"folders"` in its features (§8.1).
+
+### 8.36 Task titles (`task.titles`, `task.rename`)
+
+| op | params | result |
+|---|---|---|
+| `task.titles` | `{ taskId }` | `{ titles }` |
+| `task.rename` | `{ taskId, name }` | `{}` |
+
+- `task.titles` reads the task's conversation and answers up to three titles to pick from, best first, none of them the name it has. It changes nothing. Asking again gives others. It runs Claude on the host, so an answer can take about 30 seconds.
+- `task.rename` names the task: `name` is put on one line and is 1 to 200 characters. It needs no Claude. The new name arrives in the next `inbox` event.
+- Errors: an unknown or archived `taskId`, or a task in a project hidden from mobile → `not-found`. `task.titles` with Claude turned off on the desktop → `unsupported`; when nothing was said in the task yet, or Claude gave no usable title → `internal`, each with a message to show. `task.rename` in a moving project (§8.30) → `unsupported`. Missing or malformed params → `bad-request`.
+- A host that answers both lists `"task.titles"` in its features (§8.1).
 
 ## 9. Version 2: streams
 

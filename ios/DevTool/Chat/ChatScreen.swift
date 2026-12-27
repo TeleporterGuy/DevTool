@@ -37,15 +37,18 @@ struct ChatScreen: View {
     private let onInfo: (() -> Void)?
     /// Opens the task's project from the header.
     private let onProject: (() -> Void)?
+    /// New title… from the header's long-press menu (§8.36).
+    private let onTitle: (() -> Void)?
 
     private static let bottomID = "chat-bottom"
     /// Keep the newest content in view: the user hasn't scrolled away from it,
     /// and isn't looking at a match of the find bar.
     private var pinned: Bool { following && !(findOpen && model.searchFocus != nil) }
 
-    init(route: ChatRoute, app: AppModel, onInfo: (() -> Void)? = nil, onProject: (() -> Void)? = nil) {
+    init(route: ChatRoute, app: AppModel, onInfo: (() -> Void)? = nil, onProject: (() -> Void)? = nil, onTitle: (() -> Void)? = nil) {
         self.onInfo = onInfo
         self.onProject = onProject
+        self.onTitle = onTitle
         _model = State(initialValue: ChatModel(route: route, dependencies: .init(
             connection: { [weak app] in app?.connection(for: route.desktopId) },
             loadCache: { [weak app] in await app?.cachedChat(route) },
@@ -108,7 +111,8 @@ struct ChatScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if let context, let onInfo {
-                    TaskNavigationHeader(project: context.project, task: context.task, detail: modeLabel, onInfo: onInfo, onProject: onProject)
+                    TaskNavigationHeader(project: context.project, task: context.task, detail: modeLabel, onInfo: onInfo, onProject: onProject,
+                                         onTitle: app.supports(DesktopFeature.taskTitles, on: route.desktopId) && !offline ? onTitle : nil)
                 } else {
                     ToolbarItem(placement: .principal) { titleView }
                 }

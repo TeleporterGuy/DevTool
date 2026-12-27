@@ -12,6 +12,8 @@ public struct Inbox: Codable, Sendable, Equatable {
     public var projects: [InboxProject]
     /// The desktop sidebar's Pinned list, in its order (§4.4).
     public var pinned: [InboxPin]
+    /// The Inbox's folders, in the desktop's order (§8.35).
+    public var folders: [InboxFolder]
     /// Claude plan limits per account, in the desktop's order (§4.4 `limits`);
     /// nil when the desktop knows no account or doesn't send them.
     public var limits: [InboxPlanLimit]?
@@ -26,12 +28,13 @@ public struct Inbox: Codable, Sendable, Equatable {
     /// The host's open secret prompts, oldest first (§8.32 `secrets`).
     public var secrets: [InboxSecretRequest]
 
-    public init(desktop: InboxDesktop, generatedAt: Int64, projects: [InboxProject], pinned: [InboxPin] = [],
+    public init(desktop: InboxDesktop, generatedAt: Int64, projects: [InboxProject], pinned: [InboxPin] = [], folders: [InboxFolder] = [],
                 limits: [InboxPlanLimit]? = nil, codexLimits: [InboxPlanLimit]? = nil, agents: [InboxAgent] = [], moves: [InboxMove] = [], secrets: [InboxSecretRequest] = []) {
         self.desktop = desktop
         self.generatedAt = generatedAt
         self.projects = projects
         self.pinned = pinned
+        self.folders = folders
         self.limits = limits
         self.codexLimits = codexLimits?.map { $0.asCodex() }
         self.agents = agents
@@ -45,6 +48,7 @@ public struct Inbox: Codable, Sendable, Equatable {
         generatedAt = try c.decodeIfPresent(Int64.self, forKey: .generatedAt) ?? 0
         projects = try c.decodeIfPresent([InboxProject].self, forKey: .projects) ?? []
         pinned = try c.decodeIfPresent([InboxPin].self, forKey: .pinned) ?? []
+        folders = (try? c.decodeIfPresent([InboxFolder].self, forKey: .folders)) ?? []
         // A malformed account drops only itself.
         limits = (try? c.decodeIfPresent([LossyPlanLimit].self, forKey: .limits))?.compactMap(\.value)
         codexLimits = (try? c.decodeIfPresent([LossyPlanLimit].self, forKey: .codexLimits))?.compactMap { $0.value?.asCodex() }

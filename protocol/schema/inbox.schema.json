@@ -17,6 +17,7 @@
     "generatedAt": { "$ref": "#/$defs/unixMs" },
     "projects": { "type": "array", "items": { "$ref": "#/$defs/project" } },
     "pinned": { "type": "array", "items": { "$ref": "#/$defs/pin" }, "description": "The desktop sidebar's Pinned list, in its order (SPEC.md §4.4). Absent when nothing is pinned." },
+    "folders": { "type": "array", "items": { "$ref": "#/$defs/folder" }, "description": "The Inbox's folders, in their order (SPEC.md §8.35). Absent when there are none." },
     "limits": { "type": "array", "items": { "$ref": "#/$defs/planLimit" }, "description": "Claude plan windows per claude.ai login, sorted by account (SPEC.md §4.4). Absent when none is known." },
     "codexLimits": { "type": "array", "items": { "$ref": "#/$defs/planLimit" }, "description": "Codex's ChatGPT plan windows per ChatGPT login, sorted by account (SPEC.md §4.4). Absent when none is known." },
     "agents": { "type": "array", "items": { "$ref": "#/$defs/agent" }, "description": "The agents task.new can start here, the desktop's default first (SPEC.md §4.4, §8.4 agent). Absent from a desktop that only starts Claude." },
@@ -108,6 +109,16 @@
         "projectId": { "type": "string" },
         "streamId": { "type": "string", "description": "Set when the pin is a stream of the project, and on a task pin (the task's stream)." },
         "taskId": { "type": "string", "description": "Set when the pin is a task of the project rather than the project or a stream." }
+      }
+    },
+    "folder": {
+      "type": "object",
+      "required": ["id", "name", "taskIds"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "taskIds": { "type": "array", "items": { "type": "string" }, "description": "Tasks of any project, in the order they were filed; a DevTool server's are in that server's inbox." },
+        "collapsed": { "const": true, "description": "Folded in the desktop's column." }
       }
     },
     "stream": {

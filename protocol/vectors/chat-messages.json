@@ -1976,6 +1976,145 @@
       ]
     }
   },
+  "folderUpdate": {
+    "params": [
+      {
+        "json": "{\"action\":\"add\",\"name\":\"  Release   1.0 \"}",
+        "expected": {
+          "action": "add",
+          "name": "Release 1.0"
+        }
+      },
+      {
+        "json": "{\"action\":\"add\",\"name\":\"Release\",\"taskIds\":[\"t1\",\"t2\",\"t1\"],\"folderId\":\"f1\"}",
+        "expected": {
+          "action": "add",
+          "name": "Release",
+          "taskIds": [
+            "t1",
+            "t2"
+          ]
+        }
+      },
+      {
+        "json": "{\"action\":\"add\",\"name\":\"Release\",\"taskIds\":null}",
+        "expected": {
+          "action": "add",
+          "name": "Release"
+        }
+      },
+      {
+        "json": "{\"action\":\"rename\",\"folderId\":\"f1\",\"name\":\"Later\",\"extra\":1}",
+        "expected": {
+          "action": "rename",
+          "folderId": "f1",
+          "name": "Later"
+        }
+      },
+      {
+        "json": "{\"action\":\"remove\",\"folderId\":\"f1\",\"name\":\"x\"}",
+        "expected": {
+          "action": "remove",
+          "folderId": "f1"
+        }
+      },
+      {
+        "json": "{\"action\":\"file\",\"taskId\":\"t1\",\"folderId\":\"f1\"}",
+        "expected": {
+          "action": "file",
+          "taskId": "t1",
+          "folderId": "f1"
+        }
+      },
+      {
+        "json": "{\"action\":\"file\",\"taskId\":\"t1\",\"folderId\":null}",
+        "expected": {
+          "action": "file",
+          "taskId": "t1"
+        }
+      }
+    ],
+    "results": [
+      {
+        "json": "{\"folderId\":\"f1\",\"extra\":1}",
+        "expected": {
+          "folderId": "f1"
+        }
+      },
+      {
+        "json": "{}",
+        "expected": {}
+      }
+    ],
+    "invalid": {
+      "params": [
+        "{\"name\":\"Release\"}",
+        "{\"action\":\"collapse\",\"folderId\":\"f1\"}",
+        "{\"action\":\"add\"}",
+        "{\"action\":\"add\",\"name\":\"  \"}",
+        "{\"action\":\"add\",\"name\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+        "{\"action\":\"add\",\"name\":\"Release\",\"taskIds\":[7]}",
+        "{\"action\":\"rename\",\"folderId\":\"f1\"}",
+        "{\"action\":\"rename\",\"name\":\"Later\"}",
+        "{\"action\":\"remove\",\"folderId\":\"\"}",
+        "{\"action\":\"file\",\"folderId\":\"f1\"}",
+        "{\"action\":\"file\",\"taskId\":\"t1\",\"folderId\":7}",
+        "null"
+      ],
+      "results": [
+        "{\"folderId\":7}",
+        "[]"
+      ]
+    }
+  },
+  "taskTitles": {
+    "params": [
+      {
+        "json": "{\"taskId\":\"t1\",\"extra\":1}",
+        "expected": {
+          "taskId": "t1"
+        }
+      }
+    ],
+    "results": [
+      {
+        "json": "{\"titles\":[\"Fix login redirect\",\"Stop the flaky test\"],\"extra\":1}",
+        "expected": {
+          "titles": [
+            "Fix login redirect",
+            "Stop the flaky test"
+          ]
+        }
+      }
+    ],
+    "renameParams": [
+      {
+        "json": "{\"taskId\":\"t1\",\"name\":\" Fix  login\\nredirect \",\"extra\":1}",
+        "expected": {
+          "taskId": "t1",
+          "name": "Fix login redirect"
+        }
+      }
+    ],
+    "invalid": {
+      "params": [
+        "{}",
+        "{\"taskId\":7}",
+        "null"
+      ],
+      "results": [
+        "{}",
+        "{\"titles\":[]}",
+        "{\"titles\":[7]}"
+      ],
+      "renameParams": [
+        "{\"taskId\":\"t1\"}",
+        "{\"name\":\"x\"}",
+        "{\"taskId\":\"t1\",\"name\":\"  \"}",
+        "{\"taskId\":\"t1\",\"name\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}"
+      ]
+    }
+  },
   "taskTriage": {
     "params": [
       {

@@ -68,6 +68,15 @@ import {
   parseTabCloseParams,
   parsePinSetParams,
   type PinSetParams,
+  parseFolderUpdateParams,
+  type FolderUpdateParams,
+  type FolderUpdateResult,
+  type InboxFolder,
+  parseTaskTitlesParams,
+  type TaskTitlesParams,
+  type TaskTitlesResult,
+  parseTaskRenameParams,
+  type TaskRenameParams,
   parseTaskTriageParams,
   parseTaskDraftStartParams,
   type TaskDraftStartParams,
@@ -285,6 +294,16 @@ export interface MobileServiceDeps {
   closeTab?(tabId: string): Promise<{ ok: true } | { ok: false; code: string; message: string }>
   /** `pin.set` (SPEC.md §8.10). Without it the op answers `unsupported`. */
   setPin?(params: PinSetParams): { ok: true } | { ok: false; code: string; message: string }
+  /** The Inbox's folders for the phone (SPEC.md §8.35) and `folder.update`. Without it the op answers `unsupported`. */
+  folders?: {
+    list(): InboxFolder[]
+    update(params: FolderUpdateParams): { ok: true; result: FolderUpdateResult } | { ok: false; code: string; message: string }
+  }
+  /** `task.titles` and `task.rename` (SPEC.md §8.36). Without it the ops answer `unsupported`. */
+  taskTitles?: {
+    choices(params: TaskTitlesParams): Promise<{ ok: true; result: TaskTitlesResult } | { ok: false; code: string; message: string }>
+    rename(params: TaskRenameParams): { ok: true } | { ok: false; code: string; message: string }
+  }
   /** `task.triage` (SPEC.md §8.11). Without it the op answers `unsupported`. */
   triageTask?(params: TaskTriageParams): { ok: true } | { ok: false; code: string; message: string }
   /** `stream.new` (SPEC.md §8.12). Without it the op answers `unsupported`. */
@@ -1254,6 +1273,32 @@ export class MobileService {
         : { t: 'res', id, ok: false, error: { code: outcome.code, message: outcome.message } })
       return
     }
+    if (message.op === AppOp.FolderUpdate && this.deps.folders) {
+      const folders = this.deps.folders
+      this.answerLater(session, id, message.op, () => parseFolderUpdateParams(message.params), async (params) => {
+        const outcome = folders.update(params)
+        return outcome.ok ? { ok: true, result: outcome.result, log: `action=${params.action} folder=${outcome.result.folderId ?? 'none'}` } : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.TaskTitles && this.deps.taskTitles) {
+      const taskTitles = this.deps.taskTitles
+      this.answerLater(session, id, message.op, () => parseTaskTitlesParams(message.params), async (params) => {
+        const outcome = await taskTitles.choices(params)
+        return outcome.ok ? { ok: true, result: outcome.result, log: `task=${params.taskId} titles=${outcome.result.titles.length}` } : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.TaskRename && this.deps.taskTitles) {
+      const taskTitles = this.deps.taskTitles
+      this.answerLater(session, id, message.op, () => parseTaskRenameParams(message.params), async (params) => {
+        const moving = this.movingRefusal(this.projectOfTask(params.taskId))
+        if (moving) return moving
+        const outcome = taskTitles.rename(params)
+        return outcome.ok ? { ok: true, result: {}, log: `task=${params.taskId}` } : outcome
+      })
+      return
+    }
     if (message.op === AppOp.TaskTriage && this.deps.triageTask) {
       let params: TaskTriageParams
       try {
@@ -1379,7 +1424,8 @@ export class MobileService {
       this.deps.planLimits?.peek(),
       this.deps.projectMoves ? { moving: this.deps.projectMoves.moving(), list: this.deps.projectMoves.list() } : undefined,
       this.deps.secretRequests?.list(),
-      this.deps.agents?.peek()
+      this.deps.agents?.peek(),
+      this.deps.folders?.list()
     )
   }
 

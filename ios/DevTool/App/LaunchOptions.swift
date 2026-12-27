@@ -31,6 +31,8 @@ import Foundation
 ///   (or Remove) swipe, through the real close flow: a worktree task gets the
 ///   desktop's close question (mock: `t-cache`).
 /// - `-demoRoute tokenUsage` (Debug builds): the Inbox with the Token usage sheet up.
+/// - `-demoRoute title [-demoTask <taskId>]` (Debug builds): the Inbox with the New
+///   title sheet up for that task (`t-tail`'s request fails in the mock).
 /// - `-demoRoute chat [-demoTab <tabId>]` (Debug builds): open a claude-chat tab
 ///   (the first one that needs attention when `-demoTab` is absent). Works
 ///   against mock and real desktops. With `-demoToolDetail <itemId>` the item's
@@ -92,6 +94,8 @@ struct LaunchOptions: Sendable {
         case chat
         /// The Inbox with its Token usage sheet up (§8.22).
         case tokenUsage
+        /// The Inbox with the New title sheet up for `-demoTask` (§8.36).
+        case title
     }
 
     var mockDesktop: Bool

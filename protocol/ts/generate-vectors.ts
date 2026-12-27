@@ -13,7 +13,7 @@ import type { PairingPayload } from './pairing-uri.ts'
 import { encodeJson, negotiateVersion, parseAppMessage, parseDesktopHello, parsePhoneHello } from './app-messages.ts'
 import type { DesktopHello, PhoneHello } from './app-messages.ts'
 import { FRAGMENT_CHUNK, Reassembler, fragmentMessage } from './fragments.ts'
-import { parseBranchesListParams, parseChatForkParams, parseChatForkResult, parseBranchesListResult, parseStreamNewParams, parseStreamNewResult, parseProjectNewParams, parseProjectNewResult, parseStreamRunParams, parseStreamLogsParams, parseStreamLogsResult, parseStreamPushParams, parseStreamPushStatusResult, parseStreamPushResult, parseStreamCommandsParams, parseStreamCommandsResult, parseStreamCommandsSetParams, parseStreamCommandsSuggestResult, parseChatParams, parseChatResult, parseChatSettingsParams, parseChatImageParams, parseChatImageResult, parseChatCommandsParams, parseChatCommandsResult, parseChatBtwParams, parseChatBtwResult, parseChatBashParams, parseChatQueueParams, parseChatSearchParams, parseChatSearchResult, parseChatTaskStopParams, parseChatPermissionsParams, parseChatPermissionsResult, parseChatPermissionsUpdateParams, parseChatPluginsParams, parseChatPluginsResult, parseChatPluginsChangeParams, parseChatPluginsChangeResult, parseTaskNewParams, parseTaskNewResult, parseTaskCloseParams, parseTaskCloseResult, parseTaskLandParams, parseTaskDraftStartParams, parseTaskLandResult, parseTabCloseParams, parsePinSetParams, parseTaskTriageParams, parseQueueUpdateParams, parseQueueUpdateResult, parseQueueRunParams, parseQueueRunResult, parseTokensUsageParams, parseTokensUsageResult, parseScheduleUpdateParams, parseScheduleUpdateResult, parseScheduleRunParams, parseScheduleRunResult } from './chat-messages.ts'
+import { parseBranchesListParams, parseChatForkParams, parseChatForkResult, parseBranchesListResult, parseStreamNewParams, parseStreamNewResult, parseProjectNewParams, parseProjectNewResult, parseStreamRunParams, parseStreamLogsParams, parseStreamLogsResult, parseStreamPushParams, parseStreamPushStatusResult, parseStreamPushResult, parseStreamCommandsParams, parseStreamCommandsResult, parseStreamCommandsSetParams, parseStreamCommandsSuggestResult, parseChatParams, parseChatResult, parseChatSettingsParams, parseChatImageParams, parseChatImageResult, parseChatCommandsParams, parseChatCommandsResult, parseChatBtwParams, parseChatBtwResult, parseChatBashParams, parseChatQueueParams, parseChatSearchParams, parseChatSearchResult, parseChatTaskStopParams, parseChatPermissionsParams, parseChatPermissionsResult, parseChatPermissionsUpdateParams, parseChatPluginsParams, parseChatPluginsResult, parseChatPluginsChangeParams, parseChatPluginsChangeResult, parseTaskNewParams, parseTaskNewResult, parseTaskCloseParams, parseTaskCloseResult, parseTaskLandParams, parseTaskDraftStartParams, parseTaskLandResult, parseTabCloseParams, parsePinSetParams, parseFolderUpdateParams, parseFolderUpdateResult, parseTaskTitlesParams, parseTaskTitlesResult, parseTaskRenameParams, parseTaskTriageParams, parseQueueUpdateParams, parseQueueUpdateResult, parseQueueRunParams, parseQueueRunResult, parseTokensUsageParams, parseTokensUsageResult, parseScheduleUpdateParams, parseScheduleUpdateResult, parseScheduleRunParams, parseScheduleRunResult } from './chat-messages.ts'
 import { openPushCap, openPushPayload, parsePushParams, pushRegisterMessage, sealPushCap, sealPushPayload, signPushRegister } from './push.ts'
 import type { PushPayload } from './push.ts'
 import { PROJECT_TILE_PALETTE, fnv1a32, projectTile, taskPlace } from './project-tile.ts'
@@ -295,6 +295,11 @@ function appMessages(): unknown {
       { projectId: 'p1', streamId: 's-bugs' },
       { projectId: 'p2' }
     ],
+    // §8.35: folders of the Inbox; `x9` is a server's task, not in this inbox.
+    folders: [
+      { id: 'f1', name: 'Release', taskIds: ['t2', 'x9'] },
+      { id: 'f2', name: 'Later', taskIds: [], collapsed: true }
+    ],
     // §8.30: the moves this desktop drives.
     moves: [
       { id: 'mv-1', projectId: 'p4', projectName: 'web-dashboard', from: 'This Mac', to: 'Lab', state: 'sending', percent: 45, updatedAt: 1790000000000 },
@@ -336,6 +341,8 @@ function appMessages(): unknown {
       }]
     }],
     pinned: [{ projectId: 'p1', streamId: null, taskId: null, color: 'red' }],
+    // `collapsed` counts only as `true`.
+    folders: [{ id: 'f1', name: 'Release', taskIds: ['t1'], collapsed: 'yes', color: 'red' }],
     // §8.30: a newer desktop's state is kept, percent is capped at 100, a zero `working` and null fields are absent.
     moves: [
       { id: 'mv-1', projectId: 'p1', projectName: 'api-server', from: 'This Mac', to: 'Lab', state: 'verifying', percent: 140, working: 0, message: null, eta: 5, updatedAt: 5 }
@@ -365,6 +372,7 @@ function appMessages(): unknown {
       }]
     }],
     pinned: [{ projectId: 'p1' }],
+    folders: [{ id: 'f1', name: 'Release', taskIds: ['t1'] }],
     moves: [{ id: 'mv-1', projectId: 'p1', projectName: 'api-server', from: 'This Mac', to: 'Lab', state: 'verifying', percent: 100, updatedAt: 5 }]
   }
   const phonePair = { v: 2, min: 2, app: 'ios/0.2.0', features: [], kind: 'pair', proof, deviceName: "Vladimir's iPhone", ed: phoneEd }
@@ -884,6 +892,47 @@ function chatMessages(): unknown {
         text({ projectId: 'p1', streamId: null, taskId: null, pinned: true, extra: 1 })
       ].map((json) => ({ json, expected: parsePinSetParams(JSON.parse(json)) })),
       invalid: { params: [text({ pinned: true }), text({ projectId: 'p1' }), text({ projectId: 'p1', pinned: 'yes' }), text({ projectId: 'p1', taskId: 7, pinned: true }), text({ projectId: 'p1', streamId: 7, pinned: true }), 'null'] }
+    },
+    // §8.35: `folder.update` makes, renames or removes an Inbox folder, or files a task in one.
+    folderUpdate: {
+      params: [
+        text({ action: 'add', name: '  Release   1.0 ' }),
+        text({ action: 'add', name: 'Release', taskIds: ['t1', 't2', 't1'], folderId: 'f1' }),
+        text({ action: 'add', name: 'Release', taskIds: null }),
+        text({ action: 'rename', folderId: 'f1', name: 'Later', extra: 1 }),
+        text({ action: 'remove', folderId: 'f1', name: 'x' }),
+        text({ action: 'file', taskId: 't1', folderId: 'f1' }),
+        text({ action: 'file', taskId: 't1', folderId: null })
+      ].map((json) => ({ json, expected: parseFolderUpdateParams(JSON.parse(json)) })),
+      results: [text({ folderId: 'f1', extra: 1 }), text({})].map((json) => ({ json, expected: parseFolderUpdateResult(JSON.parse(json)) })),
+      invalid: {
+        params: [
+          text({ name: 'Release' }),
+          text({ action: 'collapse', folderId: 'f1' }),
+          text({ action: 'add' }),
+          text({ action: 'add', name: '  ' }),
+          text({ action: 'add', name: 'x'.repeat(61) }),
+          text({ action: 'add', name: 'Release', taskIds: [7] }),
+          text({ action: 'rename', folderId: 'f1' }),
+          text({ action: 'rename', name: 'Later' }),
+          text({ action: 'remove', folderId: '' }),
+          text({ action: 'file', folderId: 'f1' }),
+          text({ action: 'file', taskId: 't1', folderId: 7 }),
+          'null'
+        ],
+        results: [text({ folderId: 7 }), '[]']
+      }
+    },
+    // §8.36: `task.titles` answers titles to pick from; `task.rename` gives the task a name, its result is `{}`.
+    taskTitles: {
+      params: [text({ taskId: 't1', extra: 1 })].map((json) => ({ json, expected: parseTaskTitlesParams(JSON.parse(json)) })),
+      results: [text({ titles: ['Fix login redirect', 'Stop the flaky test'], extra: 1 })].map((json) => ({ json, expected: parseTaskTitlesResult(JSON.parse(json)) })),
+      renameParams: [text({ taskId: 't1', name: ' Fix  login\nredirect ', extra: 1 })].map((json) => ({ json, expected: parseTaskRenameParams(JSON.parse(json)) })),
+      invalid: {
+        params: [text({}), text({ taskId: 7 }), 'null'],
+        results: [text({}), text({ titles: [] }), text({ titles: [7] })],
+        renameParams: [text({ taskId: 't1' }), text({ name: 'x' }), text({ taskId: 't1', name: '  ' }), text({ taskId: 't1', name: 'x'.repeat(201) })]
+      }
     },
     // §8.11: `task.triage` marks a task read or unread, snoozes or unsnoozes it; its result is `{}`.
     taskTriage: {

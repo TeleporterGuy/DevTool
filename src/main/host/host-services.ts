@@ -171,6 +171,8 @@ import type { TokenUsageReport } from '../../shared/token-usage'
 import { closeTask, findClosableTab, landTask, removeTabFromData } from '../mobile/close-task'
 import { setPinInData } from '../mobile/pin'
 import { triageTaskInData } from '../mobile/triage'
+import { mobileFolders, updateFoldersInData } from '../mobile/folders'
+import { mobileTaskTitles, renameTaskInData } from '../mobile/task-titles'
 import { queuedPromptForRun, updateQueueInData } from '../mobile/queue'
 import { scheduleForRun, updateScheduleInData } from '../mobile/schedules'
 import { tokensUsage } from '../mobile/token-usage'
@@ -200,6 +202,8 @@ import {
   CHAT_SETTINGS_FEATURE,
   CHAT_FAST_FEATURE,
   PIN_FEATURE,
+  FOLDERS_FEATURE,
+  TASK_TITLES_FEATURE,
   STREAM_NEW_FEATURE,
   STREAM_RUN_FEATURE,
   STREAM_RUN_TASK_FEATURE,
@@ -407,6 +411,8 @@ export class HostServices {
       this.broadcastSecretRequests()
     }
   }
+  /** A desktop's server projects, which its folders may name (none on a server). */
+  private readonly foreignProjects: () => readonly Project[]
   /** Local projects whose folder is gone, for the phone's inbox (SPEC.md §4.4). */
   private readonly missingFolders = new MissingFolderWatch(() => this.projectsStore.peek().projects)
   private missingFoldersUnsub: (() => void) | null = null
@@ -575,9 +581,10 @@ export class HostServices {
       log: (message) => this.logDebug(`relay ${message}`)
     })
     this.relay = new RelayMux(this.relayClient, (message) => this.logDebug(message))
+    this.foreignProjects = () => projects?.foreign?.() ?? []
     this.storage = new Storage(configDir, {
       projectsNormalize: () => ({
-        foreignProjects: projects?.foreign?.() ?? [],
+        foreignProjects: this.foreignProjects(),
         keepUnknownTagIds: projects?.keepUnknownTagIds
       })
     })
@@ -1013,7 +1020,7 @@ export class HostServices {
         // A phone shows a server as one (SPEC.md §4.3).
         app: `${this.isServer ? SERVER_APP_NAME : 'devtool'}/${this.env.appVersion}`,
         desktopName,
-        features: () => [TASK_NEW_FEATURE, CHAT_SETTINGS_FEATURE, CHAT_FAST_FEATURE, TASK_CLOSE_FEATURE, TASK_CLOSE_CHOICE_FEATURE, TAB_CLOSE_FEATURE, CHAT_ARTIFACT_OP, CHAT_IMAGE_FEATURE, CHAT_IMAGE_USER_FEATURE, PIN_FEATURE, TASK_TRIAGE_FEATURE, STREAM_NEW_FEATURE, PROJECT_NEW_FEATURE, BRANCHES_LIST_FEATURE, CHAT_COMMANDS_FEATURE, TASK_LAND_FEATURE, SEND_IMAGES_FEATURE, TASK_BUSY_FEATURE, TASK_FOLDER_FEATURE, TASK_AGENT_FEATURE, QUEUE_FEATURE, CHAT_BASH_FEATURE, CHAT_QUEUE_FEATURE, CHAT_SEARCH_FEATURE, STREAM_RUN_FEATURE, STREAM_RUN_TASK_FEATURE, STREAM_RUN_COMMANDS_FEATURE, STREAM_PUSH_FEATURE, STREAM_COMMANDS_FEATURE, CHAT_TASKS_FEATURE, TOKENS_USAGE_FEATURE, SCHEDULES_FEATURE, TASK_CHILDREN_FEATURE, TASK_DRAFT_FEATURE, CHAT_FORK_FEATURE, CHAT_PLUGINS_FEATURE, CHAT_PLUGINS_CODEX_FEATURE, CHAT_CODEX_PERMISSIONS_FEATURE, PROJECT_MOVE_FEATURE, PROJECT_SECRETS_FEATURE, SECRET_ANSWER_FEATURE],
+        features: () => [TASK_NEW_FEATURE, CHAT_SETTINGS_FEATURE, CHAT_FAST_FEATURE, TASK_CLOSE_FEATURE, TASK_CLOSE_CHOICE_FEATURE, TAB_CLOSE_FEATURE, CHAT_ARTIFACT_OP, CHAT_IMAGE_FEATURE, CHAT_IMAGE_USER_FEATURE, PIN_FEATURE, FOLDERS_FEATURE, TASK_TITLES_FEATURE, TASK_TRIAGE_FEATURE, STREAM_NEW_FEATURE, PROJECT_NEW_FEATURE, BRANCHES_LIST_FEATURE, CHAT_COMMANDS_FEATURE, TASK_LAND_FEATURE, SEND_IMAGES_FEATURE, TASK_BUSY_FEATURE, TASK_FOLDER_FEATURE, TASK_AGENT_FEATURE, QUEUE_FEATURE, CHAT_BASH_FEATURE, CHAT_QUEUE_FEATURE, CHAT_SEARCH_FEATURE, STREAM_RUN_FEATURE, STREAM_RUN_TASK_FEATURE, STREAM_RUN_COMMANDS_FEATURE, STREAM_PUSH_FEATURE, STREAM_COMMANDS_FEATURE, CHAT_TASKS_FEATURE, TOKENS_USAGE_FEATURE, SCHEDULES_FEATURE, TASK_CHILDREN_FEATURE, TASK_DRAFT_FEATURE, CHAT_FORK_FEATURE, CHAT_PLUGINS_FEATURE, CHAT_PLUGINS_CODEX_FEATURE, CHAT_CODEX_PERMISSIONS_FEATURE, PROJECT_MOVE_FEATURE, PROJECT_SECRETS_FEATURE, SECRET_ANSWER_FEATURE],
         log
       }),
       createInvite: (options) => createInvite(identity.get(), options),
@@ -1103,6 +1110,28 @@ export class HostServices {
         if (!outcome.ok) return outcome
         if (outcome.changed) this.commitProjects(outcome.data)
         return { ok: true }
+      },
+      folders: {
+        list: () => mobileFolders(this.projectsStore.peek(), this.foreignProjects()),
+        update: (params) => {
+          const outcome = updateFoldersInData(this.projectsStore.peek(), params, this.foreignProjects(), randomUUID())
+          if (!outcome.ok) return outcome
+          if (outcome.changed) this.commitProjects(outcome.data)
+          return { ok: true, result: outcome.folderId !== undefined ? { folderId: outcome.folderId } : {} }
+        }
+      },
+      taskTitles: {
+        choices: (params) => mobileTaskTitles({
+          peek: () => this.projectsStore.peek(),
+          claudeOff: () => !this.isServer && !this.config.enableClaude,
+          choices: (projectId, taskId) => this.taskTitles.choices(projectId, taskId)
+        }, params),
+        rename: (params) => {
+          const outcome = renameTaskInData(this.projectsStore.peek(), params)
+          if (!outcome.ok) return outcome
+          if (outcome.changed) this.commitProjects(outcome.data)
+          return { ok: true }
+        }
       },
       triageTask: (params) => {
         const outcome = triageTaskInData(this.projectsStore.peek(), params, Date.now())

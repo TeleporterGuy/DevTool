@@ -254,6 +254,15 @@ import Testing
         #expect(!inbox.isPinned(InboxPin(projectId: "p1")))
     }
 
+    @Test func decodesFolders() throws {
+        let head = #"{ "desktop": { "id": "d1", "name": "desk" }, "generatedAt": 1, "projects": []"#
+        let inbox = try decode(head + #", "folders": [{ "id": "f1", "name": "Release", "taskIds": ["t1"], "color": 1 }, { "id": "f2", "name": "Later", "taskIds": [], "collapsed": true }] }"#)
+        #expect(inbox.folders == [InboxFolder(id: "f1", name: "Release", taskIds: ["t1"]), InboxFolder(id: "f2", name: "Later", collapsed: true)])
+        #expect(try JSONDecoder().decode(Inbox.self, from: JSONEncoder().encode(inbox)) == inbox)
+        // An inbox cached before folders, or one from an older desktop.
+        #expect(try decode(head + " }").folders.isEmpty)
+    }
+
     @Test func toleratesUnknownValuesAndFields() throws {
         let inbox = try decode("""
         {

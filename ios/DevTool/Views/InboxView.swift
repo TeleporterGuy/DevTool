@@ -2,8 +2,9 @@ import DevToolKit
 import SwiftUI
 
 /// Every task of every paired desktop in the desktop inbox's groups (§8.3):
-/// Needs you and Ready open; Working and Snoozed folded
-/// into one-line summaries. The toolbar switches to cards by project.
+/// Needs you, the folders made by hand (§8.35), then Ready; Working and
+/// Snoozed folded into one-line summaries. The toolbar switches to cards by
+/// project. A filed task stays in its folder in every state but Snoozed.
 /// Above them, Apps: stream app runs that are running or crashed (§8.19);
 /// above everything, a tile per Claude account's plan limits (§4.4 `limits`).
 struct InboxView: View {
@@ -16,6 +17,14 @@ struct InboxView: View {
     /// The row whose Snooze swipe is asking for a preset.
     @State private var snoozing: InboxEntry?
     @AppStorage(InboxSettings.groupedKey) private var grouped = false
+    /// Settings → One line per task.
+    @AppStorage(InboxSettings.oneLineKey) private var oneLine = false
+    /// Folders opened or closed on this phone, by host and folder.
+    @State private var folderOpen = InboxSettings.folderOpen
+    /// The folder being named: a new one, or a rename.
+    @State private var naming: FolderNaming?
+    /// The task whose New title sheet is up (§8.36).
+    @State private var titling: TaskRef?
     @State private var newTask: NewTaskTarget?
     @State private var closing: CloseTaskRequest?
     /// The app run whose logs are pushed (§8.19).
@@ -60,6 +69,8 @@ struct InboxView: View {
         .sheet(item: $enteringSecret) { prompt in
             SecretValueSheet(prompt: prompt)
         }
+        .sheet(item: $titling) { TaskTitleSheet(ref: $0) }
+        .folderNaming($naming)
         .sheet(isPresented: $showTokens, onDismiss: {
             if let ref = openAfterTokens {
                 openAfterTokens = nil
@@ -83,6 +94,11 @@ struct InboxView: View {
             try? await Task.sleep(for: .seconds(1))
             showTokens = true
         }
+        .task {
+            guard LaunchOptions.current.demoRoute == .title else { return }
+            try? await Task.sleep(for: .seconds(1))
+            titling = TaskRef(desktopId: AppModel.mockOnlineId, taskId: LaunchOptions.current.demoTask ?? "t-auth")
+        }
         #endif
         .confirmationDialog(
             snoozing.map { "Snooze “\($0.task.name)”" } ?? "",
@@ -98,25 +114,28 @@ struct InboxView: View {
     }
 
     private func list(now: Date) -> some View {
-        let partition = model.inboxPartition(now: now)
+        let (partition, folders) = model.inboxPartition(now: now).filing(into: model.inboxFolders(), now: now)
         let apps = model.inboxApps()
         let moves = model.projectMoves()
         let secrets = model.secretPrompts()
         return List(selection: $selection) {
             DesktopBanners(desktops: model.desktops)
             limitsSection(now: now)
-            if partition.isEmpty && apps.isEmpty && moves.isEmpty && secrets.isEmpty {
+            if partition.isEmpty && folders.isEmpty && apps.isEmpty && moves.isEmpty && secrets.isEmpty {
                 emptyState
             }
             secretsSection(secrets)
             movesSection(moves)
             appsSection(apps, now: now)
             if grouped {
+                foldersSection(folders, now: now)
                 byProject(partition, now: now)
-                drafts(partition, now: now)
             } else {
-                flat(partition, now: now)
+                needsYou(partition, now: now)
+                foldersSection(folders, now: now)
+                ready(partition, now: now)
             }
+            drafts(partition, now: now)
             folded(partition, now: now)
         }
         .listStyle(.insetGrouped)
@@ -127,7 +146,7 @@ struct InboxView: View {
     }
 
     @ViewBuilder
-    private func flat(_ partition: InboxPartition, now: Date) -> some View {
+    private func needsYou(_ partition: InboxPartition, now: Date) -> some View {
         if !partition.needsYou.isEmpty {
             Section {
                 ForEach(nested(partition.needsYou, now: now)) { row($0.entry, group: $0.depth == 0 ? .needsYou : $0.entry.task.inboxGroup(now: now), now: now, depth: $0.depth) }
@@ -135,6 +154,53 @@ struct InboxView: View {
                 GroupHeader(title: "Needs you", count: partition.needsYou.count, tint: .orange)
             }
         }
+    }
+
+    /// The folders, each opening in place to its tasks in the order they were
+    /// filed, whatever state they are in.
+    @ViewBuilder
+    private func foldersSection(_ folders: [InboxFolderRows], now: Date) -> some View {
+        if !folders.isEmpty {
+            Section {
+                ForEach(folders) { rows in
+                    let open = isOpen(rows)
+                    FolderHeaderRow(rows: rows, open: open) {
+                        withAnimation { folderOpen[rows.id] = !open }
+                        InboxSettings.folderOpen = folderOpen
+                    }
+                    .opacity(model.isOffline(rows.desktopId) ? 0.5 : 1)
+                    .contextMenu {
+                        Button("Rename folder…", systemImage: "pencil") { naming = .rename(rows.folder, host: rows.desktopId) }
+                            .disabled(model.isOffline(rows.desktopId))
+                        Button("Remove folder, keep tasks", systemImage: "folder.badge.minus", role: .destructive) {
+                            Task { await model.removeFolder(rows.folder.id, host: rows.desktopId) }
+                        }
+                        .disabled(model.isOffline(rows.desktopId))
+                    }
+                    if open {
+                        if rows.entries.isEmpty {
+                            Text(FolderHeaderRow.emptyText(rows))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .padding(.leading, 32)
+                        }
+                        ForEach(nested(rows.entries, now: now)) { item in
+                            row(item.entry, group: item.depth == 0 && item.entry.bubbledFrom != nil ? .needsYou : item.entry.task.inboxGroup(now: now),
+                                now: now, depth: item.depth, inFolder: true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// As toggled on this phone, else as the desktop has it.
+    private func isOpen(_ rows: InboxFolderRows) -> Bool {
+        folderOpen[rows.id] ?? !rows.folder.collapsed
+    }
+
+    @ViewBuilder
+    private func ready(_ partition: InboxPartition, now: Date) -> some View {
         if !partition.ready.isEmpty {
             Section {
                 ForEach(nested(partition.ready, now: now)) { row($0.entry, group: $0.entry.task.inboxGroup(now: now), now: now, depth: $0.depth) }
@@ -142,7 +208,6 @@ struct InboxView: View {
                 GroupHeader(title: "Ready", count: partition.ready.count, tint: .primary)
             }
         }
-        drafts(partition, now: now)
     }
 
     /// Drafts an agent proposed (§8.31), newest first: open one to review its prompt and start it.
@@ -363,7 +428,7 @@ struct InboxView: View {
         }
     }
 
-    private func row(_ entry: InboxEntry, group: InboxGroup, now: Date, inProject: Bool = false, depth: Int = 0) -> some View {
+    private func row(_ entry: InboxEntry, group: InboxGroup, now: Date, inProject: Bool = false, depth: Int = 0, inFolder: Bool = false) -> some View {
         let ref = TaskRef(desktopId: entry.desktopId, taskId: entry.task.id)
         let offline = model.isOffline(entry.desktopId)
         let canTriage = model.supports(DesktopFeature.taskTriage, on: entry.desktopId) && !offline
@@ -381,10 +446,10 @@ struct InboxView: View {
             onToggleChildren: entry.children.isEmpty ? nil : {
                 withAnimation { expandedChoice[entry.id] = !expanded }
             },
-            desktopName: !inProject && model.desktops.count > 1 ? model.desktop(entry.desktopId)?.name : nil,
-            isServer: model.isServer(entry.desktopId),
+            oneLine: oneLine,
             now: now
         )
+        .padding(.leading, inFolder ? 14 : 0)
         .tag(ref)
         // The agent has the ball: nothing for you to do yet, so the row recedes.
         .opacity(offline || group == .working ? 0.5 : 1)
@@ -437,7 +502,15 @@ struct InboxView: View {
             Button {
                 onOpenProject(ProjectRef(desktopId: entry.desktopId, projectId: entry.project.id))
             } label: {
-                Label("Open \(entry.project.name)", systemImage: "folder")
+                Label("Open \(entry.project.name)", systemImage: "square.stack")
+            }
+            if model.supports(DesktopFeature.taskTitles, on: entry.desktopId) {
+                Button("New title…", systemImage: "character.cursor.ibeam") { titling = ref }
+                    .disabled(offline)
+            }
+            // A task under the one that started it stays there, whatever folder names it.
+            if depth == 0, model.canFile(ref) {
+                FolderMenu(ref: ref) { naming = .new(ref) }
             }
             if model.supports(DesktopFeature.taskTriage, on: entry.desktopId) {
                 TriageMenuItems(ref: ref, task: entry.task, now: now)
@@ -469,6 +542,14 @@ struct InboxView: View {
                 }
                 .disabled(offline)
             }
+        } preview: {
+            InboxRowCard(
+                entry: entry, group: group,
+                desktopName: model.desktops.count > 1 ? model.desktop(entry.desktopId)?.name : nil,
+                isServer: model.isServer(entry.desktopId),
+                folderName: model.folder(of: ref)?.folder.name,
+                now: now
+            )
         }
     }
 
@@ -525,9 +606,6 @@ struct TriageMenuItems: View {
     }
 }
 
-/// An Inbox task, project first (Design › Rules): tile, **project** stream
-/// (left out on `main`), age; the task's name; what it needs. In a project's
-/// card (`inProject`) the tile and project go and the stream is a label.
 /// A row of the Inbox list: a task, `depth` levels under the task that started it.
 struct NestedInboxRow: Identifiable {
     let entry: InboxEntry
@@ -535,6 +613,11 @@ struct NestedInboxRow: Identifiable {
     var id: String { entry.id }
 }
 
+/// An Inbox task: its agent's logo, **project** › stream (left out on `main`),
+/// and the title under them; nothing else but the lines it changed, a mark for
+/// its state, and what it asks while it needs you. The rest is in the
+/// long-press card (`InboxRowCard`). In a project's card, and under the task
+/// that started it, the project goes. `oneLine` puts the place after the title.
 struct InboxRow: View {
     let entry: InboxEntry
     let group: InboxGroup
@@ -545,23 +628,121 @@ struct InboxRow: View {
     var expanded = false
     /// Shows or hides its started tasks; nil when none is open.
     var onToggleChildren: (() -> Void)? = nil
-    /// Set when more than one desktop is paired.
-    let desktopName: String?
-    /// The desktop is a DevTool server: its rack goes by `desktopName`.
-    var isServer = false
+    var oneLine = false
     let now: Date
 
     var body: some View {
-        Group {
-            if inProject {
-                projectCardRow
-            } else {
-                flatRow
+        HStack(alignment: .top, spacing: 10) {
+            AgentIcon(task: entry.task)
+                .frame(width: 22, height: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                if oneLine {
+                    HStack(spacing: 6) {
+                        title.layoutPriority(1)
+                        place
+                        Spacer(minLength: 4)
+                        marks
+                    }
+                } else if hasPlace {
+                    HStack(spacing: 6) {
+                        place
+                        Spacer(minLength: 4)
+                        marks
+                    }
+                    .frame(minHeight: 22)
+                    title
+                } else {
+                    HStack(spacing: 6) {
+                        title
+                        Spacer(minLength: 4)
+                        marks
+                    }
+                    .frame(minHeight: 22)
+                }
+                needLine
+                childrenLine
             }
         }
         .padding(.vertical, 2)
         .padding(.leading, CGFloat(depth) * 18)
+        .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] + 32 + CGFloat(depth) * 18 }
         .accessibilityElement(children: .contain)
+    }
+
+    private var title: some View {
+        Text(entry.task.name)
+            .font(.body.weight(entry.task.unread && group != .working ? .semibold : .regular))
+            .lineLimit(1)
+    }
+
+    private var hasPlace: Bool { !inProject || entry.streamName != nil }
+
+    /// **project** › stream; only the stream where the project is already said.
+    @ViewBuilder
+    private var place: some View {
+        if hasPlace {
+            HStack(spacing: 4) {
+                if !inProject {
+                    Text(entry.project.name)
+                        .fontWeight(oneLine ? .regular : .semibold)
+                        .foregroundStyle(oneLine ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                        .layoutPriority(1)
+                }
+                if let stream = entry.streamName {
+                    if !inProject { Text("›").foregroundStyle(.tertiary) }
+                    Text(stream).foregroundStyle(.secondary)
+                }
+            }
+            .font(oneLine ? .footnote : .subheadline)
+            .lineLimit(1)
+        }
+    }
+
+    /// Lines changed, then the task's state.
+    private var marks: some View {
+        HStack(spacing: 8) {
+            if group == .snoozed {
+                if let wake = InboxClock.wakes(entry.task, now: now) {
+                    Text(wake)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            } else {
+                DiffText(diff: entry.task.diff)
+            }
+            if entry.bubbledFrom == nil {
+                FinishedMark(task: entry.task, now: now)
+                    .font(.footnote)
+            }
+            if needsYou {
+                StateDot(.needsYou)
+            } else if group == .working {
+                StateDot(.working)
+            } else if entry.task.unread {
+                StateDot(.unread)
+            }
+        }
+        .fixedSize()
+    }
+
+    /// A stopped landing waits for you like a question does.
+    private var needsYou: Bool { group == .needsYou || entry.task.landing?.needsYou == true }
+
+    /// What it asks, only while it needs you.
+    @ViewBuilder
+    private var needLine: some View {
+        if needsYou {
+            Text(need)
+                .font(.subheadline)
+                .foregroundStyle(.orange)
+                .lineLimit(2)
+        }
+    }
+
+    private var need: String {
+        if depth == 0, let asking = entry.bubbledFrom { return "Its task “\(asking.name)” needs you" }
+        return TaskText.line(entry.task, now: now, naming: false)
     }
 
     /// "2 of 3 done" under a task that started others; a tap shows or hides them.
@@ -587,80 +768,24 @@ struct InboxRow: View {
             }
         }
     }
+}
 
-    private var flatRow: some View {
-        HStack(alignment: .top, spacing: 12) {
-            ProjectTileView(tile: entry.project.tile, size: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    dot
-                    Text(entry.project.name)
-                        .font(.body.weight(.bold))
-                        .layoutPriority(1)
-                    ProjectMoveMark(project: entry.project)
-                    if let place = streamAndDesktop {
-                        Text(place)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        if isServer && desktopName != nil { ServerGlyph() }
-                    }
-                    Spacer(minLength: 4)
-                    diffText
-                    ageText
-                }
-                .lineLimit(1)
-                HStack(spacing: 4) {
-                    ScheduledMark(task: entry.task)
-                    Text(entry.task.name)
-                }
-                .font(.subheadline)
-                .lineLimit(1)
-                needLine
-                childrenLine
-            }
-        }
-        .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] + 48 }
+extension InboxEntry {
+    /// The task's stream, unless it is `main`.
+    var streamName: String? {
+        let stream = project.streams.first { $0.id == task.streamId }
+        if stream?.isMain == true { return nil }
+        let name = stream?.name ?? task.streamName
+        return name.isEmpty ? nil : name
     }
+}
 
-    private var projectCardRow: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                dot
-                if let stream = streamName {
-                    Text(stream)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                } else {
-                    taskName
-                }
-                Spacer(minLength: 4)
-                diffText
-                ageText
-            }
-            .lineLimit(1)
-            if streamName != nil { taskName }
-            needLine
-            childrenLine
-        }
-    }
+/// Lines added (green) and removed (red), as the desktop Inbox shows them.
+struct DiffText: View {
+    let diff: InboxTaskDiff?
 
-    private var taskName: some View {
-        HStack(spacing: 4) {
-            ScheduledMark(task: entry.task)
-            Text(entry.task.name)
-        }
-        .font(.body.weight(entry.task.unread ? .semibold : .regular))
-        .lineLimit(1)
-    }
-
-    /// Lines added (green) and removed (red), as the desktop Inbox shows
-    /// them. Snoozed rows stay quiet, as there.
-    @ViewBuilder
-    private var diffText: some View {
-        if group != .snoozed, let diff = entry.task.diff, !diff.isEmpty {
+    var body: some View {
+        if let diff, !diff.isEmpty {
             HStack(spacing: 3) {
                 Text("+\(InboxTaskDiff.format(diff.added))")
                     .foregroundStyle(diff.added > 0 ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
@@ -669,69 +794,84 @@ struct InboxRow: View {
             }
             .font(.footnote.monospaced())
             .fixedSize()
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(diff.added) lines added, \(diff.deleted) removed")
         }
     }
+}
 
-    @ViewBuilder
-    private var ageText: some View {
-        if let age {
-            Text(age)
-                .font(.footnote)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-        }
-    }
+/// The card a long press lifts off a row: the whole title and what the row
+/// leaves out, such as what the task is doing or last did, when, and where.
+struct InboxRowCard: View {
+    let entry: InboxEntry
+    let group: InboxGroup
+    /// Set when more than one desktop is paired.
+    let desktopName: String?
+    var isServer = false
+    let folderName: String?
+    let now: Date
 
-    private var needLine: some View {
-        HStack(spacing: 4) {
-            if group != .snoozed, entry.task.status != .attention, let landing = entry.task.landing {
-                LandingGlyph(landing: landing)
+    var body: some View {
+        let task = entry.task
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                ProjectTileView(tile: entry.project.tile, size: 28)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(entry.project.name).font(.subheadline.weight(.semibold))
+                    if let stream = entry.streamName {
+                        Text("› \(stream)").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                .lineLimit(1)
+                Spacer(minLength: 0)
+                AgentIcon(task: task)
             }
-            if entry.bubbledFrom == nil { FinishedMark(task: entry.task, now: now) }
-            Text(need)
+            Text(task.name)
+                .font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 4) {
+                if entry.bubbledFrom == nil { FinishedMark(task: task, now: now) }
+                Text(status)
+                    .foregroundStyle(group == .needsYou || task.landing?.needsYou == true ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                    .lineLimit(6)
+                if let topic = task.agentTab?.topic, !topic.isEmpty, topic != status {
+                    Text("Last prompt: “\(topic)”")
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                }
+            }
+            .font(.subheadline)
+            VStack(alignment: .leading, spacing: 4) {
+                if let age { fact("clock", age) }
+                if let scheduled = task.scheduled { fact("calendar", "Scheduled run of \(scheduled)") }
+                if let folderName { fact("folder", folderName) }
+                if let desktopName { fact(isServer ? "server.rack" : "desktopcomputer", desktopName) }
+                if let diff = task.diff, !diff.isEmpty { DiffText(diff: diff) }
+            }
         }
-        .font(.subheadline)
-        .foregroundStyle(group == .needsYou || entry.task.landing?.needsYou == true ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-        .lineLimit(1)
+        .padding(16)
+        .frame(width: 320, alignment: .leading)
     }
 
-    /// Unread wins; a read task you owe a reply gets a ring, so Your turn
-    /// stands out inside Ready. A working task drops its dot, as on the
-    /// desktop: the agent has the ball.
-    @ViewBuilder
-    private var dot: some View {
-        if entry.task.unread && group != .working {
-            UnreadDot().alignmentGuide(.firstTextBaseline) { $0[.bottom] }
-        } else if group == .yourTurn {
-            YourTurnDot().alignmentGuide(.firstTextBaseline) { $0[.bottom] }
-        }
+    private func fact(_ symbol: String, _ text: String) -> some View {
+        Label(text, systemImage: symbol)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+    }
+
+    private var status: String {
+        if let asking = entry.bubbledFrom { return "Its task “\(asking.name)” needs you" }
+        return group == .snoozed ? InboxClock.snoozed(entry.task, now: now) : TaskText.line(entry.task, now: now)
     }
 
     /// How long it has waited when it needs you, else since anything happened.
     private var age: String? {
-        let task = entry.task
-        let at = (group == .needsYou ? task.since : nil) ?? task.lastActivityAt
-        return at > 0 ? InboxClock.age(now.unixMilliseconds - at) : nil
-    }
-
-    private var need: String {
-        if depth == 0, let asking = entry.bubbledFrom { return "Needs you: its task “\(asking.name)”" }
-        return group == .snoozed ? InboxClock.snoozed(entry.task, now: now) : TaskText.line(entry.task, now: now)
-    }
-
-    /// The stream, unless it is `main`.
-    private var streamName: String? {
-        let task = entry.task
-        let stream = entry.project.streams.first { $0.id == task.streamId }
-        if stream?.isMain == true { return nil }
-        let name = stream?.name ?? task.streamName
-        return name.isEmpty ? nil : name
-    }
-
-    private var streamAndDesktop: String? {
-        let parts = [streamName, desktopName].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        if group == .needsYou, let since = entry.task.since { return "Waiting for \(InboxClock.wait(now.unixMilliseconds - since))" }
+        let at = entry.task.lastActivityAt
+        guard at > 0 else { return nil }
+        let ms = now.unixMilliseconds - at
+        return ms < 60_000 ? "Active just now" : "Active \(InboxClock.wait(ms)) ago"
     }
 }
 
@@ -898,7 +1038,7 @@ struct FoldedGroupRow: View {
     private var icon: some View {
         switch kind {
         case .working:
-            Circle().fill(Color.accentColor.opacity(0.6)).frame(width: 8, height: 8)
+            Circle().fill(Color.green).frame(width: 8, height: 8)
         case .snoozed:
             Image(systemName: "moon.zzz").font(.footnote).foregroundStyle(.secondary)
         }
@@ -910,30 +1050,19 @@ struct FoldedGroupRow: View {
 enum InboxSettings {
     /// Cards by project instead of the flat groups.
     static let groupedKey = "inboxGroupedByProject"
+    /// One line per task instead of two (project first, title under it).
+    static let oneLineKey = "inboxOneLine"
+
+    /// Folders opened (true) or closed on this phone, by `InboxFolderRows.id`;
+    /// a folder not in it is as its desktop has it.
+    static var folderOpen: [String: Bool] {
+        get { UserDefaults.standard.dictionary(forKey: "inboxFolderOpen") as? [String: Bool] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "inboxFolderOpen") }
+    }
 
     /// "Move working tasks to the end": Working is its own folded group now.
     static func dropRetiredKeys() {
         UserDefaults.standard.removeObject(forKey: "inboxWorkingLast")
-    }
-}
-
-/// The blue dot of an unread task.
-struct UnreadDot: View {
-    var body: some View {
-        Circle()
-            .fill(Color.accentColor)
-            .frame(width: 8, height: 8)
-            .accessibilityLabel("Unread")
-    }
-}
-
-/// The ring of a read task still waiting on your reply: Your turn inside Ready.
-struct YourTurnDot: View {
-    var body: some View {
-        Circle()
-            .strokeBorder(Color.accentColor, lineWidth: 1.5)
-            .frame(width: 8, height: 8)
-            .accessibilityLabel("Your turn")
     }
 }
 
@@ -988,6 +1117,12 @@ enum InboxClock {
         if task.snoozeUntilAttention { return "Snoozed until it needs you" }
         if let until = task.snoozedUntil { return "Snoozed for \(wait(until - now.unixMilliseconds))" }
         return "Snoozed"
+    }
+
+    /// "3h" until a snoozed task wakes; nil when it waits for the task to need you.
+    static func wakes(_ task: InboxTask, now: Date) -> String? {
+        guard !task.snoozeUntilAttention, let until = task.snoozedUntil else { return nil }
+        return "in \(wait(until - now.unixMilliseconds))"
     }
 
     /// What the task is doing: the desktop picks it from the tab that sets the
