@@ -7,6 +7,9 @@ import { canLandTask, useLandingOp } from '../../taskLanding'
 import { useTaskLandingActions } from '../useTaskLandingActions'
 import { canPushStream } from '../menus/EntityMenus'
 import { findStreamOfTask } from '../../../shared/streams'
+import { StreamPrChip } from './StreamPrStatus'
+import { setOpenStreamPr, useAllStreamPrs } from '../../streamPrs'
+import { streamPrKey } from '../../../shared/stream-pr'
 import { autopilotActive, autopilotLine } from '../../../shared/autopilot'
 import { useMenuPosition, type MenuAnchor } from '../../hooks/useMenuPosition'
 import { useCloseTask } from '../sidebar/useCloseTask'
@@ -25,7 +28,7 @@ const ghostCls = 'shrink-0 h-[26px] px-2.5 rounded-[7px] border border-border bg
  * Snooze (Wake while snoozed). Lines changed live on the sidebar row only.
  */
 export function DeskTaskTools({ project, task }: { project: Project; task: Task }): React.ReactElement {
-  const { snoozeTask, unsnoozeTask, endAutopilot, switchToTask, pinnedItems, togglePinnedItem } = useApp()
+  const { snoozeTask, unsnoozeTask, endAutopilot, switchToTask, selectProjectHome, pinnedItems, togglePinnedItem } = useApp()
   const stream = findStreamOfTask(project, task.id)
   const pin: PinnedItem | null = stream ? { type: 'task', projectId: project.id, streamId: stream.id, taskId: task.id } : null
   const pinned = !!pin && (pinnedItems ?? []).some(item => pinnedItemKey(item) === pinnedItemKey(pin))
@@ -39,11 +42,19 @@ export function DeskTaskTools({ project, task }: { project: Project; task: Task 
   const statusOf = statusFrom(statuses)
   const waitingOn = waitingOnChildren(tree, task, statusOf)
   const progress = childProgress(tree, task, statusOf)
+  // The PR whose CI failure this task was called back for.
+  const prs = useAllStreamPrs(task.prAlert ? [project.id] : [])
+  const pr = task.prAlert && stream ? prs[project.id]?.prs[stream.id] : undefined
   const parentId = tree.parentOf.get(task.id)
   const parent = parentId ? tree.tasks.get(parentId) : undefined
 
   return (
     <>
+      {pr && stream && streamPrKey(pr) === task.prAlert?.pr && (
+        <span className="shrink-0 mr-1.5 flex">
+          <StreamPrChip pr={pr} onClick={() => { setOpenStreamPr(stream.id); selectProjectHome(project.id) }} />
+        </span>
+      )}
       {task.scheduledFrom && (
         <button
           type="button"

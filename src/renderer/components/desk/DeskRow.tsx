@@ -14,6 +14,7 @@ import {
 import { finishedMark } from '../../../shared/inbox-state'
 import type { InboxRename } from './deskInbox'
 import { autopilotNeedsYou } from '../../../shared/autopilot'
+import { prNeedsYou } from '../../../shared/stream-pr'
 import { wakeHint } from './deskSnooze'
 import type { TaskBackground } from './deskInbox'
 import type { HoverAnchorProps } from './GraphHoverCard'
@@ -56,6 +57,8 @@ function needLine(kind: DeskRowKind, entry: InboxEntry, agent: TaskActivitySumma
   if (waiting?.kind === 'error') return { lead: 'Stopped:', text: waiting.label }
   if (waiting?.kind === 'secret') return { lead: 'Needs secret:', text: waiting.label }
   if (autopilotNeedsYou(entry.task)) return { lead: 'Autopilot stopped:', text: entry.task.autopilot?.reason ?? null }
+  // Behind the agent's own question, which holds it up now.
+  if (prNeedsYou(entry.task) && entry.status !== 'attention') return { lead: 'CI failed:', text: entry.task.prAlert?.text ?? null }
   return { lead: 'Needs you:', text: agent.line ?? activity?.lastAnswer ?? null }
 }
 

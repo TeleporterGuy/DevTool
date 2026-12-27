@@ -5,6 +5,7 @@ import path from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { findNestedGitRepos, repoForPath, toProjectEntries, toRepoPath } from '../src/main/git-repos'
 import { GIT_STATUS_ARGS, parseGitStatusZ } from '../src/main/git-status-parse'
+import { removeTempDir } from './helpers/files'
 
 let root: string
 
@@ -22,7 +23,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  fs.rmSync(root, { recursive: true, force: true })
+  removeTempDir(root)
 })
 
 describe('findNestedGitRepos', () => {

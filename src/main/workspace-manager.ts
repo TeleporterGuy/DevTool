@@ -359,35 +359,39 @@ export class WorkspaceManager {
       if (isUnmerged) return { status: 'unmerged', baseBranch: opts.baseBranch }
     }
 
-    // Remove worktree
-    const removed = await this.runner.run(['worktree', 'remove', '--force', opts.worktreePath], { cwd: repoRoot, timeoutMs: 10000 })
-    if (removed.code !== 0) {
-      // `git worktree remove` refused. Before recursively deleting anything, prove the path is
-      // really a worktree of this repo — a stale workspace record can point at a directory that
-      // was removed and later reused for unrelated files.
-      let registered: string[]
+    // Before recursively deleting anything, prove the path is really a worktree of this repo — a
+    // stale workspace record can point at a directory that was removed and later reused for
+    // unrelated files. Asked before `git worktree remove`, which drops the registration even
+    // when it could not delete the folder.
+    let isRegistered = false
+    if (fs.existsSync(opts.worktreePath)) {
+      const target = realpathOrSelf(opts.worktreePath)
       try {
-        registered = await this.listWorktreePaths(repoRoot)
+        isRegistered = (await this.listWorktreePaths(repoRoot)).some(entry => realpathOrSelf(entry) === target)
       } catch (err) {
         return {
           status: 'check-failed',
           reason: `Could not list the worktrees of ${repoRoot}, so "${opts.worktreePath}" was left untouched: ${errorText(err)}`
         }
       }
+    }
 
-      const target = realpathOrSelf(opts.worktreePath)
-      const isRegistered = registered.some(entry => realpathOrSelf(entry) === target)
-
-      if (isRegistered) {
-        if (fs.existsSync(opts.worktreePath)) {
-          fs.rmSync(opts.worktreePath, { recursive: true, force: true })
-        }
-      } else if (fs.existsSync(opts.worktreePath)) {
-        return {
-          status: 'invalid-worktree',
-          reason: `"${opts.worktreePath}" is not a registered worktree of ${repoRoot}, so it was not deleted. Remove it by hand if it is no longer needed.`
-        }
+    // Remove worktree
+    const removed = await this.runner.run(['worktree', 'remove', '--force', opts.worktreePath], { cwd: repoRoot, timeoutMs: 10000 })
+    const left = fs.existsSync(opts.worktreePath)
+    if (left && !isRegistered) {
+      return {
+        status: 'invalid-worktree',
+        reason: `"${opts.worktreePath}" is not a registered worktree of ${repoRoot}, so it was not deleted. Remove it by hand if it is no longer needed.`
       }
+    }
+    if (left) {
+      // Git refused (a locked worktree) or, on Windows, left a part: it exits 0 and keeps a linked
+      // `node_modules` (a junction), and fails on a folder that a process just stopped still
+      // holds for a moment, hence the retries. `rm` removes a link, never what it points to.
+      await fs.promises.rm(opts.worktreePath, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    }
+    if (removed.code !== 0) {
       // Drop whatever stale worktree metadata git is still holding.
       await this.git(repoRoot, ['worktree', 'prune'])
     }

@@ -228,6 +228,8 @@ beforeEach(() => {
     onWindowFocusChanged: vi.fn().mockReturnValue(() => {}),
     onStreamRunState: vi.fn().mockReturnValue(() => {}),
     streamRunStates: vi.fn().mockResolvedValue({}),
+    streamPrsGet: vi.fn().mockResolvedValue({ prs: {} }),
+    onStreamPrsChanged: vi.fn().mockReturnValue(() => {}),
     subscribe: noopSubscribe
   }
 })

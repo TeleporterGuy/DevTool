@@ -20,7 +20,7 @@ It builds on the mobile protocol in [SPEC.md](SPEC.md). The relay rules are §3 
 - `Noise_IK_25519_AESGCM_SHA256` as in SPEC §4.2, with the prologue `utf8("devtool-server-v1")`. A phone's prologue is `devtool-mobile-v1`, so a handshake meant for one can't be read by the other.
 - The desktop knows the server's static X25519 key from its pairing record and starts every handshake. The server learns the desktop's static key from message 1.
 - A new handshake happens on every (re)connect of either side. Message 1 always replaces the server's existing session for that desktop.
-- A transport frame that doesn't decrypt, or one that arrives without a session, is answered with `0x04` and dropped. On `0x04` the desktop drops its session and handshakes again. On `0x04` the server drops its session for that desktop.
+- A transport frame that doesn't decrypt, or one that arrives without a session, is answered with `0x04` and dropped. A desktop waiting for message 2 drops it without an answer: its message 1 already replaces the server's session, and a `0x04` sent after it would end the new one. On `0x04` the desktop drops its session and handshakes again. On `0x04` the server drops its session for that desktop.
 - A message 1 the server can't read (bad decryption, truncated, not a desktop hello) is dropped without a reply, as in SPEC §4.3.
 
 ### 2.2 Handshake payloads (UTF-8 JSON)

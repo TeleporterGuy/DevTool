@@ -132,6 +132,7 @@ describe('the close question from an inbox row', () => {
       taskLand: vi.fn().mockResolvedValue({ status: 'landed' } satisfies TaskLandingResult),
       taskWorktreeClose: vi.fn().mockResolvedValue({ status: 'removed' } satisfies TaskLandingResult),
       taskStreamAhead: vi.fn().mockResolvedValue(3),
+      streamPrsGet: vi.fn().mockResolvedValue({ prs: {} }),
       archiveAddTasks: vi.fn().mockResolvedValue({ version: 1, tasks: [], streams: [] })
     }
     ;(window as unknown as { api: unknown }).api = new Proxy(api, {

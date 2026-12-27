@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useState } from 'react'
 import { useApp } from '../context/AppContext'
 import { isRemoteProject, isShellCommandProject } from '../../shared/types'
 import type { Project } from '../../shared/types'
@@ -30,7 +30,10 @@ export default function EntityActionsHost(): React.ReactElement {
   const closeStreamFlow = useCloseStream()
   const closeStream = closeStreamFlow.closeStream
 
-  useEffect(() => onCloseStreamRequest((projectId, streamId) => { void closeStream(projectId, streamId) }), [closeStream])
+  // A layout effect, so the listener is current as soon as the commit is on screen. After a
+  // passive one, a request made in between reaches the last render's closeStream, which does
+  // not know a stream that just arrived and drops the request without a word.
+  useLayoutEffect(() => onCloseStreamRequest((projectId, streamId) => { void closeStream(projectId, streamId) }), [closeStream])
 
   // ⌘K → Open Project Settings, on the project this window is in.
   useEffect(() => paletteEvents.on('open-project-settings', () => {

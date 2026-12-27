@@ -47,7 +47,8 @@ beforeEach(() => {
     }),
     getNativeTheme: vi.fn().mockResolvedValue('dark'),
     sshStatus: vi.fn().mockResolvedValue('disconnected'),
-    getAgentActivity: vi.fn().mockResolvedValue({})
+    getAgentActivity: vi.fn().mockResolvedValue({}),
+    streamPrsGet: vi.fn().mockResolvedValue({ prs: {} })
   }
   // Everything else the column touches is a listener (returns a cleanup) or a
   // fire-and-forget call.

@@ -8,7 +8,8 @@ import { formatResetAt, formatResetIn, limitTone } from '../claude-chat/UsageMet
 /**
  * The status bar's plan limits: one Claude chip for every claude.ai login the
  * Claude tabs run on (this Mac, its SSH boxes and its servers), and one Codex
- * chip for every ChatGPT login the Codex tabs run on. Each shows the login
+ * chip for every ChatGPT login the Codex tabs run on, and one Antigravity chip
+ * for the Google login `agy` runs on (this Mac's only). Each shows the login
  * nearest its limit: the 5-hour bar over the weekly one and the share used of
  * the window that stops work first, plus the countdown once it runs hot.
  * Hovering shows each login's windows (per-model weekly ones such as Fable's
@@ -18,7 +19,8 @@ import { formatResetAt, formatResetIn, limitTone } from '../claude-chat/UsageMet
 /** The chips, in the bar's order: what each agent's chip is called. */
 const AGENTS: ReadonlyArray<{ agent: PlanAgent | undefined; label: string; testId: string }> = [
   { agent: undefined, label: 'Claude', testId: 'desk-status-plan' },
-  { agent: 'codex', label: 'Codex', testId: 'desk-status-plan-codex' }
+  { agent: 'codex', label: 'Codex', testId: 'desk-status-plan-codex' },
+  { agent: 'agy', label: 'Antigravity', testId: 'desk-status-plan-agy' }
 ]
 
 const TONE_TEXT = { success: 'text-success', warn: 'text-warn', danger: 'text-danger' } as const
@@ -100,11 +102,15 @@ export default function PlanLimitChips(): React.ReactElement | null {
   )
 }
 
-/** The account's per-model weekly windows (Fable…) as they stand at `now`. */
-function modelWindows(account: PlanAccount, now: number): Array<{ name: string; window: ChatLimitWindow }> {
+/**
+ * The account's per-model weekly windows (Fable…) as they stand at `now`, labelled
+ * for a row. Antigravity's are its model groups' windows, already named with theirs.
+ */
+function modelWindows(account: PlanAccount, now: number): Array<{ name: string; label: string; window: ChatLimitWindow }> {
   return (Array.isArray(account.models) ? account.models : []).flatMap(model => {
     const window = typeof model?.utilization === 'number' ? currentWindow(model, now) : undefined
-    return window && model.name ? [{ name: model.name, window }] : []
+    if (!window || !model.name) return []
+    return [{ name: model.name, label: account.agent === 'agy' ? model.name : `Weekly · ${model.name}`, window }]
   })
 }
 
@@ -115,7 +121,7 @@ function spoken(account: PlanAccount, now: number): string {
   const parts = [
     fiveHour && `5-hour limit ${Math.round(fiveHour.utilization)}% used`,
     sevenDay && `weekly limit ${Math.round(sevenDay.utilization)}% used`,
-    ...modelWindows(account, now).map(({ name, window }) => `${name} weekly limit ${Math.round(window.utilization)}% used`)
+    ...modelWindows(account, now).map(({ name, window }) => `${account.agent === 'agy' ? name : `${name} weekly`} limit ${Math.round(window.utilization)}% used`)
   ].filter(Boolean)
   return `${account.email}: ${parts.join(', ')}`
 }
@@ -178,10 +184,11 @@ function Details({ accounts, rect, now }: { accounts: readonly PlanAccount[]; re
               <span className="font-medium text-text truncate">{account.email}</span>
               {account.plan && <span className="text-text-muted capitalize shrink-0">{account.plan}</span>}
             </div>
-            {fiveHour && <WindowRow label="5-hour limit" window={fiveHour} now={now} />}
-            {sevenDay && <WindowRow label="Weekly limit" window={sevenDay} now={now} />}
-            {modelWindows(account, now).map(({ name, window }) => (
-              <WindowRow key={name} label={`Weekly · ${name}`} window={window} now={now} />
+            {/* Antigravity's group rows already cover its 5-hour and weekly bars. */}
+            {fiveHour && account.agent !== 'agy' && <WindowRow label="5-hour limit" window={fiveHour} now={now} />}
+            {sevenDay && account.agent !== 'agy' && <WindowRow label="Weekly limit" window={sevenDay} now={now} />}
+            {modelWindows(account, now).map(({ name, label, window }) => (
+              <WindowRow key={name} label={label} window={window} now={now} />
             ))}
             {account.hosts.length > 0 && <div className="text-text-muted">Used by {account.hosts.join(', ')}</div>}
           </div>

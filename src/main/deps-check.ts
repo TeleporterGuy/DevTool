@@ -25,9 +25,17 @@ function readOrNull(file: string): Buffer | null {
   }
 }
 
+/** Same lockfile content. Text ones may differ in line endings: git checks a worktree out with CRLF where npm wrote LF (`core.autocrlf`). */
+function sameLockfile(name: string, left: Buffer, right: Buffer): boolean {
+  if (left.equals(right)) return true
+  if (name === 'bun.lockb') return false
+  const lf = (bytes: Buffer): string => bytes.toString('utf8').replace(/\r\n/g, '\n')
+  return lf(left) === lf(right)
+}
+
 /**
  * The lockfiles that differ between `a` and `b` (both folders holding a
- * `node_modules`): present in one and not the other, or with other bytes.
+ * `node_modules`): present in one and not the other, or with other content.
  * Empty when they match, including when neither has a lockfile.
  */
 export function lockfileDifferences(a: string, b: string): string[] {
@@ -36,7 +44,7 @@ export function lockfileDifferences(a: string, b: string): string[] {
     const left = readOrNull(path.join(a, name))
     const right = readOrNull(path.join(b, name))
     if (left === null && right === null) continue
-    if (left === null || right === null || !left.equals(right)) differ.push(name)
+    if (left === null || right === null || !sameLockfile(name, left, right)) differ.push(name)
   }
   return differ
 }

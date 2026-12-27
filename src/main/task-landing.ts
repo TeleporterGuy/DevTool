@@ -110,7 +110,7 @@ interface Located {
 interface Watcher {
   tabId: string
   stop(): void
-  /** A check of the git state is running; status changes meanwhile are dropped. */
+  /** A check of the git state is running; a stop meanwhile is looked at after it. */
   checking: boolean
 }
 
@@ -831,19 +831,23 @@ export class TaskLandingManager {
       tabId,
       checking: false,
       stop: this.deps.activity.subscribe(changed => {
-        if (changed !== tabId || watcher.checking) return
-        const status = this.deps.activity.getStatus(tabId)
-        if (status === 'working') {
-          sawWorking = true
-          return
-        }
-        if (!sawWorking) return
-        sawWorking = false
-        watcher.checking = true
-        void this.agentStopped(projectId, taskId, status)
-          .catch(err => this.deps.log?.(`task landing fix task=${taskId} error=${errorMessage(err)}`))
-          .finally(() => { watcher.checking = false })
+        if (changed !== tabId) return
+        if (this.deps.activity.getStatus(tabId) === 'working') sawWorking = true
+        else look()
       })
+    }
+    const look = (): void => {
+      const status = this.deps.activity.getStatus(tabId)
+      if (watcher.checking || !sawWorking || status === 'working') return
+      sawWorking = false
+      watcher.checking = true
+      void this.agentStopped(projectId, taskId, status)
+        .catch(err => this.deps.log?.(`task landing fix task=${taskId} error=${errorMessage(err)}`))
+        .finally(() => {
+          watcher.checking = false
+          // The agent may have gone on and stopped again meanwhile.
+          if (this.watchers.get(taskId) === watcher) look()
+        })
     }
     this.watchers.set(taskId, watcher)
   }

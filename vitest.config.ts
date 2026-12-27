@@ -5,6 +5,16 @@ import { configDefaults, defineConfig } from 'vitest/config'
 export default defineConfig({
   test: {
     environment: 'node',
+    // Tests that run dozens of gits take about 0.5 s on Linux and 2 to 8 s on a busy Windows
+    // runner, where starting a process is slow; vitest's default is 5 s. A test or a poll ends
+    // as soon as it can, so long limits only cost time in a failure.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
+    expect: { poll: { timeout: 10_000 } },
+    // Git for Windows turns core.autocrlf on, so the temp repos of tests would check out CRLF where
+    // they wrote LF. Every git a test starts reads this from its environment. Code that must cope
+    // with CRLF checkouts has tests that write CRLF themselves (tests/worktree-setup.test.ts).
+    env: { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.autocrlf', GIT_CONFIG_VALUE_0: 'false' },
     // relay/ runs its own vitest with its own dependencies; protocol/ts/** is picked up here.
     exclude: [...configDefaults.exclude, '.claude/**', 'out/**', 'dist/**', 'relay/**', 'ios/**']
   }

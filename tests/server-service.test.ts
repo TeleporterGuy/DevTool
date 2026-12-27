@@ -19,6 +19,7 @@ import {
   type CommandResult,
   type ServiceContext
 } from '../src/server/service'
+import { hasFileModes } from './helpers/files'
 
 const dirs: string[] = []
 function tempDir(): string {
@@ -66,7 +67,8 @@ describe('service names', () => {
   })
 })
 
-describe('service files', () => {
+// Files for macOS and Linux, the only systems the server runs on: their POSIX paths don't survive path.resolve on Windows.
+describe.skipIf(process.platform === 'win32')('service files', () => {
   const paths = serverPaths({ DEVTOOL_SERVER_HOME: '/home/u/my %server' })
 
   it('renders a systemd user unit that restarts forever and quotes its paths', () => {
@@ -137,7 +139,7 @@ describe('installing the service', () => {
       'loginctl enable-linger join3r'
     ]))
     expect(result.notes.join('\n')).toContain('sudo loginctl enable-linger join3r')
-    expect(fs.statSync(path.join(ctx.paths.binDir, 'devtool-server')).mode & 0o111).not.toBe(0)
+    if (hasFileModes) expect(fs.statSync(path.join(ctx.paths.binDir, 'devtool-server')).mode & 0o111).not.toBe(0)
     expect(readServiceRecord(ctx.paths)).toMatchObject({ kind: 'systemd' })
 
     await removeService(ctx, result.record, { stop: true })

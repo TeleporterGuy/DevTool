@@ -326,6 +326,26 @@ describe('host link session (loopback)', () => {
     expect(reply).toEqual({ bytes: total, sha256: createHash('sha256').update(payload).digest('hex') })
   }, 10_000)
 
+  it('lets a handler that iterates the stream answer after EOF, and pass on why it stopped early', async () => {
+    const serverStreams: StreamKinds = new Map([['reader', async (stream) => {
+      let bytes = 0
+      for await (const chunk of stream) {
+        bytes += (chunk as Buffer).length
+        if (bytes > 10) throw new Error('EFBIG: more than 10 bytes')
+      }
+      stream.end(`read ${bytes}`)
+    }]])
+    const { desktop } = loopback({ serverStreams })
+    const fits = desktop.openStream('reader')
+    fits.end(Buffer.alloc(10))
+    expect((await readAll(fits)).toString()).toBe('read 10')
+
+    const tooBig = desktop.openStream('reader')
+    const failed = new Promise<Error>((resolve) => tooBig.on('error', resolve))
+    tooBig.write(Buffer.alloc(11))
+    expect(await failed).toMatchObject({ code: 'aborted', message: 'EFBIG: more than 10 bytes' })
+  })
+
   it('reads a source stream and stops writing while the socket is congested', async () => {
     const { desktop, wire } = loopback()
     wire.congested = true

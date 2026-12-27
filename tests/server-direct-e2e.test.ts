@@ -99,6 +99,10 @@ describe.skipIf(process.platform === 'win32')('direct path end to end', () => {
     const desktopId = d.identity.get().id
     await pairByCode(d, s)
     await waitFor(() => d.status(s.id)?.path === 'direct', 'direct', 30_000)
+    // Each side's last relay message may still be on its way. A round trip over the pipe means both
+    // arrived; without it the server can answer the late one with a reset, and the desktop then
+    // reconnects because of that and never logs a lost path.
+    await d.hub.call(s.id, 'win:1', 'load-config')
 
     serverPipe(s, desktopId).close('test')
     await waitFor(() => d.log.some((line) => line.includes('direct path lost')), 'desktop saw the pipe break', 40_000)

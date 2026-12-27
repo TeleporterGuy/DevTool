@@ -74,6 +74,8 @@ import { CodexLimitsPoller } from '../codex-limits'
 import { readCodexTranscript } from '../agent-chat/codex-session'
 import { probeCodexAccount } from '../agent-chat/codex-account'
 import { probeClaudeAccount, probeClaudeModels } from '../claude-chat/claude-account'
+import { AgyLimits } from '../agy-limits'
+import { probeAgyAccount } from '../agent-chat/agy-account'
 import { registerPlanLimitsHandlers } from '../ipc/plan-limits'
 import { ClaudeModels } from '../claude-models'
 import { ClaudeModelsRefresher } from '../claude-models-refresher'
@@ -92,7 +94,7 @@ import { MobileMoveFeed } from '../mobile/moves'
 import { moveStreamKinds } from './link/move-streams'
 import type { StreamHandler } from './link/stream'
 import { detectAgentClis } from '../agent-clis'
-import { agentOfTab, CHAT_TAB_LABEL, chatTabAgent, chatTabTypeFor, isChatTabType, isRemoteProject, isShellCommandProject, type AiTabType, type TaskForkResult } from '../../shared/types'
+import { agentOfTab, CHAT_TAB_LABEL, chatTabAgent, chatTabTypeFor, isAgentTabType, isChatTabType, isRemoteProject, isShellCommandProject, type AiTabType, type TaskForkResult } from '../../shared/types'
 import {
   archiveTasksInData, archivedTabIds, archivedTaskEntry, doneRetentionCutoff, pruneArchive, syncArchiveCounts, vanishedProjectIds, withArchivedStream,
   withArchivedTasks, type ProjectArchive
@@ -163,6 +165,9 @@ import { suggestRunCommands, type RunCommandSuggestResult, type SuggestedRunComm
 import { markAutoTitle, renameTaskIfStill, shouldSuggestTaskName } from '../../shared/task-name'
 import { registerTaskNameHandlers } from '../ipc/task-names'
 import { registerTokenUsageHandlers } from '../ipc/token-usage'
+import { registerStreamPrsHandlers } from '../ipc/stream-prs'
+import { GhCli } from '../gh-runner'
+import { StreamPrs, syncPrAlerts } from '../stream-prs'
 import { TokenUsageIndex } from '../token-usage-index'
 import { readCodexModelOptions, readCodexModels, type AgentModel } from '../agent-models'
 import { codexEffortFor, codexStartTier } from '../../shared/codex-options'
@@ -393,6 +398,21 @@ export class HostServices {
   /** Tasks' worktrees landing back into their streams. */
   private readonly taskLanding: TaskLandingManager
   private readonly gitRunner = new LocalGitRunner()
+  /** The open PR of each stream's branch and its CI, read with this host's `gh` login. */
+  private readonly streamPrs = new StreamPrs({
+    peek: () => this.projectsStore.peek(),
+    git: this.gitRunner,
+    gh: new GhCli({ executable: () => findAgentCli('gh', getShellEnv()), env: () => getShellEnv() }),
+    onChange: (projectId, state) => this.clients.broadcast('stream-prs-changed', projectId, state),
+    onChecked: (projectId, checked) => {
+      const data = this.projectsStore.peek()
+      const next = syncPrAlerts(data, projectId, checked, Date.now())
+      if (next !== data) this.commitProjects(next)
+    },
+    paused: (projectId) => this.moves.freezes.isFrozen(projectId),
+    log: (message) => this.logDebug(message)
+  })
+  private streamPrsUnsub: (() => void) | null = null
   /** Projects' secrets on this host, encrypted with its key (`<configDir>/project-secrets.json`). */
   private readonly projectSecrets: ProjectSecretStore
   /** Hands each task its project's secrets before its processes start (`secrets/task-delivery.ts`). */
@@ -452,6 +472,8 @@ export class HostServices {
   private readonly codexLimits: CodexLimitsPoller
   /** Reads the claude.ai login's windows now and then while no Claude chat does. */
   private readonly claudeLimits: CodexLimitsPoller
+  /** Reads Antigravity's quota now and then: no chat reports it, so this is its only source. */
+  private readonly agyLimits: AgyLimits
   /** The models Claude Code last offered, for the New task box's model chip. */
   private readonly claudeModels: ClaudeModels
   /** Rereads that list at startup and when the installed `claude` changes. */
@@ -496,6 +518,17 @@ export class HostServices {
       },
       report: (account, usage) => this.planLimits.report(undefined, account, usage),
       lastRead: () => this.planLimits.lastRead(undefined)
+    })
+    // Desktop only: a server sends its desktop Claude's and Codex's logins, not Antigravity's.
+    this.agyLimits = new AgyLimits(this.planLimits, async () => {
+      const executable = findAgentCli(agentCommandOverride('agy', this.config).trim() || 'agy', getShellEnv())
+      if (!executable) return null
+      return probeAgyAccount({
+        executable,
+        env: getShellEnv(),
+        wrap: (file, args) => conptySpawnArgv(file, args, { env: getShellEnv() }),
+        log: (message) => this.logDebug(message)
+      })
     })
     this.onTaskArchived = onTaskArchived ?? (() => {})
     const configDir = env.configDir
@@ -932,6 +965,7 @@ export class HostServices {
     this.codexLimits.start()
     this.claudeLimits.start()
     this.claudeModelsRefresher.start()
+    this.agyLimits.setEnabled(!this.isServer && this.config.enableGemini)
     this.mobileService = this.createMobileService()
     this.registerEventForwarders()
     void this.taskLanding.reconcile()
@@ -946,6 +980,8 @@ export class HostServices {
     this.taskDiffs.start()
     this.missingFoldersUnsub = this.projectsStore.subscribe(() => { void this.missingFolders.refresh() })
     this.streamRunsUnsub = this.projectsStore.subscribe(() => this.streamRuns.reconcile())
+    this.streamPrs.start()
+    this.streamPrsUnsub = this.watchTurnsForPrs()
     this.mobileService.start()
     void this.externalMcp?.start()
     this.startTaskSecrets()
@@ -1495,7 +1531,21 @@ export class HostServices {
       log: (message) => this.logDebug(message)
     }, projectId, streamId)
     this.clients.broadcast('stream-pushed', projectId, streamId)
+    if (result.status === 'pushed') this.streamPrs.pushed(projectId)
     return result
+  }
+
+  /** An agent that just ended its turn may have pushed or opened a PR: its project's are looked up again. */
+  private watchTurnsForPrs(): () => void {
+    const working = new Set<string>()
+    return this.activityRegistry.subscribe((tabId) => {
+      if (this.activityRegistry.getStatus(tabId) === 'working') working.add(tabId)
+      else if (working.delete(tabId)) {
+        const project = this.projectsStore.peek().projects.find(candidate =>
+          projectTasks(candidate).some(task => taskTabs(task).some(tab => tab.id === tabId && isAgentTabType(tab.type))))
+        if (project) this.streamPrs.turnEnded(project.id)
+      }
+    })
   }
 
   /**
@@ -1825,10 +1875,13 @@ export class HostServices {
     this.codexLimits.stop()
     this.claudeLimits.stop()
     this.claudeModelsRefresher.stop()
+    this.agyLimits.setEnabled(false)
     this.missingFoldersUnsub?.()
     this.missingFolders.stop()
     this.taskDiffs.stop()
     this.streamRunsUnsub?.()
+    this.streamPrsUnsub?.()
+    this.streamPrs.stop()
     this.promptQueue.dispose()
     this.queuedTasks.dispose()
     this.schedules.dispose()
@@ -3192,6 +3245,11 @@ export class HostServices {
       requests: { list: () => this.allSecretRequests(), answer: (id, answer) => this.secretRequests.answer(id, answer) }
     })
     registerProjectSecretHandlers(projectIpc, this.projectSecretsIpcDeps())
+    registerStreamPrsHandlers(ipc, {
+      get: (projectId) => this.streamPrs.get(projectId),
+      refresh: (projectId) => this.streamPrs.refresh(projectId),
+      compare: (projectId, key) => this.streamPrs.compare(projectId, key)
+    })
     registerTokenUsageHandlers(ipc, { projectUsage: (projectId) => this.projectTokenUsage(projectId) })
     // A server answers its own logins (its desktop merges them); a desktop every one it knows.
     // A server keeps its ChatGPT logins to their own channel: an older desktop would take them for Claude's.
@@ -3318,6 +3376,7 @@ export class HostServices {
   private applyConfig(patch: Partial<AppConfig>): void {
     const retention = this.config.doneRetentionDays
     this.config = { ...this.config, ...patch }
+    this.agyLimits.setEnabled(!this.isServer && this.config.enableGemini)
     if (this.config.doneRetentionDays !== retention) this.scheduleDonePrune(0)
     this.storage.saveConfig(this.config)
     setPortableNodeDir(this.config.portableNodeDir)

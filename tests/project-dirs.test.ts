@@ -170,7 +170,8 @@ describe('MissingFolderWatch', () => {
   })
 })
 
-describe('freedesktopTrash', () => {
+// Linux servers only: Windows and macOS have their own trash.
+describe.skipIf(process.platform === 'win32')('freedesktopTrash', () => {
   it('moves the folder into the Trash with a .trashinfo, numbering a second one', async () => {
     const root = tmp('pd-fdtrash-')
     const env = { XDG_DATA_HOME: path.join(root, 'share') }

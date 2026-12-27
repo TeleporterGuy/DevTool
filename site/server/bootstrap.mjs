@@ -3181,6 +3181,16 @@ var LinkStream = class extends Duplex {
     this.grant();
     return chunk;
   }
+  /**
+   * `for await` stops at the peer's EOF and leaves the stream open, so a handler can
+   * read everything and then answer (`end()` is a half-close). Node's own iterator
+   * destroys the stream there from 24.23 on, which aborted every such answer.
+   * Leaving a loop early doesn't destroy the stream either: do that yourself, with
+   * the reason the peer should see.
+   */
+  [Symbol.asyncIterator]() {
+    return this.iterator({ destroyOnReturn: false });
+  }
   _destroy(error, callback) {
     if (!this.silenced && !(this.endSent && this.remoteEnded)) {
       this.session.sendClose(this.sid, "error", error?.message ?? "closed");

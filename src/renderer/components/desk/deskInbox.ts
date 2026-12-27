@@ -4,7 +4,7 @@
  * renderer.
  *
  *  - Inbox: Needs you (a question, a permission, a landing that stopped, an
- *    Autopilot run handed back) ·
+ *    Autopilot run handed back, a new CI failure on its PR) ·
  *    Answered (the agent finished and you haven't replied) · Waiting on you
  *    (idle: you had the last word, or nothing ran yet).
  *  - Working: agents running, a landing being fixed by its agent and an
@@ -18,6 +18,7 @@ import { backgroundWork, type AgentActivity, type BackgroundWork } from '../../.
 import { statusTabs } from '../../../shared/inbox-state'
 import type { ArchivedTask, ProjectArchive } from '../../../shared/archive'
 import { autopilotNeedsYou } from '../../../shared/autopilot'
+import { prNeedsYou } from '../../../shared/stream-pr'
 import { lastUsedStream } from '../../../shared/streams'
 import { groupInboxByProject, landingNeedsYou, type InboxEntry, type InboxPartition, type InboxSource } from '../inbox'
 import type { DelegationTree } from '../../../shared/delegation'
@@ -54,7 +55,7 @@ export function deskLists(partition: InboxPartition): DeskLists {
   const answered: InboxEntry[] = []
   const waiting: InboxEntry[] = []
   for (const entry of partition.ready) {
-    if (landingNeedsYou(entry.task) || autopilotNeedsYou(entry.task)) needsYou.push(entry)
+    if (landingNeedsYou(entry.task) || autopilotNeedsYou(entry.task) || prNeedsYou(entry.task)) needsYou.push(entry)
     else if (entry.yourTurn) answered.push(entry)
     else waiting.push(entry)
   }

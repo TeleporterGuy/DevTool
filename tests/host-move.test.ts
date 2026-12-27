@@ -16,6 +16,7 @@ import { readMovePack, writeMovePack, type MovePackSource } from '../src/main/ho
 import { scanMove } from '../src/main/host-move/scan'
 import { claudeProjectSlug } from '../src/main/ipc/agents'
 import { piSessionDirName } from '../src/main/agent-session-move'
+import { expectMode, hasFileModes } from './helpers/files'
 
 const tmpDirs: string[] = []
 function tmp(prefix: string): string {
@@ -163,7 +164,7 @@ function expectMoved(fx: ReturnType<typeof sourceFixture>, t: ReturnType<typeof 
   expect(fs.readFileSync(path.join(dirB, 'README'), 'utf8')).toBe('hello\ndirty\n')
   expect(fs.readFileSync(path.join(dirB, '.env'), 'utf8')).toBe('SECRET=1\n')
   expect(fs.readFileSync(path.join(dirB, 'notes.txt'), 'utf8')).toBe('notes\n')
-  expect(fs.statSync(path.join(dirB, 'tool.sh')).mode & 0o777).toBe(0o755)
+  expectMode(path.join(dirB, 'tool.sh'), 0o755)
   expect(fs.readlinkSync(path.join(dirB, 'readme-link'))).toBe('README')
   expect(fs.existsSync(path.join(dirB, 'node_modules'))).toBe(false)
   expect(fs.existsSync(path.join(dirB, 'big.bin'))).toBe(false)
@@ -225,7 +226,8 @@ describe('scanMove', { timeout: 30_000 }, () => {
     expect(scan.repos.map(r => [r.key, r.targetRel, r.branch])).toEqual([['main', '', 'main'], ['wt-1', '.worktrees/feat', 'wt-branch']])
     const main = scan.repos[0]
     expect(main.staged).toEqual([{ status: 'A', path: 'staged.txt' }])
-    expect(main.unstaged.map(c => c.path).sort()).toEqual(['README', 'run.sh'])
+    // run.sh changed only its mode, which git on Windows does not see.
+    expect(main.unstaged.map(c => c.path).sort()).toEqual(hasFileModes ? ['README', 'run.sh'] : ['README'])
     const groups = Object.fromEntries(main.groups.map(g => [`${g.kind}:${g.path}`, g]))
     expect(groups['ignored:node_modules']).toMatchObject({ skipped: 'denylist', files: 1, bytes: 1000 })
     expect(groups['ignored:big.bin']).toMatchObject({ skipped: 'too-large', bytes: 51 * 1024 * 1024 })
@@ -469,7 +471,7 @@ describe('pack format', () => {
     const { entries, bytes } = await readMovePack(file, out)
     expect(entries.length).toBe(3)
     expect(bytes).toBe(6)
-    expect(fs.statSync(path.join(out, 'a', 'x.sh')).mode & 0o777).toBe(0o755)
+    expectMode(path.join(out, 'a', 'x.sh'), 0o755)
     expect(fs.readlinkSync(path.join(out, 'a', 'link'))).toBe('x.sh')
   })
 
@@ -605,9 +607,11 @@ describe('apply refuses a hostile pack', { timeout: 30_000 }, () => {
   })
 
   it('refuses carried files that overwrite tracked ones or go through a tracked symlink', async () => {
+    // Git for Windows checks a tracked symlink out as a plain file unless core.symlinks is on.
+    const linked = process.platform !== 'win32'
     const h = await hostileFixture()
     expect(await h.apply(await h.tamper((_m, u) => write(path.join(u, 'repos', 'main', 'files', 'README'), 'evil')))).toMatch(/tracked file README/)
-    expect(await h.apply(await h.tamper((_m, u) => write(path.join(u, 'repos', 'main', 'files', 'linkdir', 'x'), 'evil')))).toMatch(/symlink/)
+    expect(await h.apply(await h.tamper((_m, u) => write(path.join(u, 'repos', 'main', 'files', 'linkdir', 'x'), 'evil')))).toMatch(linked ? /symlink/ : /through a file/)
     expect(fs.existsSync(path.join(h.outside, 'x'))).toBe(false)
   })
 

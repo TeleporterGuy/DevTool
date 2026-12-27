@@ -8,6 +8,7 @@ import path from 'path'
 import { SERVER_NODE_VERSION } from '../scripts/server-bundle.mjs'
 // @ts-expect-error: a plain .mjs script without types
 import { bundleBootstrap } from '../scripts/build-installer.mjs'
+import { hasFileModes } from './helpers/files'
 
 /**
  * site/install and site/server/bootstrap.mjs are committed (deploying the site is
@@ -28,7 +29,7 @@ describe('site/install', () => {
     expect(text).toContain(`NODE_DEFAULT='${SERVER_NODE_VERSION}'`)
     expect(text).toContain(`BOOTSTRAP_SHA256='${sha}'`)
     expect(text).not.toContain('@@')
-    expect(fs.statSync(installer).mode & 0o111).not.toBe(0)
+    if (hasFileModes) expect(fs.statSync(installer).mode & 0o111).not.toBe(0)
   })
 
   it('bootstrap.mjs is what src/server/bootstrap.ts builds to (run npm run build:installer)', async () => {

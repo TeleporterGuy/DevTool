@@ -35,7 +35,7 @@ function git(dir: string, ...args: string[]): string {
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms))
 
-async function waitFor(check: () => boolean, ms = 3000): Promise<void> {
+async function waitFor(check: () => boolean, ms = 10_000): Promise<void> {
   const deadline = Date.now() + ms
   while (!check()) {
     if (Date.now() > deadline) throw new Error('timed out')
