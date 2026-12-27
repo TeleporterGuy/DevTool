@@ -183,11 +183,13 @@ export class ProjectSecretStore {
   sensitivity(projectId: string, name: string, change?: SensitivityChange): VariableSensitivity[] {
     const secret = this.get(projectId, name)
     if (!secret) throw new Error('Cannot read this secret.')
-    const keys = secret.kind === 'value' ? [name] :
-      [...new Set(secretValuesInFile(secret.data.toString('utf8')).map(row => row.key).filter(validSecretName))]
+    const rows = secret.kind === 'value' ? [] : secretValuesInFile(secret.data.toString('utf8'))
+    const keys = secret.kind === 'value' ? [name] : [...new Set(rows.map(row => row.key).filter(validSecretName))]
+    const ambiguous = ambiguousKeys(rows)
     const visible = new Set(secret.nonSensitive)
     if (change) {
       if (!keys.includes(change.key)) throw new Error('Unknown variable.')
+      if (!change.sensitive && ambiguous.has(change.key)) throw new Error(`${change.key} is in this file more than once with different values, so it stays sensitive.`)
       if (change.sensitive) visible.delete(change.key)
       else visible.add(change.key)
       const file = this.read()
@@ -195,7 +197,7 @@ export class ProjectSecretStore {
       if (entry.savedAt !== change.savedAt) throw new Error('The saved value changed. Reopen project settings.')
       this.write(withEntry(file, projectId, name, { ...entry, nonSensitive: [...visible] }))
     }
-    return keys.map(key => ({ key, sensitive: !visible.has(key) }))
+    return keys.map(key => ({ key, sensitive: !visible.has(key) || ambiguous.has(key) }))
   }
 
   setConfirm(projectId: string, name: string, confirm: boolean): boolean {
@@ -410,12 +412,28 @@ export class ProjectSecretStore {
   }
 }
 
+/**
+ * Keys a file repeats with different values (one per AWS profile, say). A key
+ * name can't tell those apart, so they are always redacted.
+ */
+function ambiguousKeys(rows: readonly { key: string; value: string }[]): Set<string> {
+  const first = new Map<string, string>()
+  const out = new Set<string>()
+  for (const { key, value } of rows) {
+    if (!first.has(key)) first.set(key, value)
+    else if (first.get(key) !== value) out.add(key)
+  }
+  return out
+}
+
 /** What redaction must know of one secret: a value whole, a file's `key = value` values as `name.key`. */
 export function secretRedactions(secret: Pick<DecryptedProjectSecret, 'name' | 'kind' | 'data' | 'nonSensitive'>): { name: string; value: string }[] {
   const text = secret.data.toString('utf-8')
   const visible = new Set(secret.nonSensitive)
   if (secret.kind === 'value') return visible.has(secret.name) ? [] : [{ name: secret.name, value: text }]
-  return secretValuesInFile(text).filter(({ key }) => !visible.has(key)).map(({ key, value }) => ({ name: `${secret.name}.${key}`, value }))
+  const rows = secretValuesInFile(text)
+  const ambiguous = ambiguousKeys(rows)
+  return rows.filter(({ key }) => !visible.has(key) || ambiguous.has(key)).map(({ key, value }) => ({ name: `${secret.name}.${key}`, value }))
 }
 
 function info(name: string, e: StoredEntry): ProjectSecretInfo {

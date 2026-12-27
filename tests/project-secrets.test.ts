@@ -113,6 +113,17 @@ describe('key providers', () => {
 describe('ProjectSecretStore', () => {
   const keyFile = () => new KeyFileProvider(path.join(dir, 'keys', 'secrets.key'))
 
+  it('keeps a key redacted when a file repeats it with different values', () => {
+    const store = new ProjectSecretStore(dir, keyFile())
+    const target = '~/.aws/credentials'
+    // `token` was marked before this rule, or on a host without it.
+    const moved = { name: 'aws', kind: 'file' as const, target, confirm: false, savedAt: 1, nonSensitive: ['region', 'token'] }
+    store.importMoved('p', [{ ...moved, data: Buffer.from('[dev]\nregion=eu-west-1\ntoken=dev-secret-1\n[prod]\nregion=eu-west-1\ntoken=prod-secret-1\n') }])
+    expect(store.sensitivity('p', 'aws')).toEqual([{ key: 'region', sensitive: false }, { key: 'token', sensitive: true }])
+    expect(store.all().map(row => row.value)).toEqual(['dev-secret-1', 'prod-secret-1'])
+    expect(() => store.sensitivity('p', 'aws', { savedAt: 1, key: 'token', sensitive: false })).toThrow(/more than once/)
+  })
+
   it('defaults to sensitive, persists exceptions per key and resets them on replacement', () => {
     const store = new ProjectSecretStore(dir, keyFile())
     const file = 'REGION=test-region-1\nTOKEN=super-private-key'
