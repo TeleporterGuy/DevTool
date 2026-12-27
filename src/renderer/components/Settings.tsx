@@ -837,6 +837,16 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
                   />
                 }
               />
+              <GroupRow
+                label="Playful animations"
+                sub="A stamp when you close a task, agents that fidget while they work, a plant at inbox zero. Off while your system reduces motion."
+                trailing={
+                  <Switch
+                    checked={config.whimsy}
+                    onChange={(whimsy) => updateConfig({ whimsy })}
+                  />
+                }
+              />
             </Group>
           </>
         )

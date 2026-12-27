@@ -13,6 +13,7 @@ import { useAllAgentActivity } from '../../agentActivity'
 import type { AgentActivity } from '../../../shared/agent-activity'
 import { taskBackground, type TaskBackground } from './deskInbox'
 import { settleChildTasks } from '../sidebar/childTasksClose'
+import { expectStamp } from './whimsy'
 
 const STOP_WAIT_MS = 15_000
 /** After stopping background work: how long to let the agent settle before landing anyway. */
@@ -154,9 +155,11 @@ export function useDeskDone(fallback: (projectId: string, taskId: string) => Pro
   return useCallback(async (projectId: string, taskId: string, how: DeskDoneHow = 'land') => {
     if (inFlight.has(taskId)) return
     inFlight.add(taskId)
+    const stamped = how === 'land' ? expectStamp(taskId) : null
     try {
       await finish(projectId, taskId, how)
     } finally {
+      stamped?.()
       inFlight.delete(taskId)
     }
   }, [finish])

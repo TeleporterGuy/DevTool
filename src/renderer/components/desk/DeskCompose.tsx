@@ -12,6 +12,7 @@ import { useMenuPosition, type MenuAnchor } from '../../hooks/useMenuPosition'
 import { formatShortcutForApp } from '../../../shared/shortcut-label'
 import { composeTarget } from './deskInbox'
 import { deskEvents } from './deskEvents'
+import { playPaperPlane } from './whimsy'
 import { autopilotAvailable, busyChoices, busyInSameFolder, canQueueStart, effectiveBusyChoice, type BusyChoice, deskAgents, deskSubmission, mentionAt, readLastWhere, whereOptions, whereScope, whereStream, withCodexFast, writeLastWhere, type WhereOption } from './deskStart'
 import { paletteEvents } from '../../palette/paletteEvents'
 import { useAllTabStatuses } from '../../context/TabStatusContext'
@@ -49,6 +50,7 @@ export default function DeskCompose({ projects, scope, config, theme, onCompose 
   const [cursor, setCursor] = useState(0)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const boxRef = useRef<HTMLDivElement>(null)
+  const sendRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => { setOverride(null) }, [scope?.projectId, scope?.streamId])
 
@@ -135,7 +137,10 @@ export default function DeskCompose({ projects, scope, config, theme, onCompose 
     if (!prompt || !target || frozen) return
     writeLastWhere(target.project, target.stream)
     const autopilot = onAutopilot && canAutopilot
-    if (choice === 'queue' && !autopilot) {
+    const queued = choice === 'queue' && !autopilot
+    // To the tab the task goes to: a queued one sleeps until its folder is free.
+    playPaperPlane(sendRef.current, document.querySelector<HTMLElement>(`[data-testid="desk-tab-${queued ? 'snoozed' : 'working'}"]`))
+    if (queued) {
       onCompose({ ...withCodexFast(deskSubmission(target.project, target.stream, agent, prompt), config, codexModels), queue: true })
     } else {
       const submission = withCodexFast(deskSubmission(target.project, target.stream, agent, prompt, autopilot ? { on: true, review: config.autopilotReview } : null, toChatImages(images)), config, codexModels)
@@ -243,6 +248,7 @@ export default function DeskCompose({ projects, scope, config, theme, onCompose 
           ↵ fire{canAutopilot && ' · ⌘↵ autopilot'}
         </span>
         <button
+          ref={sendRef}
           type="button"
           className="shrink-0 size-6 inline-flex items-center justify-center rounded-md border-0 bg-accent text-accent-ink cursor-pointer transition-[opacity,transform] duration-(--motion-fast) hover:brightness-110 active:scale-95 disabled:opacity-25 disabled:cursor-default disabled:active:scale-100"
           disabled={!text.trim() || !target || !!frozen}

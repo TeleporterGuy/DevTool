@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { confirmAction } from '../../confirmAction'
 import { CheckCheck, ChevronDown, FolderPlus, Folders, Inbox, List, Search, X } from 'lucide-react'
 import type { DeskScope, DeskTab, Project, TaskFolder } from '../../../shared/types'
@@ -35,6 +35,8 @@ import { showToast } from '../../toasts'
 import { HoverCard, useHoverCard } from './GraphHoverCard'
 import DeskFolderHead from './DeskFolderHead'
 import DeskRowCard from './DeskRowCard'
+import DeskPlant from './DeskPlant'
+import { newlyNeedsYou, playRaisedHand, playWorkingAgent, setOpenTasks, setWhimsyEnabled } from './whimsy'
 import { isTaskJumpKey, jumpDigit } from '../../hooks/useMetaHeld'
 
 export const DESK_DEFAULT_WIDTH = 420
@@ -93,6 +95,37 @@ function ProjectGroupHead({ project, count, theme, showTile, onScope }: { projec
       <span className="min-w-[18px] h-4 px-1 inline-flex items-center justify-center rounded-full bg-sel text-2xs tabular-nums">{count}</span>
     </button>
   )
+}
+
+/** How often one working agent's logo moves. */
+const FIDGET_MS = 4_000
+
+/** The column's part of the playful animations: what is open, who newly needs you, and the agents' fidgeting. */
+function useDeskWhimsy(on: boolean, list: React.RefObject<HTMLDivElement | null>, { open, known, needsYou, anyWorking }: {
+  open: ReadonlySet<string>
+  /** Every task listed, whatever its tab. */
+  known: ReadonlySet<string>
+  needsYou: ReadonlySet<string>
+  anyWorking: boolean
+}): void {
+  // Every commit, before the microtask a leaving row waits on.
+  useLayoutEffect(() => {
+    setWhimsyEnabled(on)
+    setOpenTasks(open)
+  }, [on, open])
+
+  const before = useRef<{ known: ReadonlySet<string>; needsYou: ReadonlySet<string> } | null>(null)
+  useEffect(() => {
+    for (const taskId of newlyNeedsYou(before.current, needsYou)) playRaisedHand(list.current, taskId)
+    before.current = { known, needsYou }
+  }, [known, needsYou, list])
+
+  useEffect(() => {
+    if (!on || !anyWorking) return
+    let turn = 0
+    const id = window.setInterval(() => playWorkingAgent(list.current, turn++), FIDGET_MS)
+    return () => window.clearInterval(id)
+  }, [on, anyWorking, list])
 }
 
 /** A task a snooze applies to. */
@@ -282,7 +315,24 @@ export default function DeskColumn({
     () => projects.filter(p => (p.archivedStreamCount ?? 0) > 0 || p.streams.some(s => (s.archivedTaskCount ?? 0) > 0)).map(p => p.id),
     [projects]
   )
-  const archives = useProjectArchives(archiveIds, tab === 'done')
+  // Inbox zero's plant has a leaf for each task done today.
+  const whimsy = config?.whimsy ?? false
+  const inboxZero = tab === 'inbox' && !scope
+    && [lists.needsYou, lists.answered, lists.waiting, lists.drafts, pinnedWorking(lists, pinnedTaskIds)].every(rows => rows.length === 0)
+  const showPlant = whimsy && inboxZero
+  const archives = useProjectArchives(archiveIds, tab === 'done' || showPlant)
+  const today = new Date(now).setHours(0, 0, 0, 0)
+  const doneToday = useMemo(
+    () => (showPlant ? doneEntries(projects, archives, null, today).length : 0),
+    [showPlant, projects, archives, today]
+  )
+  const listRef = useRef<HTMLDivElement>(null)
+  useDeskWhimsy(whimsy, listRef, {
+    open: useMemo(() => new Set(projects.flatMap(p => p.streams.flatMap(s => s.tasks.map(t => t.id)))), [projects]),
+    known: useMemo(() => new Set(allRows.map(entry => entry.task.id)), [allRows]),
+    needsYou: useMemo(() => new Set(lists.needsYou.map(entry => entry.task.id)), [lists]),
+    anyWorking: Object.values(allStatuses).includes('working')
+  })
   // An expanded row lists the tasks it started that closed: their projects' archives load.
   const treeTasks = tree.tasks
   const startedArchiveIds = [...new Set(allRows
@@ -665,6 +715,13 @@ export default function DeskColumn({
     </div>
   )
 
+  const plant = (
+    <div className="px-6 py-10 flex flex-col items-center gap-2 text-center text-sm text-text-muted" data-testid="desk-empty">
+      <DeskPlant done={doneToday} />
+      <span className="max-w-[220px]">{doneToday > 0 ? `Inbox zero. ${doneToday} done today.` : 'Inbox zero. Ask something above.'}</span>
+    </div>
+  )
+
   return (
     <nav
       aria-label="Inbox"
@@ -767,11 +824,11 @@ export default function DeskColumn({
         </div>}
       </div>
 
-      <div className={`flex-1 overflow-y-auto pb-2 ${dropAt === 'out' ? 'shadow-[inset_0_0_0_1px_var(--color-answered)]' : ''}`} {...dropProps(null)} style={dockHeight ? { paddingBottom: dockHeight } : undefined} data-testid="desk-list">
+      <div ref={listRef} className={`flex-1 overflow-y-auto pb-2 ${dropAt === 'out' ? 'shadow-[inset_0_0_0_1px_var(--color-answered)]' : ''}`} {...dropProps(null)} style={dockHeight ? { paddingBottom: dockHeight } : undefined} data-testid="desk-list">
         {tab === 'inbox' && <DeskMoves projects={projects} scopeProjectId={scope?.projectId} theme={effectiveTheme} />}
         {grouped && folderList}
         {grouped && tab !== 'done' && (listed.length === 0
-          ? folderList ? null : empty(tab === 'inbox' ? (scope ? 'Nothing here. Ask something above.' : 'Inbox zero. Ask something above.') : tab === 'working' ? 'No agent is working.' : 'Nothing snoozed.')
+          ? showPlant ? plant : folderList ? null : empty(tab === 'inbox' ? (scope ? 'Nothing here. Ask something above.' : 'Inbox zero. Ask something above.') : tab === 'working' ? 'No agent is working.' : 'Nothing snoozed.')
           : groupInboxByProject(listed, [...pinnedIds]).map(group => (
             <React.Fragment key={group.project.id}>
               <ProjectGroupHead project={group.project} count={group.entries.length} theme={effectiveTheme} showTile={showTiles} onScope={() => pickScope({ projectId: group.project.id })} />
@@ -779,7 +836,9 @@ export default function DeskColumn({
             </React.Fragment>
           )))}
         {!grouped && tab === 'inbox' && (
-          listed.length === 0 && !folderList
+          showPlant
+            ? <>{folderList}{plant}</>
+            : listed.length === 0 && !folderList
             ? empty(scope ? 'Nothing here. Ask something above.' : 'Inbox zero. Ask something above.')
             : <>
               {loose.needsYou.length > 0 && <GroupHead label="Needs you" count={loose.needsYou.length} tone="needs" />}

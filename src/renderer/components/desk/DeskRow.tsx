@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useLayoutEffect, useRef } from 'react'
 import { Check, ChevronDown, ChevronRight, MoreHorizontal, Pin, PinOff, RefreshCw } from 'lucide-react'
 import { agentOfTab, type GitDiffSummary, type Project, type Task } from '../../../shared/types'
 import { formatLineCount } from '../../hooks/useTaskDiffSummaries'
@@ -22,6 +22,7 @@ import AgentIcon from '../AgentIcon'
 import { taskAgentLabel, taskAgentTab } from '../taskHeaderState'
 import { taskSecretRequest, useSecretRequests } from '../../secretRequests'
 import SecretPrompt from '../SecretPrompt'
+import { playFinished, stampLeavingRow } from './whimsy'
 
 /** Which list a row sits in; it decides the preview line and the hover actions. */
 export type DeskRowKind = 'needsYou' | 'answered' | 'waiting' | 'working' | 'snoozed' | 'draft'
@@ -135,6 +136,12 @@ export default function DeskRow({
 }): React.ReactElement {
   const { task, project, stream } = entry
   const nested = depth > 0
+  const rowRef = useRef<HTMLDivElement>(null)
+  // Layout cleanup runs while the row is still in the list: a closing one leaves its stamp there.
+  useLayoutEffect(() => {
+    const row = rowRef.current
+    return () => stampLeavingRow(task.id, row)
+  }, [task.id])
   // A landing being fixed reads as the landing, not as the work around it.
   const inBackground = kind === 'working' && background !== null && !entry.task.landing
   // An agent's request_secret: answered right here, whatever list the row is in.
@@ -162,7 +169,7 @@ export default function DeskRow({
         </span>
       )}
       {wake && <span data-testid="desk-row-wake">{wake}</span>}
-      {finished && <FinishedMark short={oneLine} />}
+      {finished && <FinishedMark taskId={task.id} at={finished.at} short={oneLine} />}
       {kind === 'needsYou' && <Dot className="bg-needs" label="needs you" />}
       {/* Background work: a steady dot, since the agent itself is idle. */}
       {kind === 'working' && (inBackground
@@ -195,6 +202,7 @@ export default function DeskRow({
   )
   return (
     <div
+      ref={rowRef}
       className={[
         `group relative flex gap-3 mx-2 px-3 ${oneLine || nested ? '' : 'py-2.5'} rounded-[10px] items-start cursor-pointer`,
         'transition-colors duration-(--motion-fast)',
@@ -369,13 +377,15 @@ export default function DeskRow({
 }
 
 function Dot({ className, label, testId }: { className: string; label: string; testId?: string }): React.ReactElement {
-  return <span className={`w-[7px] h-[7px] rounded-full ${className}`} role="img" aria-label={label} data-testid={testId} />
+  return <span className={`relative w-[7px] h-[7px] rounded-full ${className}`} data-whimsy-dot role="img" aria-label={label} data-testid={testId} />
 }
 
 /** The agent marked its task finished (MCP `mark_done`). Not Done: that is the user's, and lands and closes it. */
-function FinishedMark({ short }: { short: boolean }): React.ReactElement {
+function FinishedMark({ taskId, at, short }: { taskId: string; at: number; short: boolean }): React.ReactElement {
+  const ref = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => playFinished(taskId, at, ref.current), [taskId, at])
   return (
-    <span className="flex items-center gap-1 font-medium text-running whitespace-nowrap" title="Its agent says everything you asked for is finished. Done lands the work and closes the task" data-testid="desk-row-finished">
+    <span ref={ref} className="flex items-center gap-1 font-medium text-running whitespace-nowrap" title="Its agent says everything you asked for is finished. Done lands the work and closes the task" data-testid="desk-row-finished">
       <Check size={12} strokeWidth={2.75} aria-hidden="true" />{short ? <span className="sr-only">Finished</span> : 'Finished'}
     </span>
   )

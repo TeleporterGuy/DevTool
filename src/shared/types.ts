@@ -1119,6 +1119,8 @@ export interface AppConfig {
   inboxRow: 'project-first' | 'one-line'
   /** A project's tile beside its name in the sidebar and the task header. */
   showProjectIcons: boolean
+  /** Settings → Inbox: the desk's short playful animations (`desk/whimsy.ts`). */
+  whimsy: boolean
   /**
    * Settings → Inbox: new projects give main's new tasks worktrees of their own
    * (`setMainTaskWorktrees`). Flipping it applies to every project once; Project
@@ -1454,6 +1456,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   inboxLayout: 'flat',
   inboxRow: 'project-first',
   showProjectIcons: false,
+  whimsy: true,
   mainTaskWorktrees: false,
   mainTaskWorktreesAsked: true,
   autoWorktreeSetup: true,

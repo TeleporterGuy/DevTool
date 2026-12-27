@@ -82,6 +82,7 @@ const CONFIG_FIELDS: { [K in keyof AppConfig]-?: Validator<AppConfig[K]> } = {
   inboxLayout: v.literal('flat', 'grouped'),
   inboxRow: v.literal('project-first', 'one-line'),
   showProjectIcons: bool,
+  whimsy: bool,
   mainTaskWorktrees: bool,
   mainTaskWorktreesAsked: bool,
   autoWorktreeSetup: bool,
