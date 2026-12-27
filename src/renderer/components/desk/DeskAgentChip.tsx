@@ -1,16 +1,13 @@
 import React, { useEffect, useState } from 'react'
-import { Check, ChevronDown } from 'lucide-react'
-import { isChatTabType, type PromptBoxAgent } from '../../../shared/types'
+import { Check } from 'lucide-react'
+import AgentIcon from '../AgentIcon'
+import { agentOfTab, isChatTabType, type PromptBoxAgent } from '../../../shared/types'
 import { PROMPT_BOX_AGENT_LABEL } from '../promptBox'
 import { useMenuPosition, type MenuAnchor } from '../../hooks/useMenuPosition'
 
-const chipCls = 'flex items-center gap-1 h-6 bg-sel border-0 rounded-md px-2 text-sm text-body min-w-0'
+const chipCls = 'flex items-center justify-center size-6 shrink-0 bg-sel border-0 rounded-md p-0'
 
-/**
- * The compose box's agent chip: names what ↵ starts and switches it. With nothing
- * to switch to (one agent, or a shell-command project) it only names it. The menu
- * is `fixed`, so a narrow sidebar doesn't clip it; ↑↓ and ↵ work in it.
- */
+/** Quick Task's agent logo opens a keyboard-accessible menu when there are alternatives. */
 export default function DeskAgentChip({ agents, agent, onPick, onClose }: {
   agents: readonly PromptBoxAgent[]
   agent: PromptBoxAgent | null
@@ -28,8 +25,9 @@ export default function DeskAgentChip({ agents, agent, onPick, onClose }: {
   }, [anchor])
 
   const label = agent ? PROMPT_BOX_AGENT_LABEL[agent] : 'Terminal'
+  const icon = <AgentIcon agent={agent && agentOfTab(agent)} size={16} />
   if (!agent || agents.length < 2) {
-    return <span className={`${chipCls} cursor-default`} title={`Starts ${label}`} data-testid="desk-compose-agent"><span className="truncate">{label}</span></span>
+    return <span className={`${chipCls} cursor-default`} title={`Starts ${label}`} data-testid="desk-compose-agent">{icon}</span>
   }
 
   const close = (): void => { setAnchor(null); onClose() }
@@ -48,7 +46,8 @@ export default function DeskAgentChip({ agents, agent, onPick, onClose }: {
       <button
         type="button"
         className={`${chipCls} cursor-pointer hover:bg-row-sel hover:text-text transition-colors duration-(--motion-fast)`}
-        title={`Starts ${label}. Click to switch; new quick tasks keep your pick.`}
+        title={`Starts ${label}. Click to switch.`}
+        aria-label={`Switch agent, currently ${label}`}
         aria-haspopup="menu"
         aria-expanded={!!anchor}
         // The open menu's outside-click listener would close it before the click toggles it.
@@ -60,15 +59,14 @@ export default function DeskAgentChip({ agents, agent, onPick, onClose }: {
         }}
         data-testid="desk-compose-agent"
       >
-        <span className="truncate">{label}</span>
-        <ChevronDown size={11} className="shrink-0 opacity-70" />
+        {icon}
       </button>
       {anchor && (
         <div
           ref={pos.ref}
           role="menu"
           aria-label="Agent"
-          className="fixed z-(--z-menu) w-[220px] bg-surface-3 border border-border-strong rounded-[10px] p-1 shadow-pop ui-pop-in"
+          className="fixed z-(--z-menu) w-[244px] bg-surface-3 border border-border-strong rounded-[10px] p-1 shadow-pop ui-pop-in"
           style={pos.style}
           onMouseDown={(e) => e.stopPropagation()}
           onKeyDown={onMenuKey}
@@ -79,12 +77,14 @@ export default function DeskAgentChip({ agents, agent, onPick, onClose }: {
               key={option}
               type="button"
               role="menuitemradio"
+              aria-label={PROMPT_BOX_AGENT_LABEL[option] + (isChatTabType(option) ? ' chat' : '')}
               aria-checked={option === agent}
               autoFocus={option === agent}
               className="flex w-full items-center gap-2 px-2.5 py-1.5 rounded-md bg-transparent border-0 outline-none text-base text-text cursor-pointer text-left hover:bg-sel focus:bg-sel"
               onClick={() => { onPick(option); close() }}
               data-agent={option}
             >
+              <AgentIcon agent={agentOfTab(option)} size={16} />
               <span className="flex-1 truncate">{PROMPT_BOX_AGENT_LABEL[option]}</span>
               {isChatTabType(option) && <span className="text-2xs text-text-subtle">chat</span>}
               <Check size={13} className={`shrink-0 text-text-muted ${option === agent ? '' : 'invisible'}`} />
