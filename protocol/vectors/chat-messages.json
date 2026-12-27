@@ -1563,6 +1563,23 @@
           "projectId": "p1",
           "prompt": "Go"
         }
+      },
+      {
+        "json": "{\"projectId\":\"p1\",\"prompt\":\"Go\",\"agent\":\"codex\",\"mode\":\"ask\",\"model\":\"gpt-6.3-astra\"}",
+        "expected": {
+          "projectId": "p1",
+          "prompt": "Go",
+          "agent": "codex",
+          "mode": "ask",
+          "model": "gpt-6.3-astra"
+        }
+      },
+      {
+        "json": "{\"projectId\":\"p1\",\"prompt\":\"Go\",\"model\":null}",
+        "expected": {
+          "projectId": "p1",
+          "prompt": "Go"
+        }
       }
     ],
     "results": [
@@ -1594,6 +1611,8 @@
         "{\"projectId\":\"p1\",\"prompt\":\"Go\",\"start\":\"queue\",\"images\":[{\"mediaType\":\"image/png\",\"data\":\"iVBORw0K\"}]}",
         "{\"projectId\":\"p1\",\"prompt\":\"Go\",\"images\":\"photo\"}",
         "{\"projectId\":\"p1\",\"prompt\":\"Go\",\"streamFolder\":true,\"start\":\"worktree\"}",
+        "{\"projectId\":\"p1\",\"prompt\":\"Go\",\"model\":\" \"}",
+        "{\"projectId\":\"p1\",\"prompt\":\"Go\",\"model\":5}",
         "null"
       ],
       "results": [

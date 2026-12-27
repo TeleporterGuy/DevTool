@@ -76,11 +76,28 @@ struct NewTaskToolbarButton: View {
     }
 }
 
-/// "New task" (§8.3, §8.4), project first: the project, its stream, the
-/// agent (a Claude chat, or the desktop's other agents with `task.agent`), its mode, the
-/// first prompt and pictures to go with it. The stream defaults to the one the project was last used
-/// in. The desktop names the task after the prompt and starts the agent on it in
-/// the stream's folder; the chat opens as soon as the task shows up in the inbox.
+/// The prompt of a New task closed before it started, shown again the next time
+/// one opens. On disk, so it outlives the app; its pictures are in `AppModel`.
+enum UnsentTask {
+    private static let promptKey = "newTask.unsentPrompt"
+    private static let projectKey = "newTask.unsentProject"
+
+    static var prompt: String { UserDefaults.standard.string(forKey: promptKey) ?? "" }
+    /// `NewTaskProject.id` of the project it was written for.
+    static var project: String? { UserDefaults.standard.string(forKey: projectKey) }
+
+    static func keep(prompt: String, project: NewTaskProject?) {
+        UserDefaults.standard.set(prompt.isEmpty ? nil : prompt, forKey: promptKey)
+        UserDefaults.standard.set(prompt.isEmpty ? nil : project?.id, forKey: projectKey)
+    }
+}
+
+/// "New task" (§8.3, §8.4), prompt first: the project on top, the prompt in all
+/// the room there is, and over the keyboard who does it (agent, model and mode),
+/// where (stream and folder) and Start. The stream defaults to the one the
+/// project was last used in. The desktop names the task after the prompt and
+/// starts the agent on it; the chat opens as soon as the task shows up in the inbox.
+/// Closed unsent, the prompt and its pictures are kept for the next New task.
 struct NewTaskSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -93,21 +110,26 @@ struct NewTaskSheet: View {
     @State private var selection: NewTaskProject?
     /// nil until a project is picked; then its default stream.
     @State private var streamId: String?
-    @State private var prompt = ""
+    @State private var prompt: String
     @State private var images: [PickedImage] = []
+    /// The prompt is the last sheet's, untouched so far.
+    @State private var restored: Bool
     /// nil uses the initial pick. An explicit "" delegates to the desktop.
     @State private var modeOverride: String?
+    /// Models picked in this sheet, by agent; "" is the agent's default.
+    @State private var modelPicks: [String: String] = [:]
 
     @State private var sending = false
     @State private var error: String?
     @State private var focused = false
+    @State private var picking: Picking?
     /// New project…: the desktop it goes to while its name is asked for, and the name.
     @State private var newProjectDesktopId: String?
+    /// The same, until the project list has closed: an alert can't come up under it.
+    @State private var pendingNewProject: String?
     @State private var newProjectName = ""
     @State private var creatingProject = false
-    /// The same-folder warning's New stream…, and the stream it made (picked
-    /// before the inbox that lists it arrives).
-    @State private var newStream: NewStreamTarget?
+    /// The stream New stream… made (picked before the inbox that lists it arrives).
     @State private var createdStreamId: String?
     /// The same-folder warning's pick (`task.busy`); nil follows its default.
     @State private var pickedChoice: BusyChoice?
@@ -115,237 +137,376 @@ struct NewTaskSheet: View {
     /// and work in its folder, for deploys and the like.
     @State private var streamFolder = false
 
+    /// The picker sheets.
+    private enum Picking: String, Identifiable {
+        case project, agent, place
+        var id: String { rawValue }
+    }
+
     init(target: NewTaskTarget) {
         self.target = target
         _selection = State(initialValue: target.project)
         _streamId = State(initialValue: target.streamId)
+        let unsent = UnsentTask.prompt
+        _prompt = State(initialValue: unsent)
+        _restored = State(initialValue: !unsent.isEmpty)
     }
 
     var body: some View {
         let desktops = model.newTaskDesktops(target.desktopIds)
-        NavigationStack {
-            ScrollViewReader { scroller in
-                Form {
-                    Section {
-                        projectRow(desktops)
-                        newProjectRow(desktops)
-                        let streams = selectedProject?.streams ?? []
-                        if streams.count > 1 {
-                            Picker("Stream", selection: $streamId) {
-                                ForEach(streams) { stream in
-                                    StreamLabel(stream: stream)
-                                        .tag(Optional(stream.id))
-                                }
-                            }
-                            .pickerStyle(.navigationLink)
-                            .disabled(sending)
-                        } else if let stream = selectedStream ?? streams.first {
-                            LabeledContent("Stream") { StreamLabel(stream: stream) }
+        VStack(spacing: 0) {
+            // Around the prompt, text grows less: the keyboard leaves about half the screen.
+            Group {
+                header
+                if restored { restoredRow }
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            PromptTextView(text: $prompt, focused: $focused, placeholder: "What should \(agentName) work on?",
+                           disabled: sending, fills: true, textStyle: .title3, onPasteImages: { addPasted($0) })
+                .frame(maxWidth: .infinity, minHeight: 60, maxHeight: .infinity)
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
+            if !images.isEmpty {
+                TaskImagesStrip(images: $images, disabled: sending, side: 64)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 4)
+            }
+            // Large text sizes: the notices scroll rather than push Start away.
+            ViewThatFits(in: .vertical) {
+                notices
+                ScrollView { notices }
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .layoutPriority(1)
+            actionBar
+        }
+        .background(Color(.systemBackground))
+        .interactiveDismissDisabled(sending || creatingProject)
+        .sheet(item: $picking, onDismiss: pickerClosed) { picker($0, desktops) }
+        .alert("New project", isPresented: Binding(
+            get: { newProjectDesktopId != nil },
+            set: { if !$0 { newProjectDesktopId = nil } }
+        ), presenting: newProjectDesktopId) { desktopId in
+            TextField("Name", text: $newProjectName)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Cancel", role: .cancel) { focused = true }
+            Button("Create") { Task { await createProject(on: desktopId) } }
+                .disabled(newProjectName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } message: { desktopId in
+            Text("\(model.desktop(desktopId)?.name ?? "The desktop") makes a folder with this name in its projects folder and runs git init in it.")
+        }
+        .onAppear { appeared(desktops) }
+        .onChange(of: selection) {
+            // Another project: its own most recently used stream, and its own folder rule.
+            streamId = selectedProject?.defaultStream?.id
+            streamFolder = false
+            pickedChoice = nil
+            pickAgent()
+            keepUnsent()
+        }
+        .onChange(of: offeredAgents) { pickAgent() }
+        .onChange(of: agent) { old, new in
+            // Each agent has modes of its own.
+            if old != new { modeOverride = nil }
+        }
+        .onChange(of: prompt) {
+            restored = false
+            keepUnsent()
+        }
+        .onChange(of: images.map(\.id)) { model.unsentTaskImages = images }
+    }
+
+    private func appeared(_ desktops: [(desktop: DesktopRecord, projects: [InboxProject])]) {
+        if images.isEmpty, !model.unsentTaskImages.isEmpty {
+            images = model.unsentTaskImages
+            restored = true
+        }
+        if selection == nil {
+            let choices = model.projectChoices(target.desktopIds)
+            // A kept prompt goes back to the project it was written for.
+            let written = restored ? choices.first { $0.id == UnsentTask.project && !$0.offline } : nil
+            selection = (written ?? ProjectChoice.preferred(choices))?.selection
+        }
+        if streamId == nil || selectedStream == nil { streamId = selectedProject?.defaultStream?.id }
+        pickAgent()
+        focused = true
+        #if DEBUG
+        if let name = LaunchOptions.current.demoNewProject, let desktop = newProjectDesktop(desktops) {
+            newProjectName = name
+            Task { await createProject(on: desktop.id) }
+        }
+        if let demo = LaunchOptions.current.demoNewTaskSheet.flatMap(Picking.init(rawValue:)) {
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                picking = demo
+            }
+        } else if LaunchOptions.current.demoNewTaskSheet == "start" {
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                await start()
+            }
+        }
+        #endif
+    }
+
+    private func keepUnsent() {
+        UnsentTask.keep(prompt: trimmed.isEmpty ? "" : prompt, project: selection)
+    }
+
+    private func clearUnsent() {
+        prompt = ""
+        images = []
+        restored = false
+        focused = true
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            if target.project != nil {
+                projectTitle(changeable: false)
+            } else {
+                Button { picking = .project } label: { projectTitle(changeable: true) }
+                    .buttonStyle(.plain)
+                    .disabled(sending || creatingProject)
+                    .accessibilityHint("Changes the project")
+            }
+            Spacer(minLength: 0)
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 36, height: 36)
+                    .background(Color(.secondarySystemFill), in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .disabled(sending || creatingProject)
+            .accessibilityLabel("Close")
+            .accessibilityHint("Keeps the prompt for the next New task")
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 12)
+        .padding(.top, 14)
+        .padding(.bottom, 4)
+    }
+
+    /// The project leads: its tile and name, and the desktop it is on.
+    private func projectTitle(changeable: Bool) -> some View {
+        HStack(spacing: 10) {
+            if let project = selectedProject { ProjectTileView(tile: project.tile, size: 36) }
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 6) {
+                    Text(selectedProject?.name ?? "Choose project")
+                        .font(.headline)
+                    if let project = selectedProject {
+                        if project.remote {
+                            Image(systemName: "network")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel("Remote")
                         }
-                        if offersStreamFolder {
-                            Picker("Folder", selection: $streamFolder) {
-                                Text("Own worktree").tag(false)
-                                Text(streamFolderLabel).tag(true)
-                            }
-                            .pickerStyle(.menu)
-                            .disabled(sending)
-                        }
-                        sameFolderWarning
-                    } footer: {
-                        if let selection, model.isOffline(selection.desktopId) {
-                            Text("\(model.desktop(selection.desktopId)?.name ?? "This desktop") is offline.")
-                        } else if let selection, selectedProject?.missingFolder == true {
-                            Text("This project's folder is gone from \(model.desktop(selection.desktopId)?.name ?? "the desktop"). Point the project at its new place in DevTool's Project settings to start tasks in it.")
-                                .foregroundStyle(.red)
-                        } else if let project = selectedProject, project.moving {
-                            Text("\(model.moveLine(project)?.move.map { "\($0.statusText)." } ?? "This project is moving to another host.") Nothing new starts in it until the move ends.")
-                                .foregroundStyle(.orange)
-                        } else if inStreamFolder {
-                            Text("Works in the \(streamFolderPlace), with no worktree of its own and nothing to land.")
-                        } else if let stream = selectedStream, let branch = stream.branch {
-                            Text("Works in the \(stream.name) worktree, on \(branch).")
-                        }
-                    }
-                    Section {
-                        let agents = offeredAgents
-                        if agents.isEmpty {
-                            // A desktop without `task.agent` starts a Claude chat.
-                            LabeledContent("Agent") {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "bubble.left")
-                                    Text("Claude chat")
-                                }
-                            }
-                        } else {
-                            Picker("Agent", selection: $agent) {
-                                ForEach(agents) { option in
-                                    Label(option.name, systemImage: Self.agentSymbol(option.agent)).tag(option.agent)
-                                }
-                            }
-                            .disabled(sending)
-                        }
-                        let modes = agentModes
-                        if !modes.isEmpty {
-                            Picker("Mode", selection: Binding(get: { mode }, set: { modeOverride = $0 })) {
-                                Text("Default").tag("")
-                                ForEach(modes, id: \.value) { option in
-                                    Text(option.label).tag(option.value)
-                                }
-                            }
-                            .disabled(sending)
-                        }
-                    }
-                    Section {
-                        PromptTextView(text: $prompt, focused: $focused, placeholder: "What should \(agentName) work on?",
-                                       disabled: sending, onPasteImages: pasteImages)
-                            .id(Self.promptId)
-                        if !images.isEmpty {
-                            TaskImagesStrip(images: $images, disabled: sending)
-                                .id(Self.imagesId)
-                        }
-                    } header: {
-                        Text("What should it do?")
-                    } footer: {
-                        if let imagesUnsupported, !images.isEmpty {
-                            Text(imagesUnsupported)
-                        } else {
-                            Text("The task is named from this prompt. Paste up to \(SentImage.maxCount) pictures into it to send them along.")
-                        }
-                    }
-                    if let error {
-                        Section {
-                            Text(error).foregroundStyle(.red)
-                        }
+                        if project.missingFolder { MissingFolderMark() }
+                        ProjectMoveMark(project: project)
                     }
                 }
-                // The field sits low and grows as it fills: keep its bottom edge,
-                // where the caret usually is, above the keyboard.
-                .onChange(of: prompt) { revealPrompt(scroller) }
-                // A paste lands under the prompt, where the keyboard would hide it.
-                .onChange(of: images.count) { old, new in
-                    if new > old { withAnimation { scroller.scrollTo(Self.imagesId, anchor: .bottom) } }
-                }
-                .onChange(of: focused) { if focused { revealPrompt(scroller) } }
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-                    if focused { revealPrompt(scroller) }
+                if let name = selection.flatMap({ model.desktop($0.desktopId)?.name }) {
+                    Text(name)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("New task")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                        .disabled(sending)
-                }
-                ToolbarItem(placement: .confirmationAction) {
+            .lineLimit(1)
+            if creatingProject {
+                ProgressView()
+            } else if changeable {
+                Image(systemName: "chevron.down")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private var restoredRow: some View {
+        HStack(spacing: 6) {
+            Text("Kept from last time")
+                .foregroundStyle(.secondary)
+            Button("Clear", action: clearUnsent)
+                .fontWeight(.semibold)
+                .disabled(sending)
+        }
+        .font(.footnote)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 18)
+        .padding(.top, 6)
+    }
+
+    // MARK: Notices
+
+    /// What stands in the way, only when something does.
+    private var notices: some View {
+        VStack(spacing: 8) {
+            if let selection, model.isOffline(selection.desktopId) {
+                notice("\(model.desktop(selection.desktopId)?.name ?? "This desktop") is offline.", tint: .secondary)
+            } else if let selection, selectedProject?.missingFolder == true {
+                notice("This project's folder is gone from \(model.desktop(selection.desktopId)?.name ?? "the desktop"). Point the project at its new place in DevTool's Project settings to start tasks in it.", tint: .red)
+            } else if let project = selectedProject, project.moving {
+                notice("\(model.moveLine(project)?.move.map { "\($0.statusText)." } ?? "This project is moving to another host.") Nothing new starts in it until the move ends.", tint: .orange)
+            } else {
+                sameFolderWarning
+            }
+            if let imagesUnsupported, !images.isEmpty { notice(imagesUnsupported, tint: .orange) }
+            if let error { notice(error, tint: .red) }
+        }
+        .padding(.horizontal, 12)
+    }
+
+    private func notice(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(tint)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    // MARK: Who, where, Start
+
+    private var actionBar: some View {
+        HStack(spacing: 8) {
+            agentChip
+            placeChip
+                .layoutPriority(1)
+            Spacer(minLength: 0)
+            Button { Task { await start() } } label: {
+                Group {
                     if sending {
                         ProgressView()
                     } else {
-                        Button("Start") { Task { await start() } }
-                            .disabled(trimmed.isEmpty || selection == nil || offline || selectedProject?.missingFolder == true
-                                      || selectedProject?.moving == true
-                                      || creatingProject || (imagesUnsupported != nil && !images.isEmpty))
+                        Image(systemName: "arrow.up")
+                            .font(.body.weight(.bold))
+                            .foregroundStyle(canStart ? AnyShapeStyle(.white) : AnyShapeStyle(.tertiary))
                     }
                 }
+                .frame(width: 40, height: 40)
+                .background(canStart && !sending ? Color.accentColor : Color(.secondarySystemFill), in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
             }
-            .interactiveDismissDisabled(sending || creatingProject)
-            .alert("New project", isPresented: Binding(
-                get: { newProjectDesktopId != nil },
-                set: { if !$0 { newProjectDesktopId = nil } }
-            ), presenting: newProjectDesktopId) { desktopId in
-                TextField("Name", text: $newProjectName)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button("Cancel", role: .cancel) {}
-                Button("Create") { Task { await createProject(on: desktopId) } }
-                    .disabled(newProjectName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            } message: { desktopId in
-                Text("\(model.desktop(desktopId)?.name ?? "The desktop") makes a folder with this name in its projects folder and runs git init in it.")
+            .buttonStyle(.plain)
+            .disabled(!canStart || sending)
+            .keyboardShortcut(.return, modifiers: .command)
+            .accessibilityLabel(busyChoice == .queue ? "Queue task" : "Start task")
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 10)
+        .padding(.vertical, 8)
+        // One row beside the keyboard: past this the buttons would show only their icons.
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+
+    private var canStart: Bool {
+        !trimmed.isEmpty && selection != nil && !offline && selectedProject?.missingFolder != true
+            && selectedProject?.moving != true && !creatingProject && (imagesUnsupported == nil || images.isEmpty)
+    }
+
+    /// The agent's logo, the picked model (else the agent's name) and the mode.
+    private var agentChip: some View {
+        let name = pickedModel?.label ?? agentName
+        let modeLabel = agentModes.first { $0.value == mode }?.label
+        return Button { picking = .agent } label: {
+            HStack(spacing: 6) {
+                AgentIcon(agent: pickedAgent?.agent ?? "claude", size: 17)
+                (Text(name) + Text(modeLabel.map { " \($0)" } ?? "").foregroundStyle(.secondary))
+                    .lineLimit(1)
             }
-            .onAppear {
-                if selection == nil { selection = ProjectChoice.preferred(model.projectChoices(target.desktopIds))?.selection }
-                if streamId == nil || selectedStream == nil { streamId = selectedProject?.defaultStream?.id }
-                pickAgent()
-                focused = true
-                #if DEBUG
-                if let name = LaunchOptions.current.demoNewProject, let desktop = newProjectDesktop(desktops) {
-                    newProjectName = name
-                    Task { await createProject(on: desktop.id) }
+            .modifier(NewTaskChip())
+        }
+        .buttonStyle(.plain)
+        .disabled(sending)
+        .accessibilityLabel(["Agent: \(agentName)", pickedModel.map { "model \($0.label)" }, modeLabel.map { "mode \($0)" }].compactMap { $0 }.joined(separator: ", "))
+    }
+
+    /// The stream, named unless it is `main`; a folder when the task gets no worktree of its own there.
+    private var placeChip: some View {
+        let stream = selectedStream
+        let name = stream?.isMain == false ? stream?.name : nil
+        let label = name ?? (inStreamFolder ? "Folder" : nil)
+        return Button { picking = .place } label: {
+            HStack(spacing: 6) {
+                Image(systemName: inStreamFolder ? "folder" : "arrow.triangle.branch")
+                if let label {
+                    Text(label.count > 14 ? "\(label.prefix(13))…" : label)
+                        .lineLimit(1)
                 }
-                #endif
             }
-            .onChange(of: selection) {
-                // Another project: its own most recently used stream.
-                streamId = selectedProject?.defaultStream?.id
-                pickAgent()
-            }
-            .onChange(of: offeredAgents) { pickAgent() }
-            .onChange(of: agent) { old, new in
-                // Each agent has modes of its own.
-                if old != new { modeOverride = nil }
-            }
-            .sheet(item: $newStream) { target in
-                NewStreamSheet(target: target, streams: selectedProject?.streams ?? []) { created in
-                    createdStreamId = created
-                    streamId = created
+            .modifier(NewTaskChip())
+        }
+        .buttonStyle(.plain)
+        .disabled(sending || selectedProject == nil)
+        .accessibilityLabel("Works in: \(stream?.name ?? "main")\(inStreamFolder ? ", \(streamFolderPlace)" : "")")
+    }
+
+    // MARK: Pickers
+
+    @ViewBuilder
+    private func picker(_ picking: Picking, _ desktops: [(desktop: DesktopRecord, projects: [InboxProject])]) -> some View {
+        NavigationStack {
+            switch picking {
+            case .project:
+                TaskProjectPicker(desktopIds: target.desktopIds, selection: $selection, newProject: newProjectAction(desktops))
+            case .agent:
+                TaskAgentPicker(agents: offeredAgents.isEmpty ? [InboxAgent(agent: "claude", modes: agentModes)] : offeredAgents,
+                                agent: Binding(get: { pickedAgent?.agent ?? "claude" }, set: { if pickedAgent != nil { agent = $0 } }),
+                                models: agentModels,
+                                defaultModel: pickedAgent?.defaultModel,
+                                model: Binding(get: { pickedModel?.value ?? "" }, set: { modelPicks[pickedAgent?.agent ?? "claude"] = $0 }),
+                                modes: agentModes,
+                                mode: Binding(get: { mode }, set: { modeOverride = $0 }))
+            case .place:
+                if let project = selectedProject, let selection {
+                    TaskPlacePicker(project: project, streamId: $streamId, streamFolder: $streamFolder,
+                                    folderLabel: offersStreamFolder ? streamFolderLabel : nil,
+                                    footer: placeFooter,
+                                    newStream: model.supports(DesktopFeature.streamNew, on: selection.desktopId) && !offline
+                                        ? NewStreamTarget(desktopId: selection.desktopId, projectId: project.id) : nil,
+                                    onCreated: { createdStreamId = $0 })
                 }
             }
         }
+        .presentationDetents(picking == .project ? [.large] : picking == .agent ? [.fraction(0.8), .large] : [.medium, .large])
     }
 
-    private static let promptId = "prompt"
-    private static let imagesId = "images"
-
-    private func revealPrompt(_ scroller: ScrollViewProxy) {
-        withAnimation { scroller.scrollTo(Self.promptId, anchor: .bottom) }
+    private var placeFooter: String? {
+        if inStreamFolder { return "Works in the \(streamFolderPlace), with no worktree of its own and nothing to land." }
+        if offersStreamFolder { return "Works in a worktree of its own, which lands when you close the task." }
+        if let stream = selectedStream, let branch = stream.branch { return "Works in the \(stream.name) worktree, on \(branch)." }
+        return nil
     }
 
-    /// The project, first and bold with its tile: fixed when the sheet came
-    /// from a project or stream, else a picker.
-    @ViewBuilder
-    private func projectRow(_ desktops: [(desktop: DesktopRecord, projects: [InboxProject])]) -> some View {
-        if target.project != nil, let project = selectedProject {
-            LabeledContent("Project") { ProjectNameLabel(project: project) }
+    private func pickerClosed() {
+        if let desktopId = pendingNewProject {
+            pendingNewProject = nil
+            newProjectName = ""
+            newProjectDesktopId = desktopId
         } else {
-            NavigationLink {
-                TaskProjectPicker(desktopIds: target.desktopIds, selection: $selection)
-            } label: {
-                LabeledContent("Project") {
-                    if let project = selectedProject {
-                        VStack(alignment: .trailing) {
-                            ProjectNameLabel(project: project)
-                            if desktops.count > 1, let selection {
-                                Text(model.desktop(selection.desktopId)?.name ?? "").font(.caption)
-                            }
-                        }
-                    } else {
-                        Text("Choose project")
-                    }
-                }
-            }
-            .disabled(sending)
+            focused = true
         }
     }
 
-    /// "New project…" under the picker, for a desktop that answers `project.new`
+    /// "New project…" in the project list, for a desktop that answers `project.new`
     /// (§8.18): the picked project's desktop, else the first online one.
-    @ViewBuilder
-    private func newProjectRow(_ desktops: [(desktop: DesktopRecord, projects: [InboxProject])]) -> some View {
-        if target.project == nil, let desktop = newProjectDesktop(desktops) {
-            Button {
-                newProjectName = ""
-                newProjectDesktopId = desktop.id
-            } label: {
-                HStack {
-                    Label(desktops.count > 1 ? "New project on \(desktop.name)…" : "New project…", systemImage: "folder.badge.plus")
-                    if creatingProject {
-                        Spacer()
-                        ProgressView()
-                    }
-                }
-            }
-            .disabled(sending || creatingProject || model.isOffline(desktop.id))
-        }
+    private func newProjectAction(_ desktops: [(desktop: DesktopRecord, projects: [InboxProject])]) -> (title: String, action: () -> Void)? {
+        guard let desktop = newProjectDesktop(desktops), !model.isOffline(desktop.id) else { return nil }
+        return (desktops.count > 1 ? "New project on \(desktop.name)" : "New project", { pendingNewProject = desktop.id })
     }
 
     private func newProjectDesktop(_ desktops: [(desktop: DesktopRecord, projects: [InboxProject])]) -> DesktopRecord? {
@@ -392,20 +553,20 @@ struct NewTaskSheet: View {
     }
 
     /// Another agent already working in the folder this task would start in
-    /// (the desktop's same-folder warning), with New stream… when the desktop takes `stream.new`.
+    /// (the desktop's same-folder warning), with what to do about it.
     @ViewBuilder
     private var sameFolderWarning: some View {
         if !trimmed.isEmpty, let project = selectedProject, let selection, targetStreamId == selectedStream?.id {
             let busy = project.busyInSameFolder(selectedStream, streamFolder: inStreamFolder)
             if !busy.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     Label {
                         Text(project.sameFolderWarning(selectedStream, busy: busy))
-                            .font(.footnote)
                     } icon: {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                     }
+                    .font(.footnote)
                     let choices = busyChoices(project, busy: busy, desktopId: selection.desktopId)
                     if choices.count > 1 {
                         Picker("Start it", selection: Binding(
@@ -415,20 +576,16 @@ struct NewTaskSheet: View {
                             ForEach(choices, id: \.self) { Text($0.label).tag($0) }
                         }
                         .pickerStyle(.segmented)
-                        .disabled(sending || offline)
-                    }
-                    if model.supports(DesktopFeature.streamNew, on: selection.desktopId) {
-                        Button("New stream…") {
-                            newStream = NewStreamTarget(desktopId: selection.desktopId, projectId: project.id)
-                        }
-                        .font(.footnote.weight(.semibold))
-                        .disabled(sending || offline)
+                        .disabled(sending)
                     }
                 }
-                .padding(.vertical, 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
         }
     }
+
     /// What a start can do about the busy folder, for a desktop that lists
     /// `task.busy`: just Start here for one that doesn't.
     private func busyChoices(_ project: InboxProject, busy: [InboxTask], desktopId: String) -> [BusyChoice] {
@@ -497,14 +654,21 @@ struct NewTaskSheet: View {
         agent = agents.first { $0.agent == lastAgent }?.agent ?? agents[0].agent
     }
 
-    static func agentSymbol(_ agent: String) -> String {
-        switch agent {
-        case "codex": TabType.codex.symbol
-        case "pi": TabType.pi.symbol
-        case "gemini": TabType.gemini.symbol
-        default: "bubble.left"
-        }
+    /// The models the picked agent offers here; empty for a desktop without `task.model`.
+    private var agentModels: [ChatModelOption] {
+        guard let selection, model.supports(DesktopFeature.taskModel, on: selection.desktopId) else { return [] }
+        return pickedAgent?.models ?? []
     }
+
+    /// The picked model, else the one last started with this agent, while the
+    /// desktop offers it; nil starts the agent on its default.
+    private var pickedModel: ChatModelOption? {
+        guard let agent = pickedAgent?.agent else { return nil }
+        let value = modelPicks[agent] ?? UserDefaults.standard.string(forKey: Self.lastModelKey(agent))
+        return agentModels.first { $0.value == value }
+    }
+
+    private static func lastModelKey(_ agent: String) -> String { "newTask.lastModel.\(agent)" }
 
     private var trimmed: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var offline: Bool { selection.map { model.isOffline($0.desktopId) } ?? true }
@@ -512,16 +676,11 @@ struct NewTaskSheet: View {
     private var imagesSupported: Bool {
         selection.map { model.supports(DesktopFeature.sendImages, on: $0.desktopId) } ?? false
     }
-    /// The prompt's Paste for pictures. A desktop that can't take them gets
-    /// the footer's note rather than a Paste that does nothing.
-    private var pasteImages: (([UIImage]) -> Void)? {
-        { addPasted($0) }
-    }
-
     /// Pasted pictures, past the first `SentImage.maxCount` dropped.
     private func addPasted(_ pasted: [UIImage]) {
         let room = SentImage.maxCount - images.count
         images += pasted.prefix(max(room, 0)).map { PickedImage(pasted: $0) }
+        restored = false
     }
 
     /// Pictures pasted for a desktop that can't take them, after switching project.
@@ -532,9 +691,10 @@ struct NewTaskSheet: View {
     }
 
     private func start() async {
-        guard !sending, !trimmed.isEmpty, let selection else { return }
+        guard !sending, canStart, let selection else { return }
         sending = true
         error = nil
+        let pickedModel = pickedModel
         do {
             let start = busyChoice?.start
             // A queued task's prompt waits on the desktop, and pictures don't wait with it.
@@ -543,11 +703,19 @@ struct NewTaskSheet: View {
             // A stream that has gone since the picker was filled: let the desktop pick.
             let route = try await model.newTask(
                 desktopId: selection.desktopId, projectId: selection.projectId, streamId: targetStreamId,
-                prompt: trimmed, agent: pickedAgent?.agent, mode: mode.isEmpty ? nil : mode, images: encoded, start: start,
+                prompt: trimmed, agent: pickedAgent?.agent, mode: mode.isEmpty ? nil : mode, model: pickedModel?.value, images: encoded, start: start,
                 streamFolder: inStreamFolder && start != .worktree
             )
             selection.recordUse()
-            if let pickedAgent { lastAgent = pickedAgent.agent }
+            if let pickedAgent {
+                lastAgent = pickedAgent.agent
+                // Only a pick made here: a desktop without this model must not forget it.
+                if let value = modelPicks[pickedAgent.agent] {
+                    UserDefaults.standard.set(value.isEmpty ? nil : value, forKey: Self.lastModelKey(pickedAgent.agent))
+                }
+            }
+            UnsentTask.keep(prompt: "", project: nil)
+            model.unsentTaskImages = []
             dismiss()
             // RootView waits for the task to appear in the inbox, then pushes the chat.
             // A queued one waits in Snoozed instead: there is nothing to watch yet.
@@ -555,11 +723,24 @@ struct NewTaskSheet: View {
         } catch {
             self.error = error.localizedDescription
             sending = false
+            focused = true
         }
     }
 }
 
-/// A project's tile and bold name, as the New task sheet leads with it.
+/// The New task bar's buttons.
+private struct NewTaskChip: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.subheadline)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 40)
+            .background(Color(.secondarySystemFill), in: Capsule())
+            .contentShape(Capsule())
+    }
+}
+
+/// A project's tile and bold name, as the forms lead with it.
 struct ProjectNameLabel: View {
     let project: InboxProject
 

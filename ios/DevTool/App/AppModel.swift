@@ -18,6 +18,8 @@ final class AppModel {
     var visibleChat: ChatRoute?
     /// A chat to navigate to (a tapped notification). `RootView` opens it and clears it.
     var requestedChat: ChatRoute?
+    /// The pictures of a New task that was closed unsent; its text is on disk (`UnsentTask`).
+    var unsentTaskImages: [PickedImage] = []
     /// A failed Pin / Unpin (§8.10); `RootView` shows it and clears it.
     var pinError: String?
     /// A failed Snooze or Mark read/unread (§8.11); `RootView` shows it and clears it.
@@ -236,9 +238,9 @@ final class AppModel {
     /// to that chat. The task shows up with the next inbox.
     /// `start` (`task.busy`): queue it behind the agents in its folder, or give it a worktree of its own.
     /// `streamFolder` (`task.folder`): no worktree of its own; it works in the stream's folder.
-    func newTask(desktopId: String, projectId: String, streamId: String?, prompt: String, agent: String? = nil, mode: String?, images: [SentImage] = [], start: TaskNewParams.Start? = nil, streamFolder: Bool = false) async throws -> ChatRoute {
+    func newTask(desktopId: String, projectId: String, streamId: String?, prompt: String, agent: String? = nil, mode: String?, model: String? = nil, images: [SentImage] = [], start: TaskNewParams.Start? = nil, streamFolder: Bool = false) async throws -> ChatRoute {
         guard let connection = connections[desktopId] else { throw DesktopConnectionError.notConnected }
-        let result = try await connection.newTask(projectId: projectId, streamId: streamId, prompt: prompt, agent: agent, mode: mode, images: images, start: start, streamFolder: streamFolder)
+        let result = try await connection.newTask(projectId: projectId, streamId: streamId, prompt: prompt, agent: agent, mode: mode, model: model, images: images, start: start, streamFolder: streamFolder)
         return ChatRoute(desktopId: desktopId, tabId: result.tabId)
     }
 

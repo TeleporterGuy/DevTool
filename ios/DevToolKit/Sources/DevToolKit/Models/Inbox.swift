@@ -100,11 +100,18 @@ public struct InboxAgent: Codable, Sendable, Equatable, Identifiable, Hashable {
     /// `claude`, `codex`, `pi` or `gemini`.
     public var agent: String
     public var modes: [Mode]
+    /// The models it can start on (`task.model`), without a "Default" row: the
+    /// phone adds that. Empty when the desktop knows none.
+    public var models: [ChatModelOption]
+    /// The label of the model it starts on when none is picked, where the desktop can tell.
+    public var defaultModel: String?
     public var id: String { agent }
 
-    public init(agent: String, modes: [Mode] = []) {
+    public init(agent: String, modes: [Mode] = [], models: [ChatModelOption] = [], defaultModel: String? = nil) {
         self.agent = agent
         self.modes = modes
+        self.models = models
+        self.defaultModel = defaultModel
     }
 
     public init(from decoder: any Decoder) throws {
@@ -113,6 +120,8 @@ public struct InboxAgent: Codable, Sendable, Equatable, Identifiable, Hashable {
         // Only the modes the phone may send for this agent.
         let known = TaskOp.agentModes[agent] ?? []
         modes = ((try? c.decodeIfPresent([Mode].self, forKey: .modes)) ?? []).filter { known.contains($0.value) }
+        models = (try? c.decodeIfPresent([ChatModelOption].self, forKey: .models)) ?? []
+        defaultModel = (try? c.decodeIfPresent(String.self, forKey: .defaultModel)) ?? nil
     }
 
     /// Match desktop Quick Task when supported. Otherwise let the desktop choose.

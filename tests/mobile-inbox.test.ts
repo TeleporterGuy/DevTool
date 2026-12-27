@@ -551,7 +551,7 @@ describe('buildInbox agents (feature task.agent)', () => {
   it('lists the agents task.new can start, and leaves the field out when there are none', () => {
     const agents = [
       { agent: 'codex', modes: [{ value: 'ask', label: 'Ask' }] },
-      { agent: 'claude', modes: [{ value: 'plan', label: 'Plan' }] }
+      { agent: 'claude', modes: [{ value: 'plan', label: 'Plan' }], models: [{ value: 'opus', label: 'Opus 5.6', description: 'For complex work' }], defaultModel: 'Opus 5.6' }
     ]
     const inbox = buildInbox(data([]), lookup(), DESKTOP, NOW, new Set(), () => [], () => undefined, [], undefined, [], agents)
     expect(inbox.agents).toEqual(agents)

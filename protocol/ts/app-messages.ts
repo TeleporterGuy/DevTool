@@ -1,7 +1,7 @@
 import { b64uDecode, utf8Decode, utf8Encode } from './encoding.ts'
 import { ProtocolError } from './errors.ts'
 import { BRANCHES_LIST_OP, PROJECT_SECRETS_DELETE_OP, PROJECT_SECRETS_IMPORT_CANDIDATES_OP, PROJECT_SECRETS_IMPORT_OP, PROJECT_SECRETS_LIST_OP, PROJECT_SECRETS_SET_CONFIRM_OP, PROJECT_SECRETS_SET_FILE_OP, PROJECT_SECRETS_SET_VALUE_OP, SECRET_ANSWER_OP, CHAT_BASH_OP, CHAT_FORK_OP, CHAT_SEARCH_OP, CHAT_QUEUE_OP, CHAT_BTW_OP, CHAT_COMMANDS_OP, CHAT_ARTIFACT_OP, CHAT_IMAGE_OP, CHAT_PERMISSIONS_OP, CHAT_PERMISSIONS_UPDATE_OP, CHAT_PLUGINS_OP, CHAT_PLUGINS_CHANGE_OP, CHAT_CODEX_PERMISSIONS_OP, CHAT_CODEX_PERMISSIONS_UPDATE_OP, CHAT_SETTINGS_OP, CHAT_TASK_STOP_OP, ChatOp, PIN_SET_OP, FOLDER_UPDATE_OP, TASK_TITLES_OP, TASK_RENAME_OP, QUEUE_RUN_OP, QUEUE_UPDATE_OP, PROJECT_NEW_OP, STREAM_COMMANDS_GET_OP, STREAM_COMMANDS_SET_OP, STREAM_COMMANDS_SUGGEST_OP, STREAM_LOGS_OP, STREAM_NEW_OP, STREAM_PUSH_OP, STREAM_PUSH_STATUS_OP, STREAM_RUN_OP, TAB_CLOSE_OP, TASK_CLOSE_OP, TASK_LAND_OP, TASK_DRAFT_START_OP, TASK_NEW_OP, TASK_TRIAGE_OP, TOKENS_USAGE_OP, parseChatViewEvent, parseLimitWindow, parseModelLimitWindows, parseTaskLanding, SCHEDULE_RUN_OP, SCHEDULE_UPDATE_OP } from './chat-messages.ts'
-import type { ChatViewEvent, ChatViewLimitWindow, ChatViewModelLimitWindow, TaskLanding } from './chat-messages.ts'
+import type { ChatViewEvent, ChatViewLimitWindow, ChatViewModelLimitWindow, ChatViewModelOption, TaskLanding } from './chat-messages.ts'
 import { PushOp } from './push.ts'
 
 /**
@@ -320,6 +320,10 @@ export interface InboxFolder {
 export interface InboxAgent {
   agent: string
   modes: { value: string; label: string }[]
+  /** `task.model`: the models it can start on, without a "Default" row; absent when the desktop knows none. */
+  models?: ChatViewModelOption[]
+  /** The label of the model it starts on when none is picked; absent when the desktop can't tell. */
+  defaultModel?: string
 }
 
 export interface Inbox {
@@ -895,7 +899,18 @@ function parseAgent(value: unknown): InboxAgent {
     const m = obj(mode, 'mode')
     return { value: str(m, 'value'), label: str(m, 'label') }
   })
-  return { agent, modes }
+  const out: InboxAgent = { agent, modes }
+  if (o.models !== undefined && o.models !== null) {
+    const models = arr(o, 'models').map((model) => {
+      const m = obj(model, 'model')
+      const description = optStr(m, 'description')
+      return { value: str(m, 'value'), label: str(m, 'label'), ...(description !== undefined ? { description } : {}) }
+    })
+    if (models.length > 0) out.models = models
+  }
+  const defaultModel = optStr(o, 'defaultModel')
+  if (defaultModel) out.defaultModel = defaultModel
+  return out
 }
 
 /** Validates an `Inbox` value (already-parsed JSON, e.g. `res.result` or `evt.inbox`). */

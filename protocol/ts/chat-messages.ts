@@ -75,6 +75,12 @@ export const TASK_BUSY_FEATURE = 'task.busy'
 export const TASK_FOLDER_FEATURE = 'task.folder'
 
 /**
+ * The handshake feature (§8.1) a desktop lists when `task.new` takes `model`
+ * and its inbox's `agents` list `models` (§4.4).
+ */
+export const TASK_MODEL_FEATURE = 'task.model'
+
+/**
  * `task.new`'s `start` (§8.4): `queue` waits until no other agent works in the
  * task's folder, `worktree` gives a `main` task a worktree of its own with
  * main's task worktrees off. Absent, the task starts in its stream's folder now.
@@ -90,6 +96,8 @@ export interface TaskNewParams {
   agent?: TaskNewAgent
   /** One of the agent's modes ({@link TASK_NEW_AGENT_MODES}); absent: the agent's own default. */
   mode?: string
+  /** `task.model`: one of the agent's `models` (§4.4); absent: the desktop's default for the agent. */
+  model?: string
   images?: SentImage[]
   start?: TaskNewStart
   /** `task.folder`: no worktree of its own; the task works in its stream's folder. */
@@ -1606,7 +1614,7 @@ export function parseChatParams(op: string, params: unknown): ChatParams | null 
 /**
  * `task.new` params (the desktop's side). Throws ProtocolError — `bad-request` — on
  * a missing `projectId`, a blank prompt or one over {@link ChatLimits.send}
- * characters, a `mode` outside {@link TASK_NEW_MODES}, or `images` that aren't
+ * characters, a `mode` outside {@link TASK_NEW_MODES}, a blank `model`, or `images` that aren't
  * {@link CHAT_IMAGE_TYPES} or go over {@link ChatLimits.sentImages} /
  * {@link ChatLimits.sentImageData}, a `start` outside {@link TASK_NEW_STARTS},
  * `start: queue` with images (pictures don't wait in the queue), or
@@ -1630,6 +1638,11 @@ export function parseTaskNewParams(params: unknown): TaskNewParams {
   if (mode !== undefined) {
     if (!(TASK_NEW_AGENT_MODES[out.agent ?? 'claude'] as readonly string[]).includes(mode)) fail(`unknown mode ${mode} for ${out.agent ?? 'claude'}`)
     out.mode = mode
+  }
+  const model = optStr(o, 'model')
+  if (model !== undefined) {
+    if (!model.trim()) fail('model is empty')
+    out.model = model
   }
   const images = sentImages(o)
   if (images) out.images = images

@@ -396,7 +396,12 @@ export function buildInbox(
   if (limits.length > 0) inbox.limits = limits
   const codexLimits = planAccounts.filter((account) => account.agent === 'codex').map(wirePlanLimit)
   if (codexLimits.length > 0) inbox.codexLimits = codexLimits
-  if (agents.length > 0) inbox.agents = agents.map((agent) => ({ agent: agent.agent, modes: agent.modes.map(({ value, label }) => ({ value, label })) }))
+  if (agents.length > 0) inbox.agents = agents.map((agent) => ({
+    agent: agent.agent,
+    modes: agent.modes.map(({ value, label }) => ({ value, label })),
+    ...(agent.models?.length ? { models: agent.models } : {}),
+    ...(agent.defaultModel ? { defaultModel: agent.defaultModel } : {})
+  }))
   if (moves.list.length > 0) inbox.moves = [...moves.list]
   const visibleIds = new Set(visible.map((project) => project.id))
   const secrets = secretRequests.filter((request) => visibleIds.has(request.projectId)).map(wireSecretRequest)

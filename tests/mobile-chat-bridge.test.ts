@@ -346,6 +346,9 @@ describe('ChatBridge', () => {
 
     await bridge.startTask('phone-1', 'tab-chat', 'Again')
     expect(chats.modes).toHaveLength(1)
+    expect(chats.settings).toEqual([])
+    await bridge.startTask('phone-1', 'tab-chat', 'On Opus', undefined, undefined, 'opus')
+    expect(chats.settings).toEqual([{ tabId: 'tab-chat', model: 'opus' }])
     await expect(bridge.startTask('phone-1', 'nope', 'x')).rejects.toMatchObject({ code: 'not-found' })
   })
 

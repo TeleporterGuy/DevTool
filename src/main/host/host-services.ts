@@ -139,6 +139,7 @@ import { RelayClient } from '../mobile/relay-client'
 import { RelayMux } from './link/relay-mux'
 import { createNoiseChannelFactory } from '../mobile/channel'
 import { ChatBridge } from '../mobile/chat-bridge'
+import { viewModels } from '../mobile/chat-view'
 import { PushEmitter } from '../mobile/push-emitter'
 import { createStream, listProjectBranches, type StreamGit } from '../mobile/new-stream'
 import { addChatTaskToProject, addTaskWithChat, type NewTaskExtra } from '../mobile/new-task'
@@ -202,6 +203,7 @@ import {
   TASK_BUSY_FEATURE,
   TASK_FOLDER_FEATURE,
   TASK_AGENT_FEATURE,
+  TASK_MODEL_FEATURE,
   type InboxAgent,
   type TaskNewAgent,
   CHAT_SETTINGS_FEATURE,
@@ -1055,7 +1057,7 @@ export class HostServices {
         // A phone shows a server as one (SPEC.md §4.3).
         app: `${this.isServer ? SERVER_APP_NAME : 'devtool'}/${this.env.appVersion}`,
         desktopName,
-        features: () => [TASK_NEW_FEATURE, CHAT_SETTINGS_FEATURE, CHAT_FAST_FEATURE, TASK_CLOSE_FEATURE, TASK_CLOSE_CHOICE_FEATURE, TAB_CLOSE_FEATURE, CHAT_ARTIFACT_OP, CHAT_IMAGE_FEATURE, CHAT_IMAGE_USER_FEATURE, PIN_FEATURE, FOLDERS_FEATURE, TASK_TITLES_FEATURE, TASK_TRIAGE_FEATURE, STREAM_NEW_FEATURE, PROJECT_NEW_FEATURE, BRANCHES_LIST_FEATURE, CHAT_COMMANDS_FEATURE, TASK_LAND_FEATURE, SEND_IMAGES_FEATURE, TASK_BUSY_FEATURE, TASK_FOLDER_FEATURE, TASK_AGENT_FEATURE, QUEUE_FEATURE, CHAT_BASH_FEATURE, CHAT_QUEUE_FEATURE, CHAT_SEARCH_FEATURE, STREAM_RUN_FEATURE, STREAM_RUN_TASK_FEATURE, STREAM_RUN_COMMANDS_FEATURE, STREAM_PUSH_FEATURE, STREAM_COMMANDS_FEATURE, CHAT_TASKS_FEATURE, TOKENS_USAGE_FEATURE, SCHEDULES_FEATURE, TASK_CHILDREN_FEATURE, TASK_DRAFT_FEATURE, CHAT_FORK_FEATURE, CHAT_PLUGINS_FEATURE, CHAT_PLUGINS_CODEX_FEATURE, CHAT_CODEX_PERMISSIONS_FEATURE, PROJECT_MOVE_FEATURE, PROJECT_SECRETS_FEATURE, SECRET_ANSWER_FEATURE],
+        features: () => [TASK_NEW_FEATURE, CHAT_SETTINGS_FEATURE, CHAT_FAST_FEATURE, TASK_CLOSE_FEATURE, TASK_CLOSE_CHOICE_FEATURE, TAB_CLOSE_FEATURE, CHAT_ARTIFACT_OP, CHAT_IMAGE_FEATURE, CHAT_IMAGE_USER_FEATURE, PIN_FEATURE, FOLDERS_FEATURE, TASK_TITLES_FEATURE, TASK_TRIAGE_FEATURE, STREAM_NEW_FEATURE, PROJECT_NEW_FEATURE, BRANCHES_LIST_FEATURE, CHAT_COMMANDS_FEATURE, TASK_LAND_FEATURE, SEND_IMAGES_FEATURE, TASK_BUSY_FEATURE, TASK_FOLDER_FEATURE, TASK_AGENT_FEATURE, TASK_MODEL_FEATURE, QUEUE_FEATURE, CHAT_BASH_FEATURE, CHAT_QUEUE_FEATURE, CHAT_SEARCH_FEATURE, STREAM_RUN_FEATURE, STREAM_RUN_TASK_FEATURE, STREAM_RUN_COMMANDS_FEATURE, STREAM_PUSH_FEATURE, STREAM_COMMANDS_FEATURE, CHAT_TASKS_FEATURE, TOKENS_USAGE_FEATURE, SCHEDULES_FEATURE, TASK_CHILDREN_FEATURE, TASK_DRAFT_FEATURE, CHAT_FORK_FEATURE, CHAT_PLUGINS_FEATURE, CHAT_PLUGINS_CODEX_FEATURE, CHAT_CODEX_PERMISSIONS_FEATURE, PROJECT_MOVE_FEATURE, PROJECT_SECRETS_FEATURE, SECRET_ANSWER_FEATURE],
         log
       }),
       createInvite: (options) => createInvite(identity.get(), options),
@@ -1063,7 +1065,7 @@ export class HostServices {
       broadcastState: (state) => this.clients.broadcast(this.isServer ? SERVER_MOBILE_STATE_CHANNEL : 'mobile-state-changed', state),
       log,
       chat: bridge,
-      newTask: async (phoneId, { projectId, streamId, prompt, agent = 'claude', mode, images, start, streamFolder }) => {
+      newTask: async (phoneId, { projectId, streamId, prompt, agent = 'claude', mode, model, images, start, streamFolder }) => {
         // A server has no Claude switch: its desktops' settings are theirs.
         if (agent === 'claude' && !this.isServer && !this.config.enableClaude) {
           return { ok: false, code: AppErrorCode.Unsupported, message: 'Claude is turned off on this desktop' }
@@ -1071,12 +1073,17 @@ export class HostServices {
         if (agent !== 'claude' && !this.mobileAgents().some(a => a.agent === agent)) {
           return { ok: false, code: AppErrorCode.Unsupported, message: `${CHAT_TAB_LABEL[chatTabTypeFor(agent)]} is turned off on this desktop` }
         }
+        // As chat.settings checks it: a list the phone had before the models changed.
+        const models = model ? viewModels(this.agentModels(agent)) : []
+        if (models.length > 0 && !models.some(m => m.value === model)) {
+          return { ok: false, code: AppErrorCode.BadRequest, message: `This desktop no longer offers the model ${model}` }
+        }
         if (this.missingFolders.peek().has(projectId)) {
           return { ok: false, code: AppErrorCode.Unsupported, message: 'This project\'s folder is gone. Point it at its new place in DevTool\'s Project settings.' }
         }
         const moving = this.moves.frozenReason(projectId)
         if (moving) return { ok: false, code: AppErrorCode.Unsupported, message: moving }
-        const added = addTaskWithChat(this.projectsStore.peek(), projectId, prompt, streamId, undefined, undefined, { start, mode, streamFolder, agent })
+        const added = addTaskWithChat(this.projectsStore.peek(), projectId, prompt, streamId, undefined, undefined, { start, mode, model, streamFolder, agent })
         if (!added.ok) return added
         this.commitProjects(added.data)
         this.nameTaskInBackground(projectId, added.taskId, prompt)
@@ -1100,8 +1107,9 @@ export class HostServices {
         // where a retry of task.new would only make a second task.
         try {
           // Another agent starts as the desktop's prompt boxes last started it (Codex's model, effort and Fast too).
-          if (agent !== 'claude') await this.applyChatStartSettings(projectId, added.taskId, added.tabId, mode)
-          await bridge.startTask(phoneId, added.tabId, prompt, agent === 'claude' ? mode : undefined, images)
+          if (agent !== 'claude') await this.applyChatStartSettings(projectId, added.taskId, added.tabId, mode, model)
+          const claude = agent === 'claude'
+          await bridge.startTask(phoneId, added.tabId, prompt, claude ? mode : undefined, images, claude ? model : undefined)
         } catch (err) {
           log(`task.new start tab=${added.tabId} error=${err instanceof Error ? err.message : String(err)}`)
         }
@@ -1210,7 +1218,10 @@ export class HostServices {
       },
       taskDiffs: this.taskDiffs,
       planLimits: { peek: () => this.planLimits.accounts(), subscribe: (listener) => this.planLimits.subscribe(listener) },
-      agents: { peek: () => this.mobileAgents(), subscribe: (listener) => this.onConfigChanged(() => listener()) },
+      agents: { peek: () => this.mobileAgents(), subscribe: (listener) => {
+        const stops = [this.onConfigChanged(() => listener()), ...[this.claudeModels, this.geminiModels, this.codexModels].map(models => models.subscribe(listener))]
+        return () => { for (const stop of stops) stop() }
+      } },
       newProject: async ({ name }) => {
         let directory: string
         try {
@@ -1766,9 +1777,21 @@ export class HostServices {
       const list = agent === 'claude' ? CHAT_PERMISSION_MODES : agent === 'codex' ? CODEX_CHAT_MODES : agent === 'gemini' ? GEMINI_CHAT_MODES : []
       return list.map(({ value, label }) => ({ value, label }))
     }
-    const agents = ordered.filter(on).map(agent => ({ agent, modes: modes(agent) }))
-    // Only Claude: an older inbox says as much without the field.
-    return agents.length === 1 && agents[0].agent === 'claude' ? [] : agents
+    const agents = ordered.filter(on).map((agent): InboxAgent => {
+      const models = viewModels(this.agentModels(agent))
+      // Only Codex's picks are remembered here; the other CLIs settle their default themselves.
+      const remembered = agent === 'codex' ? models.find(m => m.value === this.config.promptBoxCodexModel)?.label : undefined
+      return { agent, modes: modes(agent), ...(models.length > 0 ? { models } : {}), ...(remembered ? { defaultModel: remembered } : {}) }
+    })
+    // Only Claude, and no models to pick: an older inbox says as much without the field.
+    return agents.length === 1 && agents[0].agent === 'claude' && !agents[0].models ? [] : agents
+  }
+
+  /** The models an agent last offered on this machine; empty where DevTool can't tell (Pi, or no chat of it yet). */
+  private agentModels(agent: AiTabType): ChatModelOption[] {
+    if (agent === 'claude') return this.claudeModels.list()
+    if (agent === 'codex') return this.codexModelOptions()
+    return agent === 'gemini' ? this.geminiModels.list() : []
   }
 
   /** The Codex picks a task started without a window takes: the remembered ones, a named model winning over the remembered one. */

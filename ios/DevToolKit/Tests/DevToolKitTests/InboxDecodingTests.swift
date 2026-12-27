@@ -112,10 +112,13 @@ import Testing
     @Test func decodesAgents() throws {
         let json = #"""
         { "desktop": { "id": "d", "name": "n" }, "generatedAt": 1, "projects": [],
-          "agents": [{ "agent": "codex", "modes": [{ "value": "ask", "label": "Ask" }, { "value": "warp", "label": "?" }] },
+          "agents": [{ "agent": "codex", "modes": [{ "value": "ask", "label": "Ask" }, { "value": "warp", "label": "?" }],
+                      "models": [{ "value": "gpt-6.3-astra", "label": "GPT-6.3-Astra", "description": "Most capable" }, { "value": "gpt-6-sol", "label": "GPT-6-Sol" }], "defaultModel": "GPT-6-Sol" },
                      { "agent": "robot", "modes": [] }, { "agent": "pi", "modes": [] }] }
         """#
-        let expected = [InboxAgent(agent: "codex", modes: [.init(value: "ask", label: "Ask")]), InboxAgent(agent: "pi")]
+        let expected = [InboxAgent(agent: "codex", modes: [.init(value: "ask", label: "Ask")], models: [
+            .init(value: "gpt-6.3-astra", label: "GPT-6.3-Astra", description: "Most capable"), .init(value: "gpt-6-sol", label: "GPT-6-Sol"),
+        ], defaultModel: "GPT-6-Sol"), InboxAgent(agent: "pi")]
         #expect(try decode(json).agents == expected)
         let wire = try Inbox.parse(try JSONValue.parse(json))
         #expect(wire.agents == expected)

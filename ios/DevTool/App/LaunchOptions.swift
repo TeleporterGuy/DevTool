@@ -22,6 +22,8 @@ import Foundation
 /// - `-demoRoute compose [-demoNewProject <name>]`: the first desktop's screen with
 ///   the toolbar's New task sheet up; `-demoNewProject` then makes that project
 ///   through its New project… (`project.new`) and picks it.
+///   With `newTask` or `compose`, `-demoNewTaskSheet project|agent|place` opens that
+///   picker (`start` presses Start), and `-newTask.unsentPrompt <text>` starts from that kept prompt.
 /// - `-demoRoute taskInfo [-demoTab <tabId>]`: as `chat`, with the task info sheet up.
 /// - `-demoRoute task [-demoTask <taskId>] [-demoCloseTask]`: that task's screen
 ///   (the first task without `-demoTask`); `-demoCloseTask` then sends it
@@ -112,6 +114,7 @@ struct LaunchOptions: Sendable {
     var demoProject: String?
     var demoStream: String?
     var demoNewProject: String?
+    var demoNewTaskSheet: String?
     var demoToolDetail: String?
     var demoChatScript = false
     var demoMessage: String?
@@ -157,6 +160,7 @@ struct LaunchOptions: Sendable {
         demoProject = value("-demoProject")
         demoStream = value("-demoStream")
         demoNewProject = value("-demoNewProject")
+        demoNewTaskSheet = value("-demoNewTaskSheet")
         demoToolDetail = value("-demoToolDetail")
         demoChatScript = args.contains("-demoChatScript")
         demoMessage = value("-demoMessage")

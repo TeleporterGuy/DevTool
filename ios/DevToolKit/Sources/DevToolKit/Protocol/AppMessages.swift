@@ -245,6 +245,8 @@ public enum DesktopFeature {
     public static let taskFolder = "task.folder"
     /// The desktop's `task.new` takes `agent`, and its inbox lists `agents` (§8.4, §4.4).
     public static let taskAgent = "task.agent"
+    /// The desktop's `task.new` takes `model`, and its `agents` list `models` (§8.4, §4.4).
+    public static let taskModel = "task.model"
     /// The desktop answers `queue.update` and `queue.run`, and sends `queue` (§8.16, §4.4).
     public static let queue = "queue"
     /// The desktop answers `schedule.update` and `schedule.run`, and sends `schedules` (§8.25, §4.4).
@@ -433,7 +435,9 @@ extension Inbox {
             let mode = InboxAgent.Mode(value: try m.str("value"), label: try m.str("label"))
             if known.contains(mode.value) { modes.append(mode) }
         }
-        return InboxAgent(agent: agent, modes: modes)
+        // A model list this build can't read leaves the agent without one.
+        let models = o.isUnset("models") ? [] : ((try? o.array("models")) ?? []).compactMap { try? ChatModelOption.parse($0) }
+        return InboxAgent(agent: agent, modes: modes, models: models, defaultModel: (try? o.optStr("defaultModel")) ?? nil)
     }
 
     /// An open secret prompt (§8.32); an unknown `kind` reads as a value prompt.
@@ -631,7 +635,10 @@ extension Inbox {
         if let codexLimits, !codexLimits.isEmpty { o["codexLimits"] = .array(codexLimits.map(\.json)) }
         if !agents.isEmpty {
             o["agents"] = .array(agents.map { agent in
-                .object(["agent": .string(agent.agent), "modes": .array(agent.modes.map { .object(["value": .string($0.value), "label": .string($0.label)]) })])
+                var fields: JSONObject = ["agent": .string(agent.agent), "modes": .array(agent.modes.map { .object(["value": .string($0.value), "label": .string($0.label)]) })]
+                if !agent.models.isEmpty { fields["models"] = .array(agent.models.map(\.json)) }
+                if let defaultModel = agent.defaultModel { fields["defaultModel"] = .string(defaultModel) }
+                return .object(fields)
             })
         }
         if !moves.isEmpty { o["moves"] = .array(moves.map(\.json)) }

@@ -46,7 +46,7 @@ export function addTaskWithChat(
   streamId?: string,
   ids: () => string = randomUUID,
   now: number = Date.now(),
-  start?: { start?: 'queue' | 'worktree'; mode?: string; streamFolder?: boolean; agent?: AiTabType }
+  start?: { start?: 'queue' | 'worktree'; mode?: string; model?: string; streamFolder?: boolean; agent?: AiTabType }
 ): NewTaskResult {
   const found = newTaskProject(data, projectId)
   if (!found.ok) return found
@@ -56,7 +56,7 @@ export function addTaskWithChat(
   }
   let extra: NewTaskExtra | undefined
   if (start?.start === 'queue') {
-    const queued: TaskQueuedStart = { prompt, ...(start.mode ? { mode: start.mode } : {}), at: now }
+    const queued: TaskQueuedStart = { prompt, ...(start.mode ? { mode: start.mode } : {}), ...(start.model ? { model: start.model } : {}), at: now }
     extra = { queued }
   } else if (start?.start === 'worktree') {
     const target = project.streams.find((stream) => stream.id === (streamId ?? currentStreamId(project)))

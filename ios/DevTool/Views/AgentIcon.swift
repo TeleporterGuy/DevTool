@@ -15,6 +15,12 @@ struct AgentIcon: View {
         self.size = size
     }
 
+    /// An agent by its name on the wire (`claude`, `codex`, `pi`, `gemini`).
+    init(agent: String, size: CGFloat = 18) {
+        name = agent
+        self.size = size
+    }
+
     var body: some View {
         if let logo = name.flatMap({ Self.logos[$0] }) {
             Image(logo.asset)

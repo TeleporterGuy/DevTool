@@ -104,6 +104,8 @@ describe('addTaskWithChat start (SPEC.md §8.4, feature task.busy)', () => {
   it('queues the prompt instead of sending it', () => {
     const result = addTaskWithChat(data(), 'p1', 'Go', undefined, counter(), 42, { start: 'queue', mode: 'auto' })
     expect(task(result)?.queued).toEqual({ prompt: 'Go', mode: 'auto', at: 42 })
+    const onModel = addTaskWithChat(data(), 'p1', 'Go', undefined, counter(), 42, { start: 'queue', model: 'opus' })
+    expect(task(onModel)?.queued).toEqual({ prompt: 'Go', model: 'opus', at: 42 })
     expect(task(result)?.ownWorktree).toBeUndefined()
   })
 

@@ -74,7 +74,13 @@
         "modes": {
           "type": "array",
           "items": { "type": "object", "required": ["value", "label"], "properties": { "value": { "type": "string" }, "label": { "type": "string" } } }
-        }
+        },
+        "models": {
+          "type": "array",
+          "description": "task.model: the models it can start on, without a Default row",
+          "items": { "type": "object", "required": ["value", "label"], "properties": { "value": { "type": "string" }, "label": { "type": "string" }, "description": { "type": "string" } } }
+        },
+        "defaultModel": { "type": "string", "description": "The label of the model it starts on when none is picked" }
       }
     },
     "planLimit": {
