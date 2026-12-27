@@ -148,8 +148,8 @@ export class StreamPrs {
   private readonly repos = new Map<string, { name: string; parent: string | null }>()
   /** Each project's PRs as GitHub last listed them, by {@link streamPrKey}. */
   private readonly listings = new Map<string, ReadonlyMap<string, ListedPr>>()
-  /** Comparisons under way, by project and PR. */
-  private readonly comparing = new Map<string, Promise<void>>()
+  /** Each refresh parses new listing objects, so only requests for the same snapshot share work. */
+  private readonly comparing = new Map<ListedPr, Promise<void>>()
   /** Repositories listed without their checks, until when. */
   private readonly plainUntil = new Map<string, number>()
   /** The login `gh` uses. */
@@ -205,14 +205,13 @@ export class StreamPrs {
   async compare(projectId: string, key: string): Promise<ProjectPrs> {
     const listed = this.listings.get(projectId)?.get(key)
     if (listed) {
-      const id = `${projectId} ${key}`
-      let running = this.comparing.get(id)
+      let running = this.comparing.get(listed)
       if (!running) {
         running = this.status(listed)
-          .then(status => { if (status) this.replaceListed(projectId, [status]) })
+          .then(status => { if (status) this.replaceListed(projectId, [{ listed, status }]) })
           .catch((err: unknown) => { this.deps.log?.(`streamPrs compare failed pr=${key} ${String(err)}`) })
-          .finally(() => { this.comparing.delete(id) })
-        this.comparing.set(id, running)
+          .finally(() => { this.comparing.delete(listed) })
+        this.comparing.set(listed, running)
       }
       await running
     }
@@ -295,6 +294,7 @@ export class StreamPrs {
     const uncompared = await this.publishList(projectId, listed.prs, home && (this.repos.get(home)?.name ?? home), listed.more)
     const next: Record<string, StreamPr> = {}
     const checked: CheckedStream[] = []
+    const fresh: { listed: ListedPr; status: StreamPr }[] = []
     let retry = false
     for (const stream of project.streams) {
       const pr = matched.get(stream.id)
@@ -308,6 +308,7 @@ export class StreamPrs {
         retry = true
         continue
       }
+      fresh.push({ listed: pr, status })
       next[stream.id] = status
       const commits = tips.find(tip => tip.streamId === stream.id)?.history ?? []
       checked.push({ streamId: stream.id, pr: status, commits: await this.ownCommits(project.directory, pr, commits) })
@@ -315,7 +316,7 @@ export class StreamPrs {
     // Pushed or moved while GitHub answered: this answer is about what was there before.
     if (!this.live(projectId)) return
     this.publish(projectId, { ...this.states.get(projectId), prs: next })
-    this.replaceListed(projectId, Object.values(next))
+    this.replaceListed(projectId, fresh)
     this.deps.onChecked(projectId, checked)
     const mine = (this.states.get(projectId)?.all ?? []).filter(pr => pr.mine)
     this.due.set(projectId, Math.min(this.due.get(projectId) ?? Infinity, this.now() + this.interval(projectId, [...Object.values(next), ...mine], retry)))
@@ -367,15 +368,19 @@ export class StreamPrs {
   }
 
   /** Puts fresh statuses in the project's list, where it still shows the same commit. */
-  private replaceListed(projectId: string, fresh: readonly StreamPr[]): void {
+  private replaceListed(projectId: string, fresh: readonly { listed: ListedPr; status: StreamPr }[]): void {
     const state = this.states.get(projectId)
     if (!state?.all || fresh.length === 0 || !this.live(projectId)) return
-    const byKey = new Map(fresh.map(pr => [streamPrKey(pr), pr]))
+    const listings = this.listings.get(projectId)
+    const byKey = new Map(fresh.map(result => [streamPrKey(result.status), result]))
     this.publish(projectId, {
       ...state,
       all: state.all.map(pr => {
-        const status = byKey.get(streamPrKey(pr))
-        return status && (status.headSha === pr.headSha || pr.uncompared) ? status : pr
+        const key = streamPrKey(pr)
+        const result = byKey.get(key)
+        // A fallback view can discover a newer head, but only for the listing that requested it.
+        if (!result || listings?.get(key) !== result.listed) return pr
+        return result.status.headSha === pr.headSha || pr.uncompared ? result.status : pr
       })
     })
   }

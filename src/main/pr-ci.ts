@@ -131,9 +131,10 @@ export type BaseCi =
 export function compareJob(job: PrJob, failure: FailedJob, base: Extract<BaseCi, { ok: true }>): PrJob {
   const out: PrJob = { ...job, ...(failure.step ? { failedStep: failure.step } : {}) }
   const same = base.failed.find(candidate => candidate.name === job.name)
-  if (!failure.tests || failure.tests.size === 0) {
-    if (same && same.step === failure.step && !same.tests?.size) return { ...out, known: true }
-    if (!failure.tests || (same && !same.tests)) return out
+  if (!failure.tests) return out
+  if (failure.tests.size === 0) {
+    if (same && !same.tests) return out
+    if (same && same.step === failure.step && same.tests?.size === 0) return { ...out, known: true }
     return { ...out, newFailures: [`${failure.step ?? 'The job'} failed`], newCount: 1 }
   }
   out.failedTests = failure.tests.size

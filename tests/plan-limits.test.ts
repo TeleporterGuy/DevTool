@@ -181,3 +181,34 @@ describe('busiestAccount', () => {
     expect(busiestAccount([], 0)).toBeUndefined()
   })
 })
+
+describe('Antigravity desktop quota', () => {
+  it('replaces a busier login without dropping Claude or Codex history', () => {
+    const limits = tracker()
+    for (const agent of [undefined, 'codex', 'agy'] as const) {
+      limits.report(agent, { email: 'old@example.com' }, { fiveHour: { utilization: 99 } })
+      limits.report(agent, { email: 'new@example.com' }, { fiveHour: { utilization: 5 } })
+    }
+    const accounts = planAccountsOf(limits.accounts(), 'agy')
+    expect(busiestAccount(accounts, 0)).toMatchObject({
+      email: 'new@example.com', fiveHour: { utilization: 5 }, hosts: ['This Mac']
+    })
+    expect(limits.own('agy')).toHaveLength(1)
+    for (const agent of [undefined, 'codex'] as const) {
+      expect(planAccountsOf(limits.accounts(), agent)).toHaveLength(2)
+    }
+  })
+})
+
+it('rejects Antigravity from SSH hosts and servers and hides stale usage on a login-only switch', () => {
+  const limits = tracker()
+  const account = { email: 'old@example.com' }
+  const usage = { fiveHour: { utilization: 99 } }
+  limits.report('agy', account, usage, 'SSH')
+  limits.setForeign('server', 'Remote', [{ ...account, ...usage, hosts: [''], readAt: 1 }], 'agy')
+  expect(limits.accounts()).toEqual([])
+  limits.report('agy', account, usage)
+  limits.report('agy', { email: 'new@example.com' }, {})
+  expect(limits.accounts()).toEqual([])
+  expect(limits.lastRead('agy')).toBe(0)
+})

@@ -50,7 +50,17 @@ export class PlanLimits {
   /** A login's windows read outside any chat (a short-lived `codex app-server`), for this host or `host`. */
   report(agent: PlanAgent | undefined, account: ChatAccount, usage: ChatUsage, host?: string): void {
     if (!account.email) return
+    if (agent === 'agy' && (!this.deps.selfLabel || (host !== undefined && host !== this.deps.selfLabel))) return
     this.record(agent, host ?? this.deps.selfLabel, account, usage)
+  }
+
+  clearAgy(): void {
+    const host = `agy:${this.deps.selfLabel}`
+    const key = this.hostLogin.get(host)
+    if (!key) return
+    this.hostLogin.delete(host)
+    this.entries.delete(key)
+    this.changed()
   }
 
   /** When this host last read `agent`'s windows, by chat or by `report` (ms; 0 for never). */
@@ -61,7 +71,11 @@ export class PlanLimits {
 
   private record(agent: PlanAgent | undefined, host: string, account: ChatAccount, usage: ChatUsage): void {
     const key = planAccountKey({ agent, email: account.email })
-    this.hostLogin.set(`${agent ?? 'claude'}:${host}`, key)
+    const hostKey = `${agent ?? 'claude'}:${host}`
+    // Antigravity has just one desktop login. Replace it in one notification.
+    const previous = this.hostLogin.get(hostKey)
+    if (agent === 'agy' && previous && previous !== key) this.entries.delete(previous)
+    this.hostLogin.set(hostKey, key)
     const seen = this.entries.get(key)
     const { fiveHour, sevenDay, models } = usage
     const entry: Entry = {
@@ -82,6 +96,7 @@ export class PlanLimits {
    * named `label`. Servers send Claude's and Codex's logins as separate lists.
    */
   setForeign(serverId: string, label: string, accounts: PlanAccount[] | null, agent?: PlanAgent): void {
+    if (agent === 'agy') return
     const key = `${agent ?? 'claude'}:${serverId}`
     if (accounts) {
       this.foreign.set(key, accounts.map(a => {
