@@ -265,6 +265,11 @@ function appMessages(): unknown {
           id: 't5', name: 'Flaky login test', streamId: 's-main', streamName: 'main', status: 'idle',
           draft: { prompt: 'Make the login test stop flaking:\nit races the redirect.', agent: 'codex', model: 'gpt-6-luna', autopilot: true, proposedBy: 'Fix the login redirect', at: 1789999000000 },
           tabs: [{ id: 'tab6', type: 'codex', title: 'Codex', status: 'idle', chat: true }]
+        }, {
+          // §4.4: its agent marked it finished.
+          id: 't6', name: 'Rate limit the login route', streamId: 's-main', streamName: 'main', status: 'idle', unread: true,
+          finished: { at: 1789999500000, summary: 'Login route limited to 5 tries a minute, tests pass' },
+          tabs: [{ id: 'tab7', type: 'claude-chat', title: 'Claude', status: 'idle' }]
         }],
         queue: [
           { id: 'q1', text: 'Add rate limiting to the login route', streamId: 's-main' },

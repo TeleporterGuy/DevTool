@@ -65,6 +65,7 @@ const TIP: Record<TaskChipTone, { pill: string; dot: string; text: string }> = {
     text: 'text-needs'
   },
   turn: { pill: 'border-[color-mix(in_srgb,var(--color-answered)_35%,transparent)] bg-field', dot: 'bg-answered', text: 'text-answered' },
+  finished: { pill: 'border-[color-mix(in_srgb,var(--color-running)_35%,transparent)] bg-field', dot: 'bg-running', text: 'text-running' },
   working: { pill: 'border-border bg-field', dot: 'bg-text-muted desk-pulse', text: 'text-text-muted' },
   quiet: { pill: 'border-border bg-field', dot: 'border border-border-strong', text: 'text-text-subtle' }
 }

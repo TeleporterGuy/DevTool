@@ -43,6 +43,7 @@ import { freedesktopTrash } from '../trash'
 import { bracketedPaste } from '../pty-paste'
 import { NotesStorage } from '../notes-storage'
 import { RevisionStore } from '../revision-store'
+import { FinishedMarks } from '../finished-mark'
 import { TabActivityRegistry } from '../tab-activity-registry'
 import { KeyInterrupts } from '../key-interrupts'
 import { TerminalStatusTracker } from '../terminal-status-tracker'
@@ -344,6 +345,12 @@ export class HostServices {
   private readonly keyInterrupts = new KeyInterrupts()
   /** Main's authoritative view of what every tab's agent is doing. */
   private readonly activityRegistry = new TabActivityRegistry()
+  private readonly finishedMarks = new FinishedMarks({
+    peek: () => this.projectsStore.peek(),
+    commit: (data) => { this.commitProjects(data) },
+    statusOf: (tabId) => this.activityRegistry.getStatus(tabId),
+    sinceOf: (tabId) => this.activityRegistry.getSince(tabId)
+  })
   private readonly sleepBlocker: SleepBlocker
   /** Tabs with an unsaved editor buffer, per client — a task holding one is not swept. */
   private readonly dirtyTabsByClient = new Map<string, Set<string>>()
@@ -803,6 +810,7 @@ export class HostServices {
     )
     this.activityRegistry.subscribe(() => this.sleepBlocker.update())
     this.activityRegistry.subscribe((tabId) => this.broadcastTabStatus(tabId))
+    this.activityRegistry.subscribe((tabId) => this.finishedMarks.statusChanged(tabId))
     this.ptySessions = new PtySessions({
       ptyManager: this.ptyManager,
       scrollbackStorage: this.scrollbackStorage,
@@ -888,6 +896,7 @@ export class HostServices {
       this.clients.broadcast('notebook-kernel-event', tabId, event)
     })
     this.chatManager = this.createChatManager()
+    this.chatManager.watch((tabId, event) => { if (event.t === 'sent') this.finishedMarks.sent(tabId) })
     this.chatManager.watch((tabId, event, state) => this.planLimits.observe(tabId, event, state))
     this.chatManager.watch((tabId, event, state) => this.claudeModels.observe(tabId, event, state))
     this.claudeModels.subscribe(() => this.clients.broadcast('claude-models-changed', this.claudeModels.list()))
@@ -2748,6 +2757,7 @@ export class HostServices {
     const before = this.activityRegistry.getStatus(tabId)
     const prior = this.activityRegistry.getActivity(tabId)
     this.dispatchHook(endpoint, tabId, body)
+    this.finishedMarks.hook(tabId, body)
     this.logBackgroundFlip(tabId, event, before, (prior?.subagents ?? 0) + (prior?.background ?? 0) > 0)
   }
 

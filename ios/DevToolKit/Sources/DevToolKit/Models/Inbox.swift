@@ -685,6 +685,9 @@ public struct InboxTask: Codable, Sendable, Equatable, Identifiable {
     public var diff: InboxTaskDiff?
     /// The schedule this task is a run of (§4.4 `scheduled`): its name.
     public var scheduled: String?
+    /// Its agent says everything asked of it is finished (§4.4). The desktop
+    /// sends it only while the mark shows there.
+    public var finished: InboxTaskFinished?
     /// The open task of this project that started this one (§8.26): the
     /// phone lists this task under it.
     public var parentTaskId: String?
@@ -709,8 +712,10 @@ public struct InboxTask: Codable, Sendable, Equatable, Identifiable {
         scheduled: String? = nil,
         parentTaskId: String? = nil, children: InboxTaskChildren? = nil, waiting: Bool = false,
         draft: InboxTaskDraft? = nil,
+        finished: InboxTaskFinished? = nil,
         tabs: [InboxTab]
     ) {
+        self.finished = finished
         self.draft = draft
         self.parentTaskId = parentTaskId
         self.children = children
@@ -755,6 +760,7 @@ public struct InboxTask: Codable, Sendable, Equatable, Identifiable {
         landing = (try? c.decodeIfPresent(TaskLanding.self, forKey: .landing)) ?? nil
         diff = (try? c.decodeIfPresent(InboxTaskDiff.self, forKey: .diff)) ?? nil
         scheduled = try? c.decodeIfPresent(String.self, forKey: .scheduled)
+        finished = (try? c.decodeIfPresent(InboxTaskFinished.self, forKey: .finished)) ?? nil
         parentTaskId = (try? c.decodeIfPresent(String.self, forKey: .parentTaskId)) ?? nil
         children = (try? c.decodeIfPresent(InboxTaskChildren.self, forKey: .children)) ?? nil
         waiting = (try? c.decodeIfPresent(Bool.self, forKey: .waiting)) == true
@@ -782,6 +788,18 @@ public struct InboxTask: Codable, Sendable, Equatable, Identifiable {
         return now.unixMilliseconds < snoozedUntil
     }
 
+}
+
+/// The agent's Finished mark (§4.4): when, and its one line on what is finished.
+public struct InboxTaskFinished: Codable, Sendable, Equatable {
+    /// Unix milliseconds.
+    public var at: Int64
+    public var summary: String?
+
+    public init(at: Int64, summary: String? = nil) {
+        self.at = at
+        self.summary = summary
+    }
 }
 
 /// A draft task's first prompt and how it will start (§8.31).

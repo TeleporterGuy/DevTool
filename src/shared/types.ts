@@ -344,6 +344,13 @@ export interface Task {
    */
   quietRun?: { note?: string }
   /**
+   * The task's agent says everything asked of it is finished (MCP `mark_done`):
+   * the row's green ✓ Finished, `summary` its preview. Only a mark: nothing
+   * lands or closes. Main drops it when the agent gets another prompt
+   * (`main/finished-mark.ts`). Shown through `finishedMark` (inbox-state.ts).
+   */
+  finished?: { at: number; summary?: string }
+  /**
    * The tasks this task's agent started (`delegatedFrom` names this task on
    * each), oldest first, closed ones included: what "2 of 3 done" counts.
    */

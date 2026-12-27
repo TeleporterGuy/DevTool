@@ -233,6 +233,15 @@
         "snoozedUntil": { "$ref": "#/$defs/unixMs", "description": "Present while a timed snooze hasn't passed at generatedAt (SPEC.md §4.4)." },
         "snoozeUntilAttention": { "const": true, "description": "Present while the task is snoozed until it needs the user (SPEC.md §4.4)." },
         "scheduled": { "type": "string", "description": "A run of one of the project's schedules: that schedule's name (SPEC.md §4.4, §8.23)." },
+        "finished": {
+          "description": "The task's agent marked everything asked of it finished, and nothing runs or waits on the user (SPEC.md §4.4).",
+          "type": "object",
+          "required": ["at"],
+          "properties": {
+            "at": { "$ref": "#/$defs/unixMs" },
+            "summary": { "type": "string" }
+          }
+        },
         "branch": { "type": "string", "description": "Version 3: the task's own worktree branch, once it has one (SPEC.md §4.4)." },
         "landing": { "$ref": "#/$defs/landing", "description": "Version 3: present while the task is landing into its stream or stopped doing so (SPEC.md §4.4)." },
         "diff": {

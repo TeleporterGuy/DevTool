@@ -49,6 +49,15 @@ describe('buildInbox diff', () => {
   })
 })
 
+describe('buildInbox finished', () => {
+  it("sends the agent's mark while the desktop shows it, and it parses back", () => {
+    const p = project('p1', [task('t1', [tab('a', 'claude')], { finished: { at: 5, summary: 'Fixed' } }), task('t2', [tab('b', 'claude')], { finished: { at: 5 } })])
+    const inbox = buildInbox(data([p]), lookup({ b: 'working' }), DESKTOP, NOW)
+    expect(inbox.projects[0].tasks.map(t => t.finished)).toEqual([{ at: 5, summary: 'Fixed' }, undefined])
+    expect(parseInbox(JSON.parse(JSON.stringify(inbox))).projects[0].tasks[0].finished).toEqual({ at: 5, summary: 'Fixed' })
+  })
+})
+
 describe('buildInbox limits', () => {
   it("sends each login's windows in whole percents and Unix ms, and nothing when none is known", () => {
     const accounts = [{

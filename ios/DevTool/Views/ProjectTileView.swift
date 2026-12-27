@@ -176,6 +176,8 @@ enum TaskText {
             parts.append(landing.label(streamName: task.streamName))
             return parts.joined(separator: " · ")
         }
+        // The check beside the line says Finished; the line is what it finished.
+        if task.finishedMark(now: now) != nil, let summary = task.finished?.summary, !summary.isEmpty { return summary }
         switch task.inboxGroup(now: now) {
         case .snoozed:
             parts.append("Snoozed")
@@ -193,7 +195,7 @@ enum TaskText {
                 parts.append(task.status.label)
             } else if let topic = task.agentTab?.topic, !topic.isEmpty {
                 parts.append(topic)
-            } else if parts.isEmpty {
+            } else if parts.isEmpty, task.finishedMark(now: now) == nil {
                 parts.append("Idle")
             }
         }
@@ -209,6 +211,28 @@ enum TaskText {
         case .needsYou: .orange
         case .working: .blue
         default: .secondary
+        }
+    }
+}
+
+/// The agent marked its task finished (§4.4 `finished`): a green check and the
+/// word, before the row's line. Not "Done", which closes a task.
+struct FinishedMark: View {
+    let task: InboxTask
+    let now: Date
+
+    var body: some View {
+        if task.finishedMark(now: now) != nil {
+            HStack(spacing: 3) {
+                Image(systemName: "checkmark")
+                    .imageScale(.small)
+                    .fontWeight(.bold)
+                    .accessibilityHidden(true)
+                Text("Finished")
+                    .fontWeight(.medium)
+            }
+            .foregroundStyle(.green)
+            .fixedSize()
         }
     }
 }

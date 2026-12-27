@@ -13,6 +13,7 @@ import {
   type InboxEntry,
   type TaskActivitySummary
 } from '../inbox'
+import { finishedMark } from '../../../shared/inbox-state'
 import type { InboxRename } from './deskInbox'
 import { autopilotActive, autopilotLine, autopilotNeedsYou } from '../../../shared/autopilot'
 import { wakeHint } from './deskSnooze'
@@ -86,6 +87,8 @@ function preview(kind: DeskRowKind, entry: InboxEntry, agent: TaskActivitySummar
     return { text: answer ? `${wake} · ${answer}` : wake }
   }
   if (landing) return { text: landing }
+  const finished = finishedMark(entry.task, entry.status)
+  if (finished?.summary) return { text: finished.summary }
   const answer = activity?.lastAnswer ?? entry.task.inbox?.preview ?? activity?.lastMessage
   if (answer) return { text: answer }
   if (entry.status === 'exited') return { text: 'The agent exited.' }
@@ -158,6 +161,8 @@ export default function DeskRow({
       : { lead: 'Needs secret:', text: secret.reason ? `${secret.name} · ${secret.reason}` : secret.name }
     : preview(kind, entry, agent, activity, now, bubbled)
   const unread = entry.unread && kind !== 'working'
+  // Its agent marked everything finished; a question or a landing of its own says more.
+  const finished = secret || (kind !== 'answered' && kind !== 'waiting' && kind !== 'snoozed') ? null : finishedMark(task, entry.status)
   // Nothing to say above the title (project shown elsewhere, main stream): no meta line; the marks end the title line.
   const bareMeta = (nested || hideProject) && stream.isMain
   // State dots and lines changed: on the meta line, or at the end of the title line when there is none.
@@ -215,7 +220,7 @@ export default function DeskRow({
         <button
           type="button"
           className="absolute inset-0 w-full h-full p-0 m-0 rounded-[10px] border-0 bg-transparent cursor-pointer outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--color-border-focus)]"
-          aria-label={`${task.name}, ${project.name}${kind === 'needsYou' ? ', needs you' : unread ? ', unread' : kind === 'working' ? ', working' : kind === 'snoozed' ? ', snoozed' : ''}`}
+          aria-label={`${task.name}, ${project.name}${kind === 'needsYou' ? ', needs you' : ''}${finished ? ', finished' : ''}${kind === 'needsYou' ? '' : unread ? ', unread' : kind === 'working' ? ', working' : kind === 'snoozed' ? ', snoozed' : ''}`}
           aria-current={selected ? 'true' : undefined}
           onKeyDown={(e) => {
             if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
@@ -309,9 +314,10 @@ export default function DeskRow({
               ■ Stop
             </button>}
           </span>
-        ) : text && (
+        ) : (text || finished) && (
           <span className="text-sm leading-[1.45] text-text-muted line-clamp-2" data-testid="desk-row-preview">
             {lead && <span className="text-needs">{lead} </span>}
+            {finished && <FinishedMark />}
             {text}
           </span>
         )}
@@ -369,6 +375,15 @@ function WorkPlaceMark({ place }: { place: TaskWorkPlace }): React.ReactElement 
   return (
     <span className="shrink-0 self-center flex text-text-subtle" title={label} role="img" aria-label={label} data-testid="desk-row-workplace" data-place={place.kind}>
       {place.kind === 'folder' ? <Folder size={11} /> : <GitBranch size={11} />}
+    </span>
+  )
+}
+
+/** The agent marked its task finished (MCP `mark_done`). Not Done: that is the user's, and lands and closes it. */
+function FinishedMark(): React.ReactElement {
+  return (
+    <span className="mr-1.5 font-medium text-running whitespace-nowrap" title="Its agent says everything you asked for is finished. Done lands the work and closes the task" data-testid="desk-row-finished">
+      <Check size={13} strokeWidth={2.75} className="inline -mt-0.5 mr-1" aria-hidden="true" />Finished
     </span>
   )
 }

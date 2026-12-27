@@ -564,8 +564,14 @@ extension Inbox {
             diff: o.isUnset("diff") ? nil : try? parseDiff(o["diff"]),
             scheduled: try optStr(o, "scheduled"),
             draft: o.isUnset("draft") ? nil : try parseDraft(o["draft"]),
+            finished: o.isUnset("finished") ? nil : try parseFinished(o["finished"]),
             tabs: tabs
         )
+    }
+
+    private static func parseFinished(_ value: JSONValue?) throws(ProtocolError) -> InboxTaskFinished {
+        let o = try Fields(value, "finished")
+        return InboxTaskFinished(at: try o.int("at"), summary: try optStr(o, "summary"))
     }
 
     /// §8.31: an unknown agent is kept as it is.
@@ -719,6 +725,11 @@ extension InboxTask {
         if let landing { o["landing"] = landing.json }
         if let diff { o["diff"] = .object(["added": .int(Int64(diff.added)), "deleted": .int(Int64(diff.deleted))]) }
         if let scheduled { o["scheduled"] = .string(scheduled) }
+        if let finished {
+            var f: JSONObject = ["at": .int(finished.at)]
+            if let summary = finished.summary { f["summary"] = .string(summary) }
+            o["finished"] = .object(f)
+        }
         if let draft {
             var d: JSONObject = ["prompt": .string(draft.prompt), "agent": .string(draft.agent)]
             if let model = draft.model { d["model"] = .string(model) }

@@ -688,6 +688,7 @@ struct InboxRow: View {
             if group != .snoozed, entry.task.status != .attention, let landing = entry.task.landing {
                 LandingGlyph(landing: landing)
             }
+            if entry.bubbledFrom == nil { FinishedMark(task: entry.task, now: now) }
             Text(need)
         }
         .font(.subheadline)

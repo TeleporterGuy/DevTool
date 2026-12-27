@@ -361,7 +361,7 @@ describe('agent wiring', () => {
     expect(args).toHaveLength(2)
     expect(args[0].startsWith('--mcp-config=')).toBe(true)
     expect(JSON.parse(args[0].slice('--mcp-config='.length))).toEqual({ mcpServers: { devtool: { type: 'http', ...endpoint } } })
-    expect(args[1]).toBe('--allowedTools=mcp__devtool__list_tasks,mcp__devtool__get_task,mcp__devtool__wait_for_tasks,mcp__devtool__request_secret,mcp__devtool__list_schedules,mcp__devtool__nothing_new,mcp__devtool__submit_score,mcp__devtool__loop_evidence,mcp__devtool__list_commands,mcp__devtool__create_artifact')
+    expect(args[1]).toBe('--allowedTools=mcp__devtool__list_tasks,mcp__devtool__get_task,mcp__devtool__wait_for_tasks,mcp__devtool__request_secret,mcp__devtool__list_schedules,mcp__devtool__nothing_new,mcp__devtool__mark_done,mcp__devtool__submit_score,mcp__devtool__loop_evidence,mcp__devtool__list_commands,mcp__devtool__create_artifact')
   })
 
   it.each([
@@ -418,7 +418,7 @@ describe('agent wiring', () => {
       '-c', 'mcp_servers.devtool.url="http://127.0.0.1:5/mcp"',
       '-c', 'mcp_servers.devtool.http_headers={ "X-Tab-Id" = "t1", "X-Devtool-Token" = "tok" }',
       '-c', 'mcp_servers.devtool.tool_timeout_sec=3660',
-      ...['list_tasks', 'get_task', 'wait_for_tasks', 'request_secret', 'list_schedules', 'nothing_new', 'submit_score', 'loop_evidence', 'list_commands', 'create_artifact']
+      ...['list_tasks', 'get_task', 'wait_for_tasks', 'request_secret', 'list_schedules', 'nothing_new', 'mark_done', 'submit_score', 'loop_evidence', 'list_commands', 'create_artifact']
         .flatMap(tool => ['-c', `mcp_servers.devtool.tools.${tool}.approval_mode="approve"`])
     ])
   })
@@ -693,6 +693,31 @@ describe('schedule tools', () => {
     expect(quiet.isError).toBe(false)
     expect(fake.deps.peek().projects[0].streams[0].tasks[0].quietRun).toEqual({ note: 'Still open' })
     expect((await call(fake.deps, 'nothing_new', {}, 'other-tab')).isError).toBe(true)
+  })
+
+  it('mark_done puts the finished mark on the caller\'s own task only, and on no judge', async () => {
+    const fake = fakeDeps(data())
+    const before = fake.deps.peek().projects[0].streams[0].tasks
+    expect((await call(fake.deps, 'mark_done', { summary: '  Button added,\n tests pass ' })).isError).toBe(false)
+    const after = fake.deps.peek().projects[0].streams[0].tasks
+    expect(after[0].finished).toEqual({ at: expect.any(Number), summary: 'Button added, tests pass' })
+    expect(after.slice(1)).toEqual(before.slice(1))
+
+    const judged = data()
+    judged.projects[0].streams[0].tasks[0] = { ...judged.projects[0].streams[0].tasks[0], judgeOf: { taskId: 'x', name: 'X', round: 1, agent: 'claude' } as Task['judgeOf'] }
+    expect((await call(fakeDeps(judged).deps, 'mark_done', {})).isError).toBe(true)
+  })
+
+  it('mark_done redacts a secret that spans lines or crosses the length limit', async () => {
+    const secret = 'top-secret\nsecond-line'
+    for (const summary of [`Used ${secret} here`, 'x'.repeat(190) + secret]) {
+      const fake = fakeDeps(data())
+      fake.deps.redact = text => text.replaceAll(secret, '[secret]')
+      await call(fake.deps, 'mark_done', { summary })
+      const saved = fake.deps.peek().projects[0].streams[0].tasks[0].finished?.summary
+      expect(saved).toContain('[secret]')
+      expect(saved).not.toContain('top-')
+    }
   })
 
   it('land_task and update_task land the caller\'s own task, as the hook calls do', async () => {

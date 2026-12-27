@@ -108,6 +108,8 @@ export interface InboxTask {
   diff?: InboxTaskDiff
   /** A run of one of the project's schedules (§4.4 `schedules`): that schedule's name. */
   scheduled?: string
+  /** Its agent marked everything asked of it finished (§4.4), and nothing runs or waits on the user. */
+  finished?: InboxTaskFinished
   /** A desktop that lists `task.children` (§8.26): the open task of this project that started this one. */
   parentTaskId?: string
   /** `task.children`: the tasks this one started, closed ones included. */
@@ -117,6 +119,12 @@ export interface InboxTask {
   /** `task.draft` (§8.31): a draft an agent proposed, its prompt not sent yet. */
   draft?: InboxTaskDraft
   tabs: InboxTab[]
+}
+
+/** The agent's Finished mark (§4.4): when, and its one line on what is finished. */
+export interface InboxTaskFinished {
+  at: number
+  summary?: string
 }
 
 /** A draft task's first prompt and how it will start (§8.31). */
@@ -642,6 +650,11 @@ function parseTask(value: unknown): InboxTask {
   if (o.landing !== undefined && o.landing !== null) task.landing = parseTaskLanding(o.landing)
   const scheduled = optStr(o, 'scheduled')
   if (scheduled !== undefined) task.scheduled = scheduled
+  if (o.finished !== undefined && o.finished !== null) {
+    const f = obj(o.finished, 'finished')
+    const summary = optStr(f, 'summary')
+    task.finished = { at: int(f, 'at'), ...(summary !== undefined ? { summary } : {}) }
+  }
   const parentTaskId = optStr(o, 'parentTaskId')
   if (parentTaskId !== undefined) task.parentTaskId = parentTaskId
   if (o.children !== undefined && o.children !== null) {

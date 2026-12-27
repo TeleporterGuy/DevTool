@@ -50,7 +50,7 @@ export interface DevtoolMcpEndpoint {
  * messaging one go through the tab's own permission mode (in auto mode Claude's
  * classifier decides, so an Autopilot run isn't stopped by them).
  */
-export const MCP_ALLOWED_TOOLS = ['list_tasks', 'get_task', 'wait_for_tasks', 'request_secret', 'list_schedules', 'nothing_new', 'submit_score', 'loop_evidence', 'list_commands', 'create_artifact'] as const
+export const MCP_ALLOWED_TOOLS = ['list_tasks', 'get_task', 'wait_for_tasks', 'request_secret', 'list_schedules', 'nothing_new', 'mark_done', 'submit_score', 'loop_evidence', 'list_commands', 'create_artifact'] as const
 export const MCP_ALLOW_RULES = MCP_ALLOWED_TOOLS.map(tool => `mcp__${MCP_SERVER_NAME}__${tool}`)
 
 /** The server as Claude's MCP config (`--mcp-config`, the Agent SDK's `mcpServers`) names it. */
@@ -87,6 +87,8 @@ const DEFAULT_PROTOCOL = '2025-06-18'
 /** How much of a task's last reply a tool result carries; the end is kept (the summary is there). */
 export const REPLY_LIMIT = 8000
 export const PROMPT_LIMIT = 100_000
+/** `mark_done`'s line, cut to what an Inbox row shows. */
+export const FINISHED_SUMMARY_LIMIT = 200
 export const WAIT_DEFAULT_S = 600
 export const WAIT_MAX_S = 3600
 /** A task that has shown no activity yet, this soon after it was made, is still starting. */
@@ -842,6 +844,19 @@ export const TOOLS: ToolDef[] = [
     }
   },
   {
+    name: 'mark_done',
+    title: 'Mark your task finished',
+    description:
+      'Put a green "Finished" check on your own task in the user\'s Inbox. Call it as the last thing before your closing reply, and only when everything the user asked for in this task is complete and you checked that it works. ' +
+      'Not when you end with a question or an offer that waits on them, when a step was skipped, failed or is still running, or when you only answered a question or proposed a plan. ' +
+      'It is only a mark: it lands, closes and sends nothing, so still write your reply. The next prompt clears it; call it again once that work is finished too.',
+    inputSchema: {
+      type: 'object',
+      properties: { summary: { type: 'string', description: 'One short line for the Inbox row: what is finished, e.g. "Login redirect fixed, tests pass".' } },
+      additionalProperties: false
+    }
+  },
+  {
     name: 'nothing_new',
     title: 'End a scheduled run quietly',
     description:
@@ -1305,6 +1320,16 @@ async function callTool(name: string, args: Record<string, unknown>, caller: Cal
       if (!deps.landTask) throw new ToolError('DevTool can\'t land tasks from here.')
       const summary = name === 'land_task' ? str(args, 'summary')?.trim() || undefined : undefined
       return { result: await deps.landTask(caller.tabId, name === 'land_task' ? 'land' : 'update', summary) }
+    }
+
+    case 'mark_done': {
+      if (me.task.judgeOf) throw new ToolError('A judge reports with submit_score instead.')
+      // Redact before reshaping: a secret cut short or joined to one line no longer matches.
+      const raw = str(args, 'summary') ?? ''
+      const summary = (deps.redact?.(raw) ?? raw).replace(/\s+/g, ' ').trim().slice(0, FINISHED_SUMMARY_LIMIT)
+      const finished = { at: now, ...(summary ? { summary } : {}) }
+      deps.commit(mapProjectIn(deps.peek(), project.id, p => mapTaskInProject(p, me.task.id, task => ({ ...task, finished }))))
+      return { ok: true, note: 'The user sees the check once your turn ends. Nothing was landed or closed.' }
     }
 
     case 'nothing_new': {

@@ -1,6 +1,6 @@
 import { streamRunCommands, type StreamRunState } from '../../shared/stream-run'
 import { describeActivity, type AgentActivity } from '../../shared/agent-activity'
-import { isSnoozed, isUnread, statusTabs, taskStatus } from '../../shared/inbox-state'
+import { finishedMark, isSnoozed, isUnread, statusTabs, taskStatus } from '../../shared/inbox-state'
 import {
   chatTabAgent,
   isChatTabType,
@@ -175,6 +175,9 @@ function buildTask(stream: Stream, task: Task, lookup: InboxTabLookup, now: numb
   const diff = diffs(task.id)
   if (diff && (diff.added > 0 || diff.deleted > 0)) out.diff = { added: diff.added, deleted: diff.deleted }
   if (task.scheduledFrom) out.scheduled = task.scheduledFrom.name
+  // Only while it shows on the desktop, so a phone needs no rules of its own.
+  const finished = finishedMark(task, out.status === 'idle' ? null : out.status)
+  if (finished) out.finished = { at: finished.at, ...(finished.summary ? { summary: finished.summary } : {}) }
   // Tasks started by another task (§8.26): nested under it while it is open.
   const parentTaskId = tree.parentOf.get(task.id)
   if (parentTaskId) out.parentTaskId = parentTaskId

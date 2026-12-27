@@ -219,6 +219,21 @@ import Testing
         #expect(!tasks[2].unread && tasks[2].snoozeUntilAttention)
     }
 
+    @Test func finishedMarkShowsOnlyWhileNothingRunsOrWaits() throws {
+        let inbox = try decode("""
+        {
+          "desktop": { "id": "d1", "name": "desk" }, "generatedAt": 1,
+          "projects": [{ "id": "p1", "name": "a", "tasks": [
+            { "id": "t1", "name": "x", "finished": { "at": 5, "summary": "Fixed" }, "tabs": [] },
+            { "id": "t2", "name": "y", "status": "working", "finished": { "at": 5 }, "tabs": [] },
+            { "id": "t3", "name": "z", "finished": "yes", "tabs": [] }
+          ] }]
+        }
+        """)
+        let tasks = try #require(inbox.projects.first?.tasks)
+        #expect(tasks.map { $0.finishedMark(now: Date()) } == [InboxTaskFinished(at: 5, summary: "Fixed"), nil, nil])
+    }
+
     @Test func resolvesPinsInOrderSkippingUnknownOnes() throws {
         let inbox = try decode("""
         {
