@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUp } from 'lucide-react'
 import { isChatTabType, type AppConfig, type DeskScope, type Project } from '../../../shared/types'
 import ProjectTileBadge from '../ProjectTileBadge'
-import { PROMPT_BOX_AGENT_LABEL, isCodexAgent } from '../promptBox'
+import { isCodexAgent } from '../promptBox'
 import { FastChip } from '../claude-chat/FastChip'
 import { useCodexModels } from '../../claudeModels'
 import { useApp } from '../../context/AppContext'
@@ -15,6 +15,7 @@ import { deskEvents } from './deskEvents'
 import { autopilotAvailable, busyChoices, busyInSameFolder, canQueueStart, effectiveBusyChoice, type BusyChoice, deskAgents, deskSubmission, mentionAt, readLastWhere, whereOptions, whereScope, whereStream, withCodexFast, writeLastWhere, type WhereOption } from './deskStart'
 import { paletteEvents } from '../../palette/paletteEvents'
 import { useAllTabStatuses } from '../../context/TabStatusContext'
+import DeskAgentChip from './DeskAgentChip'
 import SameFolderWarning from './SameFolderWarning'
 import { useMoveFreeze } from '../../projectMoves'
 import { AttachmentStrip, toChatImages, useImageAttachments } from '../claude-chat/imageAttachments'
@@ -27,8 +28,8 @@ const chipCls = 'flex items-center gap-1.5 h-6 bg-sel border-0 rounded-md px-2 t
  * worked in first; ↵ or Tab picks one and drops the `@word` from the text. ↵
  * fires the task into the chosen stream and leaves you here; ⇧↵ is a new line;
  * ⌘↵ fires it on Autopilot (Settings says whether Codex reviews it). It aims at
- * the column's scope unless a pick says otherwise. The agent is Settings'
- * quick-task one, named on a chip only when a project can't run it. Agent tasks
+ * the column's scope unless a pick says otherwise. The agent chip
+ * shows what ↵ starts; a pick there is kept as Settings' quick-task agent. Agent tasks
  * start in auto mode (decision 2 of the redesign). A Claude chat takes pasted
  * or dropped images; they go with the prompt, and Options… carries them over.
  */
@@ -62,7 +63,7 @@ export default function DeskCompose({ projects, scope, config, theme, onCompose 
   )
   // A moving project takes no new tasks: the text stays until it is there.
   const frozen = useMoveFreeze(target?.project.id)
-  const { agent, isDefault } = deskAgents(config, target?.project, null)
+  const { agents, agent } = deskAgents(config, target?.project, null)
   const { updateConfig } = useApp()
   const codexModels = useCodexModels()
   const fastTier = isCodexAgent(agent) && codexFastTier(codexDefaultModelOption(codexModels))
@@ -205,11 +206,13 @@ export default function DeskCompose({ projects, scope, config, theme, onCompose 
           {target && <ProjectTileBadge project={target.project} theme={theme} size={14} />}
           <span className="overflow-hidden text-ellipsis whitespace-nowrap">{whereLabel}</span>
         </button>
-        {/* Settings' agent goes unsaid; one a project falls back to is named. */}
-        {!isDefault && (
-          <span className={`${chipCls} shrink-0 whitespace-nowrap cursor-default`} title="This project can't run the agent picked in Settings">
-            {agent ? PROMPT_BOX_AGENT_LABEL[agent] : 'Terminal'}
-          </span>
+        {target && (
+          <DeskAgentChip
+            agents={agents}
+            agent={agent}
+            onPick={(deskAgent) => updateConfig({ deskAgent })}
+            onClose={() => inputRef.current?.focus()}
+          />
         )}
         <span className="flex-1" />
         {fastTier && (

@@ -482,7 +482,7 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
                   ))}
                 </Select>
                 <HelperText>
-                  What the sidebar&apos;s &ldquo;Ask or give a task&hellip;&rdquo; box and the ⌘K bar start. Options&hellip; picks another for one task.
+                  What the sidebar&apos;s &ldquo;Ask or give a task&hellip;&rdquo; box and the ⌘K bar start. Picking another agent in the box changes it here too; Options&hellip; picks one for a single task.
                 </HelperText>
               </SetBlock>
             </FormGroup>
