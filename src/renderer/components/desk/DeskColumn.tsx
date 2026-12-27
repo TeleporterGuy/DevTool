@@ -774,7 +774,8 @@ export default function DeskColumn({
             onAll={() => setChecked(new Set(shown.map(entry => entry.task.id)))}
             onClear={clearChecked}
           />
-        ) : <div className="flex gap-2 items-center">
+        ) : <div className="flex items-center">
+          {/* All four tabs with their counts must fit the narrowest column (340), so spacing and type only grow once there is room. */}
           <div className="flex min-w-0 gap-0.5 items-center p-0.5 rounded-lg bg-sel overflow-x-auto [scrollbar-width:none]" role="tablist" aria-label="Lists">
           {TABS.map(({ id, label }) => {
             const active = tab === id
@@ -786,7 +787,7 @@ export default function DeskColumn({
                 role="tab"
                 aria-selected={active}
                 className={[
-                  'h-6 shrink-0 rounded-md px-1 text-xs @[330px]/desk:px-1.5 @[330px]/desk:text-sm @[360px]/desk:px-2 border-0 cursor-pointer flex items-center whitespace-nowrap transition-[color,background-color,box-shadow] duration-(--motion-fast)',
+                  'h-6 shrink-0 rounded-md px-1 text-xs @[375px]/desk:px-1.5 @[375px]/desk:text-sm @[400px]/desk:px-2 border-0 cursor-pointer flex items-center whitespace-nowrap transition-[color,background-color,box-shadow] duration-(--motion-fast)',
                   active ? 'bg-field text-text font-semibold shadow-(--shadow-raise)' : 'bg-transparent text-text-muted font-medium hover:text-text'
                 ].join(' ')}
                 onClick={() => updateDesk({ tab: id })}
@@ -795,18 +796,18 @@ export default function DeskColumn({
                 {label}{count ? (
                   // Inbox counts what is unread (or needs you), in the unread colour; Working and Snoozed count every row.
                   id === 'inbox'
-                    ? <span className="ml-1.5 min-w-[18px] h-4 px-1 inline-flex items-center justify-center rounded-full tabular-nums text-2xs font-semibold text-answered bg-[color-mix(in_srgb,var(--color-answered)_16%,transparent)]" title={`${count} unread`}>{count}<span className="sr-only"> unread</span></span>
-                    : <span className={`ml-1.5 tabular-nums text-xs ${active ? 'text-text-muted' : 'text-text-subtle'}`}>{count}<span className="sr-only">{id === 'snoozed' ? ' snoozed' : ' running'}</span></span>
+                    ? <span className="ml-1 @[375px]/desk:ml-1.5 min-w-4 h-4 px-1 inline-flex items-center justify-center rounded-full tabular-nums text-2xs font-semibold text-answered bg-[color-mix(in_srgb,var(--color-answered)_16%,transparent)]" title={`${count} unread`}>{count}<span className="sr-only"> unread</span></span>
+                    : <span className={`ml-1 @[375px]/desk:ml-1.5 tabular-nums text-xs ${active ? 'text-text-muted' : 'text-text-subtle'}`}>{count}<span className="sr-only">{id === 'snoozed' ? ' snoozed' : ' running'}</span></span>
                 ) : null}
               </button>
             )
           })}
           </div>
-          <span className="flex-1" />
+          <span className="flex-1 min-w-1.5" />
           {tab === 'inbox' && (
             <button
               type="button"
-              className="shrink-0 size-7 flex items-center justify-center rounded-md border-0 bg-transparent text-text-muted cursor-pointer transition-colors duration-(--motion-fast) hover:text-text hover:bg-sel"
+              className="shrink-0 size-6 @[375px]/desk:size-7 flex items-center justify-center rounded-md border-0 bg-transparent text-text-muted cursor-pointer transition-colors duration-(--motion-fast) hover:text-text hover:bg-sel"
               onClick={() => startNaming(addTaskFolder(NEW_FOLDER_NAME))}
               title="New folder"
               aria-label="New folder"
@@ -815,7 +816,7 @@ export default function DeskColumn({
           )}
           <button
             type="button"
-            className={`shrink-0 size-7 flex items-center justify-center rounded-md border-0 cursor-pointer transition-colors duration-(--motion-fast) hover:text-text hover:bg-sel ${grouped ? 'bg-sel text-text' : 'bg-transparent text-text-muted'}`}
+            className={`shrink-0 size-6 @[375px]/desk:size-7 flex items-center justify-center rounded-md border-0 cursor-pointer transition-colors duration-(--motion-fast) hover:text-text hover:bg-sel ${grouped ? 'bg-sel text-text' : 'bg-transparent text-text-muted'}`}
             onClick={() => updateConfig({ inboxLayout: grouped ? 'flat' : 'grouped' })}
             title={grouped ? 'Group by status' : 'Group by project'}
             aria-pressed={grouped}
