@@ -4,7 +4,8 @@ import UIKit
 
 /// Which agent a task runs: its own logo in its colour, as the desktop's rows
 /// show it, or a terminal for a task without an agent. The logos are the
-/// desktop's `AgentIcon.tsx` paths (lobehub/lobe-icons, MIT).
+/// desktop's `AgentIcon.tsx` paths (custom OpenAI knot for Codex,
+/// other logos from lobehub/lobe-icons, MIT).
 struct AgentIcon: View {
     let name: String?
     var size: CGFloat = 18
