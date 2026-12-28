@@ -404,6 +404,9 @@ public actor MockDesktopConnection: DesktopConnection {
         case TaskOp.startDraft:
             try applyDraftStart(taskId: try string("taskId"), prompt: try string("prompt"))
             return .object([:])
+        case TaskOp.cancelWorktree:
+            try stopWorktree(taskId: try string("taskId"))
+            return .object([:])
         case TaskOp.land:
             let parsed: TaskLandParams
             do {
@@ -1053,6 +1056,22 @@ public actor MockDesktopConnection: DesktopConnection {
         throw DesktopConnectionError.remote(code: AppErrorCode.notFound, message: "No such draft")
     }
 
+    /// `task.worktree.cancel` (§8.37): a setup is skipped and the task starts; before that it is a draft again.
+    private func stopWorktree(taskId: String) throws {
+        for p in inbox.projects.indices {
+            guard let t = inbox.projects[p].tasks.firstIndex(where: { $0.id == taskId && $0.worktree?.isPreparing == true }) else { continue }
+            let now = Date().unixMilliseconds
+            if inbox.projects[p].tasks[t].worktree?.state == .creating {
+                inbox.projects[p].tasks[t].draft = InboxTaskDraft(prompt: inbox.projects[p].tasks[t].name, at: now)
+            }
+            inbox.projects[p].tasks[t].worktree = nil
+            inbox.generatedAt = now
+            continuation.yield(.inbox(inbox))
+            return
+        }
+        throw DesktopConnectionError.remote(code: AppErrorCode.notFound, message: "This task's worktree isn't being made any more.")
+    }
+
     /// `task.land` (§8.15): Abort clears the landing, Retry finds a conflict
     /// still there (a blocked stream lets it through), and the "agent" asked
     /// to fix it lands the task three seconds later.
@@ -1615,7 +1634,7 @@ public actor MockDesktopConnection: DesktopConnection {
             DesktopFeature.streamRunTask, DesktopFeature.streamRunCommands, DesktopFeature.streamCommands, DesktopFeature.chatTasks,
             DesktopFeature.tokensUsage, DesktopFeature.chatSearch, DesktopFeature.schedules, DesktopFeature.taskChildren,
             DesktopFeature.chatFork, DesktopFeature.chatPlugins, DesktopFeature.streamPush, DesktopFeature.projectMove,
-            DesktopFeature.taskDraft,
+            DesktopFeature.taskDraft, DesktopFeature.taskWorktree,
         ]))
         set(.online)
         continuation.yield(.lastSeen(Date()))
@@ -1859,6 +1878,14 @@ public enum MockInbox {
                             prompt: "Add a print stylesheet for the dashboard: hide the sidebar and the charts' hover cards, and print the tables in black on white.",
                             proposedBy: "theme-audit", at: ago(7))
                         return draft
+                    }(),
+                    // Git still writes its worktree's files (§8.37).
+                    {
+                        var preparing = task("t-worktree", "sticky-table-header", webLogin, lastInteractedAt: ago(8), tabs: [
+                            InboxTab(id: "tab-18", type: .claudeChat, title: "Claude", status: .idle),
+                        ])
+                        preparing.worktree = InboxTaskWorktree(state: "creating", percent: 45)
+                        return preparing
                     }(),
                     task("t-login", "login-redesign", webLogin, lastInteractedAt: ago(60 * 26), snoozedUntil: t + 3 * 3_600_000, tabs: [
                         InboxTab(id: "tab-8", type: .claudeChat, title: "Claude", status: .idle, since: ago(60 * 26)),

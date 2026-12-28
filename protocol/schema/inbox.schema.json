@@ -296,6 +296,17 @@
             "at": { "$ref": "#/$defs/unixMs" }
           }
         },
+        "worktree": {
+          "description": "task.worktree: the task's worktree is being made, or couldn't be (SPEC.md §8.37).",
+          "type": "object",
+          "required": ["state"],
+          "properties": {
+            "state": { "type": "string", "description": "creating, setup or failed; receivers keep a newer desktop's value as a string." },
+            "percent": { "type": "integer", "minimum": 0, "description": "0 to 100." },
+            "cancelling": { "const": true },
+            "error": { "type": "string", "maxLength": 1000 }
+          }
+        },
         "tabs": { "type": "array", "items": { "$ref": "#/$defs/tab" } }
       }
     },

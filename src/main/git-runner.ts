@@ -1,4 +1,5 @@
-import { execFile } from 'child_process'
+import { execFile, spawn } from 'child_process'
+import { stopProcessGroup } from './process-group'
 
 /**
  * Runs git for main-side features that need to look at a failure instead of
@@ -12,8 +13,12 @@ export interface GitRunOptions {
   cwd: string
   /** Extra variables on top of the inherited environment. */
   env?: Record<string, string>
-  /** Defaults to {@link DEFAULT_GIT_TIMEOUT_MS}. */
-  timeoutMs?: number
+  /** Defaults to {@link DEFAULT_GIT_TIMEOUT_MS}; null for as long as it takes. */
+  timeoutMs?: number | null
+  /** Stops git, and what it started, when aborted: the call comes back with `failure: 'cancelled'`. */
+  signal?: AbortSignal
+  /** Called with stderr as it comes (git's progress lines). */
+  onStderr?: (text: string) => void
 }
 
 export interface GitResult {
@@ -21,8 +26,8 @@ export interface GitResult {
   stderr: string
   /** Exit code; -1 when git did not run to completion (see `failure`). */
   code: number
-  /** Why git did not run to completion: it could not start, it timed out, or the runner can't run git. */
-  failure?: 'spawn' | 'timeout' | 'unsupported'
+  /** Why git did not run to completion: it could not start, it timed out, its `signal` was aborted, or the runner can't run git. */
+  failure?: 'spawn' | 'timeout' | 'cancelled' | 'unsupported'
 }
 
 export interface GitRunner {
@@ -35,12 +40,15 @@ export const DEFAULT_GIT_TIMEOUT_MS = 10_000
 
 /** Large enough for `log`/`diff` output; execFile's 1 MB default cuts those off. */
 const MAX_BUFFER = 64 * 1024 * 1024
+/** A watched call's progress lines and hook output have no bound; the end is what explains a failure. */
+const MAX_WATCHED_STDERR = 256 * 1024
 
 /** git on the local machine, through execFile (no shell). */
 export class LocalGitRunner implements GitRunner {
   readonly kind = 'local' as const
 
   run(args: readonly string[], options: GitRunOptions): Promise<GitResult> {
+    if (options.signal || options.onStderr || options.timeoutMs === null) return runWatched(args, options)
     return new Promise(resolve => {
       execFile('git', [...args], {
         cwd: options.cwd,
@@ -67,6 +75,54 @@ export class LocalGitRunner implements GitRunner {
       })
     })
   }
+}
+
+/**
+ * git as a process group of its own, for a call that may take long: its stderr
+ * streams out, and a cancel or timeout stops what git started too. It resolves
+ * once all of that has ended, so a caller can clean up behind it.
+ */
+function runWatched(args: readonly string[], options: GitRunOptions): Promise<GitResult> {
+  const { signal } = options
+  return new Promise(resolve => {
+    if (signal?.aborted) {
+      resolve({ stdout: '', stderr: 'Cancelled', code: -1, failure: 'cancelled' })
+      return
+    }
+    let stdout = ''
+    let stderr = ''
+    let stopped: 'timeout' | 'cancelled' | undefined
+    const child = spawn('git', [...args], {
+      cwd: options.cwd,
+      env: options.env ? { ...process.env, ...options.env } : undefined,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      detached: process.platform !== 'win32'
+    })
+    const stop = (why: 'timeout' | 'cancelled'): void => {
+      if (stopped) return
+      stopped = why
+      stopProcessGroup(child)
+    }
+    const onAbort = (): void => stop('cancelled')
+    signal?.addEventListener('abort', onAbort, { once: true })
+    const timer = options.timeoutMs === null ? undefined : setTimeout(() => stop('timeout'), options.timeoutMs ?? DEFAULT_GIT_TIMEOUT_MS)
+    const finish = (result: GitResult): void => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      resolve(result)
+    }
+    child.stdout.setEncoding('utf8').on('data', (text: string) => { stdout = (stdout + text).slice(-MAX_BUFFER) })
+    child.stderr.setEncoding('utf8').on('data', (text: string) => {
+      stderr = (stderr + text).slice(-MAX_WATCHED_STDERR)
+      options.onStderr?.(text)
+    })
+    child.on('error', err => finish({ stdout, stderr: stderr || err.message, code: -1, failure: 'spawn' }))
+    child.on('close', code => {
+      if (stopped) finish({ stdout, stderr: stderr || `git ${args[0] ?? ''} ${stopped === 'timeout' ? 'timed out' : 'was cancelled'}`, code: -1, failure: stopped })
+      else finish({ stdout, stderr, code: code ?? -1 })
+    })
+  })
 }
 
 export const REMOTE_GIT_UNSUPPORTED = 'This needs git on the local machine; SSH projects are not supported yet'

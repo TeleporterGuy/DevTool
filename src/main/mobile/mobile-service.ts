@@ -10,9 +10,10 @@ import {
   type MobilePendingRequest,
   type MobileState
 } from '../../shared/mobile'
-import type { GitDiffSummary, ProjectsData, TabStatusValue } from '../../shared/types'
+import type { GitDiffSummary, ProjectsData, TabStatusValue, TaskWorktreeState } from '../../shared/types'
+import { findTaskInProject } from '../../shared/streams'
 import type { PlanAccount } from '../../shared/plan-limits'
-import { buildInbox, inboxContentKey } from './inbox'
+import { buildInbox, inboxContentKey, isVisibleOnMobile } from './inbox'
 import type { MobileProjectSecrets, MobileSecretRequests } from './project-secrets'
 import { MOVE_FROZEN_REASON } from '../host-move/quiesce'
 import type { ChatBridge, ChatPhone } from './chat-bridge'
@@ -79,6 +80,7 @@ import {
   type TaskRenameParams,
   parseTaskTriageParams,
   parseTaskDraftStartParams,
+  parseTaskWorktreeCancelParams,
   type TaskDraftStartParams,
   type TaskTriageParams,
   parseQueueUpdateParams,
@@ -321,6 +323,8 @@ export interface MobileServiceDeps {
   planLimits?: { peek(): PlanAccount[]; subscribe(listener: () => void): () => void }
   /** The agents `task.new` can start (§4.4 `agents`, `task.agent`); a change sends a fresh inbox. */
   agents?: { peek(): InboxAgent[]; subscribe(listener: () => void): () => void }
+  /** Tasks' worktrees being made (§8.37) and `task.worktree.cancel`; a change sends a fresh inbox. */
+  taskWorktrees?: { stateOf(taskId: string): TaskWorktreeState | undefined; cancel(taskId: string): boolean; subscribe(listener: () => void): () => void }
   /** Tasks' lines added and removed (§4.4 `diff`); a change sends a fresh inbox. */
   taskDiffs?: { peek(): ReadonlyMap<string, GitDiffSummary>; subscribe(listener: () => void): () => void }
   /** Streams' app runs (§8.19): the inbox's `run` fields, `stream.run` and `stream.logs`. A change sends a fresh inbox. */
@@ -484,6 +488,7 @@ export class MobileService {
       ...(this.deps.missingFolders ? [this.deps.missingFolders.subscribe(() => this.scheduleInbox())] : []),
       ...(this.deps.streamRuns ? [this.deps.streamRuns.subscribe(() => this.scheduleInbox())] : []),
       ...(this.deps.taskDiffs ? [this.deps.taskDiffs.subscribe(() => this.scheduleInbox())] : []),
+      ...(this.deps.taskWorktrees ? [this.deps.taskWorktrees.subscribe(() => this.scheduleInbox())] : []),
       ...(this.deps.planLimits ? [this.deps.planLimits.subscribe(() => this.scheduleInbox())] : []),
       ...(this.deps.agents ? [this.deps.agents.subscribe(() => this.scheduleInbox())] : []),
       ...(this.deps.projectMoves ? [this.deps.projectMoves.subscribe(() => this.scheduleInbox())] : []),
@@ -1095,6 +1100,15 @@ export class MobileService {
       })
       return
     }
+    if (message.op === AppOp.TaskWorktreeCancel && this.deps.taskWorktrees) {
+      const worktrees = this.deps.taskWorktrees
+      this.answerLater(session, id, message.op, () => parseTaskWorktreeCancelParams(message.params), async ({ taskId }) => {
+        const visible = this.deps.projects.peek().projects.some(p => isVisibleOnMobile(p) && findTaskInProject(p, taskId))
+        if (!visible || !worktrees.cancel(taskId)) return { ok: false, code: AppErrorCode.NotFound, message: 'This task\'s worktree isn\'t being made any more.' }
+        return { ok: true, result: {}, log: `task=${taskId}` }
+      })
+      return
+    }
     if (message.op === AppOp.ChatFork && this.deps.forkChat) {
       const forkChat = this.deps.forkChat
       this.answerLater(session, id, message.op, () => parseChatForkParams(message.params), async (params) => {
@@ -1425,7 +1439,8 @@ export class MobileService {
       this.deps.projectMoves ? { moving: this.deps.projectMoves.moving(), list: this.deps.projectMoves.list() } : undefined,
       this.deps.secretRequests?.list(),
       this.deps.agents?.peek(),
-      this.deps.folders?.list()
+      this.deps.folders?.list(),
+      (taskId) => this.deps.taskWorktrees?.stateOf(taskId)
     )
   }
 

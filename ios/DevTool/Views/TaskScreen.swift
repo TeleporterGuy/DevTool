@@ -39,6 +39,9 @@ struct TaskScreen: View {
                 if let draft = task.draft, model.supports(DesktopFeature.taskDraft, on: ref.desktopId) {
                     DraftScreen(ref: ref, project: found.project, task: task, draft: draft, onProject: openProject)
                         .id(task.id)
+                } else if let worktree = task.worktree, worktree.isPreparing {
+                    WorktreePreparingView(ref: ref, project: found.project, task: task, worktree: worktree,
+                                          onInfo: { showInfo = true }, onProject: openProject)
                 } else if let chat = chatTab(task) {
                     ChatScreen(route: ChatRoute(desktopId: ref.desktopId, tabId: chat.id), app: model, onInfo: { showInfo = true }, onProject: openProject, onTitle: { titling = ref })
                         .id(chat.id)

@@ -1927,6 +1927,29 @@
       ]
     }
   },
+  "taskWorktreeCancel": {
+    "params": [
+      {
+        "json": "{\"taskId\":\"t6\"}",
+        "expected": {
+          "taskId": "t6"
+        }
+      },
+      {
+        "json": "{\"taskId\":\"t6\",\"extra\":true}",
+        "expected": {
+          "taskId": "t6"
+        }
+      }
+    ],
+    "invalid": {
+      "params": [
+        "{}",
+        "{\"taskId\":6}",
+        "null"
+      ]
+    }
+  },
   "tabClose": {
     "params": [
       {

@@ -143,7 +143,7 @@ function hello(
   }
 }
 
-function setup(options: { enabled?: boolean; projects?: ProjectsData; newProject?: MobileServiceDeps['newProject']; missingFolders?: MobileServiceDeps['missingFolders']; projectMoves?: MobileServiceDeps['projectMoves']; streamRuns?: MobileServiceDeps['streamRuns']; streamCommands?: MobileServiceDeps['streamCommands']; projectSecrets?: MobileServiceDeps['projectSecrets']; secretRequests?: MobileServiceDeps['secretRequests']; newStream?: MobileServiceDeps['newStream']; listBranches?: MobileServiceDeps['listBranches']; tokensUsage?: MobileServiceDeps['tokensUsage']; newTask?: MobileServiceDeps['newTask']; closeTask?: MobileServiceDeps['closeTask']; landTask?: MobileServiceDeps['landTask']; closeTab?: MobileServiceDeps['closeTab']; setPin?: MobileServiceDeps['setPin']; triageTask?: MobileServiceDeps['triageTask']; folders?: MobileServiceDeps['folders']; taskTitles?: MobileServiceDeps['taskTitles']; updateQueue?: MobileServiceDeps['updateQueue']; runQueued?: MobileServiceDeps['runQueued']; updateSchedule?: MobileServiceDeps['updateSchedule']; runSchedule?: MobileServiceDeps['runSchedule']; chat?: MobileServiceDeps['chat'] } = {}) {
+function setup(options: { enabled?: boolean; projects?: ProjectsData; newProject?: MobileServiceDeps['newProject']; missingFolders?: MobileServiceDeps['missingFolders']; projectMoves?: MobileServiceDeps['projectMoves']; streamRuns?: MobileServiceDeps['streamRuns']; streamCommands?: MobileServiceDeps['streamCommands']; projectSecrets?: MobileServiceDeps['projectSecrets']; secretRequests?: MobileServiceDeps['secretRequests']; newStream?: MobileServiceDeps['newStream']; listBranches?: MobileServiceDeps['listBranches']; tokensUsage?: MobileServiceDeps['tokensUsage']; newTask?: MobileServiceDeps['newTask']; closeTask?: MobileServiceDeps['closeTask']; landTask?: MobileServiceDeps['landTask']; closeTab?: MobileServiceDeps['closeTab']; setPin?: MobileServiceDeps['setPin']; triageTask?: MobileServiceDeps['triageTask']; folders?: MobileServiceDeps['folders']; taskTitles?: MobileServiceDeps['taskTitles']; taskWorktrees?: MobileServiceDeps['taskWorktrees']; updateQueue?: MobileServiceDeps['updateQueue']; runQueued?: MobileServiceDeps['runQueued']; updateSchedule?: MobileServiceDeps['updateSchedule']; runSchedule?: MobileServiceDeps['runSchedule']; chat?: MobileServiceDeps['chat'] } = {}) {
   const timers = new FakeTimers()
   let config: MobileConfig = { ...DEFAULT_MOBILE_CONFIG, enabled: options.enabled ?? false }
   let projects: ProjectsData = options.projects ?? {
@@ -202,6 +202,7 @@ function setup(options: { enabled?: boolean; projects?: ProjectsData; newProject
     listBranches: options.listBranches,
     tokensUsage: options.tokensUsage,
     newTask: options.newTask,
+    taskWorktrees: options.taskWorktrees,
     closeTask: options.closeTask,
     landTask: options.landTask,
     closeTab: options.closeTab,
@@ -231,7 +232,7 @@ function setup(options: { enabled?: boolean; projects?: ProjectsData; newProject
   }
 }
 
-function pairedSetup(options: { newProject?: MobileServiceDeps['newProject']; missingFolders?: MobileServiceDeps['missingFolders']; projectMoves?: MobileServiceDeps['projectMoves']; streamRuns?: MobileServiceDeps['streamRuns']; streamCommands?: MobileServiceDeps['streamCommands']; projectSecrets?: MobileServiceDeps['projectSecrets']; secretRequests?: MobileServiceDeps['secretRequests']; newStream?: MobileServiceDeps['newStream']; listBranches?: MobileServiceDeps['listBranches']; tokensUsage?: MobileServiceDeps['tokensUsage']; newTask?: MobileServiceDeps['newTask']; closeTask?: MobileServiceDeps['closeTask']; landTask?: MobileServiceDeps['landTask']; closeTab?: MobileServiceDeps['closeTab']; setPin?: MobileServiceDeps['setPin']; triageTask?: MobileServiceDeps['triageTask']; folders?: MobileServiceDeps['folders']; taskTitles?: MobileServiceDeps['taskTitles']; updateQueue?: MobileServiceDeps['updateQueue']; runQueued?: MobileServiceDeps['runQueued']; updateSchedule?: MobileServiceDeps['updateSchedule']; runSchedule?: MobileServiceDeps['runSchedule']; chat?: MobileServiceDeps['chat'] } = {}) {
+function pairedSetup(options: { projects?: ProjectsData; newProject?: MobileServiceDeps['newProject']; missingFolders?: MobileServiceDeps['missingFolders']; projectMoves?: MobileServiceDeps['projectMoves']; streamRuns?: MobileServiceDeps['streamRuns']; streamCommands?: MobileServiceDeps['streamCommands']; projectSecrets?: MobileServiceDeps['projectSecrets']; secretRequests?: MobileServiceDeps['secretRequests']; newStream?: MobileServiceDeps['newStream']; listBranches?: MobileServiceDeps['listBranches']; tokensUsage?: MobileServiceDeps['tokensUsage']; newTask?: MobileServiceDeps['newTask']; closeTask?: MobileServiceDeps['closeTask']; landTask?: MobileServiceDeps['landTask']; closeTab?: MobileServiceDeps['closeTab']; setPin?: MobileServiceDeps['setPin']; triageTask?: MobileServiceDeps['triageTask']; folders?: MobileServiceDeps['folders']; taskTitles?: MobileServiceDeps['taskTitles']; taskWorktrees?: MobileServiceDeps['taskWorktrees']; updateQueue?: MobileServiceDeps['updateQueue']; runQueued?: MobileServiceDeps['runQueued']; updateSchedule?: MobileServiceDeps['updateSchedule']; runSchedule?: MobileServiceDeps['runSchedule']; chat?: MobileServiceDeps['chat'] } = {}) {
   const env = setup({ enabled: true, ...options })
   const keys = phoneKeys(1)
   env.pairings.add({ id: keys.id, name: 'Phone', x25519Pub: keys.x, ed25519Pub: keys.ed, pairedAt: 1, lastSeen: null })
@@ -1166,6 +1167,31 @@ describe('MobileService stream.commands (SPEC.md §8.21)', () => {
       env.channel.hooks.onAppMessage({ t: 'req', id, op, params: { projectId: 'p1', commands: [] } })
       expect(env.channel.sent.at(-1)).toMatchObject({ t: 'res', id, ok: false, error: { code: 'unsupported' } })
     }
+  })
+})
+
+const PROJECTS_FOR_CANCEL: ProjectsData = { projects: [fixtureProject({ id: 'p1', tasks: [{ id: 'cancel-me', name: 'one' }] }), fixtureProject({ id: 'p2', hideFromMobile: true, tasks: [{ id: 'hidden', name: 'two' }] })], tags: [], projectOrder: ['p1', 'p2'], pinnedItems: [] }
+
+describe('MobileService task.worktree.cancel (SPEC.md §8.37)', () => {
+  it('cancels a visible task\'s worktree, and says when there is nothing to cancel', async () => {
+    const cancelled: string[] = []
+    let making = true
+    const env = pairedSetup({
+      projects: PROJECTS_FOR_CANCEL,
+      taskWorktrees: { stateOf: () => undefined, subscribe: () => () => {}, cancel: (taskId) => { cancelled.push(taskId); return making } }
+    })
+    const taskId = 'cancel-me'
+    const ask = async (id: number, params: object): Promise<unknown> => {
+      env.channel.hooks.onAppMessage({ t: 'req', id, op: 'task.worktree.cancel', params })
+      await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+      return env.channel.sent.at(-1)
+    }
+    expect(await ask(1, { taskId })).toEqual({ t: 'res', id: 1, ok: true, result: {} })
+    making = false
+    expect(await ask(2, { taskId })).toMatchObject({ id: 2, ok: false, error: { code: 'not-found' } })
+    expect(await ask(3, { taskId: 'hidden' })).toMatchObject({ id: 3, ok: false, error: { code: 'not-found' } })
+    expect(await ask(4, {})).toMatchObject({ id: 4, ok: false, error: { code: 'bad-request' } })
+    expect(cancelled).toEqual([taskId, taskId])
   })
 })
 

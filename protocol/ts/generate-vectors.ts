@@ -13,7 +13,7 @@ import type { PairingPayload } from './pairing-uri.ts'
 import { encodeJson, negotiateVersion, parseAppMessage, parseDesktopHello, parsePhoneHello } from './app-messages.ts'
 import type { DesktopHello, PhoneHello } from './app-messages.ts'
 import { FRAGMENT_CHUNK, Reassembler, fragmentMessage } from './fragments.ts'
-import { parseBranchesListParams, parseChatForkParams, parseChatForkResult, parseBranchesListResult, parseStreamNewParams, parseStreamNewResult, parseProjectNewParams, parseProjectNewResult, parseStreamRunParams, parseStreamLogsParams, parseStreamLogsResult, parseStreamPushParams, parseStreamPushStatusResult, parseStreamPushResult, parseStreamCommandsParams, parseStreamCommandsResult, parseStreamCommandsSetParams, parseStreamCommandsSuggestResult, parseChatParams, parseChatResult, parseChatSettingsParams, parseChatImageParams, parseChatImageResult, parseChatCommandsParams, parseChatCommandsResult, parseChatBtwParams, parseChatBtwResult, parseChatBashParams, parseChatQueueParams, parseChatSearchParams, parseChatSearchResult, parseChatTaskStopParams, parseChatPermissionsParams, parseChatPermissionsResult, parseChatPermissionsUpdateParams, parseChatPluginsParams, parseChatPluginsResult, parseChatPluginsChangeParams, parseChatPluginsChangeResult, parseTaskNewParams, parseTaskNewResult, parseTaskCloseParams, parseTaskCloseResult, parseTaskLandParams, parseTaskDraftStartParams, parseTaskLandResult, parseTabCloseParams, parsePinSetParams, parseFolderUpdateParams, parseFolderUpdateResult, parseTaskTitlesParams, parseTaskTitlesResult, parseTaskRenameParams, parseTaskTriageParams, parseQueueUpdateParams, parseQueueUpdateResult, parseQueueRunParams, parseQueueRunResult, parseTokensUsageParams, parseTokensUsageResult, parseScheduleUpdateParams, parseScheduleUpdateResult, parseScheduleRunParams, parseScheduleRunResult } from './chat-messages.ts'
+import { parseBranchesListParams, parseChatForkParams, parseChatForkResult, parseBranchesListResult, parseStreamNewParams, parseStreamNewResult, parseProjectNewParams, parseProjectNewResult, parseStreamRunParams, parseStreamLogsParams, parseStreamLogsResult, parseStreamPushParams, parseStreamPushStatusResult, parseStreamPushResult, parseStreamCommandsParams, parseStreamCommandsResult, parseStreamCommandsSetParams, parseStreamCommandsSuggestResult, parseChatParams, parseChatResult, parseChatSettingsParams, parseChatImageParams, parseChatImageResult, parseChatCommandsParams, parseChatCommandsResult, parseChatBtwParams, parseChatBtwResult, parseChatBashParams, parseChatQueueParams, parseChatSearchParams, parseChatSearchResult, parseChatTaskStopParams, parseChatPermissionsParams, parseChatPermissionsResult, parseChatPermissionsUpdateParams, parseChatPluginsParams, parseChatPluginsResult, parseChatPluginsChangeParams, parseChatPluginsChangeResult, parseTaskNewParams, parseTaskNewResult, parseTaskCloseParams, parseTaskCloseResult, parseTaskLandParams, parseTaskDraftStartParams, parseTaskWorktreeCancelParams, parseTaskLandResult, parseTabCloseParams, parsePinSetParams, parseFolderUpdateParams, parseFolderUpdateResult, parseTaskTitlesParams, parseTaskTitlesResult, parseTaskRenameParams, parseTaskTriageParams, parseQueueUpdateParams, parseQueueUpdateResult, parseQueueRunParams, parseQueueRunResult, parseTokensUsageParams, parseTokensUsageResult, parseScheduleUpdateParams, parseScheduleUpdateResult, parseScheduleRunParams, parseScheduleRunResult } from './chat-messages.ts'
 import { openPushCap, openPushPayload, parsePushParams, pushRegisterMessage, sealPushCap, sealPushPayload, signPushRegister } from './push.ts'
 import type { PushPayload } from './push.ts'
 import { PROJECT_TILE_PALETTE, fnv1a32, projectTile, taskPlace } from './project-tile.ts'
@@ -270,6 +270,11 @@ function appMessages(): unknown {
           id: 't6', name: 'Rate limit the login route', streamId: 's-main', streamName: 'main', status: 'idle', unread: true,
           finished: { at: 1789999500000, summary: 'Login route limited to 5 tries a minute, tests pass' },
           tabs: [{ id: 'tab7', type: 'claude-chat', title: 'Claude', status: 'idle' }]
+        }, {
+          // §8.37: git is still writing its worktree's files.
+          id: 't7', name: 'Sort the inbox', streamId: 's-050', streamName: '0.5.0', status: 'idle',
+          worktree: { state: 'creating', percent: 35, cancelling: true },
+          tabs: [{ id: 'tab8', type: 'claude-chat', title: 'Claude', status: 'idle' }]
         }],
         queue: [
           { id: 'q1', text: 'Add rate limiting to the login route', streamId: 's-main' },
@@ -882,6 +887,11 @@ function chatMessages(): unknown {
         text({ taskId: 't5', prompt: 'Two\nlines', extra: 1 })
       ].map((json) => ({ json, expected: parseTaskDraftStartParams(JSON.parse(json)) })),
       invalid: { params: [text({ taskId: 't5' }), text({ prompt: 'x' }), text({ taskId: 't5', prompt: '  ' }), text({ taskId: 't5', prompt: 'x'.repeat(20001) }), 'null'] }
+    },
+    // §8.37: `task.worktree.cancel` names a task; its result is `{}`.
+    taskWorktreeCancel: {
+      params: [text({ taskId: 't6' }), text({ taskId: 't6', extra: true })].map((json) => ({ json, expected: parseTaskWorktreeCancelParams(JSON.parse(json)) })),
+      invalid: { params: [text({}), text({ taskId: 6 }), 'null'] }
     },
     // §8.8: `tab.close` names a tab; its result is `{}`.
     tabClose: {

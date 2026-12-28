@@ -149,6 +149,7 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   // workspaces (ipc/workspaces.ts)
   'workspace-list-branches': workspaceRequest,
   'workspace-create': workspaceRequest,
+  'workspace-create-cancel': workspaceRequest,
   'workspace-delete': workspaceRequest,
   'workspace-restore': workspaceRequest,
 
@@ -218,6 +219,7 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   // task worktrees and landing (ipc/task-worktrees.ts, ipc/task-landing.ts)
   'task-worktree-ensure': project0,
   'task-worktree-decide': task0,
+  'task-worktree-cancel': task0,
   'task-worktree-dismiss': task0,
   'task-worktree-setup-offer': task0,
   'task-worktree-states': { merge: 'tasks' },
@@ -383,6 +385,7 @@ export const SERVER_EVENTS: Readonly<Record<string, ServerEventScope>> = {
   'tabs-removed': 'removal',
   'tabs-restart': 'tab-list',
   'server-clone-progress': 'own-window',
+  'workspace-create-progress': 'own-window',
   'server-mobile-state-changed': 'server-self'
 }
 

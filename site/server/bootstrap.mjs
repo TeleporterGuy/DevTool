@@ -771,6 +771,7 @@ var CHAT_SETTINGS_MODES = [...TASK_NEW_MODES, "read-only", "ask", "ask-review", 
 var TASK_CLOSE_OP = "task.close";
 var TASK_LAND_OP = "task.land";
 var TASK_DRAFT_START_OP = "task.draft.start";
+var TASK_WORKTREE_CANCEL_OP = "task.worktree.cancel";
 var PROJECT_SECRETS_LIST_OP = "project.secrets.list";
 var PROJECT_SECRETS_SET_VALUE_OP = "project.secrets.setValue";
 var PROJECT_SECRETS_SET_FILE_OP = "project.secrets.setFile";
@@ -853,6 +854,7 @@ var AppOp = {
   TaskTriage: TASK_TRIAGE_OP,
   TaskLand: TASK_LAND_OP,
   TaskDraftStart: TASK_DRAFT_START_OP,
+  TaskWorktreeCancel: TASK_WORKTREE_CANCEL_OP,
   ProjectSecretsList: PROJECT_SECRETS_LIST_OP,
   ProjectSecretsSetValue: PROJECT_SECRETS_SET_VALUE_OP,
   ProjectSecretsSetFile: PROJECT_SECRETS_SET_FILE_OP,

@@ -74,6 +74,23 @@ import Testing
         #expect(InboxPlanLimit(account: "x", fiveHour: past, sevenDay: future).nextReset(now: now) == nil)
     }
 
+    /// §8.37 `worktree`: what the row says, and an unknown state shows nothing.
+    @Test func decodesWorktree() throws {
+        func worktree(_ json: String) throws -> InboxTaskWorktree? {
+            try JSONDecoder().decode(InboxTask.self, from: Data(#"{"id":"t","name":"n","status":"idle","tabs":[],"worktree":\#(json)}"#.utf8)).worktree
+        }
+        let creating = try #require(try worktree(#"{"state":"creating","percent":35}"#))
+        #expect(creating.isPreparing && creating.progressLine == "Creating worktree · 35%")
+        #expect(try worktree(#"{"state":"creating"}"#)?.progressLine == "Creating worktree")
+        #expect(try worktree(#"{"state":"creating","percent":35,"cancelling":true}"#)?.progressLine == "Cancelling…")
+        #expect(try worktree(#"{"state":"setup"}"#)?.progressLine == "Setting up worktree")
+        let failed = try #require(try worktree(#"{"state":"failed","error":"fatal: disk full"}"#))
+        #expect(!failed.isPreparing && failed.state == .failed && failed.error == "fatal: disk full")
+        #expect(try worktree(#"{"state":"later"}"#)?.isPreparing == false)
+        #expect(try worktree("null") == nil)
+        #expect(try JSONDecoder().decode(InboxTaskWorktree.self, from: JSONEncoder().encode(creating)) == creating)
+    }
+
     @Test func mergesAccountsAcrossDesktops() {
         func inbox(_ at: Int64, _ limits: [InboxPlanLimit]?) -> Inbox {
             Inbox(desktop: InboxDesktop(id: "d\(at)", name: "n"), generatedAt: at, projects: [], limits: limits)

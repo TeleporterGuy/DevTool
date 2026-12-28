@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { WorkspaceManager, canonicalFilePath } from '../src/main/workspace-manager'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { WorkspaceManager, WorktreeCancelledError, canonicalFilePath } from '../src/main/workspace-manager'
 import { LocalGitRunner, type GitRunner } from '../src/main/git-runner'
 import { execFileSync } from 'child_process'
 import fs from 'fs'
@@ -60,44 +60,113 @@ describe('WorkspaceManager', () => {
   })
 
   describe('a worktree add that git does not finish', () => {
-    /** Does the real add, then reports it as stopped by the timeout, with git's progress as stderr. */
-    function timingOut(): { manager: WorkspaceManager; timeouts: (number | undefined)[] } {
+    /** Does the real add, then reports it as stopped, with git's progress as stderr. */
+    function failing(): { manager: WorkspaceManager; timeouts: (number | null | undefined)[] } {
       const local = new LocalGitRunner()
-      const timeouts: (number | undefined)[] = []
+      const timeouts: (number | null | undefined)[] = []
       const runner: GitRunner = {
         kind: 'local',
         run: async (args, options) => {
           const result = await local.run(args, options)
-          if (args[0] !== 'worktree' || args[1] !== 'add') return result
+          if (!args.includes('worktree') || !args.includes('add')) return result
           timeouts.push(options.timeoutMs)
-          return { stdout: '', stderr: 'Updating files:  34% (453/1330)', code: -1, failure: 'timeout' }
+          return { stdout: '', stderr: "Preparing worktree (new branch 'slow')\nUpdating files:  33% (440/1330)\rUpdating files:  34% (453/1330)\rfatal: disk full\n", code: 128 }
         }
       }
       return { manager: new WorkspaceManager({ runner }), timeouts }
     }
 
-    it('says it timed out and leaves neither branch nor folder, so a retry works', async () => {
-      const slow = timingOut()
+    it('has no time limit, says why without the progress lines, and leaves neither branch nor folder, so a retry works', async () => {
+      const slow = failing()
       const error = await slow.manager.create(repoDir, 'slow', 'master').catch((err: Error) => err)
-      expect((error as Error).message).toMatch(/did not finish within 120 seconds/)
-      expect((error as Error).message).not.toContain('Updating files')
-      expect(slow.timeouts).toEqual([120_000])
+      expect((error as Error).message).toBe('Failed to create workspace: fatal: disk full')
+      expect(slow.timeouts).toEqual([null])
       expect(await manager.listBranches(repoDir)).not.toContain('slow')
       expect(fs.existsSync(path.join(repoDir, '.worktrees', 'slow'))).toBe(false)
 
       await expect(manager.create(repoDir, 'slow', 'master')).resolves.toMatchObject({ branchName: 'slow' })
     })
 
+    /** A post-checkout hook that hangs: git is not done, and a child of it holds on. */
+    function hangingCheckout(): { started: string; late: string } {
+      const started = path.join(repoDir, 'hook-started')
+      const late = path.join(repoDir, 'hook-late')
+      fs.writeFileSync(path.join(repoDir, '.git', 'hooks', 'post-checkout'), `#!/bin/sh\ntouch '${started}'\nsleep 2\ntouch '${late}'\nsleep 60\n`, { mode: 0o755 })
+      return { started, late }
+    }
+
+    async function appears(file: string): Promise<void> {
+      await vi.waitFor(() => { if (!fs.existsSync(file)) throw new Error(`no ${file}`) }, { timeout: 30_000, interval: 20 })
+    }
+
+    it.skipIf(process.platform === 'win32')('is cancelled with everything git started, and leaves nothing', async () => {
+      const { started, late } = hangingCheckout()
+      const abort = new AbortController()
+      const creating = manager.create(repoDir, 'stopped', 'master', { signal: abort.signal }).catch((err: unknown) => err)
+      await appears(started)
+      abort.abort()
+      expect(await creating).toBeInstanceOf(WorktreeCancelledError)
+      expect(await manager.listBranches(repoDir)).not.toContain('stopped')
+      expect(fs.existsSync(path.join(repoDir, '.worktrees', 'stopped'))).toBe(false)
+      expect(execFileSync('git', ['-C', repoDir, 'worktree', 'list'], { encoding: 'utf8' })).not.toContain('stopped')
+      await new Promise(resolve => setTimeout(resolve, 2500))
+      expect(fs.existsSync(late)).toBe(false)
+    }, 60_000)
+
+    it.skipIf(process.platform === 'win32')('keeps the branch when a restore is cancelled', async () => {
+      execFileSync('git', ['-C', repoDir, 'branch', 'kept'])
+      const { started } = hangingCheckout()
+      const abort = new AbortController()
+      const dest = path.join(repoDir, '.worktrees', 'kept')
+      const restoring = manager.restore(repoDir, dest, 'kept', { signal: abort.signal }).catch((err: unknown) => err)
+      await appears(started)
+      abort.abort()
+      expect(await restoring).toBeInstanceOf(WorktreeCancelledError)
+      expect(await manager.listBranches(repoDir)).toContain('kept')
+      expect(fs.existsSync(dest)).toBe(false)
+    }, 60_000)
+
+    it('reports how much of the files git has written, then the setup', async () => {
+      for (let i = 0; i < 20; i++) fs.writeFileSync(path.join(repoDir, `file-${i}`), `${i}`)
+      execFileSync('git', ['-C', repoDir, 'add', '-A'])
+      execFileSync('git', ['-C', repoDir, 'commit', '-q', '-m', 'files'])
+      const seen: (number | 'setup')[] = []
+      await manager.create(repoDir, 'watched', 'master', { onProgress: percent => seen.push(percent), onSetupStart: () => seen.push('setup') })
+      expect(seen.slice(-2)).toEqual([100, 'setup'])
+      expect(fs.readdirSync(path.join(repoDir, '.worktrees', 'watched')).filter(name => name.startsWith('file-'))).toHaveLength(20)
+    })
+
+    it('writes files in parallel unless checkout.workers is set', async () => {
+      const local = new LocalGitRunner()
+      const adds: string[][] = []
+      const watching = new WorkspaceManager({ runner: { kind: 'local', run: (args, options) => {
+        if (args.includes('add')) adds.push([...args])
+        return local.run(args, options)
+      } } })
+      await watching.create(repoDir, 'one', 'master')
+      execFileSync('git', ['-C', repoDir, 'config', 'checkout.workers', '2'])
+      await watching.create(repoDir, 'two', 'master')
+      expect(adds[0].slice(0, 2)).toEqual(['-c', expect.stringMatching(/^checkout\.workers=[1-6]$/)])
+      expect(adds[1][0]).toBe('worktree')
+    })
+
+    it('refuses a name git reads as another branch, and leaves that branch', async () => {
+      execFileSync('git', ['-C', repoDir, 'checkout', '-q', '-b', 'earlier'])
+      execFileSync('git', ['-C', repoDir, 'checkout', '-q', 'master'])
+      await expect(failing().manager.create(repoDir, '@{-1}', 'master')).rejects.toThrow('Invalid branch name')
+      expect(await manager.listBranches(repoDir)).toContain('earlier')
+    })
+
     it('never deletes a branch that was there before', async () => {
       execFileSync('git', ['-C', repoDir, 'branch', 'mine'])
-      await expect(timingOut().manager.create(repoDir, 'mine', 'master')).rejects.toThrow('Branch "mine" already exists')
+      await expect(failing().manager.create(repoDir, 'mine', 'master')).rejects.toThrow('Branch "mine" already exists')
       expect(await manager.listBranches(repoDir)).toContain('mine')
     })
 
-    it('keeps the branch when a restore times out', async () => {
+    it('keeps the branch when a restore fails', async () => {
       execFileSync('git', ['-C', repoDir, 'branch', 'kept'])
       const dest = path.join(repoDir, '.worktrees', 'kept')
-      await expect(timingOut().manager.restore(repoDir, dest, 'kept')).rejects.toThrow(/did not finish within/)
+      await expect(failing().manager.restore(repoDir, dest, 'kept')).rejects.toThrow('Failed to restore the worktree: fatal: disk full')
       expect(await manager.listBranches(repoDir)).toContain('kept')
       expect(fs.existsSync(dest)).toBe(false)
       await expect(manager.restore(repoDir, dest, 'kept')).resolves.toMatchObject({ status: 'ok' })

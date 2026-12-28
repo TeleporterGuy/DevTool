@@ -142,7 +142,7 @@ import { ChatBridge } from '../mobile/chat-bridge'
 import { viewModels } from '../mobile/chat-view'
 import { PushEmitter } from '../mobile/push-emitter'
 import { createStream, listProjectBranches, type StreamGit } from '../mobile/new-stream'
-import { addChatTaskToProject, addTaskWithChat, type NewTaskExtra } from '../mobile/new-task'
+import { addChatTaskToProject, addTaskWithChat, answerWithin, taskBackToDraft, type NewTaskExtra } from '../mobile/new-task'
 import { queuedTaskTab } from '../../shared/queued-tasks'
 import { ProjectSecretStore, secretRedactions } from '../secrets/project-secret-store'
 import { openMoveBox } from '../../../protocol/ts/seal.ts'
@@ -233,6 +233,7 @@ import {
   TOKENS_USAGE_FEATURE,
   TASK_CHILDREN_FEATURE,
   TASK_DRAFT_FEATURE,
+  TASK_WORKTREE_FEATURE,
   SERVER_APP_NAME
 } from '../../../protocol/ts/index.ts'
 import { normalizeMobileConfig, normalizeRelayUrl, type MobileConfig } from '../../shared/mobile'
@@ -397,6 +398,7 @@ export class HostServices {
   private readonly projectsStore: RevisionStore<ProjectsData>
   /** Tasks' own worktrees, made just before their first spawn. */
   private readonly taskWorktrees: TaskWorktreeManager
+  private readonly taskWorktreeListeners = new Set<() => void>()
   /** Tasks' worktrees landing back into their streams. */
   private readonly taskLanding: TaskLandingManager
   private readonly gitRunner = new LocalGitRunner()
@@ -657,7 +659,10 @@ export class HostServices {
         subscribe: (listener) => this.projectsStore.subscribe(() => listener())
       },
       git: this.workspaceManager,
-      onState: (taskId, state) => this.clients.broadcast('task-worktree-state', taskId, state),
+      onState: (taskId, state) => {
+        this.clients.broadcast('task-worktree-state', taskId, state)
+        for (const listener of this.taskWorktreeListeners) listener()
+      },
       log: (message) => this.logDebug(message),
       recordSetupArtifacts: (worktreeRoot) => recordSetupArtifacts(gitRunner, worktreeRoot),
       // Made just below; only asked once something calls ensure.
@@ -1057,7 +1062,7 @@ export class HostServices {
         // A phone shows a server as one (SPEC.md §4.3).
         app: `${this.isServer ? SERVER_APP_NAME : 'devtool'}/${this.env.appVersion}`,
         desktopName,
-        features: () => [TASK_NEW_FEATURE, CHAT_SETTINGS_FEATURE, CHAT_FAST_FEATURE, TASK_CLOSE_FEATURE, TASK_CLOSE_CHOICE_FEATURE, TAB_CLOSE_FEATURE, CHAT_ARTIFACT_OP, CHAT_IMAGE_FEATURE, CHAT_IMAGE_USER_FEATURE, PIN_FEATURE, FOLDERS_FEATURE, TASK_TITLES_FEATURE, TASK_TRIAGE_FEATURE, STREAM_NEW_FEATURE, PROJECT_NEW_FEATURE, BRANCHES_LIST_FEATURE, CHAT_COMMANDS_FEATURE, TASK_LAND_FEATURE, SEND_IMAGES_FEATURE, TASK_BUSY_FEATURE, TASK_FOLDER_FEATURE, TASK_AGENT_FEATURE, TASK_MODEL_FEATURE, QUEUE_FEATURE, CHAT_BASH_FEATURE, CHAT_QUEUE_FEATURE, CHAT_SEARCH_FEATURE, STREAM_RUN_FEATURE, STREAM_RUN_TASK_FEATURE, STREAM_RUN_COMMANDS_FEATURE, STREAM_PUSH_FEATURE, STREAM_COMMANDS_FEATURE, CHAT_TASKS_FEATURE, TOKENS_USAGE_FEATURE, SCHEDULES_FEATURE, TASK_CHILDREN_FEATURE, TASK_DRAFT_FEATURE, CHAT_FORK_FEATURE, CHAT_PLUGINS_FEATURE, CHAT_PLUGINS_CODEX_FEATURE, CHAT_CODEX_PERMISSIONS_FEATURE, PROJECT_MOVE_FEATURE, PROJECT_SECRETS_FEATURE, SECRET_ANSWER_FEATURE],
+        features: () => [TASK_NEW_FEATURE, CHAT_SETTINGS_FEATURE, CHAT_FAST_FEATURE, TASK_CLOSE_FEATURE, TASK_CLOSE_CHOICE_FEATURE, TAB_CLOSE_FEATURE, CHAT_ARTIFACT_OP, CHAT_IMAGE_FEATURE, CHAT_IMAGE_USER_FEATURE, PIN_FEATURE, FOLDERS_FEATURE, TASK_TITLES_FEATURE, TASK_TRIAGE_FEATURE, STREAM_NEW_FEATURE, PROJECT_NEW_FEATURE, BRANCHES_LIST_FEATURE, CHAT_COMMANDS_FEATURE, TASK_LAND_FEATURE, SEND_IMAGES_FEATURE, TASK_BUSY_FEATURE, TASK_FOLDER_FEATURE, TASK_AGENT_FEATURE, TASK_MODEL_FEATURE, QUEUE_FEATURE, CHAT_BASH_FEATURE, CHAT_QUEUE_FEATURE, CHAT_SEARCH_FEATURE, STREAM_RUN_FEATURE, STREAM_RUN_TASK_FEATURE, STREAM_RUN_COMMANDS_FEATURE, STREAM_PUSH_FEATURE, STREAM_COMMANDS_FEATURE, CHAT_TASKS_FEATURE, TOKENS_USAGE_FEATURE, SCHEDULES_FEATURE, TASK_CHILDREN_FEATURE, TASK_DRAFT_FEATURE, TASK_WORKTREE_FEATURE, CHAT_FORK_FEATURE, CHAT_PLUGINS_FEATURE, CHAT_PLUGINS_CODEX_FEATURE, CHAT_CODEX_PERMISSIONS_FEATURE, PROJECT_MOVE_FEATURE, PROJECT_SECRETS_FEATURE, SECRET_ANSWER_FEATURE],
         log
       }),
       createInvite: (options) => createInvite(identity.get(), options),
@@ -1090,30 +1095,34 @@ export class HostServices {
         // Queued: it waits, snoozed, and the queue runner sends the prompt (and
         // makes its worktree, if any) once no other agent works in its folder.
         if (start === 'queue') return { ok: true, taskId: added.taskId, tabId: added.tabId }
-        // In a worktree stream the chat starts in the task's own worktree. Setup
-        // commands awaiting approval don't hold it up: that question is the desktop's.
-        const worktree = await this.taskWorktrees.ensureTaskWorktree(projectId, added.taskId)
-        if (worktree.status === 'failed') {
-          // Nothing ran in it yet and the phone gets the error, so the task goes again.
-          const data = this.projectsStore.peek()
-          this.commitProjects({
-            ...data,
-            projects: data.projects.map(p => (p.id === projectId ? removeTaskFromProject(p, added.taskId) : p))
-          })
-          return { ok: false, code: AppErrorCode.Internal, message: `Couldn't create the task's worktree: ${worktree.error}` }
-        }
-        // The task exists from here on, so a failed start is logged rather than
-        // reported: the phone opens the chat either way and sees its state there,
-        // where a retry of task.new would only make a second task.
-        try {
-          // Another agent starts as the desktop's prompt boxes last started it (Codex's model, effort and Fast too).
-          if (agent !== 'claude') await this.applyChatStartSettings(projectId, added.taskId, added.tabId, mode, model)
-          const claude = agent === 'claude'
-          await bridge.startTask(phoneId, added.tabId, prompt, claude ? mode : undefined, images, claude ? model : undefined)
-        } catch (err) {
-          log(`task.new start tab=${added.tabId} error=${err instanceof Error ? err.message : String(err)}`)
-        }
-        return { ok: true, taskId: added.taskId, tabId: added.tabId }
+        const started = { ok: true as const, taskId: added.taskId, tabId: added.tabId }
+        return answerWithin(async (answered) => {
+          // In a worktree stream the chat starts in the task's own worktree. Setup
+          // commands awaiting approval don't hold it up: that question is the desktop's.
+          const worktree = await this.taskWorktrees.ensureTaskWorktree(projectId, added.taskId)
+          if (worktree.status === 'failed') {
+            const data = this.projectsStore.peek()
+            // Nothing ran in it yet. A phone still waiting gets the error, so the
+            // task goes again; one already told it started finds the prompt as a draft.
+            this.commitProjects(answered()
+              ? taskBackToDraft(data, projectId, added.taskId, { prompt, ...(mode ? { mode } : {}), ...(model ? { model } : {}), at: Date.now() })
+              : { ...data, projects: data.projects.map(p => (p.id === projectId ? removeTaskFromProject(p, added.taskId) : p)) })
+            log(`task.new worktree task=${added.taskId} late=${answered()} error=${worktree.error}`)
+            return { ok: false, code: AppErrorCode.Internal, message: `Couldn't create the task's worktree: ${worktree.error}` }
+          }
+          // The task exists from here on, so a failed start is logged rather than
+          // reported: the phone opens the chat either way and sees its state there,
+          // where a retry of task.new would only make a second task.
+          try {
+            // Another agent starts as the desktop's prompt boxes last started it (Codex's model, effort and Fast too).
+            if (agent !== 'claude') await this.applyChatStartSettings(projectId, added.taskId, added.tabId, mode, model)
+            const claude = agent === 'claude'
+            await bridge.startTask(phoneId, added.tabId, prompt, claude ? mode : undefined, images, claude ? model : undefined)
+          } catch (err) {
+            log(`task.new start tab=${added.tabId} error=${err instanceof Error ? err.message : String(err)}`)
+          }
+          return started
+        }, () => started)
       },
       closeTask: (params, phone) => closeTask({
         peek: () => this.projectsStore.peek(),
@@ -1129,7 +1138,8 @@ export class HostServices {
       startDraft: async ({ taskId, prompt }) => {
         const project = this.projectsStore.peek().projects.find(p => isVisibleOnMobile(p) && findTaskInProject(p, taskId)?.draft)
         if (!project) return { ok: false, code: AppErrorCode.NotFound, message: 'No such draft.' }
-        const started = await this.startDraftTask(project.id, taskId, prompt)
+        // A start that fails after the answer leaves the draft as it was, with the reason in `worktree` (§8.37).
+        const started = await answerWithin(() => this.startDraftTask(project.id, taskId, prompt), () => ({ ok: true as const }))
         return started.ok ? { ok: true } : { ok: false, code: AppErrorCode.Internal, message: started.error }
       },
       forkChat: async ({ tabId, itemId }) => {
@@ -1217,6 +1227,14 @@ export class HostServices {
         }
       },
       taskDiffs: this.taskDiffs,
+      taskWorktrees: {
+        stateOf: (taskId) => this.taskWorktrees.stateOf(taskId),
+        cancel: (taskId) => this.taskWorktrees.cancel(taskId),
+        subscribe: (listener) => {
+          this.taskWorktreeListeners.add(listener)
+          return () => { this.taskWorktreeListeners.delete(listener) }
+        }
+      },
       planLimits: { peek: () => this.planLimits.accounts(), subscribe: (listener) => this.planLimits.subscribe(listener) },
       agents: { peek: () => this.mobileAgents(), subscribe: (listener) => {
         const stops = [this.onConfigChanged(() => listener()), ...[this.claudeModels, this.geminiModels, this.codexModels].map(models => models.subscribe(listener))]
@@ -2337,11 +2355,7 @@ export class HostServices {
     const worktree = await this.taskWorktrees.ensureTaskWorktree(projectId, taskId)
     if (worktree.status === 'failed') {
       // Back to a draft, so the prompt isn't lost and Start can be tried again.
-      const after = this.projectsStore.peek()
-      this.commitProjects({ ...after, projects: after.projects.map(p => p.id !== projectId ? p : mapTaskInProject(p, taskId, t => {
-        const { autopilot: _autopilot, ...rest } = t
-        return { ...rest, draft: { ...draft, prompt: text } }
-      })) })
+      this.commitProjects(taskBackToDraft(this.projectsStore.peek(), projectId, taskId, { ...draft, prompt: text }))
       return { ok: false, error: `Couldn't create the task's worktree: ${worktree.error}` }
     }
     try {
@@ -2350,11 +2364,7 @@ export class HostServices {
       const error = err instanceof Error ? err.message : String(err)
       this.logDebug(`startDraftTask start tab=${tab.id} error=${error}`)
       // Nothing reached the agent: back to a draft, so the prompt isn't lost and Start can be tried again.
-      const after = this.projectsStore.peek()
-      this.commitProjects({ ...after, projects: after.projects.map(p => p.id !== projectId ? p : mapTaskInProject(p, taskId, t => {
-        const { autopilot: _autopilot, ...rest } = t
-        return { ...rest, draft: { ...draft, prompt: text } }
-      })) })
+      this.commitProjects(taskBackToDraft(this.projectsStore.peek(), projectId, taskId, { ...draft, prompt: text }))
       return { ok: false, error }
     }
     return { ok: true }
@@ -3192,7 +3202,8 @@ export class HostServices {
 
     registerWorkspaceHandlers(projectIpc, {
       ...this.workspaceGit(),
-      deleteWorkspace: (request) => this.deleteWorkspace(request)
+      deleteWorkspace: (request) => this.deleteWorkspace(request),
+      send: (clientId, channel, ...args) => this.clients.send(clientId, channel, ...args)
     })
 
     registerArchiveHandlers(projectIpc, {

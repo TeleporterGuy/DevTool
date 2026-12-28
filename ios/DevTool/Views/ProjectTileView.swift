@@ -177,6 +177,11 @@ enum TaskText {
             parts.append(landing.label(streamName: task.streamName))
             return parts.joined(separator: " · ")
         }
+        // Its worktree is still being made (§8.37).
+        if task.draft == nil, let line = task.worktree?.progressLine {
+            parts.append(line)
+            return parts.joined(separator: " · ")
+        }
         // The check beside the line says Finished; the line is what it finished.
         if task.finishedMark(now: now) != nil, let summary = task.finished?.summary, !summary.isEmpty { return summary }
         switch task.inboxGroup(now: now) {

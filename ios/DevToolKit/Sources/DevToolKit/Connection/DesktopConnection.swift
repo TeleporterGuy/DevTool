@@ -270,6 +270,11 @@ extension DesktopConnection {
         _ = try await request(TaskOp.startDraft, params: .object(["taskId": .string(taskId), "prompt": .string(prompt)]), timeout: .seconds(60))
     }
 
+    /// `task.worktree.cancel` (§8.37). What became of the task comes with the next inbox.
+    public func cancelWorktree(taskId: String) async throws {
+        _ = try await request(TaskOp.cancelWorktree, params: .object(["taskId": .string(taskId)]))
+    }
+
     /// `tab.close` (§8.8): close one agent or terminal tab; the task stays.
     public func closeTab(tabId: String) async throws {
         _ = try await request(TaskOp.closeTab, params: .object(["tabId": .string(tabId)]))

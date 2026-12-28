@@ -1,6 +1,6 @@
 import { b64uDecode, utf8Decode, utf8Encode } from './encoding.ts'
 import { ProtocolError } from './errors.ts'
-import { BRANCHES_LIST_OP, PROJECT_SECRETS_DELETE_OP, PROJECT_SECRETS_IMPORT_CANDIDATES_OP, PROJECT_SECRETS_IMPORT_OP, PROJECT_SECRETS_LIST_OP, PROJECT_SECRETS_SET_CONFIRM_OP, PROJECT_SECRETS_SET_FILE_OP, PROJECT_SECRETS_SET_VALUE_OP, SECRET_ANSWER_OP, CHAT_BASH_OP, CHAT_FORK_OP, CHAT_SEARCH_OP, CHAT_QUEUE_OP, CHAT_BTW_OP, CHAT_COMMANDS_OP, CHAT_ARTIFACT_OP, CHAT_IMAGE_OP, CHAT_PERMISSIONS_OP, CHAT_PERMISSIONS_UPDATE_OP, CHAT_PLUGINS_OP, CHAT_PLUGINS_CHANGE_OP, CHAT_CODEX_PERMISSIONS_OP, CHAT_CODEX_PERMISSIONS_UPDATE_OP, CHAT_SETTINGS_OP, CHAT_TASK_STOP_OP, ChatOp, PIN_SET_OP, FOLDER_UPDATE_OP, TASK_TITLES_OP, TASK_RENAME_OP, QUEUE_RUN_OP, QUEUE_UPDATE_OP, PROJECT_NEW_OP, STREAM_COMMANDS_GET_OP, STREAM_COMMANDS_SET_OP, STREAM_COMMANDS_SUGGEST_OP, STREAM_LOGS_OP, STREAM_NEW_OP, STREAM_PUSH_OP, STREAM_PUSH_STATUS_OP, STREAM_RUN_OP, TAB_CLOSE_OP, TASK_CLOSE_OP, TASK_LAND_OP, TASK_DRAFT_START_OP, TASK_NEW_OP, TASK_TRIAGE_OP, TOKENS_USAGE_OP, parseChatViewEvent, parseLimitWindow, parseModelLimitWindows, parseTaskLanding, SCHEDULE_RUN_OP, SCHEDULE_UPDATE_OP } from './chat-messages.ts'
+import { BRANCHES_LIST_OP, PROJECT_SECRETS_DELETE_OP, PROJECT_SECRETS_IMPORT_CANDIDATES_OP, PROJECT_SECRETS_IMPORT_OP, PROJECT_SECRETS_LIST_OP, PROJECT_SECRETS_SET_CONFIRM_OP, PROJECT_SECRETS_SET_FILE_OP, PROJECT_SECRETS_SET_VALUE_OP, SECRET_ANSWER_OP, CHAT_BASH_OP, CHAT_FORK_OP, CHAT_SEARCH_OP, CHAT_QUEUE_OP, CHAT_BTW_OP, CHAT_COMMANDS_OP, CHAT_ARTIFACT_OP, CHAT_IMAGE_OP, CHAT_PERMISSIONS_OP, CHAT_PERMISSIONS_UPDATE_OP, CHAT_PLUGINS_OP, CHAT_PLUGINS_CHANGE_OP, CHAT_CODEX_PERMISSIONS_OP, CHAT_CODEX_PERMISSIONS_UPDATE_OP, CHAT_SETTINGS_OP, CHAT_TASK_STOP_OP, ChatOp, PIN_SET_OP, FOLDER_UPDATE_OP, TASK_TITLES_OP, TASK_RENAME_OP, QUEUE_RUN_OP, QUEUE_UPDATE_OP, PROJECT_NEW_OP, STREAM_COMMANDS_GET_OP, STREAM_COMMANDS_SET_OP, STREAM_COMMANDS_SUGGEST_OP, STREAM_LOGS_OP, STREAM_NEW_OP, STREAM_PUSH_OP, STREAM_PUSH_STATUS_OP, STREAM_RUN_OP, TAB_CLOSE_OP, TASK_CLOSE_OP, TASK_LAND_OP, TASK_DRAFT_START_OP, TASK_WORKTREE_CANCEL_OP, TASK_NEW_OP, TASK_TRIAGE_OP, TOKENS_USAGE_OP, parseChatViewEvent, parseLimitWindow, parseModelLimitWindows, parseTaskLanding, SCHEDULE_RUN_OP, SCHEDULE_UPDATE_OP } from './chat-messages.ts'
 import type { ChatViewEvent, ChatViewLimitWindow, ChatViewModelLimitWindow, ChatViewModelOption, TaskLanding } from './chat-messages.ts'
 import { PushOp } from './push.ts'
 
@@ -118,7 +118,21 @@ export interface InboxTask {
   waiting?: true
   /** `task.draft` (§8.31): a draft an agent proposed, its prompt not sent yet. */
   draft?: InboxTaskDraft
+  /** `task.worktree` (§8.37): its worktree is being made, or couldn't be. */
+  worktree?: InboxTaskWorktree
   tabs: InboxTab[]
+}
+
+/** Where making a task's worktree is (§8.37). */
+export interface InboxTaskWorktree {
+  /** `creating` (git writes the files), `setup` (the repo's setup runs) or `failed`; a newer desktop's kept as a string. */
+  state: string
+  /** `creating`: how much of the files is written, once git says. */
+  percent?: number
+  /** A cancel is on its way. */
+  cancelling?: true
+  /** `failed`: git's reason. */
+  error?: string
 }
 
 /** The agent's Finished mark (§4.4): when, and its one line on what is finished. */
@@ -450,6 +464,7 @@ export const AppOp = {
   TaskTriage: TASK_TRIAGE_OP,
   TaskLand: TASK_LAND_OP,
   TaskDraftStart: TASK_DRAFT_START_OP,
+  TaskWorktreeCancel: TASK_WORKTREE_CANCEL_OP,
   ProjectSecretsList: PROJECT_SECRETS_LIST_OP,
   ProjectSecretsSetValue: PROJECT_SECRETS_SET_VALUE_OP,
   ProjectSecretsSetFile: PROJECT_SECRETS_SET_FILE_OP,
@@ -694,6 +709,16 @@ function parseTask(value: unknown): InboxTask {
     const proposedBy = optStr(d, 'proposedBy')
     if (proposedBy !== undefined) draft.proposedBy = proposedBy
     task.draft = draft
+  }
+  if (o.worktree !== undefined && o.worktree !== null) {
+    const w = obj(o.worktree, 'worktree')
+    const worktree: InboxTaskWorktree = { state: str(w, 'state') }
+    const percent = optInt(w, 'percent')
+    if (percent !== undefined) worktree.percent = percent
+    if (w.cancelling === true) worktree.cancelling = true
+    const error = optStr(w, 'error')
+    if (error !== undefined) worktree.error = error
+    task.worktree = worktree
   }
   return task
 }

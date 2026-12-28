@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildInbox, inboxContentKey, wireLanding, type InboxTabLookup } from '../src/main/mobile/inbox'
-import { mainStreamId, type Project, type ProjectsData, type Stream, type Tab, type TabStatusValue } from '../src/shared/types'
+import { mainStreamId, type Project, type ProjectsData, type Stream, type Tab, type TabStatusValue, type TaskWorktreeState } from '../src/shared/types'
 import { findTaskInProject } from '../src/shared/streams'
 import { fixtureProject, fixtureTask, type FixtureTask, paneTabsAt } from './helpers/streams-fixtures'
 import { emptyActivity, type AgentActivity } from '../src/shared/agent-activity'
@@ -46,6 +46,22 @@ describe('buildInbox diff', () => {
     const inbox = buildInbox(data([p]), lookup(), DESKTOP, NOW, new Set(), () => [], (id) => diffs.get(id))
     expect(inbox.projects[0].tasks.find(t => t.id === 't1')?.diff).toEqual({ added: 12, deleted: 3 })
     expect(inbox.projects[0].tasks.find(t => t.id === 't2')).not.toHaveProperty('diff')
+  })
+})
+
+describe('buildInbox worktree', () => {
+  it('sends where making a worktree is, in coarse steps, and nothing for a cancelled one', () => {
+    const p = project('p1', ['t1', 't2', 't3', 't4', 't5'].map(id => task(id, [tab(`${id}-tab`, 'claude-chat')])))
+    const states: Record<string, TaskWorktreeState> = {
+      t1: { phase: 'creating', branch: 'b', percent: 43, cancelling: true, log: 'x' },
+      t2: { phase: 'setup', branch: 'b' },
+      t3: { phase: 'failed', error: 'fatal: disk full' },
+      t4: { phase: 'failed', error: 'Cancelled', cancelled: true }
+    }
+    const inbox = buildInbox(data([p]), lookup(), DESKTOP, NOW, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, id => states[id])
+    const sent = [{ state: 'creating', percent: 40, cancelling: true }, { state: 'setup' }, { state: 'failed', error: 'fatal: disk full' }, undefined, undefined]
+    expect(inbox.projects[0].tasks.map(t => t.worktree)).toEqual(sent)
+    expect(parseInbox(JSON.parse(JSON.stringify(inbox))).projects[0].tasks.map(t => t.worktree)).toEqual(sent)
   })
 })
 

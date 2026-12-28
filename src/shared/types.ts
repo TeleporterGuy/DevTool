@@ -597,7 +597,19 @@ export interface WorkspaceListBranchesRequest extends WorkspaceTarget {}
 export interface WorkspaceCreateRequest extends WorkspaceTarget {
   name: string
   baseBranch: string
+  /** Names this call for `workspace-create-cancel` and its `workspace-create-progress` events (local and server projects). */
+  requestId?: string
 }
+
+/** Stops a `workspace-create`: git's work is undone, or the setup stops and the worktree stays. */
+export interface WorkspaceCreateCancelRequest {
+  /** Whose host is making it. */
+  projectId?: string
+  requestId: string
+}
+
+/** How far a `workspace-create` is: git writing the files, then the repo's setup. */
+export type WorkspaceCreateProgress = { step: 'files'; percent: number } | { step: 'setup' }
 
 /**
  * `setup` commands from a repo's `.devtool/worktree.json` that did not run
@@ -626,11 +638,14 @@ export interface WorkspaceCreateResult {
 /**
  * Where a task's own worktree is (main's `TaskWorktreeManager`), pushed to every
  * window. No entry: nothing going on (made and set up, or not needed).
- *  - `creating`: `git worktree add` plus links, copies and approved commands.
+ *  - `creating`: `git worktree add`, for as long as it takes; `percent` is how
+ *    much of the files git has written. Cancel undoes it.
  *  - `needs-approval`: made and recorded on the task; its setup commands wait
  *    for a yes or a skip. The task's tabs wait too.
- *  - `setup`: approved commands running.
- *  - `failed`: no worktree (git refused); the tabs can't start. Retry asks again.
+ *  - `setup`: links, copies and approved commands. Cancel stops the commands and
+ *    keeps the worktree (`setup-failed`).
+ *  - `failed`: no worktree (git refused, or the user `cancelled`); the tabs can't
+ *    start. Retry asks again.
  *  - `setup-failed`: made, but a setup step failed. The tabs start anyway; the
  *    task shows the error until dismissed.
  *  - `setup-offer`: made, but the repo has no `.devtool/worktree.json`, so it
@@ -639,10 +654,10 @@ export interface WorkspaceCreateResult {
  *    being added and run.
  */
 export type TaskWorktreeState =
-  | { phase: 'creating'; branch?: string; log?: string }
+  | { phase: 'creating'; branch?: string; log?: string; percent?: number; cancelling?: true }
   | { phase: 'needs-approval'; branch: string; pending: PendingWorktreeSetup }
-  | { phase: 'setup'; branch: string; log?: string }
-  | { phase: 'failed'; error: string }
+  | { phase: 'setup'; branch: string; log?: string; cancelling?: true }
+  | { phase: 'failed'; error: string; cancelled?: true }
   | { phase: 'setup-failed'; branch: string; error: string }
   | { phase: 'setup-offer'; branch: string; commands: string[]; adding?: boolean }
 
@@ -659,7 +674,7 @@ export type TaskWorktreeResult =
   | { status: 'needs-approval'; workspace: WorkspaceConfig; pending: PendingWorktreeSetup }
   /** The task works in its stream's directory: `main`, a shared or SSH worktree. */
   | { status: 'not-needed' }
-  | { status: 'failed'; error: string }
+  | { status: 'failed'; error: string; cancelled?: true }
 
 /** Hints from the asking window, whose latest save may not have reached main yet. */
 export interface TaskForkedFrom {

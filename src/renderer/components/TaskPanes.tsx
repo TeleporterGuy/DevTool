@@ -369,6 +369,7 @@ export default function TaskPanes({ project, task, visible, projectDir, desk }: 
             serverId={project.host}
             onDecide={(decision) => window.api.taskWorktreeDecide(task.id, decision)}
             onRetry={worktree.retry}
+            onCancel={() => window.api.taskWorktreeCancel(task.id)}
           />
           {project.host && <ServerOfflineOverlay serverId={project.host} />}
         </div>

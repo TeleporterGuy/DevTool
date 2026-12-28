@@ -291,6 +291,8 @@ public enum DesktopFeature {
     public static let taskChildren = "task.children"
     /// Tasks carry `draft`, and the desktop answers `task.draft.start` (§8.31).
     public static let taskDraft = "task.draft"
+    /// Tasks carry `worktree`, and the desktop answers `task.worktree.cancel` (§8.37).
+    public static let taskWorktree = "task.worktree"
     /// The host answers `project.secrets.*`: a project's secrets, write-only (§8.32).
     public static let projectSecrets = "project.secrets"
     /// The inbox carries `secrets` (open secret prompts) and the host answers
@@ -585,6 +587,7 @@ extension Inbox {
             scheduled: try optStr(o, "scheduled"),
             draft: o.isUnset("draft") ? nil : try parseDraft(o["draft"]),
             finished: o.isUnset("finished") ? nil : try parseFinished(o["finished"]),
+            worktree: o.isUnset("worktree") ? nil : try parseWorktree(o["worktree"]),
             tabs: tabs
         )
     }
@@ -592,6 +595,15 @@ extension Inbox {
     private static func parseFinished(_ value: JSONValue?) throws(ProtocolError) -> InboxTaskFinished {
         let o = try Fields(value, "finished")
         return InboxTaskFinished(at: try o.int("at"), summary: try optStr(o, "summary"))
+    }
+
+    /// §8.37: an unknown state is kept as it is.
+    private static func parseWorktree(_ value: JSONValue?) throws(ProtocolError) -> InboxTaskWorktree {
+        let o = try Fields(value, "worktree")
+        return InboxTaskWorktree(
+            state: try o.str("state"), percent: try optInt(o, "percent").map { Int($0) },
+            cancelling: o["cancelling"] == .bool(true), error: try optStr(o, "error")
+        )
     }
 
     /// §8.31: an unknown agent is kept as it is.
@@ -769,6 +781,13 @@ extension InboxTask {
             if let proposedBy = draft.proposedBy { d["proposedBy"] = .string(proposedBy) }
             d["at"] = .int(draft.at)
             o["draft"] = .object(d)
+        }
+        if let worktree {
+            var w: JSONObject = ["state": .string(worktree.rawState)]
+            if let percent = worktree.percent { w["percent"] = .int(Int64(percent)) }
+            if worktree.cancelling { w["cancelling"] = .bool(true) }
+            if let error = worktree.error { w["error"] = .string(error) }
+            o["worktree"] = .object(w)
         }
         o["tabs"] = .array(tabs.map(\.json))
         return .object(o)

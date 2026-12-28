@@ -291,6 +291,12 @@ final class AppModel {
         try await connection.startDraft(taskId: ref.taskId, prompt: prompt)
     }
 
+    /// `task.worktree.cancel` (§8.37). The task's chat, or its draft, comes with the next inbox.
+    func cancelWorktree(_ ref: TaskRef) async throws {
+        guard let connection = connections[ref.desktopId] else { throw DesktopConnectionError.notConnected }
+        try await connection.cancelWorktree(taskId: ref.taskId)
+    }
+
     /// `tab.close` (§8.8). The tab leaves with the next inbox.
     func closeTab(desktopId: String, tabId: String) async throws {
         guard let connection = connections[desktopId] else { throw DesktopConnectionError.notConnected }

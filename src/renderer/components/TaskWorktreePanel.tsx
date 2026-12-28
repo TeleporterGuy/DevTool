@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import type { TaskWorktreeState, WorktreeSetupDecision } from '../../shared/types'
 import { serverName, useServersState } from '../serversState'
-import { LinkBtn, PrimaryButton } from './ui'
+import { LinkBtn, PrimaryButton, ProgressLine } from './ui'
 
 /** Lines of setup output shown under "Preparing worktree…". */
 const LOG_LINES = 12
@@ -40,13 +40,15 @@ interface Props {
   serverId?: string
   onDecide: (decision: WorktreeSetupDecision) => Promise<unknown>
   onRetry: () => void
+  /** Stop making the worktree, or its setup. */
+  onCancel: () => Promise<unknown>
 }
 
 /**
  * What a task's tab area shows while its own worktree is being made: progress
- * with the tail of the setup output, the setup approval, or why git refused.
+ * and Cancel with the tail of the setup output, the setup approval, or why there is none.
  */
-export default function TaskWorktreePanel({ state, closing, serverId, onDecide, onRetry }: Props): React.ReactElement {
+export default function TaskWorktreePanel({ state, closing, serverId, onDecide, onRetry, onCancel }: Props): React.ReactElement {
   const [deciding, setDeciding] = useState(false)
   const decide = (decision: WorktreeSetupDecision): void => {
     setDeciding(true)
@@ -54,6 +56,10 @@ export default function TaskWorktreePanel({ state, closing, serverId, onDecide, 
       // The answer never arrived (a server that went away): ask again.
       .catch((err: unknown) => window.alert(`Couldn't send the answer: ${err instanceof Error ? err.message : String(err)}`))
       .finally(() => setDeciding(false))
+  }
+
+  const cancel = (): void => {
+    onCancel().catch((err: unknown) => window.alert(`Couldn't cancel: ${err instanceof Error ? err.message : String(err)}`))
   }
 
   let body: React.ReactNode
@@ -74,22 +80,37 @@ export default function TaskWorktreePanel({ state, closing, serverId, onDecide, 
   } else if (state?.phase === 'failed') {
     body = (
       <>
-        <div className="text-md text-text">Couldn&apos;t create the task&apos;s worktree</div>
-        <pre role="alert" className="m-0 max-h-48 overflow-auto text-sm font-mono text-danger whitespace-pre-wrap break-words">{state.error}</pre>
+        <div className="text-md text-text">{state.cancelled ? 'Worktree cancelled' : <>Couldn&apos;t create the task&apos;s worktree</>}</div>
+        {state.cancelled
+          ? <div className="text-sm text-text-muted">Nothing of it was left behind. The task starts once it has a worktree.</div>
+          : <pre role="alert" className="m-0 max-h-48 overflow-auto text-sm font-mono text-danger whitespace-pre-wrap break-words">{state.error}</pre>}
         <div className="flex justify-end">
-          <PrimaryButton onClick={onRetry}>Retry</PrimaryButton>
+          <PrimaryButton onClick={onRetry}>{state.cancelled ? 'Create worktree' : 'Retry'}</PrimaryButton>
         </div>
       </>
     )
   } else {
     const branch = state && 'branch' in state ? state.branch : undefined
     const log = state && 'log' in state && state.log ? state.log.trimEnd().split('\n').slice(-LOG_LINES).join('\n') : ''
+    const setup = state?.phase === 'setup'
+    const running = state?.phase === 'creating' || state?.phase === 'setup'
+    const cancelling = running && !!state.cancelling
+    const percent = state?.phase === 'creating' ? state.percent : undefined
     body = (
       <>
-        <div className="text-md text-text" role="status">{state?.phase === 'setup' ? 'Running worktree setup…' : 'Preparing worktree…'}</div>
+        <div className="flex items-baseline justify-between gap-4">
+          <div className="text-md text-text" role="status">{cancelling ? 'Cancelling…' : setup ? 'Running worktree setup…' : 'Preparing worktree…'}</div>
+          {percent !== undefined && <div className="text-sm text-text-muted tabular-nums">{percent}%</div>}
+        </div>
+        {percent !== undefined && <ProgressLine percent={percent} label="Files written" />}
         {branch && <div className="text-sm text-text-subtle font-mono truncate">{branch}</div>}
         {log && (
           <pre className="m-0 max-h-60 overflow-hidden rounded-md bg-surface-2 border-[0.5px] border-border px-2.5 py-2 text-xs font-mono text-text-muted whitespace-pre-wrap break-all">{log}</pre>
+        )}
+        {running && (
+          <div className="flex justify-end">
+            <LinkBtn onClick={cancel} disabled={cancelling}>{setup ? 'Skip the setup' : 'Cancel'}</LinkBtn>
+          </div>
         )}
       </>
     )

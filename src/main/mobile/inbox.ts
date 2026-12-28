@@ -12,7 +12,8 @@ import {
   type Tab,
   type TabStatusValue,
   type Task,
-  type TaskLanding
+  type TaskLanding,
+  type TaskWorktreeState
 } from '../../shared/types'
 import { findStreamOfTask, taskTabs } from '../../shared/streams'
 import { childProgress, delegationTree, waitingOnChildren, type DelegationTree } from '../../shared/delegation'
@@ -34,6 +35,7 @@ import type {
   InboxStreamRun as MobileInboxStreamRun,
   InboxTab as MobileInboxTab,
   InboxTask as MobileInboxTask,
+  InboxTaskWorktree as WireWorktree,
   InboxMove as MobileMove,
   InboxSecretRequest as MobileSecretRequest,
   InboxAgent as MobileInboxAgent
@@ -156,10 +158,29 @@ export function wireLanding(landing: TaskLanding): WireLanding {
   return out
 }
 
+/** Coarse on purpose: every change is an inbox sent to every phone. */
+const WORKTREE_PERCENT_STEP = 5
+const WORKTREE_ERROR_LIMIT = 1000
+
+/** Where making a task's worktree is, as the phone gets it (SPEC.md §8.37); nothing once it can start or was cancelled. */
+export function wireWorktree(state: TaskWorktreeState | undefined): WireWorktree | undefined {
+  if (state?.phase === 'creating' || state?.phase === 'setup') {
+    const out: WireWorktree = { state: state.phase }
+    if (state.phase === 'creating' && state.percent !== undefined) out.percent = Math.floor(state.percent / WORKTREE_PERCENT_STEP) * WORKTREE_PERCENT_STEP
+    if (state.cancelling) out.cancelling = true
+    return out
+  }
+  if (state?.phase === 'failed' && !state.cancelled) return { state: 'failed', error: state.error.slice(0, WORKTREE_ERROR_LIMIT) }
+  return undefined
+}
+
+/** What making each task's worktree is at (§8.37), by task id. */
+export type TaskWorktreeLookup = (taskId: string) => TaskWorktreeState | undefined
+
 /** Each task's lines added and removed (§4.4 `diff`), by task id. */
 export type TaskDiffLookup = (taskId: string) => GitDiffSummary | undefined
 
-function buildTask(stream: Stream, task: Task, lookup: InboxTabLookup, now: number, diffs: TaskDiffLookup, tree: DelegationTree): MobileInboxTask {
+function buildTask(stream: Stream, task: Task, lookup: InboxTabLookup, now: number, diffs: TaskDiffLookup, worktrees: TaskWorktreeLookup, tree: DelegationTree): MobileInboxTask {
   const out: Omit<MobileInboxTask, 'tabs'> = {
     id: task.id,
     name: task.name,
@@ -197,6 +218,8 @@ function buildTask(stream: Stream, task: Task, lookup: InboxTabLookup, now: numb
     if (task.draft.autopilot) out.draft.autopilot = true
     if (task.proposedBy) out.draft.proposedBy = task.proposedBy.name
   }
+  const worktree = wireWorktree(worktrees(task.id))
+  if (worktree) out.worktree = worktree
   const tabs = taskTabs(task)
     .filter(isMobileTab)
     .map((tab) => buildTab(tab, lookup))
@@ -283,7 +306,7 @@ export function isVisibleOnMobile(project: Project): boolean {
  * Archived streams and tasks live outside `project.streams` (`archive/<id>.json`),
  * so only open ones are ever sent.
  */
-function buildProject(project: Project, lookup: InboxTabLookup, now: number, missingFolder: boolean, runs: StreamRunLookup, diffs: TaskDiffLookup, moving: boolean): MobileInboxProject {
+function buildProject(project: Project, lookup: InboxTabLookup, now: number, missingFolder: boolean, runs: StreamRunLookup, diffs: TaskDiffLookup, worktrees: TaskWorktreeLookup, moving: boolean): MobileInboxProject {
   const lastStream = project.streams.find((stream) => stream.id === project.lastStreamId)
   const queue = buildQueue(project)
   const schedules = buildSchedules(project)
@@ -296,7 +319,7 @@ function buildProject(project: Project, lookup: InboxTabLookup, now: number, mis
     streams: project.streams.map((stream) => buildStream(project, stream, runs)),
     ...(project.lastUsedAt !== undefined ? { lastUsedAt: project.lastUsedAt } : {}),
     ...(lastStream ? { lastStreamId: lastStream.id } : {}),
-    tasks: project.streams.flatMap((stream) => stream.tasks.map((task) => buildTask(stream, task, lookup, now, diffs, tree))),
+    tasks: project.streams.flatMap((stream) => stream.tasks.map((task) => buildTask(stream, task, lookup, now, diffs, worktrees, tree))),
     ...(queue.length > 0 ? { queue } : {}),
     ...(schedules.length > 0 ? { schedules } : {}),
     ...(missingFolder ? { missingFolder: true as const } : {}),
@@ -380,13 +403,15 @@ export function buildInbox(
   /** The agents `task.new` can start (§4.4 `agents`). */
   agents: readonly MobileInboxAgent[] = [],
   /** The Inbox's folders (§8.35), already cut to what the phone may see (`mobileFolders`). */
-  folders: readonly MobileInboxFolder[] = []
+  folders: readonly MobileInboxFolder[] = [],
+  /** Tasks' worktrees being made (§8.37 `worktree`). */
+  worktrees: TaskWorktreeLookup = () => undefined
 ): MobileInbox {
   const visible = orderedProjects(data).filter(isVisibleOnMobile)
   const inbox: MobileInbox = {
     desktop: { id: desktop.id, name: desktop.name },
     generatedAt: now,
-    projects: visible.map((project) => buildProject(project, lookup, now, missingFolders.has(project.id), runs, diffs, moves.moving.has(project.id)))
+    projects: visible.map((project) => buildProject(project, lookup, now, missingFolders.has(project.id), runs, diffs, worktrees, moves.moving.has(project.id)))
   }
   const pinned = buildPinned(data, visible)
   if (pinned.length > 0) inbox.pinned = pinned

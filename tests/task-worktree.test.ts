@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { execFileSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
@@ -128,6 +128,63 @@ describe('TaskWorktreeManager', () => {
     expect(git(workspace!.worktreePath, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'release'))
     expect(states.size).toBe(0)
   })
+
+  /** Resolves once the task's state is what `probe` wants. */
+  async function untilState(taskId: string, probe: (state: TaskWorktreeState | undefined) => boolean): Promise<void> {
+    await vi.waitFor(() => { if (!probe(states.get(taskId))) throw new Error(`state ${JSON.stringify(states.get(taskId))}`) }, { timeout: 30_000, interval: 20 })
+  }
+
+  function hangingHook(): string {
+    const started = path.join(repo, 'hook-started')
+    fs.writeFileSync(path.join(repo, '.git', 'hooks', 'post-checkout'), `#!/bin/sh\ntouch '${started}'\nsleep 60\n`, { mode: 0o755 })
+    return started
+  }
+
+  const isThere = (file: string) => vi.waitFor(() => { if (!fs.existsSync(file)) throw new Error(`no ${file}`) }, { timeout: 30_000, interval: 20 })
+
+  it.skipIf(process.platform === 'win32')('cancels the worktree being made, and makes it on a retry', async () => {
+    setProjects([project([fixtureTask({ id: 't1', name: 'Slow one', tabs: { left: [tab('a')] } })])])
+    const started = hangingHook()
+    const making = manager.ensureTaskWorktree('p1', 't1')
+    await isThere(started)
+    expect(manager.cancel('t1')).toBe(true)
+    expect(states.get('t1')).toMatchObject({ phase: 'creating', cancelling: true })
+
+    expect(await making).toEqual({ status: 'failed', error: 'Cancelled', cancelled: true })
+    expect(states.get('t1')).toEqual({ phase: 'failed', error: 'Cancelled', cancelled: true })
+    expect(taskOf('t1')?.workspace).toBeUndefined()
+    expect(branches(repo)).not.toContain('release--slow-one')
+    expect(manager.cancel('t1')).toBe(false)
+
+    fs.rmSync(path.join(repo, '.git', 'hooks', 'post-checkout'))
+    expect(await manager.ensureTaskWorktree('p1', 't1')).toMatchObject({ status: 'ready', workspace: { branchName: 'release--slow-one' } })
+  }, 60_000)
+
+  it.skipIf(process.platform === 'win32')('cancels when the task is closed meanwhile', async () => {
+    setProjects([project([fixtureTask({ id: 't1', name: 'Closed', tabs: { left: [tab('a')] } })])])
+    const started = hangingHook()
+    const making = manager.ensureTaskWorktree('p1', 't1')
+    await isThere(started)
+    store.commit({ ...store.peek(), projects: [project([])] })
+    expect(await making).toMatchObject({ status: 'failed' })
+    expect(states.has('t1')).toBe(false)
+    expect(branches(repo)).not.toContain('release--closed')
+  }, 60_000)
+
+  it.skipIf(process.platform === 'win32')('stops a running setup and keeps the worktree', async () => {
+    autoSetup = true
+    writeConfig(streamWorkspace.worktreePath, { setup: ['touch began; sleep 60', 'touch never'] })
+    setProjects([project([fixtureTask({ id: 't1', name: 'Long setup', tabs: { left: [tab('a')] } })])])
+    const making = manager.ensureTaskWorktree('p1', 't1')
+    const worktree = path.join(repo, '.worktrees', 'release--long-setup')
+    await isThere(path.join(worktree, 'began'))
+    await untilState('t1', state => state?.phase === 'setup')
+    manager.cancel('t1')
+    expect(await making).toMatchObject({ status: 'ready', setupError: 'The setup was stopped' })
+    expect(states.get('t1')).toMatchObject({ phase: 'setup-failed' })
+    expect(taskOf('t1')?.workspace?.branchName).toBe('release--long-setup')
+    expect(fs.existsSync(path.join(worktree, 'never'))).toBe(false)
+  }, 60_000)
 
   it('makes one worktree for concurrent requests', async () => {
     setProjects([project([fixtureTask({ id: 't1', name: 'Once', tabs: { left: [tab('a')] } })])])

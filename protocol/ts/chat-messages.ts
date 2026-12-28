@@ -228,6 +228,13 @@ export const TASK_DRAFT_PROMPT_LIMIT = 20000
 
 export interface TaskDraftStartParams { taskId: string; prompt: string }
 
+/** Stops making a task's worktree, or its setup (SPEC.md §8.37). Its result is `{}`. */
+export const TASK_WORKTREE_CANCEL_OP = 'task.worktree.cancel'
+/** The handshake feature (§8.1) a desktop lists when it sends `worktree` (§4.4) and answers `task.worktree.cancel`. */
+export const TASK_WORKTREE_FEATURE = 'task.worktree'
+
+export interface TaskWorktreeCancelParams { taskId: string }
+
 /**
  * Project secrets (SPEC.md §8.32): the named values and files a project's host
  * gives every task of the project. The phone edits them write-only: names,
@@ -1843,6 +1850,11 @@ export function parseTaskLanding(value: unknown): TaskLanding {
 export function parseTaskLandParams(params: unknown): TaskLandParams {
   const o = obj(params, 'params')
   return { taskId: str(o, 'taskId'), action: oneOf(o, 'action', TASK_LAND_ACTIONS) }
+}
+
+/** `task.worktree.cancel` params (the desktop's side). */
+export function parseTaskWorktreeCancelParams(params: unknown): TaskWorktreeCancelParams {
+  return { taskId: str(obj(params, 'params'), 'taskId') }
 }
 
 /** `task.draft.start` params (the desktop's side): an empty or overlong prompt is malformed. */

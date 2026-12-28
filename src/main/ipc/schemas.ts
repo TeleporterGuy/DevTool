@@ -4,7 +4,7 @@ import type {
   SshConfig,
   TunnelConfig,
   WindowViewState,
-  WorkspaceCreateRequest,
+  WorkspaceCreateCancelRequest, WorkspaceCreateRequest,
   WorkspaceDeleteRequest,
   WorkspaceListBranchesRequest,
   WorkspaceRestoreRequest
@@ -144,8 +144,14 @@ export const workspaceListBranchesRequest = v.object(workspaceTarget) as Validat
 export const workspaceCreateRequest = v.object({
   ...workspaceTarget,
   name: v.string({ nonEmpty: true }),
-  baseBranch: v.string({ nonEmpty: true })
+  baseBranch: v.string({ nonEmpty: true }),
+  requestId: optSafeId
 }) as Validator<WorkspaceCreateRequest>
+
+export const workspaceCreateCancelRequest = v.object({
+  projectId: optSafeId,
+  requestId: safeId
+}) as Validator<WorkspaceCreateCancelRequest>
 
 export const workspaceDeleteRequest = v.object({
   ...workspaceTarget,

@@ -662,6 +662,60 @@ public struct InboxTaskDiff: Codable, Sendable, Equatable, Hashable {
     }
 }
 
+/// Where making a task's worktree is (§8.37).
+public struct InboxTaskWorktree: Codable, Sendable, Equatable {
+    public enum State: Sendable, Equatable {
+        case creating, setup, failed
+        case unknown(String)
+    }
+
+    /// The wire's `state`; a newer desktop's is kept.
+    public var rawState: String
+    /// How much of the files git has written, once it says.
+    public var percent: Int?
+    /// A cancel is on its way.
+    public var cancelling: Bool
+    /// Git's reason, when it couldn't.
+    public var error: String?
+
+    enum CodingKeys: String, CodingKey { case rawState = "state", percent, cancelling, error }
+
+    public init(state: String, percent: Int? = nil, cancelling: Bool = false, error: String? = nil) {
+        rawState = state
+        self.percent = percent
+        self.cancelling = cancelling
+        self.error = error
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        rawState = try c.decode(String.self, forKey: .rawState)
+        percent = (try? c.decodeIfPresent(Int.self, forKey: .percent)) ?? nil
+        cancelling = (try? c.decodeIfPresent(Bool.self, forKey: .cancelling)) == true
+        error = (try? c.decodeIfPresent(String.self, forKey: .error)) ?? nil
+    }
+
+    public var state: State {
+        switch rawState {
+        case "creating": .creating
+        case "setup": .setup
+        case "failed": .failed
+        default: .unknown(rawState)
+        }
+    }
+
+    /// The task's chat waits for it: the phone shows the progress instead.
+    public var isPreparing: Bool { state == .creating || state == .setup }
+
+    /// "Creating worktree · 40%": the row's line and the screen's title; nil when it isn't being made.
+    public var progressLine: String? {
+        guard isPreparing else { return nil }
+        if cancelling { return "Cancelling…" }
+        if state == .setup { return "Setting up worktree" }
+        return percent.map { "Creating worktree · \($0)%" } ?? "Creating worktree"
+    }
+}
+
 public struct InboxTask: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     public var name: String
@@ -712,6 +766,8 @@ public struct InboxTask: Codable, Sendable, Equatable, Identifiable {
     /// A draft an agent proposed (§8.31): its prompt isn't sent yet. The
     /// phone lists it under Drafts and opens it on the draft screen.
     public var draft: InboxTaskDraft?
+    /// Its worktree is being made, or couldn't be (§8.37).
+    public var worktree: InboxTaskWorktree?
     public var tabs: [InboxTab]
 
     public init(
@@ -726,8 +782,10 @@ public struct InboxTask: Codable, Sendable, Equatable, Identifiable {
         parentTaskId: String? = nil, children: InboxTaskChildren? = nil, waiting: Bool = false,
         draft: InboxTaskDraft? = nil,
         finished: InboxTaskFinished? = nil,
+        worktree: InboxTaskWorktree? = nil,
         tabs: [InboxTab]
     ) {
+        self.worktree = worktree
         self.finished = finished
         self.draft = draft
         self.parentTaskId = parentTaskId
@@ -778,6 +836,7 @@ public struct InboxTask: Codable, Sendable, Equatable, Identifiable {
         children = (try? c.decodeIfPresent(InboxTaskChildren.self, forKey: .children)) ?? nil
         waiting = (try? c.decodeIfPresent(Bool.self, forKey: .waiting)) == true
         draft = (try? c.decodeIfPresent(InboxTaskDraft.self, forKey: .draft)) ?? nil
+        worktree = (try? c.decodeIfPresent(InboxTaskWorktree.self, forKey: .worktree)) ?? nil
         tabs = try c.decodeIfPresent([InboxTab].self, forKey: .tabs) ?? []
         status = try c.decodeIfPresent(TabStatus.self, forKey: .status)
             ?? tabs.map(\.status).max(by: { $0.priority < $1.priority }) ?? .idle

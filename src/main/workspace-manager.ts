@@ -12,11 +12,41 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-/**
- * How long `git worktree add` may take. It writes every file of the repo: well
- * under a second as a rule, but far longer on a computer busy with other work.
- */
-export const WORKTREE_ADD_TIMEOUT_MS = 120_000
+/** Undoing a worktree that was not finished: the computer may be the busy one that made it slow. */
+const CLEANUP_TIMEOUT_MS = 60_000
+
+/** Files git writes at the same time in a new worktree, unless the repo or user sets `checkout.workers`. */
+const CHECKOUT_WORKERS = Math.min(os.availableParallelism(), 6)
+
+/** The user cancelled a worktree while git was making it: nothing of it is left. */
+export class WorktreeCancelledError extends Error {
+  constructor() {
+    super('Cancelled')
+    this.name = 'WorktreeCancelledError'
+  }
+}
+
+/** git's `Updating files:  34% (453/1330)`, with the latest one in `text`; null when it has none. */
+export function checkoutPercent(text: string): number | null {
+  const last = [...text.matchAll(/(\d{1,3})% \(\d+\/\d+\)/g)].at(-1)
+  return last ? Math.min(100, Number(last[1])) : null
+}
+
+/** stderr without git's progress lines, which would bury the reason of a failure. */
+function withoutProgress(stderr: string): string {
+  return stderr
+    .split(/[\r\n]+/)
+    .filter(line => line.trim() && !/^(Preparing worktree|Updating files:|Checking out files:)/.test(line))
+    .join('\n')
+}
+
+/** Watching a `git worktree add`, which takes as long as it takes. */
+export interface WorktreeAddOptions {
+  /** Aborted: git stops, what it made goes, and the call throws {@link WorktreeCancelledError}. */
+  signal?: AbortSignal
+  /** How much of the files git has written, 0 to 100. */
+  onProgress?: (percent: number) => void
+}
 
 function realpathOrSelf(target: string): string {
   try {
@@ -39,7 +69,7 @@ export function canonicalFilePath(target: string): string {
   }
 }
 
-export interface WorkspaceCreateOptions {
+export interface WorkspaceCreateOptions extends WorktreeAddOptions {
   /**
    * Checkout `.devtool/worktree.json` and its symlinked/copied files come
    * from. Defaults to the repo root (a stream worktree); a task worktree
@@ -48,6 +78,8 @@ export interface WorkspaceCreateOptions {
   setupSource?: string
   /** Setup's log lines and command output as they come (see `runWorktreeSetup`). */
   onSetupOutput?: (text: string) => void
+  /** Git is done and the setup starts. `signal` then stops the setup and keeps the worktree. */
+  onSetupStart?: () => void
 }
 
 export interface CreatedWorktree {
@@ -154,7 +186,8 @@ export class WorkspaceManager {
 
     // Validate branch name
     const valid = await this.runner.run(['check-ref-format', '--branch', name], { cwd: repoRoot, timeoutMs: 5000 })
-    if (valid.code !== 0) throw new Error(`Invalid branch name: "${name}"`)
+    // git reads `@{-1}` as the branch checked out before: the name would stand for another branch, which the cleanup below would delete.
+    if (valid.code !== 0 || valid.stdout.trim() !== name) throw new Error(`Invalid branch name: "${name}"`)
 
     const worktreePath = path.join(repoRoot, '.worktrees', name)
 
@@ -164,15 +197,17 @@ export class WorkspaceManager {
     if (await this.branchExists(repoRoot, name)) throw new Error(`Branch "${name}" already exists`)
 
     // Create worktree with new branch
-    const failed = await this.addWorktree(repoRoot, worktreePath, ['-b', name, baseBranch])
-    if (failed) {
-      if (failed.includes('already exists')) {
-        throw new Error(`Branch "${name}" already exists`)
-      }
+    try {
+      await this.addWorktree(repoRoot, worktreePath, ['-b', name, baseBranch], options)
+    } catch (err) {
+      const reason = errorText(err)
+      if (reason.includes('already exists')) throw new Error(`Branch "${name}" already exists`, { cause: err })
       // git makes the branch before it writes the files, and leaves it behind when that stops.
-      await this.runner.run(['branch', '-D', name], { cwd: repoRoot, timeoutMs: 5000 })
-      throw new Error(`Failed to create workspace: ${failed}`)
+      await this.runner.run(['branch', '-D', name], { cwd: repoRoot, timeoutMs: CLEANUP_TIMEOUT_MS })
+      if (err instanceof WorktreeCancelledError) throw err
+      throw new Error(`Failed to create workspace: ${reason}`, { cause: err })
     }
+    options.onSetupStart?.()
 
     // Compute relative project path
     const rel = path.relative(repoRoot, canonicalFilePath(projectDir))
@@ -182,7 +217,8 @@ export class WorkspaceManager {
       sourceRoot: options.setupSource ?? repoRoot,
       worktreeRoot,
       branch: name,
-      onOutput: options.onSetupOutput
+      onOutput: options.onSetupOutput,
+      signal: options.signal
     })
 
     return {
@@ -221,7 +257,7 @@ export class WorkspaceManager {
    * The repo's worktree setup on an existing worktree. Idempotent, so after
    * {@link approveSetup} this runs the commands a `needs-approval` result held back.
    */
-  runSetup(request: { sourceRoot: string; worktreeRoot: string; branch: string; onOutput?: (text: string) => void }): Promise<WorktreeSetupResult> {
+  runSetup(request: { sourceRoot: string; worktreeRoot: string; branch: string; onOutput?: (text: string) => void; signal?: AbortSignal }): Promise<WorktreeSetupResult> {
     return runWorktreeSetup({ ...request, runner: this.runner, approvals: this.approvals })
   }
 
@@ -264,23 +300,40 @@ export class WorkspaceManager {
   }
 
   /**
-   * `git worktree add <dest> <args>`: null when it worked, else the reason. A
-   * half-written worktree is removed again, never a folder that was there before.
+   * `git worktree add <dest> <args>`, with no time limit: it writes every file
+   * of the repo, well under a second as a rule but minutes on a busy computer.
+   * Throws git's reason, or {@link WorktreeCancelledError}; a half-written
+   * worktree is removed first, never a folder that was there before.
    */
-  private async addWorktree(repoRoot: string, dest: string, args: string[]): Promise<string | null> {
+  private async addWorktree(repoRoot: string, dest: string, args: string[], { signal, onProgress }: WorktreeAddOptions): Promise<void> {
     const existed = fs.existsSync(dest)
-    // Quiet: git's progress lines would otherwise bury the reason of a failure.
-    const added = await this.runner.run(['worktree', 'add', '--quiet', dest, ...args], { cwd: repoRoot, timeoutMs: WORKTREE_ADD_TIMEOUT_MS })
-    if (added.code === 0) return null
-    const reason = added.failure === 'timeout'
-      ? `git did not finish within ${WORKTREE_ADD_TIMEOUT_MS / 1000} seconds. The computer may be busy; try again in a moment.`
-      : new GitError(['worktree', 'add'], added).message
-    // "already exists": another call got there first, and the folder is its worktree.
-    if (!existed && !reason.includes('already exists') && fs.existsSync(dest)) {
-      await this.runner.run(['worktree', 'remove', '--force', dest], { cwd: repoRoot, timeoutMs: 30_000 })
+    const configured = await this.runner.run(['config', '--get', 'checkout.workers'], { cwd: repoRoot, timeoutMs: 5000 })
+    const workers = configured.code === 0 ? [] : ['-c', `checkout.workers=${CHECKOUT_WORKERS}`]
+    let percent = -1
+    const added = await this.runner.run([...workers, 'worktree', 'add', dest, ...args], {
+      cwd: repoRoot,
+      timeoutMs: null,
+      signal,
+      // Git holds its progress back for two seconds otherwise.
+      env: { GIT_PROGRESS_DELAY: '0' },
+      onStderr: (text) => {
+        const now = checkoutPercent(text)
+        if (now === null || now === percent) return
+        percent = now
+        onProgress?.(now)
+      }
+    })
+    if (added.code === 0) return
+    const cancelled = added.failure === 'cancelled'
+    const reason = new GitError(['worktree', 'add'], { ...added, stderr: withoutProgress(added.stderr) }).message
+    // "already": another call got there first, and the folder is its worktree.
+    if (!existed && (cancelled || !/already (exists|registered)/.test(reason))) {
+      // Twice: git keeps a worktree locked until it is complete.
+      await this.runner.run(['worktree', 'remove', '--force', '--force', dest], { cwd: repoRoot, timeoutMs: CLEANUP_TIMEOUT_MS })
       await fs.promises.rm(dest, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => undefined)
     }
-    return reason
+    if (cancelled) throw new WorktreeCancelledError()
+    throw new Error(reason)
   }
 
   /**
@@ -288,7 +341,7 @@ export class WorkspaceManager {
    * <path> <branch>` (no `-b`). A worktree still registered at `worktreePath` is
    * reused as is. `branch-missing` when the branch is gone (discarded on close).
    */
-  async restore(projectDir: string, worktreePath: string, branchName: string): Promise<WorkspaceRestoreResult> {
+  async restore(projectDir: string, worktreePath: string, branchName: string, options: WorktreeAddOptions = {}): Promise<WorkspaceRestoreResult> {
     const repoRoot = await this.getRepoRoot(projectDir)
     const rel = path.relative(repoRoot, canonicalFilePath(projectDir)).split(path.sep).join('/')
     const registered = await this.listWorktreePaths(repoRoot)
@@ -301,8 +354,12 @@ export class WorkspaceManager {
     if (fs.existsSync(dest)) throw new Error(`Cannot restore the worktree: "${dest}" already exists`)
     // Metadata of a worktree whose folder is gone would block the add.
     await this.runner.run(['worktree', 'prune'], { cwd: repoRoot, timeoutMs: 5000 })
-    const failed = await this.addWorktree(repoRoot, dest, [branchName])
-    if (failed) throw new Error(`Failed to restore the worktree: ${failed}`)
+    try {
+      await this.addWorktree(repoRoot, dest, [branchName], options)
+    } catch (err) {
+      if (err instanceof WorktreeCancelledError) throw err
+      throw new Error(`Failed to restore the worktree: ${errorText(err)}`, { cause: err })
+    }
     return { status: 'ok', worktreePath: canonicalFilePath(dest), branchName, relativeProjectPath: rel }
   }
 

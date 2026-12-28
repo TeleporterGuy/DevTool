@@ -22,7 +22,7 @@ import type {
   TaskRemoval,
   TunnelConfig,
   TunnelState,
-  WorkspaceCreateRequest,
+  WorkspaceCreateCancelRequest, WorkspaceCreateProgress, WorkspaceCreateRequest,
   WorkspaceCreateResult,
   WorkspaceDeleteRequest,
   WorkspaceDeleteResult,
@@ -599,6 +599,14 @@ const api = {
   /** `setupError`: the worktree exists, but the repo's `.devtool/worktree.json` setup failed. */
   workspaceCreate: (request: WorkspaceCreateRequest): Promise<WorkspaceCreateResult> =>
     ipcRenderer.invoke('workspace-create', request),
+  /** Stops the create named by its `requestId`, which then rejects, or answers when git was done already. */
+  workspaceCreateCancel: (request: WorkspaceCreateCancelRequest): Promise<void> =>
+    ipcRenderer.invoke('workspace-create-cancel', request),
+  onWorkspaceCreateProgress: (callback: (requestId: string, progress: WorkspaceCreateProgress) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, requestId: string, progress: WorkspaceCreateProgress) => callback(requestId, progress)
+    ipcRenderer.on('workspace-create-progress', handler)
+    return () => ipcRenderer.removeListener('workspace-create-progress', handler)
+  },
   workspaceDelete: (request: WorkspaceDeleteRequest): Promise<WorkspaceDeleteResult> =>
     ipcRenderer.invoke('workspace-delete', request),
   /** An archived stream's worktree back from its branch (`branch-missing` when it was discarded). */
@@ -611,6 +619,8 @@ const api = {
   /** Answer a task's setup approval: run the commands (approving this config) or skip them. */
   taskWorktreeDecide: (taskId: string, decision: WorktreeSetupDecision): Promise<TaskWorktreeResult> =>
     ipcRenderer.invoke('task-worktree-decide', taskId, decision),
+  /** Stops the task's worktree being made (it and its branch go) or its setup (the worktree stays). */
+  taskWorktreeCancel: (taskId: string): Promise<boolean> => ipcRenderer.invoke('task-worktree-cancel', taskId),
   taskWorktreeDismiss: (taskId: string): Promise<void> => ipcRenderer.invoke('task-worktree-dismiss', taskId),
   /** Answer a task's `setup-offer`: add DevTool's suggested worktree setup, or stop offering it for the repo. */
   taskWorktreeSetupOffer: (taskId: string, answer: WorktreeSetupOfferAnswer): Promise<void> =>
