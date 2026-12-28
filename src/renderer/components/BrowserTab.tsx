@@ -6,6 +6,7 @@ import { BLANK_BROWSER_URL, normalizeBrowserUrl } from '../browserUrl'
 import { formatShortcutForApp } from '../../shared/shortcut-label'
 import LinkContextMenu, { type LinkMenuState } from './LinkContextMenu'
 import { useServerStatus } from '../serversState'
+import { projectSnapshot } from './projectSnapshot'
 import { ShareArtifact } from './ShareArtifact'
 import { addSelection, selectionFromMessage } from './artifactSelections'
 import { isLocalArtifact, isProjectPreview, STANDALONE_PARTITION, ARTIFACT_COPY_PARTITION, ARTIFACT_PARTITION, artifactPreviewKey, artifactPreviewUrl, isArtifactPreviewUrl, type ArtifactPreviewFile } from '../../shared/artifact-preview'
@@ -382,11 +383,14 @@ export default function BrowserTab({ tabId, visible, initialUrl, projectId, task
             spellCheck={false}
           />
         </div>
-        {artifactProp && webviewMounted && !loadError && (!local || url === artifactProp.url) && (
+        {artifactProp && (
           <button type="button" className={toolbarBtn} onClick={() => setSharing(true)}>Share</button>
         )}
         {artifactProp && sharing && visible && <ShareArtifact
+          key={artifactProp.url}
           artifact={artifactProp}
+          ready={webviewMounted && !loading && !loadError && (!!artifact && !local || url === artifactProp.url)}
+          snapshot={() => projectSnapshot(webviewRef.current, artifactProp.url)}
           capture={async () => {
             const view = webviewRef.current
             if (!view) throw new Error('Wait for the preview to load.')

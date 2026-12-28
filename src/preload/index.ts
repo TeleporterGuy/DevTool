@@ -355,7 +355,7 @@ const api = {
   artifactPublisher: (source?: string): Promise<PublishingStatus> => ipcRenderer.invoke('artifact-publisher', source),
   artifactRedeem: (source: string | undefined, origin: string, code: string): Promise<PublishingStatus> =>
     ipcRenderer.invoke('artifact-redeem', source, origin, code),
-  artifactPublish: (source: string, options: { origin: string; title: string; mode: ShareMode; choices: string[]; image?: string }): Promise<PublishingStatus> =>
+  artifactPublish: (source: string, options: { origin: string; title: string; mode: ShareMode; choices: string[]; image?: string; projectHtml?: string }): Promise<PublishingStatus> =>
     ipcRenderer.invoke('artifact-publish', source, options),
   artifactResponses: (source: string, url: string): Promise<ArtifactFeedback[]> => ipcRenderer.invoke('artifact-responses', source, url),
   artifactRevoke: (source: string, url: string): Promise<PublishingStatus> => ipcRenderer.invoke('artifact-revoke', source, url),
