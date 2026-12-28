@@ -36,7 +36,7 @@ import { HoverCard, useHoverCard } from './GraphHoverCard'
 import DeskFolderHead from './DeskFolderHead'
 import DeskRowCard from './DeskRowCard'
 import DeskPlant from './DeskPlant'
-import { newlyNeedsYou, playRaisedHand, playWorkingAgent, setOpenTasks, setWhimsyEnabled } from './whimsy'
+import { MAX_SURFERS, newlyNeedsYou, playRaisedHand, playSurfers, playWorkingAgent, setOpenTasks, setWhimsyEnabled } from './whimsy'
 import { isTaskJumpKey, jumpDigit } from '../../hooks/useMetaHeld'
 
 export const DESK_DEFAULT_WIDTH = 420
@@ -97,7 +97,7 @@ function ProjectGroupHead({ project, count, theme, showTile, onScope }: { projec
   )
 }
 
-/** How often one working agent's logo moves. */
+/** How often one working agent's logo moves, and the Working tab's icon plays. */
 const FIDGET_MS = 4_000
 
 /** The column's part of the playful animations: what is open, who newly needs you, and the agents' fidgeting. */
@@ -126,6 +126,24 @@ function useDeskWhimsy(on: boolean, list: React.RefObject<HTMLDivElement | null>
     const id = window.setInterval(() => playWorkingAgent(list.current, turn++), FIDGET_MS)
     return () => window.clearInterval(id)
   }, [on, anyWorking, list])
+}
+
+/** The Working tab's icon: green while tasks work, a ball for each rolling over its line now and then. */
+function WorkingIcon({ working, whimsy }: { working: number; whimsy: boolean }): React.ReactElement {
+  const ref = useRef<SVGSVGElement>(null)
+  const count = useRef(working)
+  useEffect(() => { count.current = working }, [working])
+  const play = whimsy && working > 0
+  useEffect(() => {
+    if (!play) return
+    const id = window.setInterval(() => playSurfers(ref.current, count.current), FIDGET_MS)
+    return () => window.clearInterval(id)
+  }, [play])
+  return (
+    <Activity ref={ref} size={14} className={`shrink-0 overflow-visible ${working > 0 ? 'text-running' : ''}`} aria-hidden="true">
+      {Array.from({ length: MAX_SURFERS }, (_, i) => <circle key={i} r={2.7} fill="currentColor" stroke="none" opacity={0} />)}
+    </Activity>
+  )
 }
 
 /** A task a snooze applies to. */
@@ -797,7 +815,9 @@ export default function DeskColumn({
                 onClick={() => updateDesk({ tab: id })}
                 data-testid={`desk-tab-${id}`}
               >
-                <Icon size={14} className="shrink-0" aria-hidden="true" />
+                {id === 'working'
+                  ? <WorkingIcon working={count ?? 0} whimsy={whimsy} />
+                  : <Icon size={14} className="shrink-0" aria-hidden="true" />}
                 {active && label}
                 {count ? <span className={`tabular-nums text-xs ${id === 'inbox' ? 'font-semibold text-answered' : 'font-medium'}`}>{count}</span> : null}
               </button>

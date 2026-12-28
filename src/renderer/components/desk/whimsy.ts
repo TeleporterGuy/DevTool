@@ -127,6 +127,38 @@ export function playWorkingAgent(list: HTMLElement | null, turn: number): void {
   icon.animate(move.frames, { duration: move.duration, easing: 'ease-in-out' })
 }
 
+// --- The Working tab's icon: a ball per working task rolls over its line.
+
+/** Balls drawn in the icon; more would hide the line at its size. */
+export const MAX_SURFERS = 3
+const SURF_MS = 1050
+const SURF_GAP_MS = 300
+const SURF_STEPS = 40
+
+/** `icon` is the Working tab's svg: its line, then `MAX_SURFERS` hidden circles. */
+export function playSurfers(icon: SVGSVGElement | null, working: number): void {
+  const line = icon?.querySelector('path')
+  const balls = [...icon?.querySelectorAll('circle') ?? []].slice(0, working)
+  if (!line || balls.length === 0 || !canPlay()) return
+  const length = line.getTotalLength()
+  const frames = Array.from({ length: SURF_STEPS + 1 }, (_, step): Keyframe => {
+    const along = step / SURF_STEPS
+    // The icon's line is drawn right to left; the balls go left to right.
+    const { x, y } = line.getPointAtLength(length * (1 - along))
+    return {
+      transform: `translate(${x}px, ${y}px)`,
+      opacity: step === 0 || step === SURF_STEPS ? 0 : 1,
+      // Slow up the peak, fast down the other side.
+      offset: along < 0.4 ? along * 1.4 : 0.56 + (along - 0.4) * 0.44 / 0.6
+    }
+  })
+  balls.forEach((ball, i) => ball.animate(frames, { duration: SURF_MS, delay: SURF_GAP_MS * i }))
+  line.animate(
+    [{ opacity: 1 }, { opacity: 0.4, offset: 0.12 }, { opacity: 0.4, offset: 0.85 }, { opacity: 1 }],
+    { duration: SURF_MS + SURF_GAP_MS * (balls.length - 1) }
+  )
+}
+
 // --- An agent marks its task finished: the check draws itself and hops.
 
 const LOADED_AT = Date.now()

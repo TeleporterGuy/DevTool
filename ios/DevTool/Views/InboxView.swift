@@ -1039,7 +1039,7 @@ struct FoldedGroupRow: View {
     private var icon: some View {
         switch kind {
         case .working:
-            Image(systemName: "waveform.path.ecg").font(.footnote.weight(.medium)).foregroundStyle(.green)
+            WorkingIcon(working: entries.count)
         case .snoozed:
             Image(systemName: "clock").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
         }

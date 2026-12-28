@@ -3,7 +3,7 @@ import React from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import DeskPlant, { MAX_LEAVES } from '../src/renderer/components/desk/DeskPlant'
-import { expectStamp, newlyNeedsYou, playFinished, playPaperPlane, playRaisedHand, setOpenTasks, setWhimsyEnabled, stampLeavingRow } from '../src/renderer/components/desk/whimsy'
+import { expectStamp, newlyNeedsYou, playFinished, playPaperPlane, playRaisedHand, playSurfers, setOpenTasks, setWhimsyEnabled, stampLeavingRow } from '../src/renderer/components/desk/whimsy'
 
 void React
 
@@ -114,6 +114,22 @@ it('plays nothing when switched off or when the system reduces motion', () => {
   play()
   expect(animate).not.toHaveBeenCalled()
   expect(document.querySelector('[data-whimsy]')).toBeNull()
+})
+
+it('rolls a ball over the Working icon for each working task, up to three', () => {
+  document.body.innerHTML = '<svg><path/><circle/><circle/><circle/></svg>'
+  const icon = document.querySelector('svg')!
+  Object.assign(icon.querySelector('path')!, { getTotalLength: () => 10, getPointAtLength: (x: number) => ({ x, y: 0 }) })
+  // The balls and the line.
+  for (const [working, calls] of [[0, 0], [1, 2], [3, 4], [9, 4]] as const) {
+    animate.mockClear()
+    playSurfers(icon, working)
+    expect(animate).toHaveBeenCalledTimes(calls)
+  }
+  animate.mockClear()
+  setWhimsyEnabled(false)
+  playSurfers(icon, 3)
+  expect(animate).not.toHaveBeenCalled()
 })
 
 it('grows a leaf for each task done today, up to a full plant', () => {
