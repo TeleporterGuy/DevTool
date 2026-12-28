@@ -484,7 +484,7 @@ struct InboxView: View {
                     Button {
                         snoozing = entry
                     } label: {
-                        Label("Snooze", systemImage: "moon.zzz")
+                        Label("Snooze", systemImage: "clock")
                     }
                     .tint(.indigo)
                 }
@@ -597,7 +597,7 @@ struct TriageMenuItems: View {
                 Button(preset.menuTitle) { run(preset.action) }
             }
         } label: {
-            Label("Snooze", systemImage: "moon.zzz")
+            Label("Snooze", systemImage: "clock")
         }
     }
 
@@ -1002,8 +1002,9 @@ struct FoldedGroupRow: View {
             withAnimation { expanded.toggle() }
         } label: {
             HStack(spacing: 10) {
+                // The desktop Inbox tabs' icons.
                 icon
-                    .frame(width: 14)
+                    .frame(width: 18)
                 if kind == .working {
                     VStack(alignment: .leading, spacing: 1) {
                         titleLine
@@ -1038,9 +1039,9 @@ struct FoldedGroupRow: View {
     private var icon: some View {
         switch kind {
         case .working:
-            Circle().fill(Color.green).frame(width: 8, height: 8)
+            Image(systemName: "waveform.path.ecg").font(.footnote.weight(.medium)).foregroundStyle(.green)
         case .snoozed:
-            Image(systemName: "moon.zzz").font(.footnote).foregroundStyle(.secondary)
+            Image(systemName: "clock").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
         }
     }
 }

@@ -417,7 +417,7 @@ struct TaskInfoSheet: View {
                             Button(preset.menuTitle) { triage(preset.action) }
                         }
                     } label: {
-                        Label("Snooze", systemImage: "moon.zzz")
+                        Label("Snooze", systemImage: "clock")
                     }
                     .disabled(offline)
                 }

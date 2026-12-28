@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { confirmAction } from '../../confirmAction'
-import { CheckCheck, ChevronDown, FolderPlus, Folders, Inbox, List, Search, X } from 'lucide-react'
+import { Activity, Check, CheckCheck, ChevronDown, Clock, FolderPlus, Folders, Inbox, List, Search, X, type LucideIcon } from 'lucide-react'
 import type { DeskScope, DeskTab, Project, TaskFolder } from '../../../shared/types'
 import { autopilotLanded } from '../../../shared/autopilot'
 import { useApp } from '../../context/AppContext'
@@ -52,11 +52,11 @@ function useWindowWidth(): number {
   return w
 }
 
-const TABS: ReadonlyArray<{ id: DeskTab; label: string }> = [
-  { id: 'inbox', label: 'Inbox' },
-  { id: 'working', label: 'Working' },
-  { id: 'snoozed', label: 'Snoozed' },
-  { id: 'done', label: 'Done' }
+const TABS: ReadonlyArray<{ id: DeskTab; label: string; icon: LucideIcon }> = [
+  { id: 'inbox', label: 'Inbox', icon: Inbox },
+  { id: 'working', label: 'Working', icon: Activity },
+  { id: 'snoozed', label: 'Snoozed', icon: Clock },
+  { id: 'done', label: 'Done', icon: Check }
 ]
 
 /** A key the row shortcuts must not steal: typing in a field, the terminal, an editor. */
@@ -775,30 +775,31 @@ export default function DeskColumn({
             onClear={clearChecked}
           />
         ) : <div className="flex items-center">
-          {/* All four tabs with their counts must fit the narrowest column (340), so spacing and type only grow once there is room. */}
-          <div className="flex min-w-0 gap-0.5 items-center p-0.5 rounded-lg bg-sel overflow-x-auto [scrollbar-width:none]" role="tablist" aria-label="Lists">
-          {TABS.map(({ id, label }) => {
+          {/* Only the open list is named; the others are an icon and a count, so all four fit the narrowest column (340). */}
+          <div className="flex min-w-0 gap-0.5 items-center" role="tablist" aria-label="Lists">
+          {TABS.map(({ id, label, icon: Icon }) => {
             const active = tab === id
             const count = counts[id]
+            // Inbox counts what is unread (or needs you), in the unread colour; Working and Snoozed count every row.
+            const countLabel = count ? `${count} ${id === 'inbox' ? 'unread' : id === 'snoozed' ? 'snoozed' : 'running'}` : ''
             return (
               <button
                 key={id}
                 type="button"
                 role="tab"
                 aria-selected={active}
+                aria-label={countLabel ? `${label}, ${countLabel}` : label}
+                title={countLabel ? `${label}: ${countLabel}` : label}
                 className={[
-                  'h-6 shrink-0 rounded-md px-1 text-xs @[375px]/desk:px-1.5 @[375px]/desk:text-sm @[400px]/desk:px-2 border-0 cursor-pointer flex items-center whitespace-nowrap transition-[color,background-color,box-shadow] duration-(--motion-fast)',
-                  active ? 'bg-field text-text font-semibold shadow-(--shadow-raise)' : 'bg-transparent text-text-muted font-medium hover:text-text'
+                  'h-7 shrink-0 rounded-lg border-0 cursor-pointer flex items-center gap-1.5 text-sm whitespace-nowrap transition-[color,background-color] duration-(--motion-fast)',
+                  active ? 'pl-[9px] pr-[11px] bg-sel text-text font-semibold' : 'px-2 bg-transparent text-text-muted font-medium hover:text-text hover:bg-sel'
                 ].join(' ')}
                 onClick={() => updateDesk({ tab: id })}
                 data-testid={`desk-tab-${id}`}
               >
-                {label}{count ? (
-                  // Inbox counts what is unread (or needs you), in the unread colour; Working and Snoozed count every row.
-                  id === 'inbox'
-                    ? <span className="ml-1 @[375px]/desk:ml-1.5 min-w-4 h-4 px-1 inline-flex items-center justify-center rounded-full tabular-nums text-2xs font-semibold text-answered bg-[color-mix(in_srgb,var(--color-answered)_16%,transparent)]" title={`${count} unread`}>{count}<span className="sr-only"> unread</span></span>
-                    : <span className={`ml-1 @[375px]/desk:ml-1.5 tabular-nums text-xs ${active ? 'text-text-muted' : 'text-text-subtle'}`}>{count}<span className="sr-only">{id === 'snoozed' ? ' snoozed' : ' running'}</span></span>
-                ) : null}
+                <Icon size={14} className="shrink-0" aria-hidden="true" />
+                {active && label}
+                {count ? <span className={`tabular-nums text-xs ${id === 'inbox' ? 'font-semibold text-answered' : 'font-medium'}`}>{count}</span> : null}
               </button>
             )
           })}
