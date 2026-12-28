@@ -35,10 +35,11 @@ export interface TaskLandingCloseQuestion {
  */
 export function taskLandingCloseQuestion(
   task: Task,
-  streamName: string,
+  stream: string,
   preview: TaskLandingPreview | null,
   working: boolean
 ): TaskLandingCloseQuestion | null {
+  const streamName = task.delegatedFrom?.parentBranch ?? stream
   const base = { title: `Close task "${task.name}"?`, branch: task.workspace?.branchName ?? '' }
   const landing = task.landing
   if (landing?.state === 'conflict' || landing?.state === 'fixing') {

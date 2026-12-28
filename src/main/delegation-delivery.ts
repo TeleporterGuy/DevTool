@@ -297,6 +297,6 @@ function findOpen(data: ProjectsData, taskId: string): { project: Project; task:
 }
 
 function closedLine(entry: ArchivedTask): string {
-  if (entry.task.autopilot?.phase === 'landing') return `Autopilot landed its work into ${entry.streamName || 'its stream'} and closed it`
+  if (entry.task.autopilot?.phase === 'landing') return `Autopilot landed its work into ${entry.task.delegatedFrom?.parentBranch || entry.streamName || 'its stream'} and closed it`
   return 'Closed'
 }

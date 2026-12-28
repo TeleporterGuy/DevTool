@@ -7,6 +7,7 @@ import {
   findStreamOfTask,
   findTaskInProject,
   needsTaskWorktree,
+  parentWorkspace,
   planTaskMove,
   projectTasks,
   reopenedTask,
@@ -426,6 +427,10 @@ export function useTasks(
     const entry = archive.tasks.find(candidate => candidate.task.id === taskId)
     const target = entry && reopenTargetStream(project, entry)
     if (!entry || !target) return false
+    if (entry.task.delegatedFrom?.parentBranch && !parentWorkspace(target, entry.task)) {
+      window.alert(`Reopen "${entry.task.delegatedFrom.name}" on ${entry.task.delegatedFrom.parentBranch} before reopening this subtask.`)
+      return false
+    }
     const own = reopensInOwnWorktree(project, target, entry.task)
     let task = reopenedTask(entry.task, own)
     // Its tabs wait until its own worktree is there and its sessions are in it.

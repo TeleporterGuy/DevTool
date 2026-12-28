@@ -113,7 +113,7 @@ describe('MCP protocol', () => {
     const odd = await handleMcpMessage({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '1999-01-01' } }, { tabId: 'parent-tab' }, deps) as { result: Record<string, unknown> }
     expect(odd.result.protocolVersion).toBe('2025-06-18')
     const list = await handleMcpMessage({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, { tabId: 'parent-tab' }, deps) as { result: { tools: { name: string }[] } }
-    expect(list.result.tools.map(t => t.name)).toEqual(TOOLS.map(t => t.name))
+    expect(list.result.tools.map(t => t.name)).toEqual(TOOLS.map(t => t.name).filter(name => name !== 'land_task'))
   })
 
   it('answers nothing to notifications and drops them from a batch', async () => {
@@ -258,6 +258,11 @@ describe('liveTaskState', () => {
     activityOf: () => (seen ? { subagents: 0 } as unknown as AgentActivity : null)
   })
   const task = (extra: Partial<Task> = {}) => fixtureTask({ id: 't', tabs: { left: [chatTab('tab')] }, ...extra })
+
+  it('distinguishes an update conflict from a stopped landing', () => {
+    const stopped = task({ landing: { state: 'conflict', intent: 'update' } })
+    expect(liveTaskState(stopped, lookup({}), 0).detail).toBe('Its update stopped (conflict)')
+  })
 
   it('reads queued, working, needs you and idle', () => {
     expect(liveTaskState(task({ queued: { prompt: 'p', at: 1 } }), lookup({}), 0).state).toBe('queued')
@@ -720,17 +725,20 @@ describe('schedule tools', () => {
     }
   })
 
-  it('land_task and update_task land the caller\'s own task, as the hook calls do', async () => {
-    // The MCP endpoint is handed over on every spawn, so these work for a session
-    // resumed after a DevTool restart, whose note still names the old port and token.
-    const fake = fakeDeps(data())
+  it('only exposes land_task to a subtask with a live parent worktree', async () => {
+    const d = data()
+    const [parent, child] = d.projects[0].streams[0].tasks
+    parent.workspace = { branchName: 'main--parent', baseBranch: 'main', worktreePath: '/parent', relativeProjectPath: '' }
+    child.workspace = { branchName: 'child', baseBranch: 'main--parent', worktreePath: '/child', relativeProjectPath: '' }
+    child.delegatedFrom!.parentBranch = parent.workspace.branchName
+    const fake = fakeDeps(d)
     const calls: unknown[][] = []
-    fake.deps.landTask = async (...args) => { calls.push(args); return 'Landed.' }
-    expect((await call(fake.deps, 'land_task', { summary: ' Adds X. ' })).json).toEqual({ result: 'Landed.' })
-    expect((await call(fake.deps, 'update_task', {})).json).toEqual({ result: 'Landed.' })
-    expect(calls).toEqual([['parent-tab', 'land', 'Adds X.'], ['parent-tab', 'update', undefined]])
-    expect((await call(fake.deps, 'land_task', {}, 'nobody')).isError).toBe(true)
-    expect(calls).toHaveLength(2)
+    fake.deps.landTask = async (...args) => { calls.push(args); return 'OK' }
+    const denied = await handleMcpMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'land_task' } }, { tabId: 'parent-tab' }, fake.deps)
+    expect(denied).toMatchObject({ error: { message: 'Unknown tool: land_task' } })
+    await call(fake.deps, 'land_task', { summary: ' Adds X. ' }, 'other-tab')
+    await call(fake.deps, 'update_task', {})
+    expect(calls).toEqual([['other-tab', 'land', 'Adds X.'], ['parent-tab', 'update', undefined]])
   })
 })
 

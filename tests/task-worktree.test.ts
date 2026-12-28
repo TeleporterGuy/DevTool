@@ -111,6 +111,23 @@ describe('TaskWorktreeManager', () => {
     fs.rmSync(repo, { recursive: true, force: true })
   })
 
+  it('starts a subtask from its parent commit without copying dirty files', async () => {
+    setProjects([project([fixtureTask({ id: 'p', name: 'Parent' })])])
+    await manager.ensureTaskWorktree('p1', 'p')
+    const parent = taskOf('p')!
+    const { branchName, worktreePath } = parent.workspace!
+    git(worktreePath, 'commit', '-q', '--allow-empty', '-m', 'parent work')
+    fs.writeFileSync(path.join(worktreePath, 'dirty'), 'uncommitted')
+    const child = fixtureTask({ id: 'c', name: 'Child' })
+    child.delegatedFrom = { taskId: 'p', name: 'Parent', parentBranch: branchName }
+    setProjects([project([parent, child])])
+    expect((await manager.ensureTaskWorktree('p1', 'c')).status).toBe('ready')
+    const ws = taskOf('c')!.workspace!
+    expect(ws.baseBranch).toBe(branchName)
+    expect(git(ws.worktreePath, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', branchName))
+    expect(fs.existsSync(path.join(ws.worktreePath, 'dirty'))).toBe(false)
+  })
+
   it('makes <stream>--<slug> off the stream branch and records it on the task', async () => {
     setProjects([project([fixtureTask({ id: 't1', name: 'Fix the login bug', tabs: { left: [tab('a')] } })])])
 

@@ -4,7 +4,7 @@ import { useApp } from '../../context/AppContext'
 import { useTabStatusStore } from '../../context/TabStatusContext'
 import { isChatTabType, isEphemeralProject } from '../../../shared/types'
 import type { Project, Task, TaskLandingResult } from '../../../shared/types'
-import { findStreamOfTask, findTaskInProject, taskTabs } from '../../../shared/streams'
+import { landingTargetName, findStreamOfTask, findTaskInProject, taskTabs } from '../../../shared/streams'
 import { tabIdsOfTask } from '../../hooks/appState/projectsData'
 import { canLandTask, getLandingOp, markTaskClosing, runLandingOp, setLandingNotice } from '../../taskLanding'
 import { landingResultNotice } from '../useTaskLandingActions'
@@ -145,7 +145,7 @@ export function useDeskDone(fallback: (projectId: string, taskId: string) => Pro
         result = await runLandingOp(task.id, 'fix', () => window.api.taskLandingFix(project.id, task.id))
       }
       if (result.status === 'landed' || result.status === 'nothing' || result.status === 'removed' || result.status === 'fixing') return
-      const notice = landingResultNotice(result, 'close', stream.name)
+      const notice = landingResultNotice(result, 'close', landingTargetName(task, stream.name))
       if (notice) setLandingNotice(task.id, notice)
     } finally {
       release()

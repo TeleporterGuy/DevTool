@@ -10,6 +10,20 @@ import { featureAvailable } from './project-features'
 
 // --- Tasks across a project's streams ---------------------------------------
 
+/** Only new same-stream delegations pin a parent. Existing tasks keep their original Git base. */
+export function parentWorkspace(stream: Stream, task: Task): WorkspaceConfig | undefined {
+  const from = task.delegatedFrom
+  if (!from?.parentBranch) return undefined
+  const parent = stream.tasks.find(t => t.id === from.taskId && t.id !== task.id)?.workspace
+  if (!parent || parent.branchName !== from.parentBranch || parent.branchName === stream.workspace?.branchName) return undefined
+  if (task.workspace && task.workspace.baseBranch !== parent.branchName) return undefined
+  return parent
+}
+
+export function landingTargetName(task: Task, streamName: string): string {
+  return task.delegatedFrom?.parentBranch ?? streamName
+}
+
 /** Every task of the project, stream by stream, in order. */
 export function projectTasks(project: Project | undefined | null): Task[] {
   return (project?.streams ?? []).flatMap(stream => stream.tasks)
@@ -132,7 +146,7 @@ export function setMainTaskWorktrees(project: Project, on: boolean): Project {
  * asked for one (`Task.ownWorktree`) with main's task worktrees off.
  */
 export function taskGetsOwnWorktree(stream: Stream | undefined, task: Task): boolean {
-  return streamGivesTaskWorktrees(stream) || (!!task.ownWorktree && !!stream?.isMain)
+  return streamGivesTaskWorktrees(stream) || (!!task.ownWorktree && !!stream?.isMain) || (!!task.delegatedFrom?.parentBranch && streamTakesLandings(stream))
 }
 
 /**
@@ -396,7 +410,10 @@ export interface TaskMovePlan {
  * here it is held back only while a landing of it is under way.
  */
 export function taskMoveBlocker(task: Task, from: Stream, to: Stream): string | null {
-  if (from.id === to.id || !task.workspace || !task.landing) return null
+  if (from.id === to.id) return null
+  if (task.delegatedFrom?.parentBranch) return 'This subtask must stay with its parent branch.'
+  if (from.tasks.some(t => t.delegatedFrom?.parentBranch && t.delegatedFrom.taskId === task.id)) return 'Finish or close the subtasks before moving their parent.'
+  if (!task.workspace || !task.landing) return null
   return `"${task.name}" is landing into ${from.name}, so it can't move to another stream until that is done.`
 }
 

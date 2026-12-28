@@ -333,7 +333,7 @@ export interface Task {
   /** Proposed as a draft by another task's agent: that task, as it was named then. It is the user's task, so that agent is never woken by it. */
   proposedBy?: { taskId: string; name: string }
   /** Started by another task's agent through DevTool's MCP tools (`main/devtool-mcp.ts`): that task, as it was named then. */
-  delegatedFrom?: { taskId: string; name: string }
+  delegatedFrom?: { taskId: string; name: string; parentBranch?: string }
   /**
    * A judge of another task's Autopilot loop (`shared/loop.ts`): it works in
    * that task's folder (never a worktree of its own), scores the round through

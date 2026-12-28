@@ -3,7 +3,7 @@ import { describeActivity, isShellTask } from '../shared/agent-activity'
 import type { ArchivedTask, ProjectArchive } from '../shared/archive'
 import { autopilotActive, autopilotBusy, autopilotLine, autopilotNeedsYou, autopilotTab } from '../shared/autopilot'
 import { landingNeedsYou, statusTabs, taskStatus } from '../shared/inbox-state'
-import { mapTaskInProject, streamWorktreeSupported, taskDirectory, taskTabs } from '../shared/streams'
+import { parentWorkspace, mapTaskInProject, streamWorktreeSupported, taskDirectory, taskTabs } from '../shared/streams'
 import { AI_TAB_META, AI_TAB_TYPES, isShellCommandProject, type AiTabType, type RunCommand, type Project, type ProjectsData, type Schedule, type ScheduleUnit, type Stream, type Tab, type TabStatusValue, type Task, type LoopEvidence, type LoopShot } from '../shared/types'
 import {
   applyScheduleOp,
@@ -364,7 +364,7 @@ export function liveTaskState(task: Task, deps: Pick<DevtoolMcpDeps, 'statusOf' 
   const activity = activityTab ? deps.activityOf(activityTab.id) : null
   const said = describeActivity(activity ?? undefined, status)
 
-  if (landingNeedsYou(task)) return { state: 'needs_you', detail: `Its landing stopped (${task.landing?.state})` }
+  if (landingNeedsYou(task)) return { state: 'needs_you', detail: `Its ${task.landing?.intent === 'update' ? 'update' : 'landing'} stopped (${task.landing?.state})` }
   if (status === 'attention') return { state: 'needs_you', detail: said ?? 'Its agent waits on an answer' }
   if (status === 'working') return { state: 'working', ...(autopilotLine(task.autopilot) ?? said ? { detail: autopilotLine(task.autopilot) ?? said } : {}) }
   if (waitingOn > 0) return { state: 'working', detail: `Waiting for ${waitingOn} ${waitingOn === 1 ? 'task' : 'tasks'} it started` }
@@ -388,9 +388,9 @@ function shellLine(activities: ReadonlyArray<AgentActivity | null>): string | nu
 }
 
 function closedDetail(entry: ArchivedTask): string {
-  if (entry.task.autopilot?.phase === 'landing') return `Autopilot landed its work into ${entry.streamName || 'its stream'} and closed it`
+  if (entry.task.autopilot?.phase === 'landing') return `Autopilot landed its work into ${entry.task.delegatedFrom?.parentBranch || entry.streamName || 'its stream'} and closed it`
   if (entry.task.landing) return `Closed (landing ${entry.task.landing.state})`
-  return `Closed${entry.task.workspace ? ', its branch landed into ' + (entry.streamName || 'its stream') : ''}`
+  return `Closed${entry.task.workspace ? ', its branch landed into ' + (entry.task.delegatedFrom?.parentBranch || entry.streamName || 'its stream') : ''}`
 }
 
 export interface TaskSummary {
@@ -555,7 +555,7 @@ export const TOOLS: ToolDef[] = [
     description:
       'Start a new DevTool task in your project: a fresh agent (Claude by default, or Codex or Pi) working on `prompt` by itself, in the user\'s DevTool, alongside you. Use it to hand off a self-contained piece of work (a feature, a fix, an investigation) instead of doing it yourself, or to work on several things in parallel. ' +
       'The new agent sees nothing of this conversation: write the prompt as a complete brief (goal, where to look, what done means). ' +
-      'It inherits your permission mode, mapped to the closest equivalent for a different agent. By default it runs on Autopilot when your mode allows (auto or bypass): it works without asking, and when it finishes DevTool checks files changed and lands its work into its stream as one commit, then closes the task (state `done`). ' +
+      'It inherits your permission mode, mapped to the closest equivalent for a different agent. Same-stream subtasks branch from your last commit when you have a task worktree. Autopilot (default in auto or bypass mode) lands them into your branch and closes them. Without a parent branch, delegated runs stay open for review. ' +
       'It gets a git worktree of its own when the stream or project allows; if it would share a folder with an agent already working there, it gets its own worktree or waits its turn (state `queued`). ' +
       'Pi asks no permissions, so only an agent that runs with none either (Claude bypassing permissions, Codex full access, Antigravity YOLO) can start one. ' +
       'When it finishes (lands, goes idle, stops on a question, or fails) DevTool sends you a short message saying so, which starts your next turn: you can end your turn instead of waiting. wait_for_tasks and get_task still work. ' +
@@ -740,7 +740,7 @@ export const TOOLS: ToolDef[] = [
     name: 'land_task',
     title: 'Land this DevTool task',
     description:
-      'Land your own task into its stream when the user asks to merge or land it: DevTool commits anything uncommitted, squashes your branch into one commit, rebases it onto the stream and fast-forwards the stream. ' +
+      'Land this subtask into its parent task when asked. DevTool squashes the work into one commit and fast-forwards the parent branch. ' +
       'Your task and worktree stay open, on the new tip. Same as the `/hook/land` call in DevTool\'s context, and works when that call is refused (DevTool restarted since your session began). ' +
       'If it reports conflicts, resolve them in your worktree (edit, `git add`, `GIT_EDITOR=true git rebase --continue`) and call it again; never abort the rebase.',
     inputSchema: {
@@ -751,9 +751,9 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'update_task',
-    title: 'Update this DevTool task from its stream',
+    title: 'Update this DevTool task from its base',
     description:
-      'Rebase your own task\'s branch onto the tip of its stream, to take in what landed there since the task started (instead of git pull or merge). Same as the `/hook/update` call in DevTool\'s context. ' +
+      'Rebase your own task\'s branch onto the tip of its parent task or stream, to take in what landed there since the task started (instead of git pull or merge). Same as the `/hook/update` call in DevTool\'s context. ' +
       'If it reports conflicts, resolve them in your worktree and call it again; never abort the rebase.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false }
   },
@@ -1044,7 +1044,7 @@ async function callTool(name: string, args: Record<string, unknown>, caller: Cal
         result.queued ? 'Another agent works in its folder, so it waits its turn (state `queued`).' : '',
         result.draft ? 'It is a draft: nothing runs until the user reviews its prompt and starts it, and you are not told when it does.' : '',
         !result.draft && !result.autopilot && bool(args, 'autopilot', true)
-          ? 'Autopilot is off: it needs auto or bypass permissions, and your mode is stricter. The finished task stays open for the user.'
+          ? 'Autopilot is off: it needs auto or bypass permissions and a parent worktree in the same stream. The finished task stays open for the user.'
           : ''
       ].filter(Boolean)
       return {
@@ -1515,8 +1515,10 @@ const AGENT_INSTRUCTIONS =
 
 /** One POST to the hook server's `/mcp`, from the agent in `caller.tabId`. */
 export function handleMcpMessage(body: unknown, caller: Caller, deps: DevtoolMcpDeps, signal?: AbortSignal): Promise<unknown> {
+  const owner = findTabOwner(deps.peek(), caller.tabId)
+  const canLand = owner?.task.workspace && parentWorkspace(owner.stream, owner.task)
   return handleMcpRpc(body, {
-    tools: TOOLS,
+    tools: canLand ? TOOLS : TOOLS.filter(tool => tool.name !== 'land_task'),
     instructions: AGENT_INSTRUCTIONS,
     call: (name, args, callSignal) => callTool(name, args, caller, deps, callSignal)
   }, signal)

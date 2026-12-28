@@ -2211,7 +2211,13 @@ export class HostServices {
       return { ok: false, error: 'Pi asks no permissions, so only an agent that runs with none either (Claude bypassing permissions, Codex full access, Antigravity YOLO) can start a Pi task.' }
     }
     const { mode, allowsAutopilot } = permissions
-    const autopilot = input.autopilot && allowsAutopilot && autopilotSupported(project)
+    const parent = project.streams.find(s => s.id === input.streamId)?.tasks.find(t => t.id === input.from.taskId)
+    const parentBranch = !input.draft ? parent?.workspace?.branchName : undefined
+    if (parentBranch && parent && (parent.landing || this.taskLanding.isBusy(parent.id))) {
+      return { ok: false, error: 'Wait for the parent task to finish landing or updating before starting a subtask.' }
+    }
+    // A delegated run may auto-land only into its parent. Drafts are started by the user.
+    const autopilot = !!(input.draft || parentBranch) && input.autopilot && allowsAutopilot && autopilotSupported(project)
     if (input.draft) {
       const drafted = this.addDraftTask({
         project,
@@ -2241,7 +2247,8 @@ export class HostServices {
       decorate: task => ({
         ...task,
         ...(autopilot ? { autopilot: { phase: 'working' as const, ...(input.review ? { review: true } : {}) } } : {}),
-        delegatedFrom: input.from
+        delegatedFrom: parentBranch ? { ...input.from, parentBranch } : input.from,
+        ...(parentBranch ? { ownWorktree: true as const } : {})
       }),
       // The parent keeps count of what it started, closed ones too ("2 of 3 done").
       decorateProject: (p, taskId) => mapTaskInProject(p, input.from.taskId, parent => ({ ...parent, startedTaskIds: [...(parent.startedTaskIds ?? []), taskId] })),
@@ -2861,6 +2868,10 @@ export class HostServices {
         // An SSH project's agent reaches this server through the reverse tunnel; its tasks never land.
         if (project.ssh) return 'DevTool does not land tasks of SSH projects.'
         if (!task.workspace) return 'This task has no worktree of its own, so there is nothing for DevTool to land: its commits are already on the branch it works on.'
+        if (endpoint === 'land' && !task.delegatedFrom?.parentBranch) return 'Only the user or DevTool Autopilot can land into a stream.'
+        if (task.landing && (task.landing.intent === 'update') !== (endpoint === 'update')) {
+          return 'A different operation is pending. Finish it in DevTool first.'
+        }
         const target = task.workspace.baseBranch
         this.logDebug(`agentLanding endpoint=${endpoint} task=${task.id}`)
         const result = task.landing

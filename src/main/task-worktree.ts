@@ -15,7 +15,7 @@ import type {
   WorktreeSetupDecision,
   WorktreeSetupOfferAnswer
 } from '../shared/types'
-import { findStreamOfTask, findTaskInProject, mapTaskInProject, needsTaskWorktree, streamGivesTaskWorktrees, taskWorktreesSupported } from '../shared/streams'
+import { parentWorkspace, findStreamOfTask, findTaskInProject, mapTaskInProject, needsTaskWorktree, streamGivesTaskWorktrees, taskWorktreesSupported } from '../shared/streams'
 import { taskBranchName } from '../shared/branch-name'
 import { WorktreeCancelledError, type WorkspaceManager } from './workspace-manager'
 import { depsMatch, staleDepsFolders, staleDepsLinks, type WorktreeSetupResult } from './worktree-setup'
@@ -346,7 +346,7 @@ export class TaskWorktreeManager {
    * `main` is never reinstalled; a task off a stale `main` installs its own instead.
    */
   private refreshStreamDeps(found: Located, base: WorkspaceConfig, taskId: string): Promise<void> {
-    if (!found.stream.workspace || found.stream.isMain) return Promise.resolve()
+    if (found.task.delegatedFrom?.parentBranch || !found.stream.workspace || found.stream.isMain) return Promise.resolve()
     // One refresh per stream at a time: tasks started together wait for the same install.
     const key = base.worktreePath
     const previous = this.streamRefreshes.get(key) ?? Promise.resolve()
@@ -434,11 +434,18 @@ export class TaskWorktreeManager {
     }
   }
 
+  private taskBase(found: Located): Promise<WorkspaceConfig | null> {
+    if (!found.task.delegatedFrom?.parentBranch) return this.baseOf(found.project, found.stream)
+    const parent = parentWorkspace(found.stream, found.task)
+    if (!parent) throw new Error('The parent worktree is unavailable. Reopen the parent task first.')
+    return Promise.resolve(parent)
+  }
+
   /** {@link create} off the stream's base, or the failure to find one. */
   private async createOffBase(found: Located, options: EnsureTaskWorktreeOptions): Promise<TaskWorktreeResult> {
     let base: WorkspaceConfig | null
     try {
-      base = await this.baseOf(found.project, found.stream)
+      base = await this.taskBase(found)
     } catch (err) {
       const error = errorMessage(err)
       this.deps.log?.(`task worktree task=${found.task.id} base error=${error}`)
@@ -567,7 +574,7 @@ export class TaskWorktreeManager {
     let base: WorkspaceConfig | null
     let restored: WorkspaceRestoreResult
     try {
-      base = await this.baseOf(project, stream)
+      base = await this.taskBase(found)
       if (!base) throw new Error(stream.isMain ? 'The project folder is not a git repository' : 'The task\'s stream has no worktree')
       await this.refreshStreamDeps(found, base, task.id)
       if (signal?.aborted) throw new WorktreeCancelledError()

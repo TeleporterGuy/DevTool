@@ -6,7 +6,7 @@ import { pinnedItemKey, type PinnedItem, type Project, type Task } from '../../.
 import { canLandTask, useLandingOp } from '../../taskLanding'
 import { useTaskLandingActions } from '../useTaskLandingActions'
 import { canPushStream } from '../menus/EntityMenus'
-import { findStreamOfTask } from '../../../shared/streams'
+import { landingTargetName, findStreamOfTask } from '../../../shared/streams'
 import { StreamPrChip } from './StreamPrStatus'
 import { setOpenStreamPr, useAllStreamPrs } from '../../streamPrs'
 import { streamPrKey } from '../../../shared/stream-pr'
@@ -166,11 +166,11 @@ export function DeskDoneButton({ project, task }: { project: Project; task: Task
           type="button"
           className={`${fill} px-3 ${lands ? 'rounded-l-[7px]' : 'rounded-[7px]'}`}
           disabled={landing}
-          title={`Land the task into its stream and close it (${formatShortcutForApp('CmdOrCtrl+E')})`}
+          title={`Land the task into ${landingTargetName(task, stream?.name ?? 'its stream')} and close it (${formatShortcutForApp('CmdOrCtrl+E')})`}
           onClick={() => { void done(project.id, task.id) }}
           data-testid="desk-task-done"
         >
-          {landing ? 'Landing…' : <><Check size={13} strokeWidth={2.75} />Done</>}
+          {landing ? (landingOp === 'update' || task.landing?.intent === 'update' ? 'Updating…' : 'Landing…') : <><Check size={13} strokeWidth={2.75} />Done</>}
         </button>
         {lands && (
           <button
@@ -192,8 +192,9 @@ export function DeskDoneButton({ project, task }: { project: Project; task: Task
       </span>
       <DoneMenu
         anchor={menu}
-        streamName={stream?.name ?? 'the stream'}
-        canPush={canPushStream(project)}
+        streamName={landingTargetName(task, stream?.name ?? 'the stream')}
+        child={!!task.delegatedFrom?.parentBranch}
+        canPush={!task.delegatedFrom?.parentBranch && canPushStream(project)}
         onClose={() => setMenu(null)}
         onPick={(choice) => {
           setMenu(null)
@@ -214,9 +215,10 @@ export function DeskDoneButton({ project, task }: { project: Project; task: Task
 
 type DoneChoice = 'land' | 'land-push' | 'update' | 'keep' | 'discard'
 
-function DoneMenu({ anchor, streamName, canPush, onPick, onClose }: {
+function DoneMenu({ anchor, streamName, child, canPush, onPick, onClose }: {
   anchor: MenuAnchor | null
   streamName: string
+  child: boolean
   /** Offer Land and push: the project's streams can be pushed (`canPushStream`). */
   canPush: boolean
   onPick: (choice: DoneChoice) => void
@@ -238,7 +240,7 @@ function DoneMenu({ anchor, streamName, canPush, onPick, onClose }: {
   const items: { id: DoneChoice; label: string; hint: string; danger?: boolean }[] = [
     { id: 'land', label: 'Land and keep working', hint: `Into ${streamName}; the task stays open` },
     ...(canPush ? [{ id: 'land-push' as const, label: 'Land and push', hint: `Into ${streamName}, then push ${streamName}; the task stays open` }] : []),
-    { id: 'update', label: 'Update from stream', hint: `Take in what ${streamName} gained` },
+    { id: 'update', label: child ? 'Update from parent' : 'Update from stream', hint: `Take in what ${streamName} gained` },
     { id: 'keep', label: 'Close and keep branch', hint: 'Nothing lands; the branch stays' },
     { id: 'discard', label: 'Discard…', hint: 'Worktree and branch go', danger: true }
   ]

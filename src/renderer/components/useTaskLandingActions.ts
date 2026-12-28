@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
 import { useApp } from '../context/AppContext'
-import { findStreamOfTask, findTaskInProject } from '../../shared/streams'
+import { landingTargetName, findStreamOfTask, findTaskInProject } from '../../shared/streams'
 import type { Project, Task, TaskLandingResult } from '../../shared/types'
 import { tabIdsOfTask } from '../hooks/appState/projectsData'
 import { confirmAction } from '../confirmAction'
@@ -55,7 +55,7 @@ export function useTaskLandingActions(): {
   const { switchToTask, addTab, confirmDiscardDirty, projects } = useApp()
 
   const settle = useCallback((project: Project, task: Task, op: LandingOp, result: TaskLandingResult) => {
-    const streamName = findStreamOfTask(project, task.id)?.name ?? 'the stream'
+    const streamName = landingTargetName(task, findStreamOfTask(project, task.id)?.name ?? 'the stream')
     setLandingNotice(task.id, landingResultNotice(result, op, streamName))
     refreshStreamAhead(project.id, task.id)
     if (result.status === 'conflict' || result.status === 'blocked' || result.status === 'failed') switchToTask(project.id, task.id)
@@ -109,7 +109,7 @@ export function useTaskLandingActions(): {
    * confirm, main moves them into DevTool's set-aside folder and retries.
    */
   const setAside = useCallback(async (project: Project, task: Task) => {
-    const streamName = findStreamOfTask(project, task.id)?.name ?? 'the stream'
+    const streamName = landingTargetName(task, findStreamOfTask(project, task.id)?.name ?? 'the stream')
     const count = task.landing?.untracked ?? 0
     const what = count === 1 ? '1 untracked file' : `${count} untracked files`
     const ok = await confirmAction(

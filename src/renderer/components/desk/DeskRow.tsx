@@ -1,3 +1,4 @@
+import { landingTargetName } from '../../../shared/streams'
 import React, { useLayoutEffect, useRef } from 'react'
 import { Check, ChevronDown, ChevronRight, MoreHorizontal, Pin, PinOff, RefreshCw } from 'lucide-react'
 import { agentOfTab, type GitDiffSummary, type Project, type Task } from '../../../shared/types'
@@ -50,7 +51,7 @@ function needLine(kind: DeskRowKind, entry: InboxEntry, agent: TaskActivitySumma
   if (kind !== 'needsYou') return null
   // In Needs you only for a task it started: name that task.
   if (bubbled) return { lead: 'Needs you:', text: `its task “${bubbled.task.name}”` }
-  const landing = landingStatusLabel(entry.task.landing, entry.stream.name)
+  const landing = landingStatusLabel(entry.task.landing, landingTargetName(entry.task, entry.stream.name))
   if (landing) return { lead: 'Couldn’t land:', text: landing }
   const waiting = activity?.waiting
   if (waiting?.kind === 'permission') return { lead: 'Wants to:', text: waiting.label.replace(/^Permission:\s*/, '') }

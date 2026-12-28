@@ -1,6 +1,6 @@
 import React, { useEffect, useSyncExternalStore } from 'react'
 import { HelperText, LinkBtn, Modal, PrimaryButton } from '../ui'
-import { delegationTree, workingDescendants, type StatusOf } from '../../../shared/delegation'
+import { delegationTree, openDescendants, workingDescendants, type StatusOf } from '../../../shared/delegation'
 import type { Project } from '../../../shared/types'
 
 /**
@@ -15,6 +15,7 @@ export type ChildTasksChoice = 'stop' | 'keep' | 'cancel'
 interface Question {
   taskName: string
   count: number
+  linked: boolean
   resolve: (choice: ChildTasksChoice) => void
 }
 
@@ -22,10 +23,10 @@ let current: Question | null = null
 const listeners = new Set<() => void>()
 const notify = (): void => listeners.forEach(listener => listener())
 
-function ask(taskName: string, count: number): Promise<ChildTasksChoice> {
+function ask(taskName: string, count: number, linked: boolean): Promise<ChildTasksChoice> {
   current?.resolve('cancel')
   return new Promise(resolve => {
-    current = { taskName, count, resolve }
+    current = { taskName, count, linked, resolve }
     notify()
   })
 }
@@ -45,13 +46,14 @@ export async function settleChildTasks(projects: readonly Project[], projectId: 
   const project = projects.find(p => p.id === projectId)
   if (!project) return true
   const tree = delegationTree([project])
-  const working = workingDescendants(tree, taskId, statusOf)
+  const linked = [...tree.tasks.values()].some(t => t.delegatedFrom?.parentBranch && t.delegatedFrom.taskId === taskId)
+  const working = linked ? openDescendants(tree, taskId) : workingDescendants(tree, taskId, statusOf)
   // Nothing working under it: the rest become top-level tasks by themselves, but its agent shouldn't be woken while it closes.
   if (working.length === 0) {
     if (tree.childrenOf.has(taskId)) await window.api.taskCloseChildren(projectId, taskId, 'keep').catch(() => 0)
     return true
   }
-  const choice = await ask(tree.tasks.get(taskId)?.name ?? 'this task', working.length)
+  const choice = await ask(tree.tasks.get(taskId)?.name ?? 'this task', working.length, linked)
   if (choice === 'cancel') return false
   await window.api.taskCloseChildren(projectId, taskId, choice).catch(() => 0)
   return true
@@ -87,16 +89,18 @@ export default function ChildTasksCloseHost(): React.ReactElement | null {
       footer={
         <>
           <LinkBtn onClick={() => settle('cancel')}>Cancel</LinkBtn>
-          <LinkBtn onClick={() => settle('keep')}>Leave {question.count === 1 ? 'it' : 'them'} running</LinkBtn>
+          {!question.linked && <LinkBtn onClick={() => settle('keep')}>Leave {question.count === 1 ? 'it' : 'them'} running</LinkBtn>}
           <PrimaryButton onClick={() => settle('stop')}>Stop {question.count === 1 ? 'it' : 'them'}</PrimaryButton>
         </>
       }
     >
       <div className="text-base text-text" data-testid="child-tasks-close">
-        It started {tasks} that {question.count === 1 ? 'is' : 'are'} still working.
+        {question.linked ? `This branch is the base for open subtasks. Closing it will also close ${tasks} without landing their work.` :
+          <>It started {tasks} that {question.count === 1 ? 'is' : 'are'} still working.</>}
       </div>
       <HelperText>
-        Stopped tasks close without landing; a branch of their own stays. Tasks left running show on their own in the Inbox.
+        {question.linked ? 'Their branches will be kept. To include their work, cancel and finish the subtasks first.' :
+          'Stopped tasks close without landing and keep their branches. Tasks left running show on their own in the Inbox.'}
       </HelperText>
     </Modal>
   )
