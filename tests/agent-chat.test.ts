@@ -491,7 +491,7 @@ describe('phone view of Codex and Pi chats', () => {
     const { viewSettings, toChatView } = await import('../src/main/mobile/chat-view')
     const codex = { ...emptyChatState(), info: { agent: 'codex' as const, permissionMode: 'ask' } }
     expect(toChatView(codex, { tabId: 't', title: 'Codex' })).toMatchObject({ agent: 'codex', permissionMode: 'ask' })
-    expect(viewSettings(codex.info, []).modes?.map((m) => m.value)).toEqual(['read-only', 'ask', 'ask-review', 'auto', 'full-access'])
+    expect(viewSettings(codex.info, []).modes?.map((m) => m.value)).toEqual(['read-only', 'ask', 'auto', 'ask-review', 'full-access'])
     expect(viewSettings({ agent: 'pi' }, [])).toMatchObject({ efforts: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'], effortLabel: 'Thinking', modes: [] })
     const claude = viewSettings({}, [])
     expect(claude.modes).toBeUndefined()

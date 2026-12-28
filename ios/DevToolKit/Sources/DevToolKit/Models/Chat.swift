@@ -937,7 +937,7 @@ public enum TaskOp {
     /// The agents `task.new` may start (`task.agent`) and the modes each may start in.
     public static let agentModes: [String: [String]] = [
         "claude": modes,
-        "codex": ["read-only", "ask", "ask-review", "auto", "full-access"],
+        "codex": ["read-only", "ask", "auto", "ask-review", "full-access"],
         "gemini": ["default", "autoEdit", "auto", "plan", "yolo"],
         "pi": [],
     ]

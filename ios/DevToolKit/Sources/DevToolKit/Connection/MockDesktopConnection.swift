@@ -1944,8 +1944,9 @@ public enum MockInbox {
             agents: [
                 InboxAgent(agent: "codex", modes: [
                     .init(value: "read-only", label: "Read only"), .init(value: "ask", label: "Ask"),
+                    .init(value: "auto", label: "Auto"),
                     .init(value: "ask-review", label: "Ask with reviewer"),
-                    .init(value: "auto", label: "Auto"), .init(value: "full-access", label: "Full access"),
+                    .init(value: "full-access", label: "Full access"),
                 ], models: [
                     .init(value: "gpt-6.3-astra", label: "GPT-6.3-Astra", description: "Our most capable and intuitive model."),
                     .init(value: "gpt-6.2-sol", label: "GPT-6.2-Sol", description: "Fast, go-to model for coding and everyday work."),

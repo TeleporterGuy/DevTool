@@ -39,7 +39,7 @@ public struct ChatCodexProfile: Sendable, Equatable, Identifiable {
 
 /// `chat.codex.permissions` result.
 public struct ChatCodexPermissions: Sendable, Equatable {
-    /// One of the Codex modes `chat.settings` takes (`read-only`, `ask`, `ask-review`, `auto`, `full-access`).
+    /// One of the Codex modes `chat.settings` takes (`read-only`, `ask`, `auto`, `ask-review`, `full-access`).
     public var mode: String
     public var reviewer: ChatCodexReviewer
     public var networkAccess: Bool
