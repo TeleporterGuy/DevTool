@@ -486,20 +486,18 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
                 </HelperText>
               </SetBlock>
             </FormGroup>
-            {config.enableCodex && (
-              <Group>
-                <GroupRow
-                  label="Codex reviews Autopilot tasks"
-                  sub="A quick task fired with ⌘↵ goes on Autopilot; with this on, Codex reviews its changes before it lands. The New task form has its own switch."
-                  trailing={
-                    <Switch
-                      checked={config.autopilotReview}
-                      onChange={(autopilotReview) => updateConfig({ autopilotReview })}
-                    />
-                  }
-                />
-              </Group>
-            )}
+            <Group>
+              <GroupRow
+                label="Review Autopilot tasks"
+                sub="A quick task fired with ⌘↵ goes on Autopilot; with this on, its changes are reviewed before it lands. Project settings say by whom. The New task form has its own switch."
+                trailing={
+                  <Switch
+                    checked={config.autopilotReview}
+                    onChange={(autopilotReview) => updateConfig({ autopilotReview })}
+                  />
+                }
+              />
+            </Group>
 
             <GrpHead>Responses</GrpHead>
             <FormGroup>

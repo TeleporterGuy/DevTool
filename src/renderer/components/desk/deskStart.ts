@@ -1,4 +1,4 @@
-import type { AppConfig, DeskScope, Project, PromptBoxAgent, Stream, Task } from '../../../shared/types'
+import type { AiTabType, AppConfig, DeskScope, Project, PromptBoxAgent, Stream, Task } from '../../../shared/types'
 import { isChatTabType } from '../../../shared/types'
 import { DEFAULT_CODEX_MODE, type ChatImage } from '../../../shared/claude-chat'
 import { canHaveMainTaskWorktrees, findMainStream, streamDirectory, streamGivesTaskWorktrees, taskDirectory, taskWorktreesSupported } from '../../../shared/streams'
@@ -8,14 +8,17 @@ import { codexStartTier } from '../../../shared/codex-options'
 import type { ChatModelOption } from '../../../shared/claude-chat'
 import type { NewTaskSubmission } from '../newTask'
 import { autopilotSupported } from '../../../shared/autopilot'
+import { enabledAgents, projectReview, type ReviewSettings } from '../../../shared/review'
 import { fuzzyMatch } from '../../palette/fuzzy'
 import { composeTarget } from './deskInbox'
 import { LOOP_DEFAULT_ROUNDS, LOOP_DEFAULT_TARGET, LOOP_JUDGES, normalizeLoopSettings, type LoopSettings } from '../../../shared/loop'
 
-/** The Autopilot chip: off by default every time (decision 7), "+ Codex review" or "Loop" inside it. */
+/** The Autopilot chip: off by default every time (decision 7), "+ Review" or "Loop" inside it. */
 export interface DeskAutopilot {
   on: boolean
   review: boolean
+  /** Who reviews, when picked here; else the project's ({@link withReview}). */
+  reviewWith?: ReviewSettings | null
   /** An Autopilot loop (`shared/loop.ts`) instead of one review: its settings. */
   loop?: LoopSettings | null
 }
@@ -46,6 +49,21 @@ export function readLoopSettings(): LoopSettings {
 
 export function writeLoopSettings(settings: LoopSettings): void {
   try { window.localStorage.setItem(LOOP_SETTINGS_KEY, JSON.stringify(settings)) } catch { /* storage blocked */ }
+}
+
+/** Who reviews a task `agent` does in `project` unless someone else is picked: the project's reviewers, else an agent that didn't write the code. */
+export function defaultReview(config: AppConfigAgents | null | undefined, project: Project | undefined, agent: PromptBoxAgent | null): ReviewSettings {
+  const author = (agent ?? 'claude').replace(/-chat$/, '') as AiTabType
+  const review = projectReview(project, author, enabledAgents(config))
+  // "+ Review" on a project that lands unreviewed still means a review.
+  return review.reviewers.length > 0 ? review : projectReview(undefined, author, enabledAgents(config))
+}
+
+type AppConfigAgents = Partial<Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini'>>
+
+/** The chip's choice with its reviewers named, as a task is filed with it. */
+export function withReview(autopilot: DeskAutopilot, config: AppConfigAgents | null | undefined, project: Project | undefined, agent: PromptBoxAgent | null): DeskAutopilot {
+  return autopilot.review && !autopilot.reviewWith ? { ...autopilot, reviewWith: defaultReview(config, project, agent) } : autopilot
 }
 
 /** Whether the chip can be offered for this start. */
@@ -111,7 +129,7 @@ export function deskSubmission(
     target: { kind: 'project', projectId: project.id },
     ...(agent && isCodexAgent(agent) ? { preserveModePreference: true } : {}),
     ...(stream ? { streamId: stream.id } : {}),
-    ...(onAutopilot ? { autopilot: { review: !loop && autopilot!.review, ...(loop ? { loop } : {}) } } : {}),
+    ...(onAutopilot ? { autopilot: { review: !loop && autopilot!.review, ...(!loop && autopilot!.review && autopilot!.reviewWith ? { reviewWith: autopilot!.reviewWith } : {}), ...(loop ? { loop } : {}) } } : {}),
     ...(loop && !startsInOwnWorktree(project, stream ?? findMainStream(project)) ? { ownWorktree: true } : {}),
     ...(agent
       ? { start: { agent, prompt: {

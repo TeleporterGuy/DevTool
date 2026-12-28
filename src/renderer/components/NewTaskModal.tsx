@@ -13,7 +13,8 @@ import { currentStreamId } from '../../shared/streams'
 import { AgentMenu, CodexChips, EFFORT_OPTIONS, useCodexPicks, modeFamily, modeLabel, modeOptions, nextMode, rememberedMode, useModelOptions, type ModeFamily } from './promptChips'
 import AutopilotChips from './desk/AutopilotChips'
 import { normalizeLoopSettings } from '../../shared/loop'
-import { AUTOPILOT_OFF, autopilotAvailable, loopAvailable, startsInOwnWorktree, busyChoices, busyInSameFolder, canQueueStart, effectiveBusyChoice, type BusyChoice, type DeskAutopilot } from './desk/deskStart'
+import { enabledAgents } from '../../shared/review'
+import { AUTOPILOT_OFF, autopilotAvailable, defaultReview, withReview, loopAvailable, startsInOwnWorktree, busyChoices, busyInSameFolder, canQueueStart, effectiveBusyChoice, type BusyChoice, type DeskAutopilot } from './desk/deskStart'
 import SameFolderWarning from './desk/SameFolderWarning'
 import { useAllTabStatuses } from '../context/TabStatusContext'
 import { useDialog } from '../hooks/useDialog'
@@ -145,7 +146,7 @@ export default function NewTaskModal({
   // Skip the worktree the stream gives: work in its folder (deploys and the like).
   const [inStreamFolder, setInStreamFolder] = useState(kept?.inStreamFolder ?? false)
   // Off every time; "+ Codex review" starts the way Settings has it.
-  const [autopilot, setAutopilot] = useState<DeskAutopilot>({ ...AUTOPILOT_OFF, review: config.enableCodex && !!config.autopilotReview })
+  const [autopilot, setAutopilot] = useState<DeskAutopilot>({ ...AUTOPILOT_OFF, review: !!config.autopilotReview })
   // Null: the target project's current stream.
   const [pickedStreamId, setPickedStreamId] = useState<string | null>(defaultStreamId ?? null)
   // With one project there is no filter to type into, so the prompt keeps focus.
@@ -344,7 +345,7 @@ export default function NewTaskModal({
   const handleCreate = (forceAutopilot = false): void => {
     if (!valid || !target) return
     forgetDraft()
-    const run = canAutopilot && promptText && (forceAutopilot || autopilot.on) ? autopilot : null
+    const run = canAutopilot && promptText && (forceAutopilot || autopilot.on) ? withReview(autopilot, config, project ?? undefined, agent ?? null) : null
     if (choice === 'queue' && !run) { handleQueue(); return }
     const where = {
       ...(target.kind === 'project' && streamId ? { streamId } : {}),
@@ -373,7 +374,7 @@ export default function NewTaskModal({
     const loopSettings = run && start && run.loop && canLoop ? normalizeLoopSettings(run.loop) : null
     onCreate({
       target, ...where, start,
-      ...(run && start ? { autopilot: { review: !loopSettings && run.review, ...(loopSettings ? { loop: loopSettings } : {}) } } : {}),
+      ...(run && start ? { autopilot: { review: !loopSettings && run.review, ...(!loopSettings && run.review && run.reviewWith ? { reviewWith: run.reviewWith } : {}), ...(loopSettings ? { loop: loopSettings } : {}) } } : {}),
       // A loop's checkpoints and resets need a worktree of its own.
       ...(choice === 'worktree' || (loopSettings && project && !startsInOwnWorktree(project, stream)) ? { ownWorktree: true } : {})
     })
@@ -638,7 +639,7 @@ export default function NewTaskModal({
                 )}
                 {canAutopilot && (
                   <span className="ml-1 flex items-center gap-1">
-                    <AutopilotChips value={autopilot} onChange={(next) => { setAutopilot(next); focusPrompt() }} loop={canLoop} codex={config.enableCodex} />
+                    <AutopilotChips value={autopilot} onChange={(next) => { setAutopilot(next); focusPrompt() }} loop={canLoop} codex={config.enableCodex} reviewAgents={enabledAgents(config)} defaultReview={defaultReview(config, project ?? undefined, agent ?? null)} />
                   </span>
                 )}
               </div>

@@ -1,7 +1,9 @@
 import React from 'react'
 import { readLoopSettings, writeLoopSettings, type DeskAutopilot } from './deskStart'
+import ReviewPicker from './ReviewPicker'
+import type { ReviewSettings } from '../../../shared/review'
 import { JUDGE_LABEL, LOOP_JUDGES, LOOP_MAX_ROUNDS } from '../../../shared/loop'
-import type { LoopJudge } from '../../../shared/types'
+import type { AiTabType, LoopJudge } from '../../../shared/types'
 
 const baseCls = 'flex items-center gap-1.5 border rounded-full px-2.5 py-[3px] text-sm cursor-pointer whitespace-nowrap'
 const offCls = `${baseCls} bg-surface-3 border-border text-text-muted hover:border-border-strong hover:text-body`
@@ -10,17 +12,20 @@ const numCls = 'w-[3.2em] bg-transparent border-0 border-b border-border text-te
 
 /**
  * The Autopilot chip of the compose box and the ⌘K bar (decision 7 of the
- * redesign), and beside it once it is on "+ Codex review" or "Loop" (a scored
+ * redesign), and beside it once it is on "+ Review" (by whom) or "Loop" (a scored
  * improvement loop, `shared/loop.ts`) with the loop's target, rounds and
  * judges. Off by default every time: the caller resets it after each fire.
  * `loop`: whether the target can run a loop (it needs a worktree of its own);
- * `codex`: whether Codex is turned on, to judge and to review.
+ * `codex`: whether Codex is turned on, to judge. `reviewAgents`: the agents that
+ * can review, and `defaultReview` who does until someone else is picked.
  */
-export default function AutopilotChips({ value, onChange, loop: loopOk = false, codex = true }: {
+export default function AutopilotChips({ value, onChange, loop: loopOk = false, codex = true, reviewAgents = [], defaultReview }: {
   value: DeskAutopilot
   onChange: (next: DeskAutopilot) => void
   loop?: boolean
   codex?: boolean
+  reviewAgents?: readonly AiTabType[]
+  defaultReview: ReviewSettings
 }): React.ReactElement {
   const loop = loopOk && value.loop ? value.loop : null
   const judges: readonly LoopJudge[] = codex ? LOOP_JUDGES : ['claude']
@@ -28,6 +33,7 @@ export default function AutopilotChips({ value, onChange, loop: loopOk = false, 
     writeLoopSettings(next)
     onChange({ ...value, review: false, loop: next })
   }
+  const review = value.reviewWith ?? defaultReview
   const keep = (e: React.MouseEvent): void => e.preventDefault()
   return (
     <>
@@ -37,24 +43,31 @@ export default function AutopilotChips({ value, onChange, loop: loopOk = false, 
         aria-pressed={value.on}
         title="Autopilot: Claude works in auto mode, then the task lands and goes to Done by itself. Anything that needs you stops it into Needs you."
         onMouseDown={keep}
-        onClick={() => onChange(value.on ? { on: false, review: false } : { on: true, review: value.review, loop: value.loop ?? null })}
+        onClick={() => onChange(value.on ? { on: false, review: false } : { ...value, on: true, loop: value.loop ?? null })}
         data-testid="desk-autopilot-chip"
       >
         {value.on && <span className="w-[6px] h-[6px] rounded-full bg-text" aria-hidden />}
         Autopilot
       </button>
-      {value.on && !loop && codex && (
+      {value.on && !loop && (
         <button
           type="button"
           className={value.review ? onCls : offCls}
           aria-pressed={value.review}
-          title="Codex reviews the task's changes before it lands; its findings go back to Claude once"
+          title="The task's changes are reviewed before it lands: findings go back to its agent to fix, then the review runs again"
           onMouseDown={keep}
           onClick={() => onChange({ ...value, review: !value.review })}
           data-testid="desk-autopilot-review"
         >
-          + Codex review
+          + Review
         </button>
+      )}
+      {value.on && !loop && value.review && (
+        <ReviewPicker
+          value={review}
+          agents={reviewAgents}
+          onChange={(next) => onChange(next.reviewers.length > 0 ? { ...value, reviewWith: next } : { ...value, review: false, reviewWith: null })}
+        />
       )}
       {value.on && loopOk && (
         <button

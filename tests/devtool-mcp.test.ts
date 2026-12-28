@@ -163,7 +163,7 @@ describe('tools', () => {
   it('start_task starts in the caller\'s project and stream, on Autopilot, naming the caller', async () => {
     const { deps, started } = fakeDeps(data())
     const { json } = await call(deps, 'start_task', { prompt: '  Add a dark mode toggle  ' })
-    expect(started).toEqual([{ projectId: 'p1', streamId: 'main-p1', prompt: 'Add a dark mode toggle', agent: 'claude', autopilot: true, review: false, callerTabId: 'parent-tab', from: { taskId: 'parent', name: 'Parent' } }])
+    expect(started).toEqual([{ projectId: 'p1', streamId: 'main-p1', prompt: 'Add a dark mode toggle', agent: 'claude', autopilot: true, callerTabId: 'parent-tab', from: { taskId: 'parent', name: 'Parent' } }])
     expect(json).toMatchObject({ taskId: 'child', autopilot: true })
   })
 

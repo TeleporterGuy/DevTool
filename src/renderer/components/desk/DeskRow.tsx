@@ -19,6 +19,7 @@ import { prNeedsYou } from '../../../shared/stream-pr'
 import { wakeHint } from './deskSnooze'
 import type { TaskBackground } from './deskInbox'
 import { queuedLine } from '../../../shared/queued-tasks'
+import { YOUR_REVIEW_REASON } from '../../../shared/review'
 import TaskUsagePills from './TaskUsagePills'
 import { taskWorkPlace, type TaskWorkPlace } from '../../../shared/streams'
 import { taskSecretRequest, useSecretRequests } from '../../secretRequests'
@@ -63,6 +64,7 @@ function preview(kind: DeskRowKind, entry: InboxEntry, agent: TaskActivitySummar
     if (waiting?.kind === 'question' || waiting?.kind === 'plan') return { lead: 'Asks:', text: activity?.lastAnswer ?? waiting.label }
     if (waiting?.kind === 'error') return { lead: 'Stopped:', text: waiting.label }
     if (waiting?.kind === 'secret') return { lead: 'Needs secret:', text: waiting.label }
+    if (autopilotNeedsYou(entry.task) && entry.task.autopilot?.reason === YOUR_REVIEW_REASON) return { lead: 'Autopilot:', text: YOUR_REVIEW_REASON }
     if (autopilotNeedsYou(entry.task)) return { lead: 'Autopilot stopped:', text: entry.task.autopilot?.reason ?? null }
     // Behind the agent's own question, which holds it up now.
     if (prNeedsYou(entry.task) && entry.status !== 'attention') return { lead: 'CI failed:', text: entry.task.prAlert?.text ?? null }
@@ -80,7 +82,7 @@ function preview(kind: DeskRowKind, entry: InboxEntry, agent: TaskActivitySummar
     return { text: `${from} · ${entry.task.draft.prompt}` }
   }
   if (kind === 'snoozed') {
-    if (entry.task.queued) return { text: `${queuedLine(entry.task.queued)} · ${entry.task.queued.prompt}` }
+    if (entry.task.queued) return { text: `${queuedLine(entry.task)} · ${entry.task.queued.prompt}` }
     const inbox = inboxState(entry.task)
     const wake = inbox.snoozeUntilAttention
       ? 'Snoozed until it needs you'

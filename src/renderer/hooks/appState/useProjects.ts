@@ -29,7 +29,7 @@ import { removeProjectView } from './viewState'
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage'
 import { applyPromptQueueOp, type PromptQueueOp } from '../../../shared/prompt-queue'
 
-export type ProjectUpdate = Partial<Pick<Project, 'directory' | 'aiToolArgs' | 'condaEnvName' | 'condaEnvPrefix' | 'tunnel' | 'emoji' | 'icon' | 'tagIds' | 'ephemeral' | 'hideFromMobile' | 'runCommand' | 'runCommands' | 'shellCommand'>> & {
+export type ProjectUpdate = Partial<Pick<Project, 'directory' | 'aiToolArgs' | 'condaEnvName' | 'condaEnvPrefix' | 'tunnel' | 'emoji' | 'icon' | 'tagIds' | 'ephemeral' | 'hideFromMobile' | 'runCommand' | 'runCommands' | 'shellCommand' | 'review'>> & {
   /** New tasks in `main` get worktrees of their own (`setMainTaskWorktrees`). */
   mainTaskWorktrees?: boolean
 }

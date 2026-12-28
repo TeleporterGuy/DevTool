@@ -526,7 +526,7 @@ export class TaskLandingManager {
         }
         await this.autoCommit(at)
       }
-      await this.remove(at, { keepBranch: mode === 'keep', archive: options.archive !== false })
+      await this.remove(at, { keepBranch: mode === 'keep', archive: options.archive !== false, unlanded: options.archive !== false })
       return { status: 'removed' }
     })
   }
@@ -783,7 +783,7 @@ export class TaskLandingManager {
    * would make it a new one. `archive: false` leaves the task in place with
    * `Task.workspace` kept as the record of its worktree (its stream closes next).
    */
-  private async remove(at: Located, options: { keepBranch: boolean; archive: boolean; keepRecord?: boolean }): Promise<void> {
+  private async remove(at: Located, options: { keepBranch: boolean; archive: boolean; keepRecord?: boolean; unlanded?: boolean }): Promise<void> {
     const dir = joinWorkspaceDir(at.own.worktreePath, at.own.relativeProjectPath)
     await this.deps.stopTabs?.(at.project, at.task)
     const removed = await this.deps.git.delete({
@@ -799,8 +799,9 @@ export class TaskLandingManager {
     this.deps.forgetWorktree?.(at.task.id)
     const keepRecord = options.keepRecord ?? (options.keepBranch || !options.archive)
     const closed = (task: Task): Task => {
-      const { landing: _landing, workspace, ...rest } = task
-      return keepRecord && workspace ? { ...rest, workspace } : rest
+      const { landing: _landing, closedUnlanded: _closed, workspace, ...rest } = task
+      const next: Task = options.unlanded ? { ...rest, closedUnlanded: true } : rest
+      return keepRecord && workspace ? { ...next, workspace } : next
     }
     if (options.archive && this.deps.archiveTask) {
       const latest = findTaskInProject(this.deps.projects.peek().projects.find(p => p.id === at.project.id), at.task.id) ?? at.task

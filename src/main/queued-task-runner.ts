@@ -1,9 +1,13 @@
 import type { Project, ProjectsData, TabStatusValue, Task, TaskQueuedStart } from '../shared/types'
+import type { ProjectArchive } from '../shared/archive'
+import { markAfters } from '../shared/task-plan'
 import { clearQueued, queuedTaskTab, queuedTasksTakenOver, queuedTasksToStart, requeueFailed } from '../shared/queued-tasks'
 
 export interface QueuedTaskRunnerDeps {
   peek(): ProjectsData
   commit(data: ProjectsData): void
+  /** The project's closed tasks: whether one another task waits for landed. */
+  archive?(projectId: string): ProjectArchive
   subscribeProjects(listener: () => void): () => void
   statusOf(tabId: string): TabStatusValue
   subscribe(listener: (tabId: string) => void): () => void
@@ -28,7 +32,9 @@ function mapProject(data: ProjectsData, projectId: string, update: (project: Pro
  * projects or a tab's status change, a queued task whose folder has no other
  * agent working in it gets its first prompt. One per folder at a time; the one it
  * started counts as working until its agent reports in, so the next queued task
- * in that folder waits for it to finish too.
+ * in that folder waits for it to finish too. A task that starts after others
+ * (`Task.after`) waits for them to land, and gets its worktree only then, so it
+ * starts from what they landed.
  *
  * Main is the one place this can live: every window sees the same projects, so a
  * window-side runner would start a task once per window.
@@ -61,6 +67,11 @@ export class QueuedTaskRunner {
     this.graceTimer = null
   }
 
+  /** Look again: an archive changed without the projects changing. */
+  poke(): void {
+    if (this.unsubscribe.length > 0) this.schedule()
+  }
+
   private schedule(): void {
     if (this.scheduled) return
     this.scheduled = true
@@ -80,10 +91,13 @@ export class QueuedTaskRunner {
   }
 
   private advance(): void {
-    for (const project of this.deps.peek().projects) {
+    for (const { id } of this.deps.peek().projects) {
+      const found = this.deps.peek().projects.find(p => p.id === id)
       // A server's projects are run by the server's own runner.
-      if (project.host) continue
-      if (this.deps.paused?.(project.id)) continue
+      if (!found || found.host) continue
+      if (this.deps.paused?.(id)) continue
+      const project = markAfters(found, () => this.archiveOf(id))
+      if (project !== found) this.deps.commit(mapProject(this.deps.peek(), id, () => project))
       for (const task of queuedTasksTakenOver(project, tabId => this.deps.statusOf(tabId))) {
         this.deps.commit(mapProject(this.deps.peek(), project.id, p => clearQueued(p, task.id)))
       }
@@ -94,6 +108,15 @@ export class QueuedTaskRunner {
         if (tab.type === 'claude-chat' && this.deps.blocker(project)) continue
         this.begin(project.id, task, tab.id, task.queued)
       }
+    }
+  }
+
+  private archiveOf(projectId: string): ProjectArchive | null {
+    try {
+      return this.deps.archive?.(projectId) ?? null
+    } catch (err) {
+      this.deps.log(`queued-task archive project=${projectId} error=${err instanceof Error ? err.message : String(err)}`)
+      return null
     }
   }
 

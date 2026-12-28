@@ -22,7 +22,8 @@ import { createTab } from '../newTaskTabs'
 import { inboxApps } from '../inbox'
 import { openBench } from './benchState'
 import { openRunLog } from './DeskRunDock'
-import { AUTOPILOT_OFF, autopilotAvailable, loopAvailable, busyChoices, busyInSameFolder, canQueueStart, deskAgents, startsInOwnWorktree, deskSubmission, readLastWhere, withCodexFast, writeLastWhere, type DeskAutopilot } from './deskStart'
+import { enabledAgents } from '../../../shared/review'
+import { AUTOPILOT_OFF, autopilotAvailable, defaultReview, withReview, loopAvailable, busyChoices, busyInSameFolder, canQueueStart, deskAgents, startsInOwnWorktree, deskSubmission, readLastWhere, withCodexFast, writeLastWhere, type DeskAutopilot } from './deskStart'
 import { useCodexModels } from '../../claudeModels'
 import AutopilotChips from './AutopilotChips'
 import {
@@ -170,7 +171,7 @@ export default function DeskCommandBar(): React.ReactElement | null {
   /** `ownWorktree`: the busy folder's Own worktree (`Task.ownWorktree`). */
   const startTask = (target: BarTarget, prompt: string, ownWorktree = false): void => {
     writeLastWhere(target.project, target.stream)
-    const submission = withCodexFast(deskSubmission(target.project, target.stream, agent, prompt, autopilot), config ?? {}, codexModels)
+    const submission = withCodexFast(deskSubmission(target.project, target.stream, agent, prompt, withReview(autopilot, config, target.project, agent)), config ?? {}, codexModels)
     fileNewTask(ownWorktree ? { ...submission, ownWorktree: true } : submission)
     close()
   }
@@ -304,7 +305,7 @@ export default function DeskCommandBar(): React.ReactElement | null {
               <span className="bg-surface-3 border border-border rounded-full px-2.5 py-[3px] text-body">{agentLabel(agent)}</span>
             ) : null}
             {bar.mode === 'plain' && autopilotAvailable(bar.target?.project, agent) && (
-              <AutopilotChips value={autopilot} onChange={(next) => { setAutopilot(next); inputRef.current?.focus() }} loop={loopAvailable(bar.target?.project, bar.target?.stream)} codex={!!config?.enableCodex} />
+              <AutopilotChips value={autopilot} onChange={(next) => { setAutopilot(next); inputRef.current?.focus() }} loop={loopAvailable(bar.target?.project, bar.target?.stream)} codex={!!config?.enableCodex} reviewAgents={enabledAgents(config)} defaultReview={defaultReview(config, bar.target?.project, agent)} />
             )}
             {bar.allProjects && <span className="rounded-full px-2.5 py-[3px] border border-border text-text-muted">All projects</span>}
           </div>

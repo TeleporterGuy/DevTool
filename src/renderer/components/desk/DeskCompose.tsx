@@ -12,7 +12,8 @@ import { useMenuPosition, type MenuAnchor } from '../../hooks/useMenuPosition'
 import { formatShortcutForApp } from '../../../shared/shortcut-label'
 import { composeTarget } from './deskInbox'
 import { deskEvents } from './deskEvents'
-import { autopilotAvailable, busyChoices, busyInSameFolder, canQueueStart, effectiveBusyChoice, type BusyChoice, deskAgents, deskSubmission, mentionAt, readLastWhere, whereOptions, whereScope, whereStream, withCodexFast, writeLastWhere, type WhereOption } from './deskStart'
+import { reviewersText } from '../../../shared/review'
+import { autopilotAvailable, defaultReview, withReview, busyChoices, busyInSameFolder, canQueueStart, effectiveBusyChoice, type BusyChoice, deskAgents, deskSubmission, mentionAt, readLastWhere, whereOptions, whereScope, whereStream, withCodexFast, writeLastWhere, type WhereOption } from './deskStart'
 import { paletteEvents } from '../../palette/paletteEvents'
 import { useAllTabStatuses } from '../../context/TabStatusContext'
 import SameFolderWarning from './SameFolderWarning'
@@ -137,7 +138,7 @@ export default function DeskCompose({ projects, scope, config, theme, onCompose 
     if (choice === 'queue' && !autopilot) {
       onCompose({ ...withCodexFast(deskSubmission(target.project, target.stream, agent, prompt), config, codexModels), queue: true })
     } else {
-      const submission = withCodexFast(deskSubmission(target.project, target.stream, agent, prompt, autopilot ? { on: true, review: config.autopilotReview } : null, toChatImages(images)), config, codexModels)
+      const submission = withCodexFast(deskSubmission(target.project, target.stream, agent, prompt, autopilot ? withReview({ on: true, review: config.autopilotReview }, config, target.project, agent) : null, toChatImages(images)), config, codexModels)
       onCompose(choice === 'worktree' ? { ...submission, ownWorktree: true } : submission)
     }
     edit('', 0)
@@ -149,7 +150,7 @@ export default function DeskCompose({ projects, scope, config, theme, onCompose 
   const whereLabel = target
     ? (target.stream && !target.stream.isMain ? `${target.project.name} › ${target.stream.name}` : target.project.name)
     : 'No project yet'
-  const autopilotHint = canAutopilot ? ` · ⌘↵ on Autopilot${config.autopilotReview ? ' with a Codex review' : ''}` : ''
+  const autopilotHint = canAutopilot ? ` · ⌘↵ on Autopilot${config.autopilotReview ? ` with a review by ${reviewersText(defaultReview(config, target?.project, agent).reviewers)}` : ''}` : ''
 
   return (
     <div ref={boxRef} className="@container border border-border bg-field rounded-xl px-3 pt-2.5 pb-2 flex flex-col gap-2 shadow-(--shadow-raise) transition-[border-color,box-shadow] duration-(--motion-fast) hover:border-border-strong focus-within:border-border-focus/60 focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-border-focus)_16%,transparent)]" data-testid="desk-compose" {...attachments.dropProps}>

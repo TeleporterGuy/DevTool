@@ -44,6 +44,7 @@ export interface ExternalStartInput {
   agent: AiTabType
   model?: string
   autopilot: boolean
+  /** Reviewed by Codex; else as the project's settings say, when they say. */
   review: boolean
   /** The permission mode it starts in: Settings → MCP access of the desktop the call came through. */
   mode: ExternalMcpMode

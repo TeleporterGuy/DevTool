@@ -64,6 +64,7 @@ import type { PromptQueueRunResult } from '../shared/prompt-queue'
 import type { ScheduleRunResult, ScheduleUpdateRequest } from '../shared/schedules'
 import type { TokenUsageReport } from '../shared/token-usage'
 import type { ProjectPrs } from '../shared/stream-pr'
+import type { PlanStepEdit, PlanStepRequest, PlanStepResult } from '../shared/task-plan'
 import type { PlanAccount } from '../shared/plan-limits'
 import type { TaskUsageSnapshot } from '../shared/task-usage'
 import type { ChatEvent, ChatImage, ChatItem, ChatLoginMethod, ChatModelOption, ChatPromptResponse, ChatSideAnswer, ChatSnapshot } from '../shared/claude-chat'
@@ -685,6 +686,14 @@ const api = {
   /** Start a draft task (`Task.draft`) with `prompt`, the draft's as the user edited it (main's `startDraftTask`). */
   taskDraftStart: (projectId: string, taskId: string, prompt: string): Promise<{ ok: true } | { ok: false; error: string }> =>
     ipcRenderer.invoke('task-draft-start', projectId, taskId, prompt),
+  /** The Plan card: queue a new Autopilot task after others, change one still queued (main's `addPlanStep`, `editPlanStep`). */
+  planStepAdd: (projectId: string, req: PlanStepRequest): Promise<PlanStepResult> =>
+    ipcRenderer.invoke('plan-step-add', projectId, req),
+  planStepEdit: (projectId: string, taskId: string, edit: PlanStepEdit): Promise<PlanStepResult> =>
+    ipcRenderer.invoke('plan-step-edit', projectId, taskId, edit),
+  /** A run stopped with review findings left: fix them and review it again. */
+  taskReviewAgain: (projectId: string, taskId: string): Promise<{ ok: true } | { ok: false; error: string }> =>
+    ipcRenderer.invoke('task-review-again', projectId, taskId),
   taskLand: (projectId: string, taskId: string, options?: { keepWorktree?: boolean }): Promise<TaskLandingResult> =>
     ipcRenderer.invoke('task-land', projectId, taskId, options),
   taskLandingRetry: (projectId: string, taskId: string): Promise<TaskLandingResult> =>
