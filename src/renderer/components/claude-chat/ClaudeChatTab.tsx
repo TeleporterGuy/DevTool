@@ -2,7 +2,7 @@ import MaskedRunDialog from './MaskedRunDialog'
 import { bindSecretBlocks } from './secretBlocks'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { confirmAction } from '../../confirmAction'
-import { ArrowDown, FolderOpen, GitFork } from 'lucide-react'
+import { ArrowDown, FolderOpen, GitFork, ChevronDown } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { useTabStatusStore } from '../../context/TabStatusContext'
 import type { AiTabType, SshConfig } from '../../../shared/types'
@@ -13,7 +13,9 @@ import { ensureHookListeners, hookStatusCallbacks } from '../hookStatusListeners
 import { normalizeBrowserUrl } from '../../browserUrl'
 import { findTaskInProject, taskTabs } from '../../../shared/streams'
 import { isLocalArtifact, isProjectPreview } from '../../../shared/artifact-preview'
-import { showInSide, focusBrowser } from '../desk/browserSide'
+import { useArtifactSelections } from '../artifactSelections'
+import FocusPill from './FocusPill'
+import { focusBrowser } from '../desk/browserSide'
 import FocusReplyCard from './FocusReplyCard'
 import { attachChat, forgetChat, getChatState, setChatEventHandler, useChatState } from './chatStore'
 import Timeline, { type TimelineFocus } from './Timeline'
@@ -105,6 +107,21 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
   const focusSeq = useRef(0)
   const [side, setSide] = useState<SideQuestionState | null>(null)
   const sideSeq = useRef(0)
+  // Over a page in Focus the prompt is a pill, open while it's used or needed.
+  const [promptOpen, setPromptOpen] = useState(false)
+  const [hasDraft, setHasDraft] = useState(false)
+  const selections = useArtifactSelections(tabId)
+  const pendingId = state.pending[0]?.id
+  // Opens on what is new, so an old error or answer doesn't undo your folding it.
+  const promptNeeds = useRef<unknown[]>([])
+  useEffect(() => {
+    const needs = compact ? [hasDraft, selections.length > 0 && selections, pendingId, state.login, attachError, side] : []
+    const before = promptNeeds.current
+    promptNeeds.current = needs
+    if (!compact) setPromptOpen(false)
+    else if (needs.some((need, i) => need && need !== before[i])) setPromptOpen(true)
+  }, [compact, hasDraft, selections, pendingId, state.login, attachError, side])
+  const folded = compact && !promptOpen
   const [linkMenu, setLinkMenu] = useState<LinkMenuState | null>(null)
   const [permissionsOpen, setPermissionsOpen] = useState(false)
   const [pluginsOpen, setPluginsOpen] = useState(false)
@@ -278,6 +295,7 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
   }
 
   const send = useCallback((text: string, images: ChatImage[], mode: ChatSendMode) => {
+    setPromptOpen(false)
     markTaskInteracted(projectId, taskId, 'chat')
     stickRef.current = true
     // A Codex command that answers here (`/goal`, `/auto`, `/fork`, `/usage`) keeps the chat open.
@@ -319,7 +337,7 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
   const commands = useMemo(() => {
     const commands = composerCommands(state.commands, agent)
     if (agent !== 'claude' && agent !== 'codex') return commands
-    return [{ name: 'artifact', description: 'Create or update an interactive preview beside this chat' }, ...commands.filter(c => c.name !== 'artifact')]
+    return [{ name: 'artifact', description: 'Create or update an interactive preview over this chat' }, ...commands.filter(c => c.name !== 'artifact')]
   }, [state.commands, agent])
 
   const runCode = (target: EventTarget | null, command: string): void => {
@@ -422,14 +440,13 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
   const coldCache = state.coldCache && state.coldCache !== dismissedCache ? state.coldCache : null
 
   const artifacts = useMemo(() => chatArtifacts(state.items), [state.items])
-  // Keep the composer alongside DevTool previews. Published Claude pages retain Focus.
+  // An artifact takes the whole task (Focus); the prompt folds to a pill over it.
   const openArtifact = useCallback((url: string) => {
     const task = findTaskInProject(projects.find((p) => p.id === projectId), taskId)
     const existing = task && taskTabs(task).find((tab) => tab.artifact?.url === url && tab.artifact.chatTabId === tabId)
     if (existing) {
       setActiveTab(projectId, taskId, existing.id)
-      if (isLocalArtifact(url) || isProjectPreview(url)) showInSide(taskId, existing.id)
-      else focusBrowser(taskId, existing.id)
+      focusBrowser(taskId, existing.id)
     } else {
       const title = artifacts.find((a) => a.url === url)?.title
       addTab(projectId, taskId, { withTab: tabId }, 'browser', { artifact: { chatTabId: tabId, url, title }, ...(isProjectPreview(url) ? { url } : {}), ...(title ? { title } : {}) })
@@ -489,7 +506,7 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
     if (!visible || !rootRef.current) return
     return bindSecretBlocks(rootRef.current, name => window.api.chatRevealSecret(tabId, name),
       () => showToast('This secret is unavailable in this chat.'))
-  }, [tabId, visible, compact])
+  }, [tabId, visible, compact, folded])
   const find = useChatFind({
     tabId,
     items: state.items,
@@ -501,6 +518,11 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
     onScrollAway: () => { stickRef.current = false }
   })
 
+  const foldPrompt = (): void => {
+    if (document.activeElement instanceof HTMLElement && rootRef.current?.contains(document.activeElement)) document.activeElement.blur()
+    setPromptOpen(false)
+  }
+
   const hasPills = Object.keys(tasks).length > 0 || artifacts.length > 0 || find.open
   const empty = state.items.length === 0 && !state.busy
   const starting = state.process === 'starting' && state.items.length === 0
@@ -509,10 +531,16 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
     <div
       ref={rootRef}
       data-chat-tab={tabId}
-      className={compact ? 'absolute inset-x-0 bottom-0 max-h-[75%] flex-col pointer-events-auto drop-shadow-[0_8px_24px_rgba(0,0,0,0.22)]' : 'absolute inset-0 flex-col bg-bg'}
+      className={compact ? 'absolute inset-x-0 bottom-0 max-h-[75%] flex-col drop-shadow-[0_8px_24px_rgba(0,0,0,0.22)]' : 'absolute inset-0 flex-col bg-bg'}
       style={{ display: visible ? 'flex' : 'none' }}
       data-compact={compact || undefined}
       onKeyDownCapture={() => noteAgentTabTyped(taskId, tabId)}
+      onKeyDown={(e) => {
+        // Esc in the open prompt folds it; the next one leaves Focus (`DeskTaskBody`).
+        if (!compact || folded || e.key !== 'Escape' || e.defaultPrevented) return
+        e.preventDefault()
+        foldPrompt()
+      }}
       onClick={(e) => { if (handleCodeCopyClick(e.target) || handleCodeRunClick(e.target, command => runCode(e.target, command))) e.preventDefault() }}
       onContextMenu={openContextMenu}
     >
@@ -586,7 +614,18 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
       </div>
       {/* Capped at half the tab so a tall prompt card can't push the conversation out of
           view: the prompt stack is what gives (its cards scroll inside); the composer keeps its size. */}
-      <div className={`max-w-[860px] w-full min-h-0 mx-auto px-5 pb-3 flex flex-col gap-2 relative ${compact ? '' : 'max-h-[50%]'}`}>
+      {folded && <FocusPill items={state.items} busy={state.busy} waiting={state.pending.length > 0} hasDraft={hasDraft || selections.length > 0} label={features.label} onOpen={() => setPromptOpen(true)} />}
+      <div className={`max-w-[860px] w-full min-h-0 mx-auto px-5 pb-3 flex-col gap-2 relative ${folded ? 'hidden' : 'flex'} ${compact ? 'pointer-events-auto' : 'max-h-[50%]'}`}>
+        {compact && (
+          <button
+            type="button"
+            className="self-end shrink-0 h-6 px-2.5 inline-flex items-center gap-1 rounded-full border-[0.5px] border-border bg-surface-2 text-xs text-text-muted shadow-pop cursor-pointer hover:text-text"
+            title="Fold the prompt, so the page shows in full"
+            onClick={foldPrompt}
+          >
+            <ChevronDown size={11} aria-hidden="true" /> Fold
+          </button>
+        )}
         {compact && <FocusReplyCard items={state.items} busy={state.busy} label={features.label} onOpenLink={openChatLink} />}
         {!atBottom && !compact && (
           <button
@@ -655,7 +694,8 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
           onSetMode={(mode) => { void window.api.chatSetMode(tabId, mode) }}
           onSetEffort={(effort) => { void window.api.chatSetEffort(tabId, effort) }}
           onOpenInTerminal={openInTerminal}
-          focusSignal={visible && !fromCompose}
+          focusSignal={visible && (compact ? !folded : !fromCompose)}
+          onDraftChange={setHasDraft}
           tabId={tabId}
         />
       </div>

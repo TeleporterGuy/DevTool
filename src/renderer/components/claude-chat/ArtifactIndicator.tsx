@@ -6,7 +6,7 @@ import { ActionButton, pillCls, usePillDismiss } from './TaskIndicator'
 
 interface Props {
   artifacts: ChatArtifact[]
-  /** Open in a tab beside the chat, on the local copy of its files. */
+  /** Open over the task (Focus), on the local copy of its files. */
   onOpen: (url: string) => void
   /** Open the published page in the system browser. */
   onOpenExternal: (url: string) => void

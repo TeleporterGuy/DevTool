@@ -11,15 +11,17 @@ const iconBtn = 'size-6 shrink-0 inline-flex items-center justify-center rounded
 
 /**
  * Above the browser in the Side, or across the task in Focus: the browser
- * tabs, "+" for another, then Focus (or Exit focus) and hide the Side.
+ * tabs, "+" for another, an artifact's own controls, then Focus (or Exit focus) and hide the Side.
  */
-export default function BrowserSideBar({ projectId, taskId, chatTabId, tabs, activeTabId, focused, style }: {
+export default function BrowserSideBar({ projectId, taskId, chatTabId, tabs, activeTabId, focused, slotRef, style }: {
   projectId: string
   taskId: string
   chatTabId: string
   tabs: Tab[]
   activeTabId: string
   focused: boolean
+  /** Takes the element an artifact tab puts its own controls in (Reload, Share, more). */
+  slotRef?: (el: HTMLElement | null) => void
   style?: React.CSSProperties
 }): React.ReactElement {
   const { addTab, removeTab, setActiveTab } = useApp()
@@ -74,6 +76,7 @@ export default function BrowserSideBar({ projectId, taskId, chatTabId, tabs, act
           <Plus size={14} />
         </button>
       </div>
+      <div ref={slotRef} className="shrink-0 flex items-center gap-0.5 empty:hidden" />
       {focused ? (
         <button
           type="button"

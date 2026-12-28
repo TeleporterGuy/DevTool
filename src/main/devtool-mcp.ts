@@ -530,7 +530,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'create_artifact',
     title: 'Preview an artifact',
-    description: 'Open an interactive design beside the chat. Supply a self-contained HTML page with inline CSS and JS (no network), or a running project URL on localhost with a port. Reuse the title to update a page. For explicit choice buttons use window.devtool.select("Design A", "Layout") on click. Each group adds one removable composer chip. Never send automatically.',
+    description: 'Open an interactive design over the chat, which folds to a small prompt; the user can also put it beside the chat. Expect a page about 900px wide (500px beside the chat): lay it out responsively, with alternatives side by side when they fit. Supply a self-contained HTML page with inline CSS and JS (no network), or a running project URL on localhost with a port. Reuse the title to update a page. For explicit choice buttons use window.devtool.select("Design A", "Layout") on click. Each group adds one removable composer chip. Never send automatically.',
     inputSchema: {
       type: 'object',
       properties: {
