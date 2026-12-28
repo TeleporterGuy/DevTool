@@ -12,6 +12,12 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/**
+ * How long `git worktree add` may take. It writes every file of the repo: well
+ * under a second as a rule, but far longer on a computer busy with other work.
+ */
+export const WORKTREE_ADD_TIMEOUT_MS = 120_000
+
 function realpathOrSelf(target: string): string {
   try {
     return fs.realpathSync(target)
@@ -154,14 +160,18 @@ export class WorkspaceManager {
 
     await this.ensureFirstCommit(repoRoot, baseBranch)
 
+    // Checked first, so that the cleanup below only ever deletes a branch this call made.
+    if (await this.branchExists(repoRoot, name)) throw new Error(`Branch "${name}" already exists`)
+
     // Create worktree with new branch
-    const added = await this.runner.run(['worktree', 'add', worktreePath, '-b', name, baseBranch], { cwd: repoRoot, timeoutMs: 10000 })
-    if (added.code !== 0) {
-      const msg = new GitError(['worktree', 'add'], added).message
-      if (msg.includes('already exists')) {
+    const failed = await this.addWorktree(repoRoot, worktreePath, ['-b', name, baseBranch])
+    if (failed) {
+      if (failed.includes('already exists')) {
         throw new Error(`Branch "${name}" already exists`)
       }
-      throw new Error(`Failed to create workspace: ${msg}`)
+      // git makes the branch before it writes the files, and leaves it behind when that stops.
+      await this.runner.run(['branch', '-D', name], { cwd: repoRoot, timeoutMs: 5000 })
+      throw new Error(`Failed to create workspace: ${failed}`)
     }
 
     // Compute relative project path
@@ -248,6 +258,31 @@ export class WorkspaceManager {
     this.approvals.declineOffer(await gitCommonDir(this.runner, sourceRoot))
   }
 
+  private async branchExists(repoRoot: string, name: string): Promise<boolean> {
+    const found = await this.runner.run(['show-ref', '--verify', '--quiet', `refs/heads/${name}`], { cwd: repoRoot, timeoutMs: 5000 })
+    return found.code === 0
+  }
+
+  /**
+   * `git worktree add <dest> <args>`: null when it worked, else the reason. A
+   * half-written worktree is removed again, never a folder that was there before.
+   */
+  private async addWorktree(repoRoot: string, dest: string, args: string[]): Promise<string | null> {
+    const existed = fs.existsSync(dest)
+    // Quiet: git's progress lines would otherwise bury the reason of a failure.
+    const added = await this.runner.run(['worktree', 'add', '--quiet', dest, ...args], { cwd: repoRoot, timeoutMs: WORKTREE_ADD_TIMEOUT_MS })
+    if (added.code === 0) return null
+    const reason = added.failure === 'timeout'
+      ? `git did not finish within ${WORKTREE_ADD_TIMEOUT_MS / 1000} seconds. The computer may be busy; try again in a moment.`
+      : new GitError(['worktree', 'add'], added).message
+    // "already exists": another call got there first, and the folder is its worktree.
+    if (!existed && !reason.includes('already exists') && fs.existsSync(dest)) {
+      await this.runner.run(['worktree', 'remove', '--force', dest], { cwd: repoRoot, timeoutMs: 30_000 })
+      await fs.promises.rm(dest, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => undefined)
+    }
+    return reason
+  }
+
   /**
    * The worktree of an archived stream, back from its branch: `git worktree add
    * <path> <branch>` (no `-b`). A worktree still registered at `worktreePath` is
@@ -261,17 +296,13 @@ export class WorkspaceManager {
     if (fs.existsSync(worktreePath) && registered.some(entry => realpathOrSelf(entry) === target)) {
       return { status: 'ok', worktreePath: canonicalFilePath(worktreePath), branchName, relativeProjectPath: rel, reused: true }
     }
-    const branch = await this.runner.run(['show-ref', '--verify', '--quiet', `refs/heads/${branchName}`], { cwd: repoRoot, timeoutMs: 5000 })
-    if (branch.code !== 0) return { status: 'branch-missing' }
+    if (!await this.branchExists(repoRoot, branchName)) return { status: 'branch-missing' }
     const dest = fs.existsSync(worktreePath) ? path.join(repoRoot, '.worktrees', branchName) : worktreePath
     if (fs.existsSync(dest)) throw new Error(`Cannot restore the worktree: "${dest}" already exists`)
     // Metadata of a worktree whose folder is gone would block the add.
     await this.runner.run(['worktree', 'prune'], { cwd: repoRoot, timeoutMs: 5000 })
-    try {
-      await this.git(repoRoot, ['worktree', 'add', dest, branchName], 10000)
-    } catch (err) {
-      throw new Error(`Failed to restore the worktree: ${errorText(err)}`, { cause: err })
-    }
+    const failed = await this.addWorktree(repoRoot, dest, [branchName])
+    if (failed) throw new Error(`Failed to restore the worktree: ${failed}`)
     return { status: 'ok', worktreePath: canonicalFilePath(dest), branchName, relativeProjectPath: rel }
   }
 

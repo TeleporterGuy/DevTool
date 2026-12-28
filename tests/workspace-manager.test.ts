@@ -59,6 +59,51 @@ describe('WorkspaceManager', () => {
     })
   })
 
+  describe('a worktree add that git does not finish', () => {
+    /** Does the real add, then reports it as stopped by the timeout, with git's progress as stderr. */
+    function timingOut(): { manager: WorkspaceManager; timeouts: (number | undefined)[] } {
+      const local = new LocalGitRunner()
+      const timeouts: (number | undefined)[] = []
+      const runner: GitRunner = {
+        kind: 'local',
+        run: async (args, options) => {
+          const result = await local.run(args, options)
+          if (args[0] !== 'worktree' || args[1] !== 'add') return result
+          timeouts.push(options.timeoutMs)
+          return { stdout: '', stderr: 'Updating files:  34% (453/1330)', code: -1, failure: 'timeout' }
+        }
+      }
+      return { manager: new WorkspaceManager({ runner }), timeouts }
+    }
+
+    it('says it timed out and leaves neither branch nor folder, so a retry works', async () => {
+      const slow = timingOut()
+      const error = await slow.manager.create(repoDir, 'slow', 'master').catch((err: Error) => err)
+      expect((error as Error).message).toMatch(/did not finish within 120 seconds/)
+      expect((error as Error).message).not.toContain('Updating files')
+      expect(slow.timeouts).toEqual([120_000])
+      expect(await manager.listBranches(repoDir)).not.toContain('slow')
+      expect(fs.existsSync(path.join(repoDir, '.worktrees', 'slow'))).toBe(false)
+
+      await expect(manager.create(repoDir, 'slow', 'master')).resolves.toMatchObject({ branchName: 'slow' })
+    })
+
+    it('never deletes a branch that was there before', async () => {
+      execFileSync('git', ['-C', repoDir, 'branch', 'mine'])
+      await expect(timingOut().manager.create(repoDir, 'mine', 'master')).rejects.toThrow('Branch "mine" already exists')
+      expect(await manager.listBranches(repoDir)).toContain('mine')
+    })
+
+    it('keeps the branch when a restore times out', async () => {
+      execFileSync('git', ['-C', repoDir, 'branch', 'kept'])
+      const dest = path.join(repoDir, '.worktrees', 'kept')
+      await expect(timingOut().manager.restore(repoDir, dest, 'kept')).rejects.toThrow(/did not finish within/)
+      expect(await manager.listBranches(repoDir)).toContain('kept')
+      expect(fs.existsSync(dest)).toBe(false)
+      await expect(manager.restore(repoDir, dest, 'kept')).resolves.toMatchObject({ status: 'ok' })
+    })
+  })
+
   describe('create', () => {
     it('creates a worktree and branch', async () => {
       const result = await manager.create(repoDir, 'my-workspace', 'master')
