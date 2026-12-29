@@ -243,6 +243,8 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   'stream-merge-unblock': project0,
   'stream-push': project0,
   'stream-push-status': project0,
+  'stream-unpushed': project0,
+  'project-fetch-remotes': project0,
   // streams' PRs and CI (ipc/stream-prs.ts): a server asks GitHub with its own gh login
   'stream-prs-get': project0,
   'stream-prs-refresh': project0,

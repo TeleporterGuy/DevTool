@@ -32,7 +32,7 @@ import { registerTaskDraftHandlers } from '../ipc/task-draft'
 import { patchTabInTask } from '../../shared/panes'
 import { recordSetupArtifacts, TaskLandingManager } from '../task-landing'
 import { mergeStream } from '../stream-merge'
-import { pushStream, streamPushStatus } from '../stream-push'
+import { fetchProjectRemotes, pushStream, streamPushStatus, streamUnpushed } from '../stream-push'
 import { streamPushMessage } from '../../shared/stream-push'
 import { startStreamMergeFix, startStreamMergeUnblock, type StreamMergeFixDeps } from '../stream-merge-fix'
 import { LocalGitRunner } from '../git-runner'
@@ -258,6 +258,7 @@ import type {
   HostTabStatus,
   TabStatusValue,
   StreamPushResult,
+  ProjectFetchResult,
   Stream,
   TaskAfter,
   TaskDraft,
@@ -1578,6 +1579,21 @@ export class HostServices {
     }, projectId, streamId)
     this.clients.broadcast('stream-pushed', projectId, streamId)
     if (result.status === 'pushed') this.streamPrs.pushed(projectId)
+    return result
+  }
+
+  /** Fetch the project's remotes (`fetchProjectRemotes`); a fetch that ran refreshes the windows' unpushed counts like a push. */
+  private async fetchRemotes(projectId: string, force: boolean): Promise<ProjectFetchResult> {
+    const { ran, ...result } = await fetchProjectRemotes({
+      projects: this.projectsStore,
+      runner: this.gitRunner,
+      log: (message) => this.logDebug(message)
+    }, projectId, force)
+    if (ran && !result.error) {
+      for (const stream of this.projectsStore.peek().projects.find(p => p.id === projectId)?.streams ?? []) {
+        this.clients.broadcast('stream-pushed', projectId, stream.id)
+      }
+    }
     return result
   }
 
@@ -3440,7 +3456,9 @@ export class HostServices {
       unblockStreamMerge: (projectId, streamId, checkoutStreamId, files) =>
         startStreamMergeUnblock(this.streamMergeFixDeps(), projectId, streamId, checkoutStreamId, files),
       pushStream: (projectId, streamId) => this.pushStream(projectId, streamId),
-      streamPushStatus: (projectId, streamId) => streamPushStatus({ projects: this.projectsStore, runner: this.gitRunner }, projectId, streamId)
+      streamPushStatus: (projectId, streamId) => streamPushStatus({ projects: this.projectsStore, runner: this.gitRunner }, projectId, streamId),
+      streamUnpushed: (projectId, streamId) => streamUnpushed({ projects: this.projectsStore, runner: this.gitRunner }, projectId, streamId),
+      fetchRemotes: (projectId, force) => this.fetchRemotes(projectId, force)
     })
     registerPromptQueueHandlers(ipc, { promptQueue: this.promptQueue })
     registerScheduleHandlers(projectIpc, {

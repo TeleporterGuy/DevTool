@@ -60,12 +60,15 @@ export function useBranchGraph(projectDir: string, branches: string[], limit: nu
     fetch()
     const id = window.setInterval(fetch, POLL_MS)
     window.addEventListener('focus', fetch)
+    // A push or a fetch moved the remote's branches.
+    const off = window.api.onStreamPushed((pushedIn) => { if (pushedIn === projectId) fetch() })
     return () => {
       requestIdRef.current += 1
       window.clearInterval(id)
       window.removeEventListener('focus', fetch)
+      off()
     }
-  }, [fetch])
+  }, [fetch, projectId])
 
   return graph
 }

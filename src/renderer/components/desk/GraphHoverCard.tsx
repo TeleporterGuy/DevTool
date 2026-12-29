@@ -211,7 +211,7 @@ export function TaskHoverDetails({ task, status, statuses, diff, progress, now, 
 }
 
 /** The commit's subject (unless the card already says it), hash, author and time. */
-function CommitFacts({ commit, subject, now }: { commit: GitGraphCommit; subject: boolean; now: number }): React.ReactElement {
+function CommitFacts({ commit, subject, unpushed, now }: { commit: GitGraphCommit; subject: boolean; unpushed: boolean; now: number }): React.ReactElement {
   const at = new Date(commit.isoDate).getTime()
   return (
     <Facts>
@@ -219,6 +219,7 @@ function CommitFacts({ commit, subject, now }: { commit: GitGraphCommit; subject
       <Fact label={subject ? 'Hash' : 'Commit'}><span className="font-mono">{commit.hash.slice(0, 7)}</span></Fact>
       <Fact label="Author">{commit.author}</Fact>
       <Fact label="When">{Number.isFinite(at) ? `${ago(at, now)} · ${stamp(commit.isoDate)}` : commit.isoDate}</Fact>
+      {unpushed && <Fact label="Remote">Not pushed yet</Fact>}
     </Facts>
   )
 }
@@ -227,11 +228,13 @@ function CommitFacts({ commit, subject, now }: { commit: GitGraphCommit; subject
  * A done task's card: when it closed, what its agent last said, and the
  * commit it landed (or that it has none on the graph).
  */
-export function DoneHoverDetails({ name, entry, commit, now }: {
+export function DoneHoverDetails({ name, entry, commit, unpushed = false, now }: {
   name: string
   entry: ArchivedTask | undefined
   /** The commit it landed; none when it closed without one on the graph. */
   commit: GitGraphCommit | undefined
+  /** No remote has that commit yet. */
+  unpushed?: boolean
   now: number
 }): React.ReactElement {
   const agent = entry ? taskAgentLabel(entry.task) : null
@@ -246,7 +249,7 @@ export function DoneHoverDetails({ name, entry, commit, now }: {
       <span className="text-sm font-medium leading-snug break-words">{name}</span>
       {preview && <Quote>{preview}</Quote>}
       {commit
-        ? <CommitFacts commit={commit} subject={commit.subject.trim() !== name.trim()} now={now} />
+        ? <CommitFacts commit={commit} subject={commit.subject.trim() !== name.trim()} unpushed={unpushed} now={now} />
         : <Facts><Fact label="Commit">None on these branches</Fact></Facts>}
       {(agent || landings > 1) && (
         <div className="flex flex-col gap-1">
@@ -259,10 +262,12 @@ export function DoneHoverDetails({ name, entry, commit, now }: {
 }
 
 /** A commit's card: which branches end there, its subject, hash, author and time. */
-export function CommitHoverDetails({ commit, heads, now }: {
+export function CommitHoverDetails({ commit, heads, unpushed = false, now }: {
   commit: GitGraphCommit
   /** The streams and branches that end at it. */
   heads: string[]
+  /** No remote has it yet. */
+  unpushed?: boolean
   now: number
 }): React.ReactElement {
   const kind = heads.length > 0
@@ -272,7 +277,7 @@ export function CommitHoverDetails({ commit, heads, now }: {
     <>
       {kind && <span className="text-2xs text-text-muted">{kind}</span>}
       <span className="text-sm font-medium leading-snug break-words">{commit.subject}</span>
-      <CommitFacts commit={commit} subject={false} now={now} />
+      <CommitFacts commit={commit} subject={false} unpushed={unpushed} now={now} />
     </>
   )
 }
