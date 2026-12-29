@@ -503,7 +503,7 @@ function useTaskWorktreeGate(project: Project, task: Task, visible: boolean): {
   const needed = !!stream && needsTaskWorktree(project, stream, task)
   const hasWaitingTabs = taskTabs(task).some(waitsForTaskWorktree)
   const busy = state?.phase === 'creating' || state?.phase === 'needs-approval' || state?.phase === 'setup' || state?.phase === 'failed'
-  const waiting = possible && hasWaitingTabs && (needed || held || busy)
+  const waiting = hasWaitingTabs && (held || (possible && (needed || busy)))
 
   const projectId = project.id
   const streamId = stream?.id

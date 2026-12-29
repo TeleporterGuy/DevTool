@@ -77,6 +77,11 @@ export function vanishedDeliveryIds(before: ReadonlySet<string>, now: ReadonlySe
   return [...before].filter(id => !now.has(id))
 }
 
+/** Tasks whose project isn't the one they were in before. */
+export function movedTaskIds(before: ReadonlyMap<string, string>, now: ReadonlyMap<string, string>): string[] {
+  return [...now].flatMap(([taskId, projectId]) => (before.has(taskId) && before.get(taskId) !== projectId ? [taskId] : []))
+}
+
 export class TaskSecretDelivery {
   private readonly cache = new Map<string, CacheEntry>()
   private readonly inflight = new Map<string, Promise<CacheEntry | null>>()
@@ -84,12 +89,14 @@ export class TaskSecretDelivery {
   private readonly generations = new Map<string, number>()
   /** Bumped when one task's approvals change. */
   private readonly taskGenerations = new Map<string, number>()
+  /** How often a task changed project: work begun for the one before is thrown away. */
+  private readonly moves = new Map<string, number>()
   /** Tasks forgotten this run: never materialized again (ids aren't reused). */
   private readonly gone = new Set<string>()
   /** One materialize at a time: tasks share `managed-home-files.json`. */
   private queue: Promise<unknown> = Promise.resolve()
   private readonly approvals = new Map<string, Approvals>()
-  /** Approval prompts open now, by `taskId|name`. */
+  /** Approval prompts open now, by `taskId|moves|name`. */
   private readonly asking = new Set<string>()
 
   constructor(private readonly deps: TaskDeliveryDeps) {}
@@ -147,9 +154,23 @@ export class TaskSecretDelivery {
     void this.ensure(entry.target).catch(err => this.deps.log(`taskSecrets approve task=${taskId} error=${errorText(err)}`))
   }
 
+  /**
+   * The task moved to another project: the old one's secrets and the approvals
+   * given for them are taken away, and its next process gets the new project's.
+   */
+  movedProject(taskId: string): void {
+    this.moves.set(taskId, this.movesOf(taskId) + 1)
+    this.taskGenerations.set(taskId, (this.taskGenerations.get(taskId) ?? 0) + 1)
+    this.drop(taskId)
+  }
+
   /** The task is gone: its private dir, approvals and hold on home files go with it. */
   forget(taskId: string): void {
     this.gone.add(taskId)
+    this.drop(taskId)
+  }
+
+  private drop(taskId: string): void {
     this.cache.delete(taskId)
     this.approvals.delete(taskId)
     try {
@@ -176,6 +197,10 @@ export class TaskSecretDelivery {
     return [...this.cache.keys()]
   }
 
+  private movesOf(taskId: string): number {
+    return this.moves.get(taskId) ?? 0
+  }
+
   private generationOf(target: DeliveryTarget): string {
     return `${this.generations.get(target.projectId) ?? 0}:${this.taskGenerations.get(target.taskId) ?? 0}`
   }
@@ -184,14 +209,17 @@ export class TaskSecretDelivery {
     if (!DELIVERY_ID_RE.test(target.taskId) || this.gone.has(target.taskId)) return null
     const cached = this.cache.get(target.taskId)
     if (cached && cached.generation === this.generationOf(target) && cached.target.projectId === target.projectId && cached.target.worktree === target.worktree) return cached
+    const moves = this.movesOf(target.taskId)
     const running = this.inflight.get(target.taskId)
     if (running) {
-      const result = await running
+      // Its failure is its own caller's to hear about; this delivery still runs.
+      const result = await running.catch(() => null)
       // Nothing changed while it ran: that's the answer. Otherwise once more.
-      if (!result || result.generation === this.generationOf(target)) return result
+      if (this.gone.has(target.taskId) || this.movesOf(target.taskId) !== moves) return null
+      if (result && result.target.projectId === target.projectId && result.generation === this.generationOf(target)) return result
     }
     const generation = this.generationOf(target)
-    const job = this.queue.then(() => this.materialize(target, generation)).finally(() => {
+    const job = this.queue.then(() => this.materialize(target, generation, moves)).finally(() => {
       if (this.inflight.get(target.taskId) === job) this.inflight.delete(target.taskId)
     })
     this.queue = job.catch(() => {})
@@ -199,8 +227,8 @@ export class TaskSecretDelivery {
     return job
   }
 
-  private async materialize(target: DeliveryTarget, generation: string): Promise<CacheEntry | null> {
-    if (this.gone.has(target.taskId)) return null
+  private async materialize(target: DeliveryTarget, generation: string, moves: number): Promise<CacheEntry | null> {
+    if (this.gone.has(target.taskId) || this.movesOf(target.taskId) !== moves) return null
     const { store } = this.deps
     let secrets: DecryptedProjectSecret[] = []
     if (store.settings().deliver && store.projectIds().includes(target.projectId)) secrets = store.getAll(target.projectId)
@@ -217,6 +245,7 @@ export class TaskSecretDelivery {
       if (secret.confirm && !approvals.allowed.has(secret.name)) continue
       for (const { name, value } of secretRedactions(secret)) this.deps.remember(name, value)
     }
+    const stale = (): boolean => this.gone.has(target.taskId) || this.movesOf(target.taskId) !== moves
     const result = await materializeTaskSecrets({
       configDir: this.deps.configDir,
       projectId: target.projectId,
@@ -226,15 +255,19 @@ export class TaskSecretDelivery {
       secrets,
       approved: approvals.allowed,
       git: this.deps.git
+    }).catch((err: unknown) => {
+      // The task left while it ran, which can be why it failed: what it wrote goes all the same.
+      if (stale()) return null
+      throw err
     })
+    if (!result || stale()) {
+      // Closed, or moved to another project: take away what it just wrote for the old one.
+      this.drop(target.taskId)
+      return null
+    }
     if (result.conflicts.length > 0) {
       this.deps.log(`taskSecrets conflicts task=${target.taskId} ${result.conflicts.map(c => `${c.name}:${c.reason}`).join('; ')}`)
       this.deps.onConflicts?.(target, result.conflicts)
-    }
-    if (this.gone.has(target.taskId)) {
-      // Removed while it ran: take away what it just wrote.
-      this.forget(target.taskId)
-      return null
     }
     const entry: CacheEntry = { target, generation, env: result.env, pending: result.pending }
     this.cache.set(target.taskId, entry)
@@ -246,12 +279,15 @@ export class TaskSecretDelivery {
   private askFor(target: DeliveryTarget, names: string[]): void {
     const tabId = target.promptTabId
     if (!tabId) return
+    const moves = this.movesOf(target.taskId)
     for (const name of names) {
-      const key = `${target.taskId}|${name}`
+      const key = `${target.taskId}|${moves}|${name}`
       if (this.asking.has(key)) continue
       this.asking.add(key)
       void this.deps.askApproval({ ...target, promptTabId: tabId }, name)
         .then((outcome) => {
+          // An answer about the project the task has left says nothing about this one's.
+          if (this.movesOf(target.taskId) !== moves) return
           if (outcome === 'allowed') this.decide(target.taskId, name, true)
           else if (outcome === 'declined') this.decide(target.taskId, name, false)
         })

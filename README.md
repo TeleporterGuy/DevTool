@@ -36,6 +36,8 @@ Windows support (Git Bash terminals, portable Node, `.cmd` agent shims) was cont
 
 **Subtask branches** — When a task has its own worktree, new subtasks in the same stream branch from its latest commit. Commit any changes they need before delegating. In Auto or unrestricted mode, Autopilot lands each finished subtask into the parent branch and closes it by default. Pass `autopilot: false` to review it first. Delegated runs in other streams or without a parent worktree stay open for review.
 
+**Move a task to another project** — **Move to project…** in a task's menu (or ⌘K) moves it to any project on the same machine, conversation included. Its agent starts again there, in a new worktree when that project gives them. Work in its own worktree has to land first, and its open file tabs close.
+
 Agents can update from their base branch and can land a subtask into its parent. Only the user or DevTool Autopilot can initiate a landing into a stream through DevTool. Finish or close linked subtasks before updating or landing their parent. Shared checkouts still commit directly to their checked-out branch.
 
 **Interactive artifacts** — In a Codex or Claude chat, ask for a design or type `/artifact Compare two settings layouts`. The agent can call `create_artifact` to open a standalone HTML preview or point the preview at a running project on localhost. A preview takes the whole task (Focus) and the prompt folds to a small pill at the bottom, which opens when you click it, pick a choice in the page or the agent needs an answer. Exit focus puts the preview beside the conversation. Use the artifact selector to reopen a preview. Project previews require the project server to stay running. The agent chooses when to call the tool based on its instructions.

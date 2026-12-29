@@ -8,6 +8,8 @@ import { AI_TAB_TYPES, AI_TAB_META, NEW_TASK_NAME, isShellCommandProject, pinned
 import { shortcutPlatform } from '../../../shared/shortcut-label'
 import { agentTabType, createTab, defaultAgentView } from '../../components/newTaskTabs'
 import { featureAvailable } from '../../../shared/project-features'
+import { taskMoveTargets } from '../../../shared/task-project-move'
+import { openEntityDialog } from '../../entityActions'
 import { currentStreamId, findStreamOfTask, findTaskInProject, taskTabs } from '../../../shared/streams'
 
 function currentPinTargets(actions: any): { project: PinnedItem | null; task: PinnedItem | null; isPinned: (item: PinnedItem) => boolean } {
@@ -63,6 +65,21 @@ commandRegistry.register({
   run: ctx => {
     // Home, not just "no task": a closed task shown read-only gives way too.
     if (ctx.actions.selectedProjectId) ctx.actions.selectProjectHome(ctx.actions.selectedProjectId)
+  }
+})
+
+commandRegistry.register({
+  id: 'cmd.moveTaskToProject',
+  title: 'Move Task to Project…',
+  aliases: ['move task', 'other project'],
+  when: ctx => {
+    const { projects, selectedProjectId, selectedTaskId } = ctx.actions
+    const project = projects.find(p => p.id === selectedProjectId)
+    return !!project && !!findTaskInProject(project, selectedTaskId) && taskMoveTargets(project, projects).length > 0
+  },
+  run: ctx => {
+    const { selectedProjectId, selectedTaskId } = ctx.actions
+    if (selectedProjectId && selectedTaskId) openEntityDialog({ kind: 'move-task', projectId: selectedProjectId, taskId: selectedTaskId })
   }
 })
 

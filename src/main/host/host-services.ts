@@ -148,7 +148,7 @@ import { ProjectSecretStore, secretRedactions } from '../secrets/project-secret-
 import { openMoveBox } from '../../../protocol/ts/seal.ts'
 import { moveKemKey } from '../../../protocol/ts/hybrid.ts'
 import { SafeStorageKeyProvider } from '../secrets/key-provider'
-import { TaskSecretDelivery, streamDeliveryId, vanishedDeliveryIds, type DeliveryTarget } from '../secrets/task-delivery'
+import { TaskSecretDelivery, movedTaskIds, streamDeliveryId, vanishedDeliveryIds, type DeliveryTarget } from '../secrets/task-delivery'
 import { importCandidates, listImportCandidates } from '../secrets/import-candidates'
 import { SecretRequests, type SecretOutcome } from '../secrets/secret-requests'
 import { checkSecretFile, writeSecretFile } from '../secrets/secret-file'
@@ -2824,10 +2824,19 @@ export class HostServices {
     this.taskSecrets.sweep(this.liveDeliveryIds())
   }
 
-  /** A task (or stream) that leaves the data, however it went, has its secrets taken away. */
+  /** A task (or stream) that leaves the data, however it went, has its secrets taken away; one moved to another project gives up the old one's. */
   private forgetSecretsOfVanishedTasks(): void {
     let before = this.liveDeliveryIds()
+    const projectsOf = (data: ProjectsData): Map<string, string> =>
+      new Map(data.projects.flatMap(project => projectTasks(project).map(task => [task.id, project.id] as const)))
+    let projectOf = projectsOf(this.projectsStore.peek())
     this.projectsStore.subscribe((data) => {
+      const nowOf = projectsOf(data)
+      for (const id of movedTaskIds(projectOf, nowOf)) {
+        this.taskSecrets.movedProject(id)
+        this.secretRequests.cancelTask(id)
+      }
+      projectOf = nowOf
       const now = this.liveDeliveryIds(data)
       for (const id of vanishedDeliveryIds(before, now)) {
         this.taskSecrets.forget(id)

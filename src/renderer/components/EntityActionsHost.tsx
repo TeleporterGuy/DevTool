@@ -11,8 +11,9 @@ import ProjectSettings from './ProjectSettings'
 import RenameProjectModal from './RenameProjectModal'
 import MoveToServerDialog from './servers/MoveToServerDialog'
 import MoveProjectDialog from './move/MoveProjectDialog'
+import MoveTaskDialog from './move/MoveTaskDialog'
 import { useAllTabStatuses } from '../context/TabStatusContext'
-import { taskTabs } from '../../shared/streams'
+import { findTaskInProject, taskTabs } from '../../shared/streams'
 import StreamSetupModal from './StreamSetupModal'
 import AddRemoteProject from './AddRemoteProject'
 import AddShellCommandProject from './AddShellCommandProject'
@@ -53,6 +54,7 @@ function dialogKey(dialog: NonNullable<ReturnType<typeof useEntityDialog>>): str
     case 'move-project': return `${dialog.kind}:${dialog.project.id}`
     case 'rename': return `${dialog.kind}:${dialog.projectId}:${dialog.streamId ?? ''}`
     case 'stream-setup': return `${dialog.kind}:${dialog.streamId}`
+    case 'move-task': return `${dialog.kind}:${dialog.taskId}`
     default: return `${dialog.kind}:${dialog.projectId}`
   }
 }
@@ -90,6 +92,10 @@ function EntityDialogView(): React.ReactElement | null {
           onMove={(target) => openEntityDialog({ kind: 'move-project', project, ...(target ? { target } : {}) })}
         />
       )
+    case 'move-task': {
+      const task = findTaskInProject(project, dialog.taskId)
+      return task ? <MoveTaskDialog project={project} task={task} onClose={closeEntityDialog} /> : null
+    }
     case 'rename-project':
       return <RenameFolderProject project={project} />
     case 'rename':

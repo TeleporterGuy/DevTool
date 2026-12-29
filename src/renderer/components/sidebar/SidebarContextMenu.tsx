@@ -17,6 +17,8 @@ import {
 } from '../menus/EntityMenus'
 import { revealFolder } from '../menus/projectMenuRules'
 import { taskAgentTab } from '../taskHeaderState'
+import { taskMoveTargets } from '../../../shared/task-project-move'
+import { openEntityDialog } from '../../entityActions'
 import { openTaskTitles } from '../../taskTitles'
 import { TaskRunMenuItems } from '../StreamRunControls'
 
@@ -260,6 +262,12 @@ export default function SidebarContextMenu({
             openTaskTitles({ x: contextMenu.x, y: contextMenu.y, projectId: contextMenu.projectId, taskId })
             closeContextMenu()
           }}>New title…</button>
+        )}
+        {project && taskMoveTargets(project, projects).length > 0 && (
+          <button className={menuItemCls} onClick={() => {
+            openEntityDialog({ kind: 'move-task', projectId: project.id, taskId })
+            closeContextMenu()
+          }}>Move to project…</button>
         )}
         <button className={menuItemCls} onClick={() => {
           togglePinnedItem(pinItem)

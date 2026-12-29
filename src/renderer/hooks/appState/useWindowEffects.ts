@@ -9,7 +9,7 @@ import { useState, useEffect, useRef } from 'react'
 import type { Project, Task } from '../../../shared/types'
 import { persistSelectionState } from '../stateHydration'
 import type { AppStateCore, UpdateWindowViewState } from './useAppStateCore'
-import { forgetRemovedTaskView, sidebarForTask } from './viewState'
+import { forgetRemovedTaskView, sidebarForTask, switchToTaskView } from './viewState'
 import { ensureRemoteConnected, type ConnectSsh } from './remote'
 import { buildWindowTitle } from './windowTitle'
 import { findStreamOfTask, findTaskInProject } from '../../../shared/streams'
@@ -148,6 +148,14 @@ export function useSelectionSync(core: AppStateCore, windowFocused: boolean, con
     const project = projects.find(p => p.id === selectedProjectId)
     ensureRemoteConnected(selectedProjectId, project, connectSsh)
   }, [connectSsh, projects, windowViewState.selectedProjectId])
+
+  // Another window moved the task on screen to another project: stay on the task.
+  useEffect(() => {
+    const { selectedProjectId, selectedTaskId } = windowViewState
+    if (!selectedTaskId || findTaskInProject(projects.find(p => p.id === selectedProjectId), selectedTaskId)) return
+    const owner = projects.find(p => !!findTaskInProject(p, selectedTaskId))
+    if (owner) updateWindowViewState(prev => (prev.selectedTaskId === selectedTaskId ? switchToTaskView(prev, owner.id, selectedTaskId) : prev))
+  }, [projects, windowViewState.selectedProjectId, windowViewState.selectedTaskId, updateWindowViewState]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const lastSyncedSidebarTaskIdRef = useRef<string | null>(null)
   useEffect(() => {

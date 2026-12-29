@@ -21,6 +21,8 @@ import { EntityMenuPopup, type EntityMenuTarget } from './menus/EntityMenus'
 import { SidebarStreamRunBadge, taskHeaderRunMenu, taskRunMenuEntry } from './StreamRunControls'
 import { useStreamRuns } from '../streamRuns'
 import { useMoveTask } from '../hooks/useTaskMenuActions'
+import { taskMoveTargets } from '../../shared/task-project-move'
+import { openEntityDialog } from '../entityActions'
 
 const iconBtnCls = 'bg-transparent border-0 cursor-pointer size-[26px] rounded-[7px] leading-none inline-flex items-center justify-center text-text-muted hover:text-text hover:bg-sel [-webkit-app-region:no-drag] transition-colors duration-(--motion-fast)'
 
@@ -60,7 +62,7 @@ export default function TaskHeader({
   trailing?: React.ReactNode
 }): React.ReactElement {
   const {
-    config, effectiveTheme, renameTask, convertClaudeTab, pinnedItems, togglePinnedItem,
+    projects, config, effectiveTheme, renameTask, convertClaudeTab, pinnedItems, togglePinnedItem,
     snoozeTask, unsnoozeTask, setSelectedTaskId
   } = useApp()
   const closeTaskFlow = useCloseTask()
@@ -166,6 +168,9 @@ export default function TaskHeader({
     items.push({ label: pinned ? 'Unpin' : 'Pin', onSelect: () => togglePinnedItem(pin) })
     if (project.streams.length > 1 && !isEphemeralProject(project)) {
       items.push({ label: 'Move to stream…', onSelect: () => setMenu({ ...menu, page: 'move' }) })
+    }
+    if (taskMoveTargets(project, projects).length > 0) {
+      items.push({ label: 'Move to project…', onSelect: () => openEntityDialog({ kind: 'move-task', projectId: project.id, taskId: task.id }) })
     }
     if (isSnoozed(task, Date.now())) {
       items.push({ label: 'Wake now', dividerBefore: true, onSelect: () => unsnoozeTask(project.id, task.id) })

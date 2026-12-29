@@ -20,6 +20,8 @@ export type EntityDialog =
    * no `ssh` once moved); `target` preselects where it goes.
    */
   | { kind: 'move-project'; project: Project; target?: MoveEndpoint }
+  /** Move to project…: a task to another project on the same machine. */
+  | { kind: 'move-task'; projectId: string; taskId: string }
   /** A stream's worktree setup commands waiting for approval (a new or reopened stream). */
   | { kind: 'stream-setup'; projectId: string; streamId: string; branch: string; pending: PendingWorktreeSetup }
 
