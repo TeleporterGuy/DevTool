@@ -2,6 +2,7 @@ import { devtoolArtifactResult } from './artifact-preview'
 import { firstLine, summarizeTool } from './agent-activity'
 import type { ChatQueuedMessage } from './chat-send-queue'
 import { CODEX_CHAT_COMMANDS, type ChatGoal } from './codex-commands'
+import { finishedTaskLine, parseTasksFinished, type FinishedTask } from './tasks-finished'
 
 /**
  * The Claude chat tab's model: what main streams to the windows and how both
@@ -52,8 +53,13 @@ export type ChatItem =
    * `wake`: Claude was woken without a message from you, by a hook that reports
    * back (the security-guidance plugin's Stop-hook review). What follows is a
    * follow-up to the answer before it, not a new answer. `text` is its summary.
+   *
+   * `tasks`: DevTool woke the agent to say tasks it started have finished
+   * (`shared/tasks-finished.ts`). Unlike a hook's wake it opens a turn of its
+   * own, drawn as an event row in place of your message; `raw` is the message
+   * as the agent got it, and `text` one line per task.
    */
-  | { kind: 'notice'; id: string; text: string; tone: 'muted' | 'warning' | 'error'; wake?: boolean; at?: number }
+  | { kind: 'notice'; id: string; text: string; tone: 'muted' | 'warning' | 'error'; wake?: boolean; tasks?: FinishedTask[]; raw?: string; at?: number }
   | ChatBashItem
 
 /**
@@ -512,6 +518,7 @@ const SHELL_PREAMBLE = 'I ran a shell command myself (not a tool call you made):
 
 type UserTextEntry =
   | { kind: 'user' | 'notice' | 'wake'; text: string }
+  | { kind: 'tasks'; text: string; tasks: FinishedTask[] }
   | { kind: 'bash'; command: string; stdout?: string; stderr?: string; exitCode?: number | null }
   | { kind: 'bash-output'; stdout: string; stderr: string }
 
@@ -589,7 +596,32 @@ function classifyUserText(text: string): UserTextEntry | null {
     return { kind: 'wake', text: summary || 'Follow-up' }
   }
   if (META_TAG_RE.test(trimmed)) return null
+  const tasks = parseTasksFinished(trimmed)
+  if (tasks) return { kind: 'tasks', text, tasks }
   return { kind: 'user', text }
+}
+
+export type ChatTaskEvent = Extract<ChatItem, { kind: 'notice' }> & { tasks: FinishedTask[] }
+
+/** The event row for DevTool's message that tasks the agent started have finished. */
+function tasksNotice(id: string, raw: string, tasks: FinishedTask[]): ChatTaskEvent {
+  return { kind: 'notice', id, text: tasks.map(finishedTaskLine).join('\n'), tone: 'muted', tasks, raw: raw.trim() }
+}
+
+/** The row is DevTool's "tasks you started have finished" message. */
+export function isTaskEvent(item: ChatItem | undefined): item is ChatTaskEvent {
+  return item?.kind === 'notice' && item.tasks !== undefined
+}
+
+/**
+ * A message sent to the agent as its row: yours, or the event row when it is
+ * DevTool's message that tasks the agent started have finished. Every agent's
+ * history reader and the live send come through here.
+ */
+export function userRow(id: string, text: string, images: number, pictures?: ChatImage[]): ChatItem {
+  const tasks = images === 0 ? parseTasksFinished(text) : null
+  if (tasks) return tasksNotice(id, text, tasks)
+  return { kind: 'user', id, text, images, ...(pictures && pictures.length > 0 ? { pictures } : {}) }
 }
 
 class Draft {
@@ -1006,7 +1038,7 @@ function applyUserMessage(draft: Draft, m: Json, history: boolean): Partial<Chat
 
   // Our own send, echoed back once Claude takes it (--replay-user-messages).
   if (!history && m.isReplay === true && uuid) {
-    const queued = draft.items.findIndex((item) => item.kind === 'user' && item.id === uuid)
+    const queued = draft.items.findIndex((item) => (item.kind === 'user' || isTaskEvent(item)) && item.id === uuid)
     if (queued >= 0) {
       draft.update(queued, (item) => item.kind === 'user' ? { ...item, queued: false } : item)
       return { busy: true }
@@ -1064,7 +1096,9 @@ function applyUserMessage(draft: Draft, m: Json, history: boolean): Partial<Chat
     draft.push({ kind: 'user', id: uuid ?? draft.nextId(), text: userText, images, ...(pictures.length > 0 ? { pictures } : {}) })
   }
   for (const entry of shown) {
-    if (entry.kind === 'notice') draft.push({ kind: 'notice', id: draft.nextId(), text: entry.text, tone: 'muted' })
+    if (entry.kind === 'tasks') {
+      if (!uuid || !draft.items.some((item) => item.id === uuid)) draft.push(tasksNotice(uuid ?? draft.nextId(), entry.text, entry.tasks))
+    } else if (entry.kind === 'notice') draft.push({ kind: 'notice', id: draft.nextId(), text: entry.text, tone: 'muted' })
     else if (entry.kind === 'wake') draft.push({ kind: 'notice', id: draft.nextId(), text: entry.text, tone: 'muted', wake: true })
   }
   return {}
@@ -1523,7 +1557,7 @@ export function answerBeforeWake(items: readonly ChatItem[]): string | undefined
   let wake = -1
   for (let index = items.length - 1; index >= 0; index--) {
     const item = items[index]
-    if (item.kind === 'user') break
+    if (item.kind === 'user' || isTaskEvent(item)) break
     if (item.kind === 'notice' && item.wake) wake = index
   }
   if (wake < 0) return undefined
@@ -1642,7 +1676,9 @@ export function reduceChat(state: ChatState, event: ChatEvent): ChatState {
     }
     case 'sent': {
       const draft = new Draft(state, 's', event.at)
-      draft.push({
+      const row = userRow(event.uuid, event.text, event.images)
+      if (row.kind === 'notice') draft.push(row)
+      else draft.push({
         kind: 'user',
         id: event.uuid,
         text: event.text,
