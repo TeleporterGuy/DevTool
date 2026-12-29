@@ -503,16 +503,16 @@ describe('Sidebar › folders and titles', () => {
   const rowOf = (name: string): HTMLElement => screen.getByText(name).closest<HTMLElement>('[data-testid="desk-row"]')!
   const last = (): ProjectsData => saved[saved.length - 1]
 
-  it('files a task from its menu into a new folder, named in place', async () => {
+  it('names a new folder in place, and leaves filing to dragging', async () => {
     await start()
     fireEvent.contextMenu(rowOf('First'))
-    fireEvent.click(await screen.findByTestId('task-menu-open-folder'))
-    fireEvent.click(await screen.findByText('New folder…'))
+    await screen.findByRole('button', { name: 'Pin task' })
+    expect(screen.queryByText('Move to folder')).toBeNull()
+    fireEvent.click(screen.getByTestId('desk-new-folder'))
     const field = await screen.findByLabelText('Folder name')
     fireEvent.change(field, { target: { value: 'Release' } })
     fireEvent.keyDown(field, { key: 'Enter' })
-    await waitFor(() => expect(last()?.taskFolders).toMatchObject([{ name: 'Release', taskIds: ['t1'] }]))
-    expect(within(screen.getByTestId('desk-folders')).getByText('First')).toBeTruthy()
+    await waitFor(() => expect(last()?.taskFolders).toMatchObject([{ name: 'Release', taskIds: [] }]))
   })
 
   it('drags tasks of two projects into a folder and back out, and folds it', async () => {

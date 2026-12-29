@@ -16,10 +16,8 @@ import {
   MoveToStreamItems, ProjectMenuItems, StreamMenuHeader, StreamMenuItems, SubmenuBack, SubmenuButton
 } from '../menus/EntityMenus'
 import { revealFolder } from '../menus/projectMenuRules'
-import { folderIndex, NEW_FOLDER_NAME } from '../../../shared/task-folders'
 import { taskAgentTab } from '../taskHeaderState'
 import { openTaskTitles } from '../../taskTitles'
-import { deskEvents } from '../desk/deskEvents'
 import { TaskRunMenuItems } from '../StreamRunControls'
 
 export {
@@ -31,8 +29,8 @@ export type SidebarContextMenuState = {
   x: number; y: number; type: 'project' | 'stream' | 'task'; projectId: string; streamId?: string; taskId?: string
 }
 
-/** A task menu's other pages: its stream's menu, its project's, the streams it can move to and the folders it can go in. */
-type TaskMenuPage = 'main' | 'stream' | 'project' | 'move' | 'folder'
+/** A task menu's other pages: its stream's menu, its project's and the streams it can move to. */
+type TaskMenuPage = 'main' | 'stream' | 'project' | 'move'
 
 /**
  * The right-click (and ⋯) menu for an inbox row, and the snooze presets that
@@ -68,8 +66,7 @@ export default function SidebarContextMenu({
 }): React.ReactElement {
   const {
     projects, togglePinnedItem, updateProject,
-    snoozeTask, unsnoozeTask, markTaskUnread, markTaskVisited,
-    taskFolders, addTaskFolder, moveTasksToFolder
+    snoozeTask, unsnoozeTask, markTaskUnread, markTaskVisited
   } = useApp()
   // Keeps the popup inside the window — a right-click near the bottom of the
   // sidebar would otherwise render items below the edge, unreachable.
@@ -108,34 +105,6 @@ export default function SidebarContextMenu({
         <>
           {back}
           <ProjectMenuItems project={project} onDone={closeContextMenu} folderMissing={!!missingDirs?.has(project.id)} />
-        </>
-      )
-    }
-    if (page === 'folder') {
-      const taskId = contextMenu.taskId!
-      const current = folderIndex(taskFolders).get(taskId)
-      return (
-        <>
-          {back}
-          {taskFolders.map(folder => (
-            <button
-              key={folder.id}
-              className={`${menuItemCls} flex items-center gap-6 justify-between disabled:opacity-50 disabled:cursor-default`}
-              disabled={folder.id === current}
-              onClick={() => {
-                moveTasksToFolder([taskId], folder.id)
-                closeContextMenu()
-              }}
-            >
-              <span>{folder.name}</span>
-              {folder.id === current && <span className="text-text-subtle text-xs">here</span>}
-            </button>
-          ))}
-          <button className={menuItemCls} onClick={() => {
-            const folderId = addTaskFolder(NEW_FOLDER_NAME, [taskId])
-            closeContextMenu()
-            deskEvents.nameFolder(folderId)
-          }}>New folder…</button>
         </>
       )
     }
@@ -239,7 +208,6 @@ export default function SidebarContextMenu({
     // A "task in a directory" has no project you chose to have: no stream or project menu.
     const showPlaces = !!project && !!stream && !isEphemeralProject(project)
     const pinItem: PinnedItem = { type: 'task', projectId: contextMenu.projectId, streamId: stream?.id ?? '', taskId }
-    const inFolder = taskFolders.find(candidate => candidate.taskIds.includes(taskId))
     const folder = revealFolder(projects, contextMenu.projectId, taskId)
     return (
       <>
@@ -292,13 +260,6 @@ export default function SidebarContextMenu({
             openTaskTitles({ x: contextMenu.x, y: contextMenu.y, projectId: contextMenu.projectId, taskId })
             closeContextMenu()
           }}>New title…</button>
-        )}
-        <SubmenuButton label="Move to folder" detail={inFolder?.name} onClick={() => setPage('folder')} testId="task-menu-open-folder" />
-        {inFolder && (
-          <button className={menuItemCls} onClick={() => {
-            moveTasksToFolder([taskId], null)
-            closeContextMenu()
-          }}>Take out of folder</button>
         )}
         <button className={menuItemCls} onClick={() => {
           togglePinnedItem(pinItem)

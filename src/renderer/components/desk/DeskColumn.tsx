@@ -410,7 +410,6 @@ export default function DeskColumn({
     setNamingFolder(folderId)
     requestAnimationFrame(() => document.querySelector('[data-testid="desk-folder-name"]')?.scrollIntoView({ block: 'nearest' }))
   }, [updateDesk])
-  useEffect(() => deskEvents.onNameFolder(startNaming), [startNaming])
   const removeFolder = (folder: TaskFolder): void => {
     const index = taskFolders.findIndex(f => f.id === folder.id)
     removeTaskFolder(folder.id)
