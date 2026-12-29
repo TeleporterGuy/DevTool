@@ -150,6 +150,24 @@ export function taskGetsOwnWorktree(stream: Stream | undefined, task: Task): boo
 }
 
 /**
+ * Whether `task` is queued behind other tasks (`Task.after`) that have not all
+ * landed, and not asked to start anyway (`queued.now`). It gets its worktree
+ * only once they have, so it starts from their work: one cut earlier would
+ * start from the parent branch as it was then. See `task-plan.ts`.
+ */
+export function waitsForAfters(task: Pick<Task, 'queued' | 'after'>): boolean {
+  return !!task.queued && !task.queued.now && (task.after ?? []).some(after => after.state !== 'landed')
+}
+
+/**
+ * {@link needsTaskWorktree}, and due now: not queued behind tasks still to
+ * land ({@link waitsForAfters}). What asks for the worktree goes by this.
+ */
+export function taskWorktreeDue(project: Project, stream: Stream, task: Task): boolean {
+  return needsTaskWorktree(project, stream, task) && !waitsForAfters(task)
+}
+
+/**
  * Whether `task` is still to get a worktree of its own before its first tab
  * spawns: its stream gives them ({@link streamGivesTaskWorktrees}), the
  * project supports them ({@link taskWorktreesSupported}), and the task has no

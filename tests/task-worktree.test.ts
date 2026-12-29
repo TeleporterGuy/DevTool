@@ -718,4 +718,66 @@ describe('TaskWorktreeManager', () => {
       expect(fs.existsSync(path.join(repo, 'work.txt'))).toBe(false)
     })
   })
+
+  describe('a task queued behind others', () => {
+    const queued = { prompt: 'go', at: 0 }
+    const waiting = (extra: Partial<Task> = {}) => fixtureTask({
+      id: 'e', name: 'Step E', tabs: { left: [tab('e')] }, queued, after: [{ taskId: 'd', name: 'Step D' }], ...extra
+    })
+
+    it('gets no worktree while what it waits for has not landed', async () => {
+      setProjects([project([fixtureTask({ id: 'd', name: 'Step D' }), waiting()])])
+
+      const result = await manager.ensureTaskWorktree('p1', 'e')
+
+      expect(result).toMatchObject({ status: 'failed' })
+      expect(taskOf('e')?.workspace).toBeUndefined()
+      expect(branches(repo)).not.toContain('release--step-e')
+    })
+
+    it('gets one once it has landed, from the stream\'s tip then', async () => {
+      setProjects([project([waiting({ after: [{ taskId: 'd', name: 'Step D', state: 'landed' }] })])])
+      expect((await manager.ensureTaskWorktree('p1', 'e')).status).toBe('ready')
+      expect(git(taskOf('e')!.workspace!.worktreePath, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'release'))
+    })
+
+    it('is cut again from the tip when it was made before that landed', async () => {
+      setProjects([project([fixtureTask({ id: 'e', name: 'Step E', tabs: { left: [tab('e')] } })])])
+      await manager.ensureTaskWorktree('p1', 'e')
+      const stale = taskOf('e')!.workspace!
+      // D lands into the stream after E's worktree was made.
+      git(streamWorkspace.worktreePath, 'commit', '-q', '--allow-empty', '-m', 'D landed')
+      const landed = git(repo, 'rev-parse', 'release').trim()
+
+      await manager.recutIfStale('p1', 'e', [landed])
+      expect(taskOf('e')?.workspace).toBeUndefined()
+      expect(fs.existsSync(stale.worktreePath)).toBe(false)
+
+      expect((await manager.ensureTaskWorktree('p1', 'e')).status).toBe('ready')
+      git(taskOf('e')!.workspace!.worktreePath, 'merge-base', '--is-ancestor', landed, 'HEAD')
+    })
+
+    it('keeps a stale one that holds work of its own', async () => {
+      setProjects([project([fixtureTask({ id: 'e', name: 'Step E', tabs: { left: [tab('e')] } })])])
+      await manager.ensureTaskWorktree('p1', 'e')
+      const made = taskOf('e')!.workspace!
+      git(made.worktreePath, 'commit', '-q', '--allow-empty', '-m', 'own work')
+      git(streamWorkspace.worktreePath, 'commit', '-q', '--allow-empty', '-m', 'D landed')
+
+      await manager.recutIfStale('p1', 'e', [git(repo, 'rev-parse', 'release').trim()])
+      expect(taskOf('e')?.workspace).toEqual(made)
+      expect(fs.existsSync(made.worktreePath)).toBe(true)
+    })
+
+    it('keeps one that already holds what landed', async () => {
+      git(streamWorkspace.worktreePath, 'commit', '-q', '--allow-empty', '-m', 'D landed')
+      const landed = git(repo, 'rev-parse', 'release').trim()
+      setProjects([project([fixtureTask({ id: 'e', name: 'Step E', tabs: { left: [tab('e')] } })])])
+      await manager.ensureTaskWorktree('p1', 'e')
+      const made = taskOf('e')!.workspace!
+
+      await manager.recutIfStale('p1', 'e', [landed])
+      expect(taskOf('e')?.workspace).toEqual(made)
+    })
+  })
 })

@@ -801,6 +801,7 @@ export class HostServices {
         const result = await this.taskWorktrees.ensureTaskWorktree(projectId, taskId)
         return result.status === 'failed' ? { ok: false, error: result.error } : { ok: true }
       },
+      recutIfStale: (projectId, taskId, commits) => this.taskWorktrees.recutIfStale(projectId, taskId, commits),
       sendFirstPrompt: (projectId, taskId, tabId, prompt, mode, model) => this.sendFirstChatPrompt(projectId, taskId, tabId, prompt, mode, model),
       log: (message) => this.logDebug(message)
     })

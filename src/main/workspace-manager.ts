@@ -169,6 +169,26 @@ export class WorkspaceManager {
     return failed
   }
 
+  /**
+   * Whether the checkout at `dir` has every one of `commits` in its history,
+   * and whether it holds work of its own: commits `baseBranch` lacks, or
+   * changes to tracked files. Untracked files don't count: a worktree's setup
+   * leaves those. A commit git can't find is not contained.
+   */
+  async worktreeHolds(dir: string, baseBranch: string, commits: readonly string[]): Promise<{ contains: boolean; ownWork: boolean }> {
+    let contains = true
+    for (const commit of commits) {
+      const result = await this.runner.run(['merge-base', '--is-ancestor', commit, 'HEAD'], { cwd: dir, timeoutMs: 5000 })
+      if (result.code !== 0) {
+        contains = false
+        break
+      }
+    }
+    const ahead = (await this.git(dir, ['rev-list', '--count', `${baseBranch}..HEAD`])).trim()
+    const changes = (await this.git(dir, ['status', '--porcelain', '--untracked-files=no'])).trim()
+    return { contains, ownWork: ahead !== '0' || changes.length > 0 }
+  }
+
   async listBranches(projectDir: string): Promise<string[]> {
     const repoRoot = await this.getRepoRoot(projectDir)
     const stdout = await this.git(repoRoot, ['branch', '--format=%(refname:short)'])

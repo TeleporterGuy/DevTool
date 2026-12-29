@@ -75,6 +75,21 @@ afterEach(() => {
 })
 
 describe('TaskPanes and task worktrees', () => {
+  it('makes no worktree for a step still waiting for another to land', () => {
+    const { project, task } = setup({ queued: { prompt: 'go', at: 0 }, after: [{ taskId: 'd', name: 'Step D' }] })
+    mount(project, task)
+
+    expect(screen.getByText('Starts after Step D')).toBeTruthy()
+    expect(screen.queryByTestId('chat-body')).toBeNull()
+    expect(api.taskWorktreeEnsure).not.toHaveBeenCalled()
+  })
+
+  it('asks for it once the step it waits for has landed', () => {
+    const { project, task } = setup({ queued: { prompt: 'go', at: 0 }, after: [{ taskId: 'd', name: 'Step D', state: 'landed' }] })
+    mount(project, task)
+    expect(api.taskWorktreeEnsure).toHaveBeenCalledWith('p1', 't1', { name: 'Fix it', streamId: 'stream-rel' })
+  })
+
   it('asks for the worktree and holds the tabs until it is recorded', async () => {
     const { project, task } = setup()
     const view = mount(project, task)

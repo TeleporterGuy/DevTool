@@ -119,6 +119,17 @@ export function resolveAfter(project: Project, ids: readonly string[], archive: 
   return { ok: true, after }
 }
 
+/**
+ * The commits `task`'s links landed since it was linked to them (their
+ * `landedCommits`, open or closed): what its worktree must hold when it starts.
+ */
+export function afterLandedCommits(project: Project, task: Pick<Task, 'after'>, archive: () => ProjectArchive | null): string[] {
+  return (task.after ?? []).flatMap(after => {
+    const linked = findTaskInProject(project, after.taskId) ?? archivedTask(archive(), after.taskId)?.task
+    return linked?.landedCommits?.slice(after.landedBefore ?? 0) ?? []
+  })
+}
+
 /** Its links as recorded: free to start once every one landed. */
 export function afterReady(task: Pick<Task, 'after'>): boolean {
   return (task.after ?? []).every(after => after.state === 'landed')

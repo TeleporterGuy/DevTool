@@ -1,6 +1,6 @@
 import type { Project, ProjectsData, TabStatusValue, Task, TaskQueuedStart } from '../shared/types'
 import type { ProjectArchive } from '../shared/archive'
-import { markAfters } from '../shared/task-plan'
+import { afterLandedCommits, markAfters } from '../shared/task-plan'
 import { clearQueued, queuedTaskTab, queuedTasksTakenOver, queuedTasksToStart, requeueFailed } from '../shared/queued-tasks'
 
 export interface QueuedTaskRunnerDeps {
@@ -16,6 +16,11 @@ export interface QueuedTaskRunnerDeps {
   /** The project is moving to another host: its queued tasks wait (they start on the target). */
   paused?(projectId: string): boolean
   ensureWorktree(projectId: string, taskId: string): Promise<{ ok: true } | { ok: false; error: string }>
+  /**
+   * A worktree the task got before `commits` (what its `after` tasks landed)
+   * did goes, unless it holds work of its own, so `ensureWorktree` cuts it again.
+   */
+  recutIfStale?(projectId: string, taskId: string, commits: string[]): Promise<void>
   sendFirstPrompt(projectId: string, taskId: string, tabId: string, prompt: string, mode: string | undefined, model?: string): Promise<void>
   log(message: string): void
 }
@@ -126,7 +131,10 @@ export class QueuedTaskRunner {
     // Off the queue first, so no later look starts it twice.
     this.deps.commit(mapProject(this.deps.peek(), projectId, p => clearQueued(p, task.id)))
     this.deps.log(`queued-task start project=${projectId} task=${task.id}`)
+    const project = this.deps.peek().projects.find(p => p.id === projectId)
+    const landed = project && task.workspace ? afterLandedCommits(project, task, () => this.archiveOf(projectId)) : []
     void (async () => {
+      if (landed.length > 0) await this.deps.recutIfStale?.(projectId, task.id, landed)
       const worktree = await this.deps.ensureWorktree(projectId, task.id)
       if (!worktree.ok) throw new Error(`Couldn't create the task's worktree: ${worktree.error}`)
       await this.deps.sendFirstPrompt(projectId, task.id, tabId, queued.prompt, queued.mode, queued.model)
