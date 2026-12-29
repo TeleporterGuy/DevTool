@@ -771,6 +771,7 @@ var CHAT_SETTINGS_MODES = [...TASK_NEW_MODES, "read-only", "ask", "ask-review", 
 var TASK_CLOSE_OP = "task.close";
 var TASK_LAND_OP = "task.land";
 var TASK_DRAFT_START_OP = "task.draft.start";
+var TASK_WORKTREE_CANCEL_OP = "task.worktree.cancel";
 var PROJECT_SECRETS_LIST_OP = "project.secrets.list";
 var PROJECT_SECRETS_SET_VALUE_OP = "project.secrets.setValue";
 var PROJECT_SECRETS_SET_FILE_OP = "project.secrets.setFile";
@@ -793,6 +794,9 @@ var ProjectSecretLimits = {
 };
 var TAB_CLOSE_OP = "tab.close";
 var PIN_SET_OP = "pin.set";
+var FOLDER_UPDATE_OP = "folder.update";
+var TASK_TITLES_OP = "task.titles";
+var TASK_RENAME_OP = "task.rename";
 var TASK_TRIAGE_OP = "task.triage";
 var STREAM_NEW_OP = "stream.new";
 var PROJECT_NEW_OP = "project.new";
@@ -840,6 +844,9 @@ var AppOp = {
   TaskClose: TASK_CLOSE_OP,
   TabClose: TAB_CLOSE_OP,
   PinSet: PIN_SET_OP,
+  FolderUpdate: FOLDER_UPDATE_OP,
+  TaskTitles: TASK_TITLES_OP,
+  TaskRename: TASK_RENAME_OP,
   QueueUpdate: QUEUE_UPDATE_OP,
   QueueRun: QUEUE_RUN_OP,
   ScheduleUpdate: SCHEDULE_UPDATE_OP,
@@ -847,6 +854,7 @@ var AppOp = {
   TaskTriage: TASK_TRIAGE_OP,
   TaskLand: TASK_LAND_OP,
   TaskDraftStart: TASK_DRAFT_START_OP,
+  TaskWorktreeCancel: TASK_WORKTREE_CANCEL_OP,
   ProjectSecretsList: PROJECT_SECRETS_LIST_OP,
   ProjectSecretsSetValue: PROJECT_SECRETS_SET_VALUE_OP,
   ProjectSecretsSetFile: PROJECT_SECRETS_SET_FILE_OP,

@@ -75,6 +75,12 @@ export const TASK_BUSY_FEATURE = 'task.busy'
 export const TASK_FOLDER_FEATURE = 'task.folder'
 
 /**
+ * The handshake feature (§8.1) a desktop lists when `task.new` takes `model`
+ * and its inbox's `agents` list `models` (§4.4).
+ */
+export const TASK_MODEL_FEATURE = 'task.model'
+
+/**
  * `task.new`'s `start` (§8.4): `queue` waits until no other agent works in the
  * task's folder, `worktree` gives a `main` task a worktree of its own with
  * main's task worktrees off. Absent, the task starts in its stream's folder now.
@@ -90,6 +96,8 @@ export interface TaskNewParams {
   agent?: TaskNewAgent
   /** One of the agent's modes ({@link TASK_NEW_AGENT_MODES}); absent: the agent's own default. */
   mode?: string
+  /** `task.model`: one of the agent's `models` (§4.4); absent: the desktop's default for the agent. */
+  model?: string
   images?: SentImage[]
   start?: TaskNewStart
   /** `task.folder`: no worktree of its own; the task works in its stream's folder. */
@@ -220,6 +228,13 @@ export const TASK_DRAFT_PROMPT_LIMIT = 20000
 
 export interface TaskDraftStartParams { taskId: string; prompt: string }
 
+/** Stops making a task's worktree, or its setup (SPEC.md §8.37). Its result is `{}`. */
+export const TASK_WORKTREE_CANCEL_OP = 'task.worktree.cancel'
+/** The handshake feature (§8.1) a desktop lists when it sends `worktree` (§4.4) and answers `task.worktree.cancel`. */
+export const TASK_WORKTREE_FEATURE = 'task.worktree'
+
+export interface TaskWorktreeCancelParams { taskId: string }
+
 /**
  * Project secrets (SPEC.md §8.32): the named values and files a project's host
  * gives every task of the project. The phone edits them write-only: names,
@@ -313,6 +328,40 @@ export const PIN_SET_OP = 'pin.set'
 export const PIN_FEATURE = 'pin'
 
 export interface PinSetParams { projectId: string; streamId?: string; taskId?: string; pinned: boolean }
+
+/** `folder.update` (SPEC.md §8.35): one edit to the Inbox's folders. */
+export const FOLDER_UPDATE_OP = 'folder.update'
+/** The handshake feature (§8.1) a desktop lists when it answers `folder.update` and sends `folders`. */
+export const FOLDERS_FEATURE = 'folders'
+/** Longest folder name, in UTF-16 code units, after trimming and collapsing whitespace. */
+export const FOLDER_NAME_LIMIT = 60
+/** Most tasks one `add` files. */
+export const FOLDER_ADD_TASKS_LIMIT = 100
+
+export type FolderUpdateParams =
+  /** A new folder at the end of the list, with `taskIds` moved into it. */
+  | { action: 'add'; name: string; taskIds?: string[] }
+  | { action: 'rename'; folderId: string; name: string }
+  /** The folder goes; its tasks stay, back in the Inbox's groups. */
+  | { action: 'remove'; folderId: string }
+  /** Moves a task into `folderId`, out of the one it was in; without `folderId`, out of any. */
+  | { action: 'file'; taskId: string; folderId?: string }
+
+/** `folderId` is the folder the edit was about; absent for a `file` out of any folder. */
+export interface FolderUpdateResult { folderId?: string }
+
+/** `task.titles` and `task.rename` (SPEC.md §8.36): titles to pick from, and giving the task one. */
+export const TASK_TITLES_OP = 'task.titles'
+export const TASK_RENAME_OP = 'task.rename'
+/** The handshake feature (§8.1) a desktop lists when it answers both. */
+export const TASK_TITLES_FEATURE = 'task.titles'
+/** Longest task name `task.rename` takes, in UTF-16 code units, after trimming and collapsing whitespace. */
+export const TASK_RENAME_LIMIT = 200
+
+export interface TaskTitlesParams { taskId: string }
+/** Best first, at least one, none of them the task's name. */
+export interface TaskTitlesResult { titles: string[] }
+export interface TaskRenameParams { taskId: string; name: string }
 
 /**
  * `task.triage` (SPEC.md §8.11): the desktop inbox's Mark read, Mark unread, Snooze
@@ -1572,7 +1621,7 @@ export function parseChatParams(op: string, params: unknown): ChatParams | null 
 /**
  * `task.new` params (the desktop's side). Throws ProtocolError — `bad-request` — on
  * a missing `projectId`, a blank prompt or one over {@link ChatLimits.send}
- * characters, a `mode` outside {@link TASK_NEW_MODES}, or `images` that aren't
+ * characters, a `mode` outside {@link TASK_NEW_MODES}, a blank `model`, or `images` that aren't
  * {@link CHAT_IMAGE_TYPES} or go over {@link ChatLimits.sentImages} /
  * {@link ChatLimits.sentImageData}, a `start` outside {@link TASK_NEW_STARTS},
  * `start: queue` with images (pictures don't wait in the queue), or
@@ -1596,6 +1645,11 @@ export function parseTaskNewParams(params: unknown): TaskNewParams {
   if (mode !== undefined) {
     if (!(TASK_NEW_AGENT_MODES[out.agent ?? 'claude'] as readonly string[]).includes(mode)) fail(`unknown mode ${mode} for ${out.agent ?? 'claude'}`)
     out.mode = mode
+  }
+  const model = optStr(o, 'model')
+  if (model !== undefined) {
+    if (!model.trim()) fail('model is empty')
+    out.model = model
   }
   const images = sentImages(o)
   if (images) out.images = images
@@ -1693,6 +1747,62 @@ export function parsePinSetParams(params: unknown): PinSetParams {
   return out
 }
 
+/** A name on one line: trimmed, runs of whitespace one space, not blank and at most `limit` long. */
+function nameLine(o: Obj, limit: number): string {
+  const name = str(o, 'name').replace(/\s+/g, ' ').trim()
+  if (!name) fail('name is empty')
+  if (name.length > limit) fail(`name over ${limit} characters`)
+  return name
+}
+
+/**
+ * `folder.update` params (the desktop's side). Throws ProtocolError — `bad-request` — on an
+ * unknown `action`, a missing id, or a blank or overlong `name`. Fields of other actions are dropped.
+ */
+export function parseFolderUpdateParams(params: unknown): FolderUpdateParams {
+  const o = obj(params, 'params')
+  const id = (key: string): string => str(o, key) || fail(`${key} is empty`)
+  const action = str(o, 'action')
+  switch (action) {
+    case 'add': {
+      const out: FolderUpdateParams = { action, name: nameLine(o, FOLDER_NAME_LIMIT) }
+      if (absent(o, 'taskIds')) return out
+      const taskIds = [...new Set(arr(o, 'taskIds').map((value) => (typeof value === 'string' && value ? value : fail('taskIds must be task ids'))))]
+      if (taskIds.length > FOLDER_ADD_TASKS_LIMIT) fail(`more than ${FOLDER_ADD_TASKS_LIMIT} taskIds`)
+      if (taskIds.length > 0) out.taskIds = taskIds
+      return out
+    }
+    case 'rename':
+      return { action, folderId: id('folderId'), name: nameLine(o, FOLDER_NAME_LIMIT) }
+    case 'remove':
+      return { action, folderId: id('folderId') }
+    case 'file':
+      return absent(o, 'folderId') ? { action, taskId: id('taskId') } : { action, taskId: id('taskId'), folderId: id('folderId') }
+    default:
+      return fail(`unknown action ${action}`)
+  }
+}
+
+export function parseFolderUpdateResult(result: unknown): FolderUpdateResult {
+  const folderId = optStr(obj(result, 'result'), 'folderId')
+  return folderId === undefined ? {} : { folderId }
+}
+
+export function parseTaskTitlesParams(params: unknown): TaskTitlesParams {
+  return { taskId: str(obj(params, 'params'), 'taskId') }
+}
+
+export function parseTaskTitlesResult(result: unknown): TaskTitlesResult {
+  const titles = arr(obj(result, 'result'), 'titles').map((title) => (typeof title === 'string' ? title : fail('titles must be strings')))
+  if (titles.length === 0) fail('titles is empty')
+  return { titles }
+}
+
+export function parseTaskRenameParams(params: unknown): TaskRenameParams {
+  const o = obj(params, 'params')
+  return { taskId: str(o, 'taskId'), name: nameLine(o, TASK_RENAME_LIMIT) }
+}
+
 /**
  * `task.triage` params (the desktop's side). Throws ProtocolError — `bad-request` — on a
  * missing `taskId`, an unknown `action`, or a `snooze` without exactly one of `until`
@@ -1740,6 +1850,11 @@ export function parseTaskLanding(value: unknown): TaskLanding {
 export function parseTaskLandParams(params: unknown): TaskLandParams {
   const o = obj(params, 'params')
   return { taskId: str(o, 'taskId'), action: oneOf(o, 'action', TASK_LAND_ACTIONS) }
+}
+
+/** `task.worktree.cancel` params (the desktop's side). */
+export function parseTaskWorktreeCancelParams(params: unknown): TaskWorktreeCancelParams {
+  return { taskId: str(obj(params, 'params'), 'taskId') }
 }
 
 /** `task.draft.start` params (the desktop's side): an empty or overlong prompt is malformed. */

@@ -52,6 +52,8 @@ export function registerTaskWorktreeHandlers(ipc: IpcRegistrar, deps: TaskWorktr
     return deps.taskWorktrees.decideSetup(taskId, decision)
   })
 
+  ipc.handle('task-worktree-cancel', [safeId], (_event, taskId) => deps.taskWorktrees.cancel(taskId))
+
   ipc.handle('task-worktree-dismiss', [safeId], (_event, taskId) => {
     deps.taskWorktrees.dismiss(taskId)
   })

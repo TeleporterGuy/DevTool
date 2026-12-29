@@ -1,8 +1,8 @@
 import { randomUUID } from 'crypto'
-import { CHAT_TAB_LABEL, chatTabTypeFor, createMainStream, isShellCommandProject, type Project, type AiTabType, type ProjectsData, type Tab, type Task, type TaskQueuedStart } from '../../shared/types'
+import { CHAT_TAB_LABEL, chatTabTypeFor, createMainStream, isShellCommandProject, type Project, type AiTabType, type ProjectsData, type Tab, type Task, type TaskDraft, type TaskQueuedStart } from '../../shared/types'
 import { taskNameFromPrompt } from '../../shared/task-name'
 import { AppErrorCode } from '../../../protocol/ts/index.ts'
-import { addTaskToStream, canHaveMainTaskWorktrees, currentStreamId, resolveMainTabId, singlePane, streamGivesTaskWorktrees, withLastTask } from '../../shared/streams'
+import { addTaskToStream, mapTaskInProject, canHaveMainTaskWorktrees, currentStreamId, resolveMainTabId, singlePane, streamGivesTaskWorktrees, withLastTask } from '../../shared/streams'
 import { isVisibleOnMobile } from './inbox'
 
 /**
@@ -46,7 +46,7 @@ export function addTaskWithChat(
   streamId?: string,
   ids: () => string = randomUUID,
   now: number = Date.now(),
-  start?: { start?: 'queue' | 'worktree'; mode?: string; streamFolder?: boolean; agent?: AiTabType }
+  start?: { start?: 'queue' | 'worktree'; mode?: string; model?: string; streamFolder?: boolean; agent?: AiTabType }
 ): NewTaskResult {
   const found = newTaskProject(data, projectId)
   if (!found.ok) return found
@@ -56,7 +56,7 @@ export function addTaskWithChat(
   }
   let extra: NewTaskExtra | undefined
   if (start?.start === 'queue') {
-    const queued: TaskQueuedStart = { prompt, ...(start.mode ? { mode: start.mode } : {}), at: now }
+    const queued: TaskQueuedStart = { prompt, ...(start.mode ? { mode: start.mode } : {}), ...(start.model ? { model: start.model } : {}), at: now }
     extra = { queued }
   } else if (start?.start === 'worktree') {
     const target = project.streams.find((stream) => stream.id === (streamId ?? currentStreamId(project)))
@@ -112,4 +112,38 @@ export function addChatTaskToProject(
     )
   }
   return { data: next, taskId: task.id, tabId: tab.id }
+}
+
+/** The task as a draft holding its prompt: nothing ran in it, and the user can start it again. */
+export function taskBackToDraft(data: ProjectsData, projectId: string, taskId: string, draft: TaskDraft): ProjectsData {
+  return {
+    ...data,
+    projects: data.projects.map((p) => p.id !== projectId ? p : mapTaskInProject(p, taskId, (task) => {
+      const { autopilot: _autopilot, ...rest } = task
+      return { ...rest, draft }
+    }))
+  }
+}
+
+/** A phone gives up on a start after 60 seconds; a worktree has no limit, and the phone shows its progress (SPEC.md §8.37). */
+export const PHONE_START_WAIT_MS = 10_000
+
+/**
+ * What `work` answers, or `late()` when it takes longer than `ms`. The work goes
+ * on; `work` is told whether it was already answered for when it asks.
+ */
+export async function answerWithin<T>(work: (answered: () => boolean) => Promise<T>, late: () => T, ms: number = PHONE_START_WAIT_MS): Promise<T> {
+  let answered = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const waited = new Promise<T>((resolve) => {
+    timer = setTimeout(() => {
+      answered = true
+      resolve(late())
+    }, ms)
+  })
+  try {
+    return await Promise.race([work(() => answered), waited])
+  } finally {
+    clearTimeout(timer)
+  }
 }

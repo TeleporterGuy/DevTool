@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Field, HelperText, LinkBtn, Modal, PrimaryButton, Select } from './ui'
 import { confirmAction } from '../confirmAction'
-import { isLocalArtifact } from '../../shared/artifact-preview'
+import { isLocalArtifact, isProjectPreview } from '../../shared/artifact-preview'
 import type { ArtifactFeedback, ShareMode } from '../../shared/artifact-sharing'
 import { ArtifactHostFields, useArtifactPublisher } from './artifactHost'
 import { addSelection } from './artifactSelections'
@@ -10,17 +10,20 @@ import type { Tab } from '../../shared/types'
 
 interface Props {
   artifact: NonNullable<Tab['artifact']>
+  ready: boolean
+  snapshot: () => Promise<string>
   capture: () => Promise<string>
   close: () => void
 }
 
-export function ShareArtifact({ artifact, capture, close }: Props): React.ReactElement {
+export function ShareArtifact({ artifact, ready, capture, snapshot, close }: Props): React.ReactElement {
   const { url, title = 'Preview', chatTabId } = artifact
   const standalone = isLocalArtifact(url)
   const source = standalone ? url : JSON.stringify([chatTabId, url])
   const publisher = useArtifactPublisher(source)
   const { status, setStatus, setup, setSetup, host, busy, error, run, connect } = publisher
-  const [mode, setMode] = useState<ShareMode>('view')
+  const project = isProjectPreview(url)
+  const [mode, setMode] = useState<ShareMode | ''>(project || standalone ? '' : 'view')
   const [choices, setChoices] = useState('')
   const [copied, setCopied] = useState('')
   const [results, setResults] = useState<{ link: string; rows: ArtifactFeedback[] }>()
@@ -30,10 +33,11 @@ export function ShareArtifact({ artifact, capture, close }: Props): React.ReactE
   const submit = () => run(async () => {
     if (setup) {
       await connect()
-    } else if (status) {
+    } else if (status && ready && mode) {
       const image = mode === 'view' ? await capture() : undefined
       setStatus(await window.api.artifactPublish(source, {
         origin: status.origin, mode, title, image,
+        projectHtml: project && mode !== 'view' ? await snapshot() : undefined,
         choices: choices.split(',').map(s => s.trim()).filter(Boolean)
       }))
       setCopied('')
@@ -44,7 +48,7 @@ export function ShareArtifact({ artifact, capture, close }: Props): React.ReactE
     <Modal title={`Share “${title}”`} width="w-[510px]" onClose={close} footer={
       <>
         <LinkBtn onClick={close}>Done</LinkBtn>
-        <PrimaryButton disabled={busy || !status || (setup && !host.trim())} onClick={submit}>
+        <PrimaryButton disabled={busy || !status || (setup ? !host.trim() : !ready || !mode)} onClick={submit}>
           {busy ? 'Working…' : setup ? 'Connect host' : 'Create encrypted link'}
         </PrimaryButton>
       </>
@@ -61,28 +65,31 @@ export function ShareArtifact({ artifact, capture, close }: Props): React.ReactE
             <span className="truncate">{status.origin}</span>
             <LinkBtn onClick={() => setSetup(true)}>Change host</LinkBtn>
           </div>
-          {standalone && <Select aria-label="Sharing mode" value={mode} onChange={e => setMode(e.target.value as ShareMode)}>
-            <option value="view">View only</option>
-            <option value="interactive">Interactive</option>
+          {!ready && <HelperText>Load the original preview to create a link. You can still manage existing links below.</HelperText>}
+          {(standalone || project) && <Select disabled={busy || !ready} aria-label="Sharing mode" value={mode} onChange={e => setMode(e.target.value as ShareMode)}>
+            <option value="" disabled>Choose what to share</option>
+            <option value="view">Screenshot of visible area</option>
+            <option value="interactive">Interactive page</option>
             <option value="feedback">Collect votes and comments</option>
           </Select>}
           {mode === 'feedback' && <Field aria-label="Voting options" placeholder="Optional choices, separated by commas" value={choices} onChange={e => setChoices(e.target.value)} />}
-          <HelperText>Anyone with the complete link can {mode === 'view' ? 'see a screenshot of the visible preview.' : 'run this snapshot and inspect its HTML and scripts.'} Later edits stay private.</HelperText>
+          {ready && mode && <HelperText>Anyone with the complete link can {mode === 'view' ? 'see a screenshot of the visible area only. It won’t scroll or respond to clicks.' : 'run this snapshot and inspect its HTML and scripts.'} Later edits stay private.</HelperText>}
+          {ready && project && mode && mode !== 'view' && <HelperText>DevTool reads the HTML again from the preview server. Only self-contained pages work. External files and API calls are blocked.</HelperText>}
         </>
       )}
       {status?.shares.map((share, i) => (
         <div key={share.url} className="flex flex-col gap-2 border-t border-hair pt-3 text-sm text-text">
           <div className="flex items-center justify-between">
-            <span>{share.mode === 'view' ? 'View only' : share.mode === 'feedback' ? 'Feedback' : 'Interactive'} · expires {new Date(share.expiresAt).toLocaleDateString()}</span>
-            <LinkBtn disabled={busy} onClick={() => run(async () => {
+            <span>{share.mode === 'view' ? 'Screenshot' : share.mode === 'feedback' ? 'Feedback' : 'Interactive'} · expires {new Date(share.expiresAt).toLocaleDateString()}</span>
+            <LinkBtn disabled={busy} onClick={async () => {
               if (await confirmAction({ title: 'Revoke this link?', message: 'The snapshot and its responses will be deleted from the host.', confirmLabel: 'Revoke', danger: true })) {
-                setStatus(await window.api.artifactRevoke(source, share.url))
+                await run(async () => setStatus(await window.api.artifactRevoke(source, share.url)))
               }
-            })} danger>Revoke</LinkBtn>
+            }} danger>Revoke</LinkBtn>
           </div>
           <div className="flex gap-2 items-center">
             <Field readOnly className="min-w-0 flex-1" aria-label={`Link ${i + 1}`} value={share.url} onFocus={e => e.target.select()} />
-            <LinkBtn onClick={() => run(async () => {
+            <LinkBtn disabled={busy} onClick={() => run(async () => {
               await navigator.clipboard.writeText(share.url)
               setCopied(share.url)
             })}>{copied === share.url ? 'Copied' : 'Copy link'}</LinkBtn>

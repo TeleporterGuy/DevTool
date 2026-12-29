@@ -5,7 +5,7 @@ import { autopilotLine, autopilotNeedsYou, autopilotSupported } from '../../../s
 import { delegationTree, statusFrom, taskNeedsYou, waitingOnChildren } from '../../../shared/delegation'
 import { canReviewAgain, enabledAgents, projectReview, reviewersText, reviewOf, type ReviewSettings } from '../../../shared/review'
 import { projectTasks } from '../../../shared/streams'
-import { afterBroken, afterCycle, afterLine, taskPlans, type PlanStep, type PlanStepResult, type TaskPlan } from '../../../shared/task-plan'
+import { afterBroken, afterCycle, afterLine, taskLandsIn, taskPlans, type PlanStep, type PlanStepResult, type TaskPlan } from '../../../shared/task-plan'
 import { AI_TAB_META, type AiTabType, type Project, type TabStatusValue, type Task } from '../../../shared/types'
 import { showToast } from '../../toasts'
 import { taskStatusChip } from '../taskHeaderState'
@@ -171,6 +171,8 @@ export function PlanStepModal({ project, step, after: first, onClose }: {
   // What it can start after: any open task that doesn't itself wait for this one.
   const choices = projectTasks(project).filter(task => !task.judgeOf && task.id !== step?.id && !(step && afterCycle(project, step.id, task.id)))
   const landed = (step?.after ?? []).filter(link => !choices.some(task => task.id === link.taskId) && link.state === 'landed')
+  // Every task it waits for must land where it does: the first one picked decides.
+  const landing = (id: string): string | null => taskLandsIn(project, id, () => null)
   const [prompt, setPrompt] = useState(step?.queued?.prompt ?? '')
   const [agent, setAgent] = useState<AiTabType>(agents.includes('claude') ? 'claude' : agents[0] ?? 'claude')
   const [after, setAfter] = useState<string[]>(() => step
@@ -178,6 +180,7 @@ export function PlanStepModal({ project, step, after: first, onClose }: {
     : [first ?? choices[choices.length - 1]?.id].filter((id): id is string => !!id))
   const [picked, setPicked] = useState<ReviewSettings | null>(step?.autopilot ? reviewOf(step.autopilot) : null)
   const [saving, setSaving] = useState(false)
+  const target = step ? landing(step.id) : after[0] ? landing(after[0]) : null
   const review = picked ?? projectReview(project, agent, agents)
   const valid = prompt.trim() !== '' && (after.length > 0 || landed.length > 0)
 
@@ -225,16 +228,20 @@ export function PlanStepModal({ project, step, after: first, onClose }: {
         <legend className="p-0 mb-1">Starts once these have landed</legend>
         <div className="flex flex-col gap-1 max-h-[160px] overflow-y-auto border border-border rounded-md bg-field px-2.5 py-2" data-testid="plan-step-after">
           {landed.map(link => <span key={link.taskId} className="text-sm text-text-muted">✓ {link.name}, landed</span>)}
-          {choices.map(task => (
-            <label key={task.id} className="flex items-center gap-2 min-w-0 text-sm text-text cursor-pointer">
+          {choices.map(task => {
+            const elsewhere = target !== null && landing(task.id) !== target
+            return (
+            <label key={task.id} className={`flex items-center gap-2 min-w-0 text-sm ${elsewhere ? 'text-text-subtle' : 'text-text cursor-pointer'}`} title={elsewhere ? 'It lands into another branch than this step' : undefined}>
               <input
                 type="checkbox"
+                disabled={elsewhere}
                 checked={after.includes(task.id)}
                 onChange={e => setAfter(e.target.checked ? [...after, task.id] : after.filter(id => id !== task.id))}
               />
               <span className="min-w-0 truncate">{task.name}</span>
             </label>
-          ))}
+            )
+          })}
         </div>
       </fieldset>
       {!step && agents.length > 1 && (

@@ -307,15 +307,54 @@ describe('TaskLandingManager', () => {
     expect(await manager.landTask('p1', 't1', { keepWorktree: true })).toEqual({ status: 'landed' })
   })
 
-  it('lands mid-turn when the task\'s own agent asks, with its summary', async () => {
+  it('refuses agent stream landings and retries before touching Git', async () => {
     const ws = taskWorktree('t1')
-    write(ws.worktreePath, 'c.txt', 'x\n')
-    setTasks([task('t1', 'Busy', ws)])
-    activity.set('tab-t1', 'working')
+    write(ws.worktreePath, 'c.txt', 'x')
+    setTasks([task('t1', 'Busy', ws, { landing: { state: 'conflict', intent: 'close' } })])
+    expect((await manager.landTask('p1', 't1', { keepWorktree: true, byAgent: true })).status).toBe('failed')
+    expect((await manager.retryLanding('p1', 't1', { byAgent: true })).status).toBe('failed')
+    expect(runner.calls).toHaveLength(0)
+    expect(git(ws.worktreePath, 'status', '--porcelain')).toContain('c.txt')
+  })
 
-    expect(await manager.landTask('p1', 't1', { keepWorktree: true, summary: 'Adds c.', byAgent: true })).toEqual({ status: 'landed' })
-    expect(git(repo, 'log', '-1', '--format=%B', 'release')).toContain('Adds c.')
-    expect(fs.existsSync(ws.worktreePath)).toBe(true)
+  it('keeps delegated work off master until the user lands the parent', async () => {
+    const parent = task('p', 'Parent', { ...taskWorktree('p'), baseBranch: 'master' })
+    const ws = { ...taskWorktree('child'), baseBranch: parent.workspace!.branchName }
+    const child = task('child', 'Child', ws, { delegatedFrom: { taskId: 'p', name: 'Parent', parentBranch: ws.baseBranch } })
+    setTasks([parent, child], { deps: { archiveTask: async (_, id) => {
+      const stream = store.peek().projects[0].streams[0]
+      stream.tasks = stream.tasks.filter(t => t.id !== id)
+    } } })
+    store.peek().projects[0].streams = [{ id: 'main', name: 'main', isMain: true, taskWorktrees: true, tasks: [parent, child] }]
+    write(parent.workspace!.worktreePath, 'parent.txt', 'parent')
+    commitAll(parent.workspace!.worktreePath, 'Parent work')
+    expect((await manager.updateFromStream('p1', 'child', { byAgent: true })).status).toBe('updated')
+    expect(read(ws.worktreePath, 'parent.txt')).toBe('parent')
+    write(ws.worktreePath, 'child.txt', 'child')
+    expect((await manager.landTask('p1', 'child')).status).toBe('landed')
+    expect(read(parent.workspace!.worktreePath, 'child.txt')).toBe('child')
+    expect((await manager.landTask('p1', 'p', { byAgent: true })).status).toBe('failed')
+    expect(filesOn(repo, 'master')).not.toContain('child.txt')
+    expect(await manager.landTask('p1', 'p')).toEqual({ status: 'landed' })
+    expect(filesOn(repo, 'master')).toEqual(expect.arrayContaining(['parent.txt', 'child.txt']))
+    expect(git(repo, 'rev-list', '--count', 'master').trim()).toBe('2')
+  })
+
+  it('lands a subtask mid-turn into its parent only, and never falls back to the stream', async () => {
+    const parent = task('p', 'Parent', taskWorktree('p'))
+    const ws = { ...taskWorktree('child'), baseBranch: parent.workspace!.branchName }
+    const child = task('child', 'Child', ws, { delegatedFrom: { taskId: 'p', name: 'Parent', parentBranch: ws.baseBranch } })
+    write(ws.worktreePath, 'c.txt', 'x')
+    setTasks([parent, child])
+    activity.set('tab-child', 'working')
+    expect((await manager.landTask('p1', 'p')).status).toBe('failed')
+    expect(await manager.landTask('p1', 'child', { keepWorktree: true, summary: 'Adds c.', byAgent: true })).toEqual({ status: 'landed' })
+    expect(git(repo, 'log', '-1', '--format=%B', ws.baseBranch)).toContain('Adds c.')
+    expect(read(parent.workspace!.worktreePath, 'c.txt')).toBe('x')
+    expect(subjectsSinceMaster(repo, 'release')).toEqual([])
+    setTasks([child])
+    expect((await manager.landTask('p1', 'child', { byAgent: true })).status).toBe('failed')
+    expect(subjectsSinceMaster(repo, 'release')).toEqual([])
   })
 
   it('stops on a conflict, and abort puts the branch back', async () => {

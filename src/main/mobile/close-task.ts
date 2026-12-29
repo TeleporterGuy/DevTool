@@ -1,7 +1,7 @@
 import { isAgentTabType, type Project, type ProjectsData, type Stream, type Tab, type TabStatusValue, type Task, type TaskLanding, type TaskLandingResult } from '../../shared/types'
 import { AppErrorCode, INBOX_TAB_TYPES, PROTOCOL_VERSION } from '../../../protocol/ts/index.ts'
 import type { TaskCloseParams, TaskCloseQuestion, TaskCloseResult, TaskLandParams, TaskLandResult } from '../../../protocol/ts/index.ts'
-import { findStreamOfTask, findTaskInProject, isMainTab, mapTaskInProject, projectTasks, streamTakesLandings, taskTabs, taskWorktreesSupported } from '../../shared/streams'
+import { landingTargetName, findStreamOfTask, findTaskInProject, isMainTab, mapTaskInProject, projectTasks, streamTakesLandings, taskTabs, taskWorktreesSupported } from '../../shared/streams'
 import { landingStatusLabel } from '../../shared/inbox-state'
 import { taskLandingCloseQuestion, type TaskLandingCloseQuestion } from '../../shared/task-close-question'
 import { removeTabFromTask } from '../../shared/panes'
@@ -137,6 +137,9 @@ export async function closeTask(deps: CloseTaskDeps, params: TaskCloseParams, ph
       return { ok: true, result: { closed: false, blocker: 'unsaved' } }
     }
   }
+  if (params.children !== 'stop' && stream?.tasks.some(t => t.delegatedFrom?.parentBranch && t.delegatedFrom.taskId === task.id)) {
+    return { ok: false, code: AppErrorCode.Internal, message: 'Finish or close subtasks before closing their parent.' }
+  }
   // Every blocker is past: what it started stops with it, or runs on (§8.26).
   if (deps.closeChildren && project.streams.some(s => s.tasks.some(t => t.delegatedFrom?.taskId === task.id))) {
     await deps.closeChildren(project.id, task.id, params.children ?? 'keep')
@@ -164,7 +167,7 @@ export async function closeTask(deps: CloseTaskDeps, params: TaskCloseParams, ph
     case 'conflict':
     case 'blocked': {
       const landing = currentLanding(deps.peek(), task.id, result)!
-      if (phone.version < 3) return { ok: false, code: AppErrorCode.Internal, message: landingErrorMessage(landing, stream?.name ?? 'its stream') }
+      if (phone.version < 3) return { ok: false, code: AppErrorCode.Internal, message: landingErrorMessage(landing, landingTargetName(task, stream?.name ?? 'its stream')) }
       return { ok: true, result: { closed: false, landing: wireLanding(landing) } }
     }
     case 'failed':

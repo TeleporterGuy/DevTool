@@ -1,12 +1,13 @@
 import { useCallback, useEffect } from 'react'
 import { v4 as uuid } from 'uuid'
 import { isEphemeralProject } from '../../../shared/types'
-import type { PendingWorktreeSetup, Project, ProjectsData, RunCommand, Stream, Tab, Task, TaskLandingResult, WorkspaceConfig } from '../../../shared/types'
+import type { PendingWorktreeSetup, PromptBoxAgent, Project, ProjectsData, RunCommand, Stream, Tab, Task, TaskLandingResult, WorkspaceConfig } from '../../../shared/types'
 import type { AppStateCore } from './useAppStateCore'
 import {
   findStreamOfTask,
   findTaskInProject,
   needsTaskWorktree,
+  parentWorkspace,
   planTaskMove,
   projectTasks,
   reopenedTask,
@@ -48,11 +49,12 @@ import {
   setStreamRunCommandsInData,
   tabIdsOfTask
 } from './projectsData'
-import { removeTaskView, selectNewTaskView } from './viewState'
+import { removeTaskView, selectNewTaskView, switchToTaskView } from './viewState'
 import { reportRefusedWorkspaceDelete } from './useProjects'
 import { resolveLandingTaskId } from '../taskNavigation'
-import { renameTaskIfStill } from '../../../shared/task-name'
+import { markAutoTitle, renameTaskIfStill } from '../../../shared/task-name'
 import { refuseWhileMoving } from '../../projectMoves'
+import { canTakeTaskOf, closesOnProjectMove, moveTaskToProjectInData, taskProjectMoveBlocker } from '../../../shared/task-project-move'
 
 /** A reopened stream's worktree came back, but its setup failed or waits for approval. */
 export interface ReopenedStreamSetup {
@@ -82,7 +84,7 @@ export interface TasksActions {
    * Ask main for a short title for a task started from `prompt` and rename the task
    * to it, unless it no longer has the name `from` it was given (a rename wins).
    */
-  titleTaskFromPrompt: (taskId: string, from: string, prompt: string) => void
+  titleTaskFromPrompt: (taskId: string, from: string, prompt: string, agent: PromptBoxAgent) => void
   /**
    * Move a task to `toIndex` of stream `toStreamId` (counted without the task).
    * `restart` is for a move into another directory: its sessions are copied
@@ -96,6 +98,15 @@ export interface TasksActions {
    * refused, or the task may not leave its stream (`taskMoveBlocker`).
    */
   moveTask: (projectId: string, taskId: string, toStreamId: string, toIndex: number, options?: { restart?: boolean }) => Promise<boolean>
+  /**
+   * Move a task to stream `toStreamId` of another project on the same machine
+   * (`task-project-move.ts`). Its agent and terminals stop and start again
+   * there, in the place a task new to that stream would work, with the
+   * conversation carried over; its open files close (asks first about unsaved
+   * ones). A worktree of its own goes first, which main refuses while it holds
+   * work. Resolves false when it stayed.
+   */
+  moveTaskToProject: (projectId: string, taskId: string, toProjectId: string, toStreamId: string) => Promise<boolean>
   /**
    * Close a stream (never `main`): it is archived with every task in it, to the
    * project's `Done` group. The worktree is removed too unless
@@ -222,11 +233,12 @@ export function useTasks(
   }, [confirmDiscardDirty, mutateProjects, updateWindowViewState])
 
   const renameTask = useCallback((projectId: string, taskId: string, name: string) => {
-    mutateProjects(prev => mapTask(prev, projectId, taskId, task => ({ ...task, name })))
+    mutateProjects(prev => mapTask(prev, projectId, taskId, ({ autoTitle: _auto, ...task }) => ({ ...task, name })))
   }, [mutateProjects])
 
-  const titleTaskFromPrompt = useCallback((taskId: string, from: string, prompt: string) => {
-    void window.api.taskNameSuggest(prompt).then((name) => {
+  const titleTaskFromPrompt = useCallback((taskId: string, from: string, prompt: string, agent: PromptBoxAgent) => {
+    mutateProjects(prev => markAutoTitle(prev, taskId, from))
+    void window.api.taskNameSuggest(prompt, agent).then((name) => {
       if (name) mutateProjects(prev => renameTaskIfStill(prev, taskId, from, name))
     }, () => {})
   }, [mutateProjects])
@@ -351,6 +363,53 @@ export function useTasks(
     return true
   }, [confirmDiscardDirty, mutateProjects])
 
+  const moveTaskToProject = useCallback(async (projectId: string, taskId: string, toProjectId: string, toStreamId: string) => {
+    const project = projectsRef.current.find(candidate => candidate.id === projectId)
+    const target = projectsRef.current.find(candidate => candidate.id === toProjectId)
+    const to = target?.streams.find(stream => stream.id === toStreamId)
+    const task = findTaskInProject(project, taskId)
+    if (!project || !target || !to || !task || !canTakeTaskOf(project, target) || taskProjectMoveBlocker(project, task)) return false
+    if (refuseWhileMoving(projectId, 'Its tasks stay until it is there.') || refuseWhileMoving(toProjectId, 'New tasks wait until it is there.')) return false
+    if (await confirmDiscardDirty(tabIdsOfTask(task)) === 'cancel') return false
+    const fromDir = taskDirectory(project, task)
+    const release = holdTaskSpawn(taskId)
+    try {
+      if (task.workspace) {
+        const released = await window.api.taskWorktreeRelease(projectId, taskId)
+          .catch((err: unknown): TaskLandingResult => ({ status: 'failed', error: err instanceof Error ? err.message : String(err) }))
+        if (released.status !== 'removed') {
+          window.alert(released.status === 'failed' ? released.error : `"${task.name}" stays in ${project.name}.`)
+          return false
+        }
+      }
+      const restarting = planTaskMove(task, fromDir, fromDir).restartTabIds
+      const closing = taskTabs(task).filter(tab => closesOnProjectMove(tab.type)).map(tab => tab.id)
+      for (const tabId of [...restarting, ...closing]) {
+        window.dispatchEvent(new CustomEvent('tab-removed', { detail: { tabId } }))
+      }
+      if (restarting.length > 0) await window.api.restartTabs(restarting).catch(() => {})
+
+      mutateProjects(prev => moveTaskToProjectInData(prev, projectId, taskId, toProjectId, toStreamId))
+      updateWindowViewState(prev => (prev.selectedTaskId === taskId ? switchToTaskView(prev, toProjectId, taskId) : prev))
+
+      // Asked for even where the task gets no worktree: main answers once it has
+      // the task in its new project, and only then may an agent start (it is
+      // given that project's secrets and context).
+      const made = await ensureTaskWorktree(toProjectId, taskId, { name: task.name, streamId: toStreamId })
+      const toDir = made.status === 'ready' || made.status === 'needs-approval'
+        ? joinWorkspaceDir(made.workspace.worktreePath, made.workspace.relativeProjectPath)
+        : made.status === 'not-needed' ? streamDirectory(target, to) : null
+      if (toDir) {
+        // Over the old project's connection: it is the same machine.
+        const cwds = await carrySessions(project, [task], fromDir, toDir)
+        if (cwds.size > 0) mutateProjects(prev => mapTask(prev, toProjectId, taskId, current => withCwds(current, cwds)))
+      }
+    } finally {
+      release()
+    }
+    return true
+  }, [confirmDiscardDirty, mutateProjects, updateWindowViewState])
+
   const archiveStream = useCallback(async (
     projectId: string,
     streamId: string,
@@ -425,6 +484,10 @@ export function useTasks(
     const entry = archive.tasks.find(candidate => candidate.task.id === taskId)
     const target = entry && reopenTargetStream(project, entry)
     if (!entry || !target) return false
+    if (entry.task.delegatedFrom?.parentBranch && !parentWorkspace(target, entry.task)) {
+      window.alert(`Reopen "${entry.task.delegatedFrom.name}" on ${entry.task.delegatedFrom.parentBranch} before reopening this subtask.`)
+      return false
+    }
     const own = reopensInOwnWorktree(project, target, entry.task)
     let task = reopenedTask(entry.task, own)
     // Its tabs wait until its own worktree is there and its sessions are in it.
@@ -540,7 +603,7 @@ export function useTasks(
   }, [addTask, switchToTask])
 
   return {
-    addTask, addTaskInDirectory, addStream, archiveTask, renameTask, titleTaskFromPrompt, moveTask, archiveStream, renameStream, setStreamRunCommands, taskForTab,
+    addTask, addTaskInDirectory, addStream, archiveTask, renameTask, titleTaskFromPrompt, moveTask, moveTaskToProject, archiveStream, renameStream, setStreamRunCommands, taskForTab,
     reopenTask, reopenStream, deleteArchived
   }
 }

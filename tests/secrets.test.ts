@@ -183,6 +183,21 @@ describe('SecretRequests', () => {
   }
   const input: SecretRequestInput = { projectId: 'p1', taskId: 't1', tabId: 'tab1', name: 'KEY', reason: 'tests', file: '.env', dir: '/work/t1' }
 
+  it('keeps duplicates masked until every saved source is non-sensitive', () => {
+    const { store, requests } = setup()
+    const value = 'shared-region'
+    for (const id of ['p1', 'p2']) store.setValue(id, 'REGION', value, { now: 1 })
+    requests.learnSaved()
+    for (const id of ['p1', 'p2']) {
+      store.sensitivity(id, 'REGION', { savedAt: 1, key: 'REGION', sensitive: false })
+      requests.refreshSensitivity([{ value }])
+      expect(requests.redactionList()).toHaveLength(id === 'p1' ? 1 : 0)
+    }
+    store.sensitivity('p1', 'REGION', { savedAt: 1, key: 'REGION', sensitive: true })
+    requests.refreshSensitivity([])
+    expect(requests.redactionList()).toEqual([{ name: 'REGION', value }])
+  })
+
   it('waits for the value, writes it, and learns it for redaction', async () => {
     const { requests, writes, opened, closed, changes } = setup()
     const pending = requests.request(input)

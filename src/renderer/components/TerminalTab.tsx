@@ -24,7 +24,8 @@ import { disarmXtermDocMouseListeners } from './xtermDisposal'
 import { buildXtermTheme } from './terminalThemes'
 import { useTabStatusStore } from '../context/TabStatusContext'
 import { hasBell, terminalStatusFromOutput } from '../../shared/terminal-status'
-import { peekPendingRun, takePendingCommand, takePendingRun } from './terminalStartup'
+import { trackAgentInstallSpawn } from '../agentClis'
+import { peekPendingRun, takePendingCommand } from './terminalStartup'
 import ServerOfflineOverlay, { useServerOnline } from './ServerOfflineOverlay'
 
 const ENABLE_XTERM_WEBGL = false
@@ -472,8 +473,8 @@ export default function TerminalTab({ tabId, visible, projectId, taskId, project
                 sshConfig
               )
 
+          if (run) trackAgentInstallSpawn(tabId, attachPromise)
           void attachPromise.then(({ cols, rows, scrollback }) => {
-            if (run) takePendingRun(tabId)
             // The tab may have been disposed (closed, remounted) while attaching.
             if (terminals.get(tabId) !== entry) return
             resizeTerminal(entry, cols, rows)

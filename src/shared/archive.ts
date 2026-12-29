@@ -283,6 +283,12 @@ function retireProject(data: ProjectsData, projectId: string): ProjectsData {
   }
 }
 
+/** {@link retireProject} when `projectId` is a hidden ad-hoc project with no open task left. */
+export function retireSpentProject(data: ProjectsData, projectId: string): ProjectsData {
+  const project = data.projects.find(candidate => candidate.id === projectId)
+  return project && isSpentEphemeralProject(project) ? retireProject(data, projectId) : data
+}
+
 /**
  * Archive tasks: each leaves its stream (which stays, even emptied) and adds one
  * to that stream's `Done (N)`; their pins go. A hidden ad-hoc project left with

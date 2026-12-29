@@ -6,8 +6,7 @@ import path from 'node:path'
 import { LocalArtifacts } from '../src/main/local-artifacts'
 import {
   agentModeFor,
-  callerClaudeMode,
-  unrestrictedCaller,
+  delegatedPermissions,
   claudeMcpArgs,
   delegatedMode,
   codexMcpArgs,
@@ -114,7 +113,7 @@ describe('MCP protocol', () => {
     const odd = await handleMcpMessage({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '1999-01-01' } }, { tabId: 'parent-tab' }, deps) as { result: Record<string, unknown> }
     expect(odd.result.protocolVersion).toBe('2025-06-18')
     const list = await handleMcpMessage({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, { tabId: 'parent-tab' }, deps) as { result: { tools: { name: string }[] } }
-    expect(list.result.tools.map(t => t.name)).toEqual(TOOLS.map(t => t.name))
+    expect(list.result.tools.map(t => t.name)).toEqual(TOOLS.map(t => t.name).filter(name => name !== 'land_task'))
   })
 
   it('answers nothing to notifications and drops them from a batch', async () => {
@@ -260,6 +259,11 @@ describe('liveTaskState', () => {
   })
   const task = (extra: Partial<Task> = {}) => fixtureTask({ id: 't', tabs: { left: [chatTab('tab')] }, ...extra })
 
+  it('distinguishes an update conflict from a stopped landing', () => {
+    const stopped = task({ landing: { state: 'conflict', intent: 'update' } })
+    expect(liveTaskState(stopped, lookup({}), 0).detail).toBe('Its update stopped (conflict)')
+  })
+
   it('reads queued, working, needs you and idle', () => {
     expect(liveTaskState(task({ queued: { prompt: 'p', at: 1 } }), lookup({}), 0).state).toBe('queued')
     expect(liveTaskState(task(), lookup({ tab: 'working' }), 0).state).toBe('working')
@@ -362,10 +366,40 @@ describe('agent wiring', () => {
     expect(args).toHaveLength(2)
     expect(args[0].startsWith('--mcp-config=')).toBe(true)
     expect(JSON.parse(args[0].slice('--mcp-config='.length))).toEqual({ mcpServers: { devtool: { type: 'http', ...endpoint } } })
-    expect(args[1]).toBe('--allowedTools=mcp__devtool__list_tasks,mcp__devtool__get_task,mcp__devtool__wait_for_tasks,mcp__devtool__request_secret,mcp__devtool__list_schedules,mcp__devtool__nothing_new,mcp__devtool__submit_score,mcp__devtool__loop_evidence,mcp__devtool__list_commands,mcp__devtool__create_artifact')
+    expect(args[1]).toBe('--allowedTools=mcp__devtool__list_tasks,mcp__devtool__get_task,mcp__devtool__wait_for_tasks,mcp__devtool__request_secret,mcp__devtool__list_schedules,mcp__devtool__nothing_new,mcp__devtool__mark_done,mcp__devtool__submit_score,mcp__devtool__loop_evidence,mcp__devtool__list_commands,mcp__devtool__create_artifact')
   })
 
-  it('starts a delegated task no looser than its caller', () => {
+  it.each([
+    // Caller, mode, then the expected Claude, Codex and Antigravity child modes.
+    ['claude-chat', 'default', 'default', 'read-only', 'default'],
+    ['claude-chat', 'dontAsk', 'dontAsk', 'read-only', 'default'],
+    ['claude-chat', 'acceptEdits', 'acceptEdits', 'ask', 'autoEdit'],
+    ['claude-chat', 'plan', 'plan', 'read-only', 'plan'],
+    ['claude-chat', 'auto', 'auto', 'auto', 'auto'],
+    ['claude-chat', 'bypassPermissions', 'bypassPermissions', 'full-access', 'yolo'],
+    ['codex-chat', 'read-only', 'default', 'read-only', 'default'],
+    ['codex-chat', 'ask', 'acceptEdits', 'ask', 'autoEdit'],
+    ['codex-chat', 'ask-review', 'acceptEdits', 'ask-review', 'autoEdit'],
+    ['codex-chat', 'auto', 'auto', 'auto', 'auto'],
+    ['codex-chat', 'full-access', 'bypassPermissions', 'full-access', 'yolo'],
+    ['gemini-chat', 'default', 'default', 'read-only', 'default'],
+    ['gemini-chat', 'autoEdit', 'acceptEdits', 'ask', 'autoEdit'],
+    ['gemini-chat', 'plan', 'plan', 'read-only', 'plan'],
+    ['gemini-chat', 'auto', 'auto', 'auto', 'auto'],
+    ['gemini-chat', 'yolo', 'bypassPermissions', 'full-access', 'yolo'],
+    ['codex', null, 'default', 'read-only', 'default'],
+    ['codex-chat', 'yolo', 'default', 'read-only', 'default'],
+    ['claude-chat', 'unknown', 'default', 'read-only', 'default']
+  ] as const)('inherits and translates %s mode %s', (type, mode, claude, codex, gemini) => {
+    const unrestricted = codex === 'full-access'
+    const allowsAutopilot = unrestricted || codex === 'auto'
+    expect(delegatedPermissions(type, mode, 'claude')).toEqual({ mode: claude, allowsAutopilot })
+    expect(delegatedPermissions(type, mode, 'codex')).toEqual({ mode: codex, allowsAutopilot })
+    expect(delegatedPermissions(type, mode, 'gemini')).toEqual({ mode: gemini, allowsAutopilot })
+    expect(delegatedPermissions(type, mode, 'pi')).toEqual(unrestricted ? { mode: undefined, allowsAutopilot } : null)
+  })
+
+  it('keeps the separate mode limits for external and scheduled tasks', () => {
     expect(delegatedMode('auto')).toBe('auto')
     expect(agentModeFor('claude', 'acceptEdits')).toBe('acceptEdits')
     expect(agentModeFor('codex', 'auto')).toBe('auto')
@@ -376,21 +410,6 @@ describe('agent wiring', () => {
     expect(agentModeFor('gemini', 'auto')).toBe('auto')
     expect(agentModeFor('gemini', 'acceptEdits')).toBe('autoEdit')
     expect(agentModeFor('gemini', 'plan')).toBe('default')
-    expect(callerClaudeMode('gemini-chat', 'yolo')).toBe('auto')
-    expect(callerClaudeMode('gemini-chat', 'autoEdit')).toBe('acceptEdits')
-    expect(callerClaudeMode('gemini-chat', 'plan')).toBe('default')
-    // A Codex caller's preset is read as Codex's, not as a Claude mode.
-    expect(callerClaudeMode('codex-chat', 'ask-review')).toBe('acceptEdits')
-    expect(callerClaudeMode('codex-chat', 'auto')).toBe('acceptEdits')
-    expect(callerClaudeMode('codex-chat', 'full-access')).toBe('auto')
-    expect(callerClaudeMode('codex-chat', 'read-only')).toBe('default')
-    expect(callerClaudeMode('claude-chat', 'bypassPermissions')).toBe('auto')
-    expect(callerClaudeMode('codex', null)).toBe('default')
-    // Pi has no permissions: only callers with none either may start it.
-    expect(unrestrictedCaller('claude-chat', 'auto')).toBe(false)
-    expect(unrestrictedCaller('codex-chat', 'auto')).toBe(false)
-    expect(unrestrictedCaller('claude-chat', 'bypassPermissions')).toBe(true)
-    expect(unrestrictedCaller('codex-chat', 'full-access')).toBe(true)
     expect(agentModeFor('pi', 'auto')).toBeUndefined()
     expect(delegatedMode('bypassPermissions')).toBe('auto')
     expect(delegatedMode('acceptEdits')).toBe('acceptEdits')
@@ -404,7 +423,7 @@ describe('agent wiring', () => {
       '-c', 'mcp_servers.devtool.url="http://127.0.0.1:5/mcp"',
       '-c', 'mcp_servers.devtool.http_headers={ "X-Tab-Id" = "t1", "X-Devtool-Token" = "tok" }',
       '-c', 'mcp_servers.devtool.tool_timeout_sec=3660',
-      ...['list_tasks', 'get_task', 'wait_for_tasks', 'request_secret', 'list_schedules', 'nothing_new', 'submit_score', 'loop_evidence', 'list_commands', 'create_artifact']
+      ...['list_tasks', 'get_task', 'wait_for_tasks', 'request_secret', 'list_schedules', 'nothing_new', 'mark_done', 'submit_score', 'loop_evidence', 'list_commands', 'create_artifact']
         .flatMap(tool => ['-c', `mcp_servers.devtool.tools.${tool}.approval_mode="approve"`])
     ])
   })
@@ -681,17 +700,45 @@ describe('schedule tools', () => {
     expect((await call(fake.deps, 'nothing_new', {}, 'other-tab')).isError).toBe(true)
   })
 
-  it('land_task and update_task land the caller\'s own task, as the hook calls do', async () => {
-    // The MCP endpoint is handed over on every spawn, so these work for a session
-    // resumed after a DevTool restart, whose note still names the old port and token.
+  it('mark_done puts the finished mark on the caller\'s own task only, and on no judge', async () => {
     const fake = fakeDeps(data())
+    const before = fake.deps.peek().projects[0].streams[0].tasks
+    expect((await call(fake.deps, 'mark_done', { summary: '  Button added,\n tests pass ' })).isError).toBe(false)
+    const after = fake.deps.peek().projects[0].streams[0].tasks
+    expect(after[0].finished).toEqual({ at: expect.any(Number), summary: 'Button added, tests pass' })
+    expect(after.slice(1)).toEqual(before.slice(1))
+
+    const judged = data()
+    judged.projects[0].streams[0].tasks[0] = { ...judged.projects[0].streams[0].tasks[0], judgeOf: { taskId: 'x', name: 'X', round: 1, agent: 'claude' } as Task['judgeOf'] }
+    expect((await call(fakeDeps(judged).deps, 'mark_done', {})).isError).toBe(true)
+  })
+
+  it('mark_done redacts a secret that spans lines or crosses the length limit', async () => {
+    const secret = 'top-secret\nsecond-line'
+    for (const summary of [`Used ${secret} here`, 'x'.repeat(190) + secret]) {
+      const fake = fakeDeps(data())
+      fake.deps.redact = text => text.replaceAll(secret, '[secret]')
+      await call(fake.deps, 'mark_done', { summary })
+      const saved = fake.deps.peek().projects[0].streams[0].tasks[0].finished?.summary
+      expect(saved).toContain('[secret]')
+      expect(saved).not.toContain('top-')
+    }
+  })
+
+  it('only exposes land_task to a subtask with a live parent worktree', async () => {
+    const d = data()
+    const [parent, child] = d.projects[0].streams[0].tasks
+    parent.workspace = { branchName: 'main--parent', baseBranch: 'main', worktreePath: '/parent', relativeProjectPath: '' }
+    child.workspace = { branchName: 'child', baseBranch: 'main--parent', worktreePath: '/child', relativeProjectPath: '' }
+    child.delegatedFrom!.parentBranch = parent.workspace.branchName
+    const fake = fakeDeps(d)
     const calls: unknown[][] = []
-    fake.deps.landTask = async (...args) => { calls.push(args); return 'Landed.' }
-    expect((await call(fake.deps, 'land_task', { summary: ' Adds X. ' })).json).toEqual({ result: 'Landed.' })
-    expect((await call(fake.deps, 'update_task', {})).json).toEqual({ result: 'Landed.' })
-    expect(calls).toEqual([['parent-tab', 'land', 'Adds X.'], ['parent-tab', 'update', undefined]])
-    expect((await call(fake.deps, 'land_task', {}, 'nobody')).isError).toBe(true)
-    expect(calls).toHaveLength(2)
+    fake.deps.landTask = async (...args) => { calls.push(args); return 'OK' }
+    const denied = await handleMcpMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'land_task' } }, { tabId: 'parent-tab' }, fake.deps)
+    expect(denied).toMatchObject({ error: { message: 'Unknown tool: land_task' } })
+    await call(fake.deps, 'land_task', { summary: ' Adds X. ' }, 'other-tab')
+    await call(fake.deps, 'update_task', {})
+    expect(calls).toEqual([['other-tab', 'land', 'Adds X.'], ['parent-tab', 'update', undefined]])
   })
 })
 

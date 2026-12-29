@@ -365,7 +365,7 @@ struct ActiveProjectRow: View {
                     .background(Color.orange, in: Capsule())
                     .accessibilityLabel("\(summary.needsYou) need you")
             } else if summary.unread {
-                UnreadDot()
+                StateDot(.unread)
             }
         }
         .padding(.vertical, 2)
@@ -411,7 +411,7 @@ struct PinnedTaskRow: View {
                 Circle().fill(Color.orange).frame(width: 8, height: 8)
                     .accessibilityLabel("Needs you")
             } else if task.unread {
-                UnreadDot()
+                StateDot(.unread)
             }
         }
     }

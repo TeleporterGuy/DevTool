@@ -161,7 +161,7 @@ function handle(message) {
       return runTurn(params.threadId, 'turn-1', params)
     case 'turn/interrupt':
       send({ id, result: {} })
-      if (params.threadId === CHILD) notify('turn/completed', { threadId: CHILD, turn: { id: params.turnId, items: [], status: 'interrupted', error: null } })
+      notify('turn/completed', { threadId: params.threadId, turn: { id: params.turnId, items: [], status: 'interrupted', error: null } })
       return
     case 'thread/backgroundTerminals/clean':
       process.stderr.write(`clean ${params.threadId}\n`)

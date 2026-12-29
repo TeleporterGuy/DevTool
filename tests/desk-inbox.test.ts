@@ -17,7 +17,7 @@ import {
   scopeSources,
   shownRows,
   stepRow,
-  taskBackground
+  taskBackground, folderState, splitFolders
 } from '../src/renderer/components/desk/deskInbox'
 import { deskSnoozeChoices, wakeHint } from '../src/renderer/components/desk/deskSnooze'
 import { createMainStream, normalizeDeskViewState } from '../src/shared/types'
@@ -84,6 +84,29 @@ describe('deskLists', () => {
     const busy = task('busy')
     const counts = deskTabCounts(lists([project('p', [unread, read, busy])], { 'busy-tab': 'working' }))
     expect(counts).toEqual({ inbox: 1, working: 1, snoozed: 0, done: null })
+  })
+})
+
+describe('splitFolders', () => {
+  const needs = task('needs')
+  const busy = task('busy')
+  const answered = task('answered', { eventAt: NOW - 1000 }, { lastInteractedAt: NOW - 5000 })
+  const asleep = task('asleep', { snoozedUntil: NOW + 60_000 } as never)
+  const all = lists([project('p', [needs, busy, answered, asleep])], { 'needs-tab': 'attention', 'busy-tab': 'working' })
+
+  it('keeps filed tasks in their folder in filed order, whatever they are doing', () => {
+    const { loose, folders } = splitFolders(all, [{ id: 'f', name: 'F', taskIds: ['busy', 'gone', 'asleep', 'needs'] }])
+    expect(folders[0].rows.map(e => e.task.id)).toEqual(['busy', 'needs'])
+    expect(loose.needsYou).toEqual([])
+    expect(loose.working).toEqual([])
+    expect(loose.answered.map(e => e.task.id)).toEqual(['answered'])
+    expect(folderState(folders[0].rows, all)).toBe('needsYou')
+    expect(folderState(folders[0].rows.slice(0, 1), all)).toBe('working')
+    expect(folderState([], all)).toBeNull()
+  })
+
+  it('changes nothing without folders', () => {
+    expect(splitFolders(all, [])).toEqual({ loose: all, folders: [] })
   })
 })
 

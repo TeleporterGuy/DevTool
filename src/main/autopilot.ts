@@ -3,7 +3,7 @@ import { shellsRunning, type AgentActivity } from '../shared/agent-activity'
 import { autopilotActive, autopilotSupported, autopilotTab, loopResumable, resumedAutopilot, stoppedAutopilot } from '../shared/autopilot'
 
 export { autopilotTab }
-import { findTaskInProject, mapTaskInProject, needsTaskWorktree, streamTakesLandings, taskDirectory, taskWorktreesSupported } from '../shared/streams'
+import { findTaskInProject, landingTargetName, mapTaskInProject, needsTaskWorktree, streamTakesLandings, taskDirectory, taskWorktreesSupported } from '../shared/streams'
 import type { AiTabType, Project, ProjectsData, Stream, Tab, TabStatusValue, Task, TaskAutopilot, TaskLandingIntent, TaskLandingResult } from '../shared/types'
 import { canReviewAgain, reviewerLabel, reviewOf, YOUR_REVIEW_REASON } from '../shared/review'
 import { findingsPrompt, type AgentReview, type ReviewAsk } from './agent-review'
@@ -233,7 +233,7 @@ export class AutopilotRunner {
   landingResumed(_projectId: string, taskId: string, _intent: TaskLandingIntent, result: TaskLandingResult): void {
     const found = this.find(taskId)
     if (!found || found.autopilot.phase !== 'landing') return
-    const reason = landingStopReason(result, found.stream.name)
+    const reason = landingStopReason(result, landingTargetName(found.task, found.stream.name))
     if (reason) this.stop(taskId, reason)
   }
 
@@ -442,7 +442,7 @@ export class AutopilotRunner {
     // No summary: the agent's last answer is chat, and the commit message is the repo's history.
     let result = await this.deps.landing.landTask(projectId, taskId)
     if (result.status === 'conflict') result = await this.deps.landing.fixWithAgent(projectId, taskId)
-    const reason = landingStopReason(result, stream.name)
+    const reason = landingStopReason(result, landingTargetName(task, stream.name))
     if (reason) this.stop(taskId, reason)
   }
 
@@ -460,9 +460,9 @@ export class AutopilotRunner {
     if (task.workspace && streamTakesLandings(stream)) {
       root = task.workspace.worktreePath
       // The stream's branch; main's is the one the task left.
-      const branch = stream.workspace?.branchName ?? task.workspace.baseBranch
+      const branch = task.delegatedFrom?.parentBranch ?? stream.workspace?.branchName ?? task.workspace.baseBranch
       base = (await run(root, ['merge-base', `refs/heads/${branch}`, 'HEAD']))?.trim() ?? null
-      target = `the ${stream.workspace ? 'stream ' : ''}branch \`${branch}\``
+      target = `the ${task.delegatedFrom?.parentBranch ? 'parent ' : stream.workspace ? 'stream ' : ''}branch \`${branch}\``
     } else {
       root = taskDirectory(project, task)
       base = autopilot.base ?? (await run(root, ['rev-parse', '--verify', '-q', 'HEAD']))?.trim() ?? null

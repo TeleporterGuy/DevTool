@@ -10,7 +10,7 @@
 import type { ArchivedTask, ProjectArchive } from './archive'
 import { autopilotActive } from './autopilot'
 import type { ReviewSettings } from './review'
-import { findTaskInProject, mapTaskInProject, projectTasks } from './streams'
+import { findStreamOfTask, findTaskInProject, mapTaskInProject, projectTasks } from './streams'
 import type { AiTabType, Project, Task, TaskAfter } from './types'
 
 /** A step the user adds on the Plan card: an Autopilot task that starts once `after` landed. */
@@ -45,9 +45,35 @@ export function afterTask(task: Task): TaskAfter {
   return { taskId: task.id, name: task.name, ...(before > 0 ? { landedBefore: before } : {}) }
 }
 
-function archivedTask(archive: ProjectArchive | null, taskId: string): Task | undefined {
-  const find = (entries: readonly ArchivedTask[]): Task | undefined => entries.find(entry => entry.task.id === taskId)?.task
+function archivedTask(archive: ProjectArchive | null, taskId: string): ArchivedTask | undefined {
+  const find = (entries: readonly ArchivedTask[]): ArchivedTask | undefined => entries.find(entry => entry.task.id === taskId)
   return archive ? find(archive.tasks) ?? find(archive.streams.flatMap(stream => stream.doneTasks)) : undefined
+}
+
+/** Where a task's work lands: its parent task's branch (`delegatedFrom.parentBranch`), else its stream. */
+export function landsIn(task: Pick<Task, 'delegatedFrom'>, streamId: string): string {
+  return task.delegatedFrom?.parentBranch ? `branch:${task.delegatedFrom.parentBranch}` : `stream:${streamId}`
+}
+
+/** {@link landsIn} of a task of the project, open or closed; null when it is gone. */
+export function taskLandsIn(project: Project, taskId: string, archive: () => ProjectArchive | null): string | null {
+  const open = findTaskInProject(project, taskId)
+  const stream = open && findStreamOfTask(project, taskId)
+  if (open && stream) return landsIn(open, stream.id)
+  const closed = archivedTask(archive(), taskId)
+  return closed ? landsIn(closed.task, closed.streamId) : null
+}
+
+/** Open tasks that wait for `taskId` to land. */
+export function tasksAfter(project: Project, taskId: string): Task[] {
+  return projectTasks(project).filter(task => task.queued && task.after?.some(after => after.taskId === taskId && after.state !== 'landed'))
+}
+
+/** Why `task` can't go elsewhere (another stream or project) while a plan holds it, or null. */
+export function planMoveBlocker(project: Project, task: Task): string | null {
+  if (task.queued && task.after?.length) return 'It waits for other tasks here to land. Start or cancel it first.'
+  const next = tasksAfter(project, task.id)[0]
+  return next ? `"${next.name}" starts after it, from its work here.` : null
 }
 
 /** `archive` is asked for only once the task is no longer open. */
@@ -57,7 +83,7 @@ export function afterState(project: Project, after: TaskAfter, archive: () => Pr
   const open = findTaskInProject(project, after.taskId)
   // Landed along the way, with Autopilot still at it: more is coming.
   if (open) return landed(open) && !autopilotActive(open) ? 'landed' : 'waiting'
-  const closed = archivedTask(archive(), after.taskId)
+  const closed = archivedTask(archive(), after.taskId)?.task
   if (!closed) return 'removed'
   if (landed(closed)) return 'landed'
   return closed.closedUnlanded || closed.queued || closed.draft ? 'closed' : 'landed'
@@ -66,19 +92,24 @@ export function afterState(project: Project, after: TaskAfter, archive: () => Pr
 /**
  * The links for `ids`, for a task about to be queued (or, with `taskId`, one
  * queued already): each must be a task of the project that can still land, and
- * none may wait for `taskId` itself.
+ * land where the new one starts from and lands itself (`target`, {@link landsIn}),
+ * or its work wouldn't be there. None may wait for `taskId` itself.
  */
-export function resolveAfter(project: Project, ids: readonly string[], archive: () => ProjectArchive | null, taskId?: string): { ok: true; after: TaskAfter[] } | { ok: false; error: string } {
+export function resolveAfter(project: Project, ids: readonly string[], archive: () => ProjectArchive | null, target: string, taskId?: string): { ok: true; after: TaskAfter[] } | { ok: false; error: string } {
   const after: TaskAfter[] = []
   for (const id of new Set(ids)) {
     const open = findTaskInProject(project, id)
     if (open?.judgeOf) return { ok: false, error: 'A judge task lands nothing, so nothing can start after it.' }
     if (taskId !== undefined && afterCycle(project, taskId, id)) return { ok: false, error: `"${open?.name ?? id}" itself waits for this task.` }
+    const lands = taskLandsIn(project, id, archive)
+    if (lands !== null && lands !== target) {
+      return { ok: false, error: `"${open?.name ?? archivedTask(archive(), id)?.task.name ?? id}" lands into another branch than this task, which would start without its work.` }
+    }
     if (open) {
       after.push(afterTask(open))
       continue
     }
-    const closed = archivedTask(archive(), id)
+    const closed = archivedTask(archive(), id)?.task
     if (!closed) return { ok: false, error: `No such task in the project: ${id}` }
     const state = afterState(project, { taskId: id, name: closed.name }, archive)
     if (state !== 'landed') return { ok: false, error: `"${closed.name}" was closed without landing.` }

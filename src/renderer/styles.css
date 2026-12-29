@@ -56,12 +56,22 @@
   --color-running: #5fae74;
   --color-crashed: #d97b6c;
 
+  /* Agent logos (AgentIcon). */
+  --color-agent-claude: #e08a68;
+  --color-agent-codex: #b3a4f5;
+  --color-agent-pi: #62c4bd;
+  --color-agent-gemini: #7fb0f2;
+
   /* desk surfaces — a row under the pointer, the selected row, body text, a chip's or key's outline */
   --color-row-hover: #2a2722;
   --color-row-sel: #322e28;
   --color-body: #f0ece4;
   --color-line: #45403a;
   --color-control: #7c766c;
+
+  /* your own message in a chat: a tint that follows the theme's blue */
+  --color-user-msg: color-mix(in srgb, var(--color-info) 20%, var(--color-bg));
+  --color-user-msg-line: color-mix(in srgb, var(--color-info) 45%, var(--color-bg));
 
   /* type scale — 13px body */
   --text-2xs: 10px;
@@ -210,6 +220,10 @@
   --color-answered: #2a59bf;
   --color-running: #23744a;
   --color-crashed: #b03a2e;
+  --color-agent-claude: #b4522c;
+  --color-agent-codex: #6450c4;
+  --color-agent-pi: #12746d;
+  --color-agent-gemini: #2563b5;
   --color-row-hover: #eeeef1;
   --color-row-sel: #e6e7eb;
   --color-body: #2a2c31;

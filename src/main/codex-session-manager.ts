@@ -2,6 +2,7 @@ import { execFile } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { HOOK_TAB_ID_HEADER } from '../shared/hook-protocol'
 
 const DEFAULT_CODEX_HOME = path.join(os.homedir(), '.codex')
 
@@ -29,6 +30,40 @@ export class CodexSessionManager {
     }
     dbs.sort((a, b) => b.n - a.n)
     return dbs.map(d => d.path)
+  }
+
+  /** Recover pre-fix phone chats. A cwd can be shared by unrelated tasks,
+   * forks and reviewers, so require our original developer note for this tab. */
+  async findChatThread(cwd: string, tabId: string): Promise<string | null> {
+    const db = this.findStateDbs()[0]
+    if (!db) return null
+    const sql = `SELECT json_object('id',id,'file',rollout_path) FROM threads
+      WHERE cwd = '${cwd.replace(/'/g, "''")}' AND archived = 0 AND source = 'vscode'
+      ORDER BY created_at DESC LIMIT 20`
+    const rows = await this.queryDb(db, sql)
+    if (!rows) return null
+    const header = `-H '${HOOK_TAB_ID_HEADER}: ${tabId}'`
+    for (const row of rows.split('\n')) {
+      try {
+        const { id, file } = JSON.parse(row)
+        if (typeof id !== 'string' || typeof file !== 'string' || !file.endsWith(`-${id}.jsonl`)) continue
+        if (!path.resolve(file).startsWith(path.resolve(this.sharedHome, 'sessions') + path.sep)) continue
+        // Only inspect the start of the rollout, never tool results or later turns.
+        const handle = await fs.promises.open(file, 'r')
+        const buffer = Buffer.alloc(256 * 1024)
+        const { bytesRead } = await handle.read(buffer).finally(() => handle.close())
+        for (const line of buffer.toString('utf8', 0, bytesRead).split('\n')) {
+          const { type, payload } = JSON.parse(line)
+          if (type !== 'response_item' || payload?.type !== 'message') continue
+          if (payload.role !== 'developer') break
+          const text = payload.content?.[0]?.text
+          if (typeof text === 'string' && text.startsWith('DevTool context.') && text.includes(header)) return id
+        }
+      } catch {
+        // Missing, truncated or unreadable rollout.
+      }
+    }
+    return null
   }
 
   async readLatestSessionId(cwd: string, afterTs = 0): Promise<string | null> {

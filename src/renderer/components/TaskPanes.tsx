@@ -99,6 +99,8 @@ export default function TaskPanes({ project, task, visible, projectDir, desk }: 
   const gridRef = useRef<HTMLDivElement | null>(null)
   const [dragWidths, setDragWidths] = useState<number[] | null>(null)
   const [sideResizing, setSideResizing] = useState(false)
+  /** Where the shown artifact tab puts its controls, so the page has one bar above it. */
+  const [barSlot, setBarSlot] = useState<HTMLElement | null>(null)
   const [tabDragState, setTabDragState] = useState<TabDragState | null>(null)
   const [tabDropTarget, setTabDropTarget] = useState<TabDropTarget | null>(null)
 
@@ -203,7 +205,7 @@ export default function TaskPanes({ project, task, visible, projectDir, desk }: 
       return <TerminalTab tabId={tab.id} visible={tabVisible} projectId={projectId} taskId={task.id} projectDir={projectDir} sshConfig={project.ssh} serverId={project.host} shellCommand={project.shellCommand} cwd={tab.cwd} isMainTab={isStatusTab(task, tab.id)} />
     }
     if (tab.type === 'browser') {
-      return <BrowserTab tabId={tab.id} visible={tabVisible} initialUrl={tab.url} artifact={tab.artifact} projectId={projectId} taskId={task.id} sshConfig={project.ssh} serverId={project.host} />
+      return <BrowserTab tabId={tab.id} visible={tabVisible} initialUrl={tab.url} artifact={tab.artifact} barSlot={side ? (tab.id === side.tabId ? barSlot : null) : undefined} projectId={projectId} taskId={task.id} sshConfig={project.ssh} serverId={project.host} />
     }
     if ((AI_TAB_TYPES as readonly string[]).includes(tab.type)) {
       return (
@@ -369,6 +371,7 @@ export default function TaskPanes({ project, task, visible, projectDir, desk }: 
             serverId={project.host}
             onDecide={(decision) => window.api.taskWorktreeDecide(task.id, decision)}
             onRetry={worktree.retry}
+            onCancel={() => window.api.taskWorktreeCancel(task.id)}
           />
           {project.host && <ServerOfflineOverlay serverId={project.host} />}
         </div>
@@ -421,6 +424,7 @@ export default function TaskPanes({ project, task, visible, projectDir, desk }: 
           chatTabId={chatTabId}
           tabs={side.tabs}
           activeTabId={side.tabId}
+          slotRef={setBarSlot}
           focused={!!focusTabId}
           style={focusTabId ? { gridColumn: '1 / -1', gridRow: '1 / -1', zIndex: 2 } : { gridColumn: sideColumn, gridRow: '1 / -1' }}
         />
@@ -499,7 +503,7 @@ function useTaskWorktreeGate(project: Project, task: Task, visible: boolean): {
   const needed = !!stream && needsTaskWorktree(project, stream, task)
   const hasWaitingTabs = taskTabs(task).some(waitsForTaskWorktree)
   const busy = state?.phase === 'creating' || state?.phase === 'needs-approval' || state?.phase === 'setup' || state?.phase === 'failed'
-  const waiting = possible && hasWaitingTabs && (needed || held || busy)
+  const waiting = hasWaitingTabs && (held || (possible && (needed || busy)))
 
   const projectId = project.id
   const streamId = stream?.id

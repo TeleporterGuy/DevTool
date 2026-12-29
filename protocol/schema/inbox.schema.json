@@ -17,6 +17,7 @@
     "generatedAt": { "$ref": "#/$defs/unixMs" },
     "projects": { "type": "array", "items": { "$ref": "#/$defs/project" } },
     "pinned": { "type": "array", "items": { "$ref": "#/$defs/pin" }, "description": "The desktop sidebar's Pinned list, in its order (SPEC.md §4.4). Absent when nothing is pinned." },
+    "folders": { "type": "array", "items": { "$ref": "#/$defs/folder" }, "description": "The Inbox's folders, in their order (SPEC.md §8.35). Absent when there are none." },
     "limits": { "type": "array", "items": { "$ref": "#/$defs/planLimit" }, "description": "Claude plan windows per claude.ai login, sorted by account (SPEC.md §4.4). Absent when none is known." },
     "codexLimits": { "type": "array", "items": { "$ref": "#/$defs/planLimit" }, "description": "Codex's ChatGPT plan windows per ChatGPT login, sorted by account (SPEC.md §4.4). Absent when none is known." },
     "agents": { "type": "array", "items": { "$ref": "#/$defs/agent" }, "description": "The agents task.new can start here, the desktop's default first (SPEC.md §4.4, §8.4 agent). Absent from a desktop that only starts Claude." },
@@ -73,7 +74,13 @@
         "modes": {
           "type": "array",
           "items": { "type": "object", "required": ["value", "label"], "properties": { "value": { "type": "string" }, "label": { "type": "string" } } }
-        }
+        },
+        "models": {
+          "type": "array",
+          "description": "task.model: the models it can start on, without a Default row",
+          "items": { "type": "object", "required": ["value", "label"], "properties": { "value": { "type": "string" }, "label": { "type": "string" }, "description": { "type": "string" } } }
+        },
+        "defaultModel": { "type": "string", "description": "The label of the model it starts on when none is picked" }
       }
     },
     "planLimit": {
@@ -108,6 +115,16 @@
         "projectId": { "type": "string" },
         "streamId": { "type": "string", "description": "Set when the pin is a stream of the project, and on a task pin (the task's stream)." },
         "taskId": { "type": "string", "description": "Set when the pin is a task of the project rather than the project or a stream." }
+      }
+    },
+    "folder": {
+      "type": "object",
+      "required": ["id", "name", "taskIds"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "taskIds": { "type": "array", "items": { "type": "string" }, "description": "Tasks of any project, in the order they were filed; a DevTool server's are in that server's inbox." },
+        "collapsed": { "const": true, "description": "Folded in the desktop's column." }
       }
     },
     "stream": {
@@ -233,6 +250,15 @@
         "snoozedUntil": { "$ref": "#/$defs/unixMs", "description": "Present while a timed snooze hasn't passed at generatedAt (SPEC.md §4.4)." },
         "snoozeUntilAttention": { "const": true, "description": "Present while the task is snoozed until it needs the user (SPEC.md §4.4)." },
         "scheduled": { "type": "string", "description": "A run of one of the project's schedules: that schedule's name (SPEC.md §4.4, §8.23)." },
+        "finished": {
+          "description": "The task's agent marked everything asked of it finished, and nothing runs or waits on the user (SPEC.md §4.4).",
+          "type": "object",
+          "required": ["at"],
+          "properties": {
+            "at": { "$ref": "#/$defs/unixMs" },
+            "summary": { "type": "string" }
+          }
+        },
         "branch": { "type": "string", "description": "Version 3: the task's own worktree branch, once it has one (SPEC.md §4.4)." },
         "landing": { "$ref": "#/$defs/landing", "description": "Version 3: present while the task is landing into its stream or stopped doing so (SPEC.md §4.4)." },
         "diff": {
@@ -268,6 +294,17 @@
             "autopilot": { "const": true },
             "proposedBy": { "type": "string", "description": "The task whose agent proposed it, as it was named then." },
             "at": { "$ref": "#/$defs/unixMs" }
+          }
+        },
+        "worktree": {
+          "description": "task.worktree: the task's worktree is being made, or couldn't be (SPEC.md §8.37).",
+          "type": "object",
+          "required": ["state"],
+          "properties": {
+            "state": { "type": "string", "description": "creating, setup or failed; receivers keep a newer desktop's value as a string." },
+            "percent": { "type": "integer", "minimum": 0, "description": "0 to 100." },
+            "cancelling": { "const": true },
+            "error": { "type": "string", "maxLength": 1000 }
           }
         },
         "tabs": { "type": "array", "items": { "$ref": "#/$defs/tab" } }

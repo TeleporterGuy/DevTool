@@ -83,6 +83,29 @@ describe('LocalGitRunner', () => {
     expect(result.stderr).not.toBe('')
   })
 
+  it('streams stderr and does not start once cancelled', async () => {
+    const heard: string[] = []
+    const result = await runner.run(['rev-parse', '--verify', 'nope'], { cwd: repoDir, timeoutMs: null, onStderr: text => heard.push(text) })
+    expect(result.code).not.toBe(0)
+    expect(result.failure).toBeUndefined()
+    expect(heard.join('')).toBe(result.stderr)
+    expect(result.stderr).toContain('fatal')
+
+    expect(await runner.run(['status'], { cwd: repoDir, signal: AbortSignal.abort() })).toMatchObject({ code: -1, failure: 'cancelled' })
+    expect(await runner.run(['status'], { cwd: path.join(repoDir, 'gone'), timeoutMs: null })).toMatchObject({ code: -1, failure: 'spawn' })
+  })
+
+  it.skipIf(process.platform === 'win32')('a timeout and a cancel both stop what git started', async () => {
+    const alias = (name: string) => ['-c', `alias.hang=!touch ${name}-began; sleep 2; touch ${name}-late`, 'hang']
+    const timed = await runner.run(alias('timed'), { cwd: repoDir, timeoutMs: 700, onStderr: () => {} })
+    expect(timed).toMatchObject({ code: -1, failure: 'timeout' })
+    const abort = new AbortController()
+    setTimeout(() => abort.abort(), 700)
+    expect(await runner.run(alias('stopped'), { cwd: repoDir, timeoutMs: null, signal: abort.signal })).toMatchObject({ code: -1, failure: 'cancelled' })
+    await new Promise(resolve => setTimeout(resolve, 2200))
+    expect(fs.readdirSync(repoDir).filter(name => name.endsWith('-late'))).toEqual([])
+  }, 30_000)
+
   it('gitOutput throws a GitError carrying stderr', async () => {
     await expect(gitOutput(runner, ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: repoDir })).resolves.toBe('master\n')
     const err = await gitOutput(runner, ['checkout', 'no-such-branch'], { cwd: repoDir }).catch(e => e)

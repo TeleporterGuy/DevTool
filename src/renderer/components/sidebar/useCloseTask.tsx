@@ -4,7 +4,7 @@ import { useApp } from '../../context/AppContext'
 import { useTabStatusStore } from '../../context/TabStatusContext'
 import { isEphemeralProject } from '../../../shared/types'
 import type { Project, Task, TaskLandingResult } from '../../../shared/types'
-import { findStreamOfTask, findTaskInProject, projectTasks } from '../../../shared/streams'
+import { landingTargetName, findStreamOfTask, findTaskInProject, projectTasks } from '../../../shared/streams'
 import { tabIdsOfTask } from '../../hooks/appState/projectsData'
 import { canLandTask, getLandingOp, markTaskClosing, runLandingOp, setLandingNotice } from '../../taskLanding'
 import { landingResultNotice } from '../useTaskLandingActions'
@@ -52,7 +52,7 @@ export function useCloseTask(): {
     const stream = findStreamOfTask(project, task.id)
     if (!stream) return false
     if (task.landing?.state === 'landing' || getLandingOp(task.id)) {
-      window.alert(`"${task.name}" is landing into ${stream.name}. Close it once that has finished.`)
+      window.alert(`"${task.name}" is landing into ${landingTargetName(task, stream.name)}. Close it once that has finished.`)
       return false
     }
     let choice: TaskCloseChoice = 'discard'
@@ -79,7 +79,7 @@ export function useCloseTask(): {
         result = await runLandingOp(task.id, mode, () => window.api.taskWorktreeClose(project.id, task.id, mode))
       }
       if (result.status === 'landed' || result.status === 'nothing' || result.status === 'removed') return true
-      setLandingNotice(task.id, landingResultNotice(result, 'close', stream.name))
+      setLandingNotice(task.id, landingResultNotice(result, 'close', landingTargetName(task, stream.name)))
       switchToTask(project.id, task.id)
       return false
     } finally {

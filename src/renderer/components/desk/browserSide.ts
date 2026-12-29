@@ -5,7 +5,7 @@ import type { Tab, Task } from '../../../shared/types'
  * The browser's place in the desk's task view. With a conversation, browser
  * tabs leave the Bench: they show in the Side, a column right of the
  * conversation, and one of them can take the whole task (Focus), with the
- * conversation folded to its prompt. An artifact opens in Focus. Renderer
+ * conversation folded to its prompt. Every artifact opens in Focus. Renderer
  * state only, like the Bench: a fresh window starts with every Side closed.
  * The data model is unchanged: browser tabs stay in `task.panes`.
  */

@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
-import type { PendingWorktreeSetup, Project, WorkspaceConfig } from '../../shared/types'
+import type { PendingWorktreeSetup, Project, WorkspaceConfig, WorkspaceCreateProgress } from '../../shared/types'
 import { getProjectDir } from '../hooks/appState/projectsData'
 import { defaultBaseBranch } from '../../shared/branch-name'
-import { Field, HelperText, LinkBtn, Modal, PrimaryButton, SegCtl, Select } from './ui'
+import { Field, HelperText, LinkBtn, Modal, PrimaryButton, ProgressLine, SegCtl, Select } from './ui'
 import { defaultStreamBranch, streamWorktreeSupported, suggestStreamName } from './newStream'
 
 interface Props {
@@ -30,6 +30,11 @@ export default function NewStreamModal({ project, onCreate, onClose }: Props): R
   const [branchesLoading, setBranchesLoading] = useState(false)
   const [baseBranch, setBaseBranch] = useState('')
   const [creating, setCreating] = useState(false)
+  const [progress, setProgress] = useState<WorkspaceCreateProgress | null>(null)
+  const [cancelling, setCancelling] = useState(false)
+  /** The create running now, for Cancel. */
+  const requestRef = useRef<string | null>(null)
+  const cancelledRef = useRef<string | null>(null)
   const [error, setError] = useState('')
   const mountedRef = useRef(true)
   useEffect(() => () => { mountedRef.current = false }, [])
@@ -75,8 +80,11 @@ export default function NewStreamModal({ project, onCreate, onClose }: Props): R
     }
     setCreating(true)
     setError('')
+    const requestId = crypto.randomUUID()
+    requestRef.current = requestId
+    const unsubscribe = window.api.onWorkspaceCreateProgress((id, update) => { if (id === requestId) setProgress(update) })
     try {
-      const result = await window.api.workspaceCreate({ ...target, name: branchName.trim(), baseBranch })
+      const result = await window.api.workspaceCreate({ ...target, name: branchName.trim(), baseBranch, requestId })
       const workspace: WorkspaceConfig = {
         worktreePath: result.worktreePath,
         branchName: result.branchName,
@@ -89,9 +97,27 @@ export default function NewStreamModal({ project, onCreate, onClose }: Props): R
       if (result.setupError) window.alert(`The worktree was created, but its setup failed:\n\n${result.setupError}`)
     } catch (err) {
       if (!mountedRef.current) return
-      setError(err instanceof Error ? err.message : 'Failed to create the worktree')
+      if (cancelledRef.current !== requestId) setError(err instanceof Error ? err.message : 'Failed to create the worktree')
       setCreating(false)
+    } finally {
+      unsubscribe()
+      requestRef.current = null
+      setProgress(null)
+      setCancelling(false)
     }
+  }
+
+  /** Back to the form: git undoes the worktree. During the setup, only that stops and the stream is made. */
+  const cancelCreate = (): void => {
+    const requestId = requestRef.current
+    if (!requestId) return
+    cancelledRef.current = requestId
+    setCancelling(true)
+    window.api.workspaceCreateCancel({ projectId: project.id, requestId })
+      .catch((err: unknown) => {
+        setCancelling(false)
+        window.alert(`Couldn't cancel: ${err instanceof Error ? err.message : String(err)}`)
+      })
   }
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
@@ -107,7 +133,9 @@ export default function NewStreamModal({ project, onCreate, onClose }: Props): R
       onClose={() => { if (!creating) onClose() }}
       footer={
         <>
-          <LinkBtn onClick={onClose} disabled={creating}>Cancel</LinkBtn>
+          {creating && !project.ssh
+            ? <LinkBtn onClick={cancelCreate} disabled={cancelling}>{cancelling ? 'Cancelling…' : progress?.step === 'setup' ? 'Skip the setup' : 'Cancel'}</LinkBtn>
+            : <LinkBtn onClick={onClose} disabled={creating}>Cancel</LinkBtn>}
           <PrimaryButton onClick={() => void create()} disabled={!valid || creating}>
             {creating ? 'Creating…' : 'Create stream'}
           </PrimaryButton>
@@ -183,7 +211,13 @@ export default function NewStreamModal({ project, onCreate, onClose }: Props): R
       {error ? (
         <HelperText><span className="text-danger">{error}</span></HelperText>
       ) : creating ? (
-        <HelperText>Creating worktree <span className="font-mono">{branchName}</span>…</HelperText>
+        <>
+          <HelperText>
+            {progress?.step === 'setup' ? 'Setting up worktree' : 'Creating worktree'} <span className="font-mono">{branchName}</span>…
+            {progress?.step === 'files' && ` ${progress.percent}%`}
+          </HelperText>
+          {progress?.step === 'files' && <ProgressLine percent={progress.percent} label="Files written" />}
+        </>
       ) : worktree && !branchesLoading && branches.length === 0 ? (
         <HelperText>No branch to fork a worktree from. Is this a git repository with a commit?</HelperText>
       ) : (

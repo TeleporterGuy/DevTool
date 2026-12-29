@@ -84,6 +84,7 @@ export class SecretRequests {
   private readonly pending = new Map<string, Pending>()
   /** Values given this run, for redaction. Never written anywhere. */
   private readonly known = new Map<string, { name: string; value: string }>()
+  private readonly unsaved = new Set<string>()
   private redactions: RedactionList = []
 
   constructor(private readonly deps: SecretRequestsDeps) {}
@@ -223,11 +224,13 @@ export class SecretRequests {
     if (answer.kind === 'allow') return { ok: false, error: 'Enter a value.' }
     let value: string
     let fromSaved = false
+    let sensitive = true
     if (answer.kind === 'saved') {
       const saved = this.deps.store.get(request.projectId, request.name)
       if (saved === null || saved.kind !== 'value') return { ok: false, error: 'The saved value could not be read. Enter it again.' }
       value = saved.data.toString('utf-8')
       fromSaved = true
+      sensitive = !saved.nonSensitive?.includes(request.name)
     } else {
       value = answer.value
       if (value.length === 0) return { ok: false, error: 'Enter a value.' }
@@ -239,7 +242,7 @@ export class SecretRequests {
     } catch (err) {
       return { ok: false, error: `Couldn't write ${request.file}: ${err instanceof Error ? err.message : String(err)}` }
     }
-    this.remember(request.name, value)
+    if (sensitive) this.remember(request.name, value)
     let remembered = false
     let rememberFailed = false
     if (answer.kind === 'value' && answer.remember) {
@@ -254,6 +257,7 @@ export class SecretRequests {
       }
       rememberFailed = !remembered
     }
+    if (!fromSaved && !remembered) this.unsaved.add(value)
     pending.settle({ status: 'provided', file: request.file, excluded, remembered, rememberFailed, fromSaved })
     return rememberFailed ? { ok: true, rememberFailed } : { ok: true }
   }
@@ -270,6 +274,14 @@ export class SecretRequests {
     for (const pending of [...this.pending.values()]) {
       if (pending.request.taskId === taskId) pending.settle({ status: 'cancelled' })
     }
+  }
+
+  // Drop only explicitly declassified values. A second sensitive source still wins.
+  refreshSensitivity(previous: { value: string }[]): void {
+    const saved = this.deps.store.all()
+    for (const { value } of previous) if (!this.unsaved.has(value)) this.known.delete(value)
+    for (const row of saved) this.known.set(row.value, row)
+    this.redactions = redactionList(this.known.values())
   }
 
   /**

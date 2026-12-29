@@ -105,12 +105,16 @@ struct PromptTextView: UIViewRepresentable {
     let disabled: Bool
     var minLines = 5
     var maxLines = 12
+    /// Takes all the room it is given and scrolls inside, instead of growing by the line.
+    var fills = false
+    var textStyle = UIFont.TextStyle.body
     let onPasteImages: (([UIImage]) -> Void)?
 
     func makeUIView(context: Context) -> PastingTextView {
         let view = PastingTextView()
         view.delegate = context.coordinator
-        view.font = .preferredFont(forTextStyle: .body)
+        view.font = .preferredFont(forTextStyle: textStyle)
+        view.placeholder.font = view.font
         view.adjustsFontForContentSizeCategory = true
         view.backgroundColor = .clear
         view.textContainerInset = .zero
@@ -125,9 +129,19 @@ struct PromptTextView: UIViewRepresentable {
         view.placeholder.text = placeholder
         view.accessibilityLabel = placeholder
         view.updatePlaceholder()
-        view.isEditable = !disabled
+        if view.isEditable == disabled {
+            if disabled, view.isFirstResponder {
+                // Turning the field off gives up the keyboard, which asks SwiftUI for
+                // the next responder: inside its own update that never ends.
+                DispatchQueue.main.async { [coordinator = context.coordinator] in
+                    if coordinator.parent.disabled { view.isEditable = false }
+                }
+            } else {
+                view.isEditable = !disabled
+            }
+        }
         view.onPasteImages = disabled ? nil : onPasteImages
-        if focused, !view.isFirstResponder {
+        if focused, !disabled, !view.isFirstResponder {
             DispatchQueue.main.async { if view.window != nil { view.becomeFirstResponder() } }
         } else if !focused, view.isFirstResponder {
             DispatchQueue.main.async { view.resignFirstResponder() }
@@ -137,6 +151,11 @@ struct PromptTextView: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView view: PastingTextView, context: Context) -> CGSize? {
         let width = proposal.width ?? 320
         let line = view.font?.lineHeight ?? 22
+        if fills {
+            view.isScrollEnabled = true
+            let room = proposal.height ?? 0
+            return CGSize(width: width, height: room.isFinite ? max(room, line) : line * CGFloat(minLines))
+        }
         let fitted = view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         let height = min(max(fitted, line * CGFloat(minLines)), line * CGFloat(maxLines))
         view.isScrollEnabled = fitted > height
@@ -149,6 +168,10 @@ struct PromptTextView: UIViewRepresentable {
         var parent: PromptTextView
 
         init(_ parent: PromptTextView) { self.parent = parent }
+
+        func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            !parent.disabled
+        }
 
         func textViewDidChange(_ view: UITextView) {
             parent.text = view.text

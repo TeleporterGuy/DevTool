@@ -7,7 +7,7 @@
  * Hook call order matters: it fixes the order the effects run in, and each
  * domain hook reads refs written by `useAppStateCore` during the same render.
  */
-import type { AppConfig, PinnedItem, Project, Tag, Task } from '../../shared/types'
+import type { AppConfig, PinnedItem, Project, Tag, Task, TaskFolder } from '../../shared/types'
 import { useAppStateCore, usePersistence } from './appState/useAppStateCore'
 import { useDirtyClosePrompt, type DirtyCloseActions } from './appState/useDirtyClosePrompt'
 import {
@@ -35,12 +35,16 @@ export { buildWindowTitle } from './appState/windowTitle'
 export type { DirtyClosePrompt, DirtyCloseChoice } from './appState/useDirtyClosePrompt'
 export type { ProjectUpdate } from './appState/useProjects'
 
+const NO_FOLDERS: readonly TaskFolder[] = []
+
 /** Shared data and derived selection, as rendered. */
 export interface AppDataState {
   projects: Project[]
   tags: Tag[]
   projectOrder: string[]
   pinnedItems: PinnedItem[]
+  /** The Inbox column's folders, in order. */
+  taskFolders: readonly TaskFolder[]
   config: AppConfig | null
   updateConfig: (updates: Partial<AppConfig>) => void
   selectedProject: Project | null
@@ -115,6 +119,7 @@ export function useAppState(): AppActions {
     tags: projectsData.tags,
     projectOrder: projectsData.projectOrder,
     pinnedItems: projectsData.pinnedItems,
+    taskFolders: projectsData.taskFolders ?? NO_FOLDERS,
     config,
     updateConfig: core.updateConfig,
     selectedProject,

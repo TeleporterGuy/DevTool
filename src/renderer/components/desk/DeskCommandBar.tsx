@@ -22,6 +22,7 @@ import { createTab } from '../newTaskTabs'
 import { inboxApps } from '../inbox'
 import { openBench } from './benchState'
 import { openRunLog } from './DeskRunDock'
+import DeskAgentChip from './DeskAgentChip'
 import { enabledAgents } from '../../../shared/review'
 import { AUTOPILOT_OFF, autopilotAvailable, defaultReview, withReview, loopAvailable, busyChoices, busyInSameFolder, canQueueStart, deskAgents, startsInOwnWorktree, deskSubmission, readLastWhere, withCodexFast, writeLastWhere, type DeskAutopilot } from './deskStart'
 import { useCodexModels } from '../../claudeModels'
@@ -290,20 +291,14 @@ export default function DeskCommandBar(): React.ReactElement | null {
                 <span className="truncate">{targetLabel(bar.target)}</span>
               </button>
             )}
-            {agents.length > 1 ? (
-              <button
-                type="button"
-                className="bg-surface-3 border border-border rounded-full px-2.5 py-[3px] text-body cursor-pointer hover:border-border-strong"
-                title="Agent (click to switch)"
-                onClick={() => {
-                  const at = agent ? agents.indexOf(agent) : -1
-                  setAgentOverride(agents[(at + 1) % agents.length])
-                  inputRef.current?.focus()
-                }}
-              >{agentLabel(agent)}</button>
-            ) : bar.target ? (
-              <span className="bg-surface-3 border border-border rounded-full px-2.5 py-[3px] text-body">{agentLabel(agent)}</span>
-            ) : null}
+            {bar.target && (
+              <DeskAgentChip
+                agents={agents}
+                agent={agent}
+                onPick={setAgentOverride}
+                onClose={() => inputRef.current?.focus()}
+              />
+            )}
             {bar.mode === 'plain' && autopilotAvailable(bar.target?.project, agent) && (
               <AutopilotChips value={autopilot} onChange={(next) => { setAutopilot(next); inputRef.current?.focus() }} loop={loopAvailable(bar.target?.project, bar.target?.stream)} codex={!!config?.enableCodex} reviewAgents={enabledAgents(config)} defaultReview={defaultReview(config, bar.target?.project, agent)} />
             )}
@@ -356,11 +351,6 @@ export default function DeskCommandBar(): React.ReactElement | null {
     </div>,
     document.body
   )
-}
-
-function agentLabel(agent: PromptBoxAgent | null): string {
-  if (!agent) return 'Terminal'
-  return agent.endsWith('-chat') ? `${PROMPT_BOX_AGENT_LABEL[agent]} · chat` : PROMPT_BOX_AGENT_LABEL[agent]
 }
 
 /** A footer sigil: `>` and `/` switch the mode at the front; `*` toggles; `@` and `#` start a token at the end. */

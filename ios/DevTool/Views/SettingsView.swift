@@ -8,6 +8,7 @@ struct SettingsView: View {
     let onPair: () -> Void
 
     @State private var pendingForget: DesktopRecord?
+    @AppStorage(InboxSettings.oneLineKey) private var oneLine = false
 
     var body: some View {
         NavigationStack {
@@ -27,6 +28,14 @@ struct SettingsView: View {
                     Text("Paired desktops")
                 } footer: {
                     Text("Forgetting removes the desktop from this device. To cut off access completely, also revoke this device in DevTool → Settings → Mobile.")
+                }
+
+                Section {
+                    Toggle("One line per task", isOn: $oneLine)
+                } header: {
+                    Text("Inbox")
+                } footer: {
+                    Text("Off: a task takes two lines, its project first and its title under it.")
                 }
 
                 NotificationsSection()

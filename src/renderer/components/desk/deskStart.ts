@@ -99,18 +99,17 @@ export function writeLastWhere(project: Project, stream: Stream | undefined): vo
 /**
  * The agents a project offers and the one a task starts with: a chip's pick,
  * else Settings' quick-task agent (Claude chat unless changed), else the saved one.
- * `isDefault`: it is the Settings one, so the compose box needn't name it.
  */
 export function deskAgents(
   config: AppConfig,
   project: Project | undefined,
   override: PromptBoxAgent | null
-): { agents: PromptBoxAgent[]; agent: PromptBoxAgent | null; isDefault: boolean } {
+): { agents: PromptBoxAgent[]; agent: PromptBoxAgent | null } {
   const agents = project ? availablePromptAgents(config, project) : []
   const preferred = config.deskAgent ?? 'claude-chat'
   const agent = (override && agents.includes(override) ? override : null)
     ?? (agents.includes(preferred) ? preferred : pickPromptAgent(config.promptBoxAgent, agents))
-  return { agents, agent, isDefault: agent === preferred }
+  return { agents, agent }
 }
 
 /** Interactive Codex tasks use the default reviewer. Autopilot runs unattended. Only chats take images and Autopilot. */

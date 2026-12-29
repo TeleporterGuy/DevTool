@@ -80,10 +80,10 @@ export default function UsageMeter({ usage }: { usage: ChatUsage }): React.React
           title={`Context: ${contextTokens.toLocaleString()} of ${contextMax.toLocaleString()} tokens (${Math.round((contextTokens / contextMax) * 100)}%)`}
         >
           <Ring fraction={contextTokens / contextMax} tone={tone} />
-          <span><span className={TONE_TEXT[tone]}>{formatTokens(contextTokens)}</span> / {formatTokens(contextMax)}</span>
+          <span><span className={TONE_TEXT[tone]}>{formatTokens(contextTokens)}</span><span className="@max-[480px]:hidden"> / {formatTokens(contextMax)}</span></span>
         </span>
       )}
-      {costUsd !== undefined && <span title={`Session cost at API prices: $${costUsd.toFixed(4)} (an estimate)`}>{formatCost(costUsd)}</span>}
+      {costUsd !== undefined && <span className="@max-[480px]:hidden" title={`Session cost at API prices: $${costUsd.toFixed(4)} (an estimate)`}>{formatCost(costUsd)}</span>}
     </div>
   )
 }

@@ -1,9 +1,11 @@
+import type { SensitivityChange, VariableSensitivity } from '../shared/project-secrets'
 import type { ArtifactFeedback, ShareMode } from '../shared/artifact-sharing'
 import type { ArtifactPreviewFile, PublishingStatus } from '../shared/artifact-preview'
 import type { StreamRunAction, StreamRunState } from '../shared/stream-run'
 import { contextBridge, ipcRenderer, webFrame } from 'electron'
 import type {
   AppConfig,
+  PromptBoxAgent,
   CommitHistoryResult,
   GitBranchGraph,
   DirectoryEntry,
@@ -20,7 +22,7 @@ import type {
   TaskRemoval,
   TunnelConfig,
   TunnelState,
-  WorkspaceCreateRequest,
+  WorkspaceCreateCancelRequest, WorkspaceCreateProgress, WorkspaceCreateRequest,
   WorkspaceCreateResult,
   WorkspaceDeleteRequest,
   WorkspaceDeleteResult,
@@ -45,6 +47,7 @@ import type {
   WorktreeSetupOfferAnswer,
   HostTabStatus
 } from '../shared/types'
+import type { TaskTitlesResult } from '../shared/task-name'
 import type { ArchivedStream, ArchivedTask, ProjectArchive } from '../shared/archive'
 import type { CondaListResult } from '../shared/conda'
 import type { NotebookKernelCondaOverride, NotebookKernelEvent } from '../shared/notebook'
@@ -326,6 +329,10 @@ const api = {
     ipcRenderer.invoke('chat-send', tabId, text, images, mode),
   chatQueue: (tabId: string, op: ChatQueueOp): Promise<boolean> => ipcRenderer.invoke('chat-queue', tabId, op),
   chatBash: (tabId: string, command: string): Promise<void> => ipcRenderer.invoke('chat-bash', tabId, command),
+  chatReviewMasked: (tabId: string, itemId: string, command: string): Promise<string> =>
+    ipcRenderer.invoke('chat-review-masked', tabId, itemId, command),
+  chatRunReviewed: (tabId: string, token: string): Promise<void> =>
+    ipcRenderer.invoke('chat-run-reviewed', tabId, token),
   chatLogin: (tabId: string, method: ChatLoginMethod): Promise<void> => ipcRenderer.invoke('chat-login', tabId, method),
   chatLoginCode: (tabId: string, code: string): Promise<void> => ipcRenderer.invoke('chat-login-code', tabId, code),
   chatLoginDismiss: (tabId: string): Promise<void> => ipcRenderer.invoke('chat-login-dismiss', tabId),
@@ -349,7 +356,7 @@ const api = {
   artifactPublisher: (source?: string): Promise<PublishingStatus> => ipcRenderer.invoke('artifact-publisher', source),
   artifactRedeem: (source: string | undefined, origin: string, code: string): Promise<PublishingStatus> =>
     ipcRenderer.invoke('artifact-redeem', source, origin, code),
-  artifactPublish: (source: string, options: { origin: string; title: string; mode: ShareMode; choices: string[]; image?: string }): Promise<PublishingStatus> =>
+  artifactPublish: (source: string, options: { origin: string; title: string; mode: ShareMode; choices: string[]; image?: string; projectHtml?: string }): Promise<PublishingStatus> =>
     ipcRenderer.invoke('artifact-publish', source, options),
   artifactResponses: (source: string, url: string): Promise<ArtifactFeedback[]> => ipcRenderer.invoke('artifact-responses', source, url),
   artifactRevoke: (source: string, url: string): Promise<PublishingStatus> => ipcRenderer.invoke('artifact-revoke', source, url),
@@ -593,6 +600,14 @@ const api = {
   /** `setupError`: the worktree exists, but the repo's `.devtool/worktree.json` setup failed. */
   workspaceCreate: (request: WorkspaceCreateRequest): Promise<WorkspaceCreateResult> =>
     ipcRenderer.invoke('workspace-create', request),
+  /** Stops the create named by its `requestId`, which then rejects, or answers when git was done already. */
+  workspaceCreateCancel: (request: WorkspaceCreateCancelRequest): Promise<void> =>
+    ipcRenderer.invoke('workspace-create-cancel', request),
+  onWorkspaceCreateProgress: (callback: (requestId: string, progress: WorkspaceCreateProgress) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, requestId: string, progress: WorkspaceCreateProgress) => callback(requestId, progress)
+    ipcRenderer.on('workspace-create-progress', handler)
+    return () => ipcRenderer.removeListener('workspace-create-progress', handler)
+  },
   workspaceDelete: (request: WorkspaceDeleteRequest): Promise<WorkspaceDeleteResult> =>
     ipcRenderer.invoke('workspace-delete', request),
   /** An archived stream's worktree back from its branch (`branch-missing` when it was discarded). */
@@ -605,6 +620,8 @@ const api = {
   /** Answer a task's setup approval: run the commands (approving this config) or skip them. */
   taskWorktreeDecide: (taskId: string, decision: WorktreeSetupDecision): Promise<TaskWorktreeResult> =>
     ipcRenderer.invoke('task-worktree-decide', taskId, decision),
+  /** Stops the task's worktree being made (it and its branch go) or its setup (the worktree stays). */
+  taskWorktreeCancel: (taskId: string): Promise<boolean> => ipcRenderer.invoke('task-worktree-cancel', taskId),
   taskWorktreeDismiss: (taskId: string): Promise<void> => ipcRenderer.invoke('task-worktree-dismiss', taskId),
   /** Answer a task's `setup-offer`: add DevTool's suggested worktree setup, or stop offering it for the repo. */
   taskWorktreeSetupOffer: (taskId: string, answer: WorktreeSetupOfferAnswer): Promise<void> =>
@@ -622,8 +639,11 @@ const api = {
   // Landing a task's worktree into its stream (main's TaskLandingManager). A stop is also on `Task.landing`.
   /** Close (default): land, stop the task's tabs, remove the worktree and branch, and archive the task (main does). `keepWorktree`: the Land action. */
   /** A short title for a task's first prompt, or null when none could be had (main's `task-namer.ts`). */
-  taskNameSuggest: (prompt: string): Promise<string | null> =>
-    ipcRenderer.invoke('task-name-suggest', prompt),
+  taskNameSuggest: (prompt: string, agent: PromptBoxAgent): Promise<string | null> =>
+    ipcRenderer.invoke('task-name-suggest', prompt, agent),
+  /** Titles to pick from for a task, from its conversation so far. */
+  taskTitleChoices: (projectId: string, taskId: string): Promise<TaskTitlesResult> =>
+    ipcRenderer.invoke('task-title-choices', projectId, taskId),
 
   // Secrets agents ask for (`request_secret`). No channel ever returns a value to a window.
   secretRequestsGet: (): Promise<SecretRequest[]> => ipcRenderer.invoke('secret-requests-get'),
@@ -654,6 +674,8 @@ const api = {
   /** Confirm each use on or off for one secret. */
   projectSecretsSetConfirm: (projectId: string, name: string, confirm: boolean): Promise<ProjectSecretsResult> =>
     ipcRenderer.invoke('project-secrets-set-confirm', projectId, name, confirm),
+  projectSecretsSensitivity: (projectId: string, name: string, change?: SensitivityChange): Promise<ProjectSecretsResult<{ variables: VariableSensitivity[] }>> =>
+    ipcRenderer.invoke('project-secrets-sensitivity', projectId, name, change),
   /** Import from this host: credentials files on the project's host that can become file secrets. */
   projectSecretsImportCandidates: (projectId: string): Promise<ProjectSecretImportCandidate[]> =>
     ipcRenderer.invoke('project-secrets-import-candidates', projectId),

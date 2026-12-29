@@ -274,6 +274,12 @@ export interface Task {
   id: string
   name: string
   /**
+   * The name DevTool gave the task from its first prompt. While it is still the
+   * task's name, main retitles the task once from the conversation, after the
+   * agent's first answer (`main/task-titles.ts`), and drops this.
+   */
+  autoTitle?: string
+  /**
    * The agent (or terminal) tab the task is about. Absent while the task has no tab
    * yet (a new task on its prompt box) or holds neither an agent nor a terminal.
    */
@@ -335,7 +341,7 @@ export interface Task {
   /** Proposed as a draft by another task's agent: that task, as it was named then. It is the user's task, so that agent is never woken by it. */
   proposedBy?: { taskId: string; name: string }
   /** Started by another task's agent through DevTool's MCP tools (`main/devtool-mcp.ts`): that task, as it was named then. */
-  delegatedFrom?: { taskId: string; name: string }
+  delegatedFrom?: { taskId: string; name: string; parentBranch?: string }
   /**
    * A judge of another task's Autopilot loop (`shared/loop.ts`): it works in
    * that task's folder (never a worktree of its own), scores the round through
@@ -354,6 +360,13 @@ export interface Task {
    * main closes the task once its turn ends (`main/schedule-runner.ts`).
    */
   quietRun?: { note?: string }
+  /**
+   * The task's agent says everything asked of it is finished (MCP `mark_done`):
+   * the row's green ✓ Finished, `summary` its preview. Only a mark: nothing
+   * lands or closes. Main drops it when the agent gets another prompt
+   * (`main/finished-mark.ts`). Shown through `finishedMark` (inbox-state.ts).
+   */
+  finished?: { at: number; summary?: string }
   /**
    * The tasks this task's agent started (`delegatedFrom` names this task on
    * each), oldest first, closed ones included: what "2 of 3 done" counts.
@@ -613,7 +626,19 @@ export interface WorkspaceListBranchesRequest extends WorkspaceTarget {}
 export interface WorkspaceCreateRequest extends WorkspaceTarget {
   name: string
   baseBranch: string
+  /** Names this call for `workspace-create-cancel` and its `workspace-create-progress` events (local and server projects). */
+  requestId?: string
 }
+
+/** Stops a `workspace-create`: git's work is undone, or the setup stops and the worktree stays. */
+export interface WorkspaceCreateCancelRequest {
+  /** Whose host is making it. */
+  projectId?: string
+  requestId: string
+}
+
+/** How far a `workspace-create` is: git writing the files, then the repo's setup. */
+export type WorkspaceCreateProgress = { step: 'files'; percent: number } | { step: 'setup' }
 
 /**
  * `setup` commands from a repo's `.devtool/worktree.json` that did not run
@@ -642,11 +667,14 @@ export interface WorkspaceCreateResult {
 /**
  * Where a task's own worktree is (main's `TaskWorktreeManager`), pushed to every
  * window. No entry: nothing going on (made and set up, or not needed).
- *  - `creating`: `git worktree add` plus links, copies and approved commands.
+ *  - `creating`: `git worktree add`, for as long as it takes; `percent` is how
+ *    much of the files git has written. Cancel undoes it.
  *  - `needs-approval`: made and recorded on the task; its setup commands wait
  *    for a yes or a skip. The task's tabs wait too.
- *  - `setup`: approved commands running.
- *  - `failed`: no worktree (git refused); the tabs can't start. Retry asks again.
+ *  - `setup`: links, copies and approved commands. Cancel stops the commands and
+ *    keeps the worktree (`setup-failed`).
+ *  - `failed`: no worktree (git refused, or the user `cancelled`); the tabs can't
+ *    start. Retry asks again.
  *  - `setup-failed`: made, but a setup step failed. The tabs start anyway; the
  *    task shows the error until dismissed.
  *  - `setup-offer`: made, but the repo has no `.devtool/worktree.json`, so it
@@ -655,10 +683,10 @@ export interface WorkspaceCreateResult {
  *    being added and run.
  */
 export type TaskWorktreeState =
-  | { phase: 'creating'; branch?: string; log?: string }
+  | { phase: 'creating'; branch?: string; log?: string; percent?: number; cancelling?: true }
   | { phase: 'needs-approval'; branch: string; pending: PendingWorktreeSetup }
-  | { phase: 'setup'; branch: string; log?: string }
-  | { phase: 'failed'; error: string }
+  | { phase: 'setup'; branch: string; log?: string; cancelling?: true }
+  | { phase: 'failed'; error: string; cancelled?: true }
   | { phase: 'setup-failed'; branch: string; error: string }
   | { phase: 'setup-offer'; branch: string; commands: string[]; adding?: boolean }
 
@@ -675,7 +703,7 @@ export type TaskWorktreeResult =
   | { status: 'needs-approval'; workspace: WorkspaceConfig; pending: PendingWorktreeSetup }
   /** The task works in its stream's directory: `main`, a shared or SSH worktree. */
   | { status: 'not-needed' }
-  | { status: 'failed'; error: string }
+  | { status: 'failed'; error: string; cancelled?: true }
 
 /** Hints from the asking window, whose latest save may not have reached main yet. */
 export interface TaskForkedFrom {
@@ -948,6 +976,17 @@ export interface ProjectsData {
   tags: Tag[]
   projectOrder: string[]
   pinnedItems: PinnedItem[]
+  /** The Inbox column's folders, in order (`shared/task-folders.ts`). */
+  taskFolders?: TaskFolder[]
+}
+
+/** A folder in the Inbox column. Its tasks stay in it whatever state they are in. */
+export interface TaskFolder {
+  id: string
+  name: string
+  /** Tasks of any project, server projects included. */
+  taskIds: string[]
+  collapsed?: true
 }
 
 /**
@@ -1122,8 +1161,12 @@ export interface AppConfig {
   lastTaskId: string | null
   /** The inbox column's rows by status (Needs you, Answered…), or under a heading per project. */
   inboxLayout: 'flat' | 'grouped'
+  /** An inbox row: project above the title, or everything on one line. */
+  inboxRow: 'project-first' | 'one-line'
   /** A project's tile beside its name in the sidebar and the task header. */
   showProjectIcons: boolean
+  /** Settings → Inbox: the desk's short playful animations (`desk/whimsy.ts`). */
+  whimsy: boolean
   /**
    * Settings → Inbox: new projects give main's new tasks worktrees of their own
    * (`setMainTaskWorktrees`). Flipping it applies to every project once; Project
@@ -1457,7 +1500,9 @@ export const DEFAULT_CONFIG: AppConfig = {
   lastProjectId: null,
   lastTaskId: null,
   inboxLayout: 'flat',
+  inboxRow: 'project-first',
   showProjectIcons: false,
+  whimsy: true,
   mainTaskWorktrees: false,
   mainTaskWorktreesAsked: true,
   autoWorktreeSetup: true,

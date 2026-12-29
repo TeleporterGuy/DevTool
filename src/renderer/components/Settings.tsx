@@ -482,7 +482,7 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
                   ))}
                 </Select>
                 <HelperText>
-                  What the sidebar&apos;s &ldquo;Ask or give a task&hellip;&rdquo; box and the ⌘K bar start. Options&hellip; picks another for one task.
+                  What the sidebar&apos;s &ldquo;Ask or give a task&hellip;&rdquo; box and the ⌘K bar start. Picking another agent in the box changes it here too; Options&hellip; picks one for a single task.
                 </HelperText>
               </SetBlock>
             </FormGroup>
@@ -732,6 +732,17 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
                 />
                 <HelperText>By project puts each tab's tasks under a header per project, pinned projects first. The button beside the tabs switches it too.</HelperText>
               </SetBlock>
+              <SetBlock label="Rows">
+                <SegCtl
+                  options={[
+                    { value: 'project-first', label: 'Project first' },
+                    { value: 'one-line', label: 'One line' }
+                  ] as const}
+                  value={config.inboxRow}
+                  onChange={(inboxRow) => updateConfig({ inboxRow })}
+                />
+                <HelperText>One line fits about twice as many tasks, but cuts long titles. Hover a task for the rest.</HelperText>
+              </SetBlock>
             </FormGroup>
 
             <Group>
@@ -821,6 +832,16 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
                   <Switch
                     checked={config.showProjectIcons}
                     onChange={(showProjectIcons) => updateConfig({ showProjectIcons })}
+                  />
+                }
+              />
+              <GroupRow
+                label="Playful animations"
+                sub="A stamp when you close a task, agents and a Working icon that fidget while tasks run, a plant at inbox zero. Off while your system reduces motion."
+                trailing={
+                  <Switch
+                    checked={config.whimsy}
+                    onChange={(whimsy) => updateConfig({ whimsy })}
                   />
                 }
               />

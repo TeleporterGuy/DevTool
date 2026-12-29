@@ -284,11 +284,12 @@ export class ChatBridge {
    * prompt (with its images), in `mode` when given, as a send from this phone (so its
    * `done` push follows).
    */
-  async startTask(phoneId: string, tabId: string, prompt: string, mode?: string, images?: ChatImage[]): Promise<void> {
+  async startTask(phoneId: string, tabId: string, prompt: string, mode?: string, images?: ChatImage[], model?: string): Promise<void> {
     const resolved = await this.resolveReady(tabId)
     if (!resolved) throw new OpError(AppErrorCode.NotFound, 'No such tab')
     await this.ensureRuntime(resolved)
     if (mode) await this.deps.chats.setPermissionMode?.(tabId, mode)
+    if (model) await this.deps.chats.setModel?.(tabId, model)
     this.deps.onPhoneSend?.(phoneId, tabId)
     await this.deps.chats.send(tabId, prompt, images)
   }

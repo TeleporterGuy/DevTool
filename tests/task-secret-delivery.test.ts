@@ -51,6 +51,22 @@ function setup(overrides: Partial<TaskDeliveryDeps> = {}) {
 const target = (): DeliveryTarget => ({ projectId: 'p1', taskId: 't1', worktree, promptTabId: 'tab1' })
 
 describe('TaskSecretDelivery', () => {
+  it('respects approval, rotation, project boundaries and delivery for masked arguments', () => {
+    const { store, delivery } = setup()
+    const check = () => delivery.canRunMasked(target(), 'env.REGION', 'sample-region')
+    store.setFile('other', 'env', '.env', 'REGION=sample-region')
+    expect(check()).toBe(false)
+    store.setFile('p1', 'env', '.env', 'REGION=sample-region', { confirm: true })
+    expect(check()).toBe(false)
+    delivery.decide('t1', 'env', true)
+    expect(check()).toBe(true)
+    store.setSettings({ deliver: false })
+    expect(check()).toBe(false)
+    store.setSettings({ deliver: true })
+    store.setFile('p1', 'env', '.env', 'REGION=new-region')
+    expect(check()).toBe(false)
+  })
+
   it('gives a task its values and pointer vars, and learns them for redaction', async () => {
     const { store, delivery, remembered } = setup()
     store.setValue('p1', 'API_KEY', 'sk-live-123456789')
@@ -137,6 +153,76 @@ describe('TaskSecretDelivery', () => {
     expect(fs.existsSync(taskDir)).toBe(false)
     expect(await delivery.env(target())).toEqual({})
     expect(fs.existsSync(taskDir)).toBe(false)
+  })
+
+  it('gives a task moved to another project that project\'s secrets, and asks again for a guarded one', async () => {
+    const { store, delivery, asked, answerWith } = setup()
+    store.setValue('p1', 'OLD', 'old-value-123')
+    store.setValue('p1', 'KEY', 'guarded-one-123', { confirm: true })
+    store.setValue('p2', 'KEY', 'guarded-two-123', { confirm: true })
+    store.setValue('p2', 'NEW', 'new-value-123')
+    await delivery.env(target())
+    answerWith(async () => 'timeout')
+    delivery.decide('t1', 'KEY', true)
+    await vi.waitFor(() => expect(delivery.envNow('t1')).toEqual({ OLD: 'old-value-123', KEY: 'guarded-one-123' }))
+    const before = asked.length
+    delivery.movedProject('t1')
+    expect(delivery.envNow('t1')).toEqual({})
+    // The approval was for the old project's KEY, not the one of the same name here.
+    expect(await delivery.env({ ...target(), projectId: 'p2' })).toEqual({ NEW: 'new-value-123' })
+    expect(asked.length).toBe(before + 1)
+  })
+
+  it('drops a delivery and an approval still under way when the task moves', async () => {
+    const { store, delivery, asked, answerWith } = setup()
+    store.setValue('p1', 'OLD', 'old-value-123')
+    store.setValue('p1', 'KEY', 'guarded-one-123', { confirm: true })
+    store.setValue('p2', 'KEY', 'guarded-two-123', { confirm: true })
+    store.setValue('p2', 'NEW', 'new-value-123')
+    const answers: ((outcome: 'allowed') => void)[] = []
+    answerWith(() => new Promise(resolve => { answers.push(resolve) }))
+    await delivery.env(target())
+    expect(asked).toHaveLength(1)
+    delivery.changed('p1')
+    const stale = delivery.env(target())
+    // Let the old project's delivery get going, then move under it.
+    await Promise.resolve()
+    await Promise.resolve()
+    delivery.movedProject('t1')
+    const moved = delivery.env({ ...target(), projectId: 'p2' })
+    expect(await stale).toEqual({})
+    expect(await moved).toEqual({ NEW: 'new-value-123' })
+    expect(asked).toHaveLength(2)
+    answers[0]('allowed')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(delivery.envNow('t1')).toEqual({ NEW: 'new-value-123' })
+    answers[1]('allowed')
+    await vi.waitFor(() => expect(delivery.envNow('t1')).toEqual({ NEW: 'new-value-123', KEY: 'guarded-two-123' }))
+  })
+
+  it('cleans up and still delivers for the new project when the old delivery fails after the move', async () => {
+    let fail: (() => void) | null = null
+    let started: () => void = () => {}
+    const running = new Promise<void>(resolve => { started = resolve })
+    const real = new LocalGitRunner()
+    const git = {
+      run: (...args: Parameters<LocalGitRunner['run']>) => {
+        if (fail) return real.run(...args)
+        return new Promise<never>((_resolve, reject) => { fail = () => reject(new Error('disk')); started() })
+      }
+    } as unknown as TaskDeliveryDeps['git']
+    const { store, delivery } = setup({ git })
+    store.setFile('p1', 'aws-credentials', '~/.aws/credentials', '[default]\n')
+    store.setFile('p1', 'env-local', '.env.local', 'X=1\n')
+    store.setValue('p2', 'NEW', 'new-value-123')
+    const stale = delivery.env(target()).catch(() => 'failed')
+    await running
+    delivery.movedProject('t1')
+    const moved = delivery.env({ ...target(), projectId: 'p2' })
+    fail!()
+    await stale
+    expect(await moved).toEqual({ NEW: 'new-value-123' })
+    expect(fs.existsSync(path.join(configDir, 'task-secrets', 't1', 'home', 'aws', 'credentials'))).toBe(false)
   })
 
   it('sweeps what tasks that are gone left behind', async () => {

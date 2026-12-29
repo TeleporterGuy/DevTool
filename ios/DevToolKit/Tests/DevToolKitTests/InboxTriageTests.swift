@@ -83,6 +83,49 @@ import Testing
         #expect(InboxTaskDraft(prompt: "x", agent: "codex", at: 0).agentLabel == "Codex")
     }
 
+    @Test func filesTasksIntoFoldersWhateverTheirState() {
+        let a = inbox("a", [
+            InboxTask(id: "asks", name: "", status: .attention, since: Self.nowMs - 1_000, tabs: []),
+            InboxTask(id: "loose", name: "", status: .attention, since: Self.nowMs - 2_000, tabs: []),
+            InboxTask(id: "busy", name: "", status: .working, unread: true, tabs: []),
+            InboxTask(id: "unread", name: "", unread: true, tabs: []),
+            InboxTask(id: "away", name: "", snoozeUntilAttention: true, tabs: []),
+            InboxTask(id: "draft", name: "", unread: true, draft: InboxTaskDraft(prompt: "a", at: 1), tabs: []),
+        ])
+        var child = InboxTask(id: "kid", name: "", status: .working, tabs: [])
+        child.parentTaskId = "server"
+        let b = inbox("b", [InboxTask(id: "server", name: "", tabs: []), child])
+        let folders: [(String, InboxFolder)] = [
+            ("a", InboxFolder(id: "1", name: "Mixed", taskIds: ["server", "gone", "asks", "busy"])),
+            ("a", InboxFolder(id: "2", name: "Unread", taskIds: ["busy", "unread", "draft"])),
+            ("a", InboxFolder(id: "3", name: "Away", taskIds: ["away"])),
+            // A started task stays under its parent, wherever that is.
+            ("b", InboxFolder(id: "1", name: "Kid", taskIds: ["kid"])),
+        ]
+        let split = InboxPartition([("a", a), ("b", b)], now: Self.now).filing(into: folders, now: Self.now)
+        #expect(split.folders.map { $0.entries.map(\.task.id) } == [["server", "asks", "busy"], ["unread", "draft"], [], []])
+        #expect(split.folders.map(\.state) == [.needsYou, .unread, nil, nil])
+        #expect(split.folders.map(\.snoozed) == [0, 0, 1, 0])
+        #expect(split.folders.map(\.id) == ["a:1", "a:2", "a:3", "b:1"])
+        #expect(split.loose.needsYou.map(\.task.id) == ["loose"])
+        #expect(split.loose.ready.isEmpty && split.loose.working.isEmpty && split.loose.drafts.isEmpty)
+        // Snoozed tasks are away until they wake, so they stay in Snoozed.
+        #expect(split.loose.snoozed.map(\.task.id) == ["away"])
+        let working = InboxPartition([("b", b)], now: Self.now).filing(into: [("b", InboxFolder(id: "x", name: "", taskIds: ["server"]))], now: Self.now)
+        #expect(working.folders.first?.state == .working)
+    }
+
+    @Test func appliesFolderEditsAsTheDesktop() {
+        let folders = [InboxFolder(id: "1", name: "A", taskIds: ["x", "y"]), InboxFolder(id: "2", name: "B", taskIds: ["z"], collapsed: true)]
+        #expect(folders.folder(of: "z")?.id == "2" && folders.folder(of: "q") == nil)
+        #expect(folders.applying(.file(taskId: "x", folderId: "2")).map(\.taskIds) == [["y"], ["z", "x"]])
+        #expect(folders.applying(.file(taskId: "x", folderId: nil)).map(\.taskIds) == [["y"], ["z"]])
+        #expect(folders.applying(.file(taskId: "x", folderId: "gone")) == folders)
+        #expect(folders.applying(.add(name: "C", taskIds: ["y", "z"]), newId: "3").map(\.taskIds) == [["x"], [], ["y", "z"]])
+        #expect(folders.applying(.rename(folderId: "2", name: "D")).map(\.name) == ["A", "D"])
+        #expect(folders.applying(.remove(folderId: "1")).map(\.id) == ["2"])
+    }
+
     @Test func groupsByProjectInFlatOrder() {
         let a = Inbox(desktop: InboxDesktop(id: "a", name: "a"), generatedAt: 1, projects: [
             InboxProject(id: "p1", name: "claude-project", tasks: [

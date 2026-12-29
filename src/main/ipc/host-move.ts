@@ -202,6 +202,7 @@ export const MOVING_PROJECT_CHANNELS: Readonly<Record<string, MovingProjectGuard
   'project-secrets-set-file': { projectOf: firstArg, answer: 'result' },
   'project-secrets-delete': { projectOf: firstArg, answer: 'result' },
   'project-secrets-set-confirm': { projectOf: firstArg, answer: 'result' },
+  'project-secrets-sensitivity': { projectOf: firstArg, answer: 'result' },
   'project-secrets-import': { projectOf: firstArg, answer: 'result' }
 }
 

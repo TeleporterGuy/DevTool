@@ -1,4 +1,4 @@
-import { BrowserWindow, screen } from 'electron'
+import { BrowserWindow, Menu, screen } from 'electron'
 import { join } from 'node:path'
 
 /** Standalone, sandboxed viewer with no access to the workspace preload. */
@@ -20,6 +20,11 @@ export async function openImageViewer(owner: BrowserWindow, url: string): Promis
       event.preventDefault()
       viewer.close()
     }
+  })
+  viewer.webContents.on('context-menu', (_event, params) => {
+    if (params.mediaType !== 'image') return
+    // The page's own copy handler puts the picture on the clipboard.
+    Menu.buildFromTemplate([{ label: 'Copy Image', click: () => viewer.webContents.copy() }]).popup({ window: viewer })
   })
   try {
     await viewer.loadFile(join(__dirname, 'image-viewer.html'))

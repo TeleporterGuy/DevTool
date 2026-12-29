@@ -63,13 +63,14 @@ const headCls = 'text-2xs font-semibold uppercase tracking-[0.07em] text-text-mu
 const NOBODY = 'var(--color-border-strong)'
 
 /** A task's status pill: amber needs you, blue your turn, grey working (pulsing), quiet otherwise. */
-const TIP: Record<TaskChipTone, { pill: string; dot: string; text: string }> = {
+export const TIP: Record<TaskChipTone, { pill: string; dot: string; text: string }> = {
   attention: {
     pill: 'border-[color-mix(in_srgb,var(--color-needs)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-needs)_7%,var(--color-field))]',
     dot: 'bg-needs',
     text: 'text-needs'
   },
   turn: { pill: 'border-[color-mix(in_srgb,var(--color-answered)_35%,transparent)] bg-field', dot: 'bg-answered', text: 'text-answered' },
+  finished: { pill: 'border-[color-mix(in_srgb,var(--color-running)_35%,transparent)] bg-field', dot: 'bg-running', text: 'text-running' },
   working: { pill: 'border-border bg-field', dot: 'bg-text-muted desk-pulse', text: 'text-text-muted' },
   quiet: { pill: 'border-border bg-field', dot: 'border border-border-strong', text: 'text-text-subtle' }
 }

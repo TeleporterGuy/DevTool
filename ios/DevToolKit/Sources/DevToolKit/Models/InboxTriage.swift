@@ -57,6 +57,15 @@ extension InboxTask {
         return eventAt > (lastInteractedAt ?? 0)
     }
 
+    /// The agent's Finished mark (§4.4) while nothing runs or waits on you,
+    /// the tasks it started included.
+    public func finishedMark(now: Date) -> InboxTaskFinished? {
+        switch inboxGroup(now: now) {
+        case .yourTurn, .quiet, .snoozed: landing == nil ? finished : nil
+        case .needsYou, .working, .draft: nil
+        }
+    }
+
     /// A live agent wins over snooze, as on the desktop.
     public func inboxGroup(now: Date) -> InboxGroup {
         // Its tabs mean nothing yet: it waits for you to start it.

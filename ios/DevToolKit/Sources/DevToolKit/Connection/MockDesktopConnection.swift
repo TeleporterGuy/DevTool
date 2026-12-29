@@ -27,6 +27,8 @@ public actor MockDesktopConnection: DesktopConnection {
     private var runner: Task<Void, Never>?
     private var flipIndex = 0
     private var newCount = 0
+    /// How often titles were asked for (§8.36).
+    private var titleAsks = 0
     private var chats: [String: MockChatTranscript]
     /// The phone's one open chat (§6.3).
     private var openTab: String?
@@ -402,6 +404,9 @@ public actor MockDesktopConnection: DesktopConnection {
         case TaskOp.startDraft:
             try applyDraftStart(taskId: try string("taskId"), prompt: try string("prompt"))
             return .object([:])
+        case TaskOp.cancelWorktree:
+            try stopWorktree(taskId: try string("taskId"))
+            return .object([:])
         case TaskOp.land:
             let parsed: TaskLandParams
             do {
@@ -421,6 +426,26 @@ public actor MockDesktopConnection: DesktopConnection {
                 throw DesktopConnectionError.remote(code: AppErrorCode.badRequest, message: error.message)
             }
             try setPin(parsed)
+            return .object([:])
+        case TaskOp.updateFolder:
+            let parsed: FolderUpdateParams
+            do {
+                parsed = try FolderUpdateParams.parse(params)
+            } catch {
+                throw DesktopConnectionError.remote(code: AppErrorCode.badRequest, message: error.message)
+            }
+            guard let folderId = try updateFolders(parsed.action) else { return .object([:]) }
+            return .object(["folderId": .string(folderId)])
+        case TaskOp.titles:
+            return .object(["titles": .array(try await titles(taskId: try string("taskId")).map(JSONValue.string))])
+        case TaskOp.rename:
+            let parsed: TaskRenameParams
+            do {
+                parsed = try TaskRenameParams.parse(params)
+            } catch {
+                throw DesktopConnectionError.remote(code: AppErrorCode.badRequest, message: error.message)
+            }
+            try renameTask(parsed)
             return .object([:])
         case TaskOp.updateQueue:
             let parsed: QueueUpdateParams
@@ -1031,6 +1056,22 @@ public actor MockDesktopConnection: DesktopConnection {
         throw DesktopConnectionError.remote(code: AppErrorCode.notFound, message: "No such draft")
     }
 
+    /// `task.worktree.cancel` (§8.37): a setup is skipped and the task starts; before that it is a draft again.
+    private func stopWorktree(taskId: String) throws {
+        for p in inbox.projects.indices {
+            guard let t = inbox.projects[p].tasks.firstIndex(where: { $0.id == taskId && $0.worktree?.isPreparing == true }) else { continue }
+            let now = Date().unixMilliseconds
+            if inbox.projects[p].tasks[t].worktree?.state == .creating {
+                inbox.projects[p].tasks[t].draft = InboxTaskDraft(prompt: inbox.projects[p].tasks[t].name, at: now)
+            }
+            inbox.projects[p].tasks[t].worktree = nil
+            inbox.generatedAt = now
+            continuation.yield(.inbox(inbox))
+            return
+        }
+        throw DesktopConnectionError.remote(code: AppErrorCode.notFound, message: "This task's worktree isn't being made any more.")
+    }
+
     /// `task.land` (§8.15): Abort clears the landing, Retry finds a conflict
     /// still there (a blocked stream lets it through), and the "agent" asked
     /// to fix it lands the task three seconds later.
@@ -1121,6 +1162,57 @@ public actor MockDesktopConnection: DesktopConnection {
         if params.pinned { inbox.pinned.append(pin) } else { inbox.pinned.removeAll { $0.key == pin.key } }
         inbox.generatedAt = Date().unixMilliseconds
         continuation.yield(.inbox(inbox))
+    }
+
+    /// `folder.update` (§8.35), as the desktop's `updateFoldersInData`. Any task
+    /// id goes: a real desktop knows its servers' too.
+    private func updateFolders(_ action: FolderUpdateParams.Action) throws -> String? {
+        var folderId: String?
+        switch action {
+        case .add:
+            newCount += 1
+            folderId = "f-new-\(newCount)"
+        case .rename(let id, _), .remove(let id):
+            folderId = id
+        case .file(_, let id):
+            folderId = id
+        }
+        if case .add = action {} else if let folderId, !inbox.folders.contains(where: { $0.id == folderId }) {
+            throw DesktopConnectionError.remote(code: AppErrorCode.notFound, message: "That folder is gone.")
+        }
+        let next = inbox.folders.applying(action, newId: folderId ?? "")
+        guard next != inbox.folders else { return folderId }
+        inbox.folders = next
+        inbox.generatedAt = Date().unixMilliseconds
+        continuation.yield(.inbox(inbox))
+        return folderId
+    }
+
+    /// `task.titles` (§8.36): three others on each ask. A terminal has no conversation to read.
+    private func titles(taskId: String) async throws -> [String] {
+        guard let task = inbox.projects.flatMap(\.tasks).first(where: { $0.id == taskId }) else {
+            throw DesktopConnectionError.remote(code: AppErrorCode.notFound, message: "No such task")
+        }
+        try? await Task.sleep(for: suggestDelay)
+        guard task.agentTab?.type.isAgent == true else {
+            throw DesktopConnectionError.remote(code: AppErrorCode.internal, message: "Nothing was said in this task yet.")
+        }
+        titleAsks += 1
+        return titleAsks % 2 == 1
+            ? ["Fix the flaky login test", "Make session refresh survive a restart", "Stop login failing on expired tokens"]
+            : ["Repair token refresh in the login flow", "Login test: wait for the session", "Expired sessions sign in again"]
+    }
+
+    /// `task.rename` (§8.36).
+    private func renameTask(_ params: TaskRenameParams) throws {
+        for p in inbox.projects.indices {
+            guard let t = inbox.projects[p].tasks.firstIndex(where: { $0.id == params.taskId }) else { continue }
+            inbox.projects[p].tasks[t].name = params.name
+            inbox.generatedAt = Date().unixMilliseconds
+            continuation.yield(.inbox(inbox))
+            return
+        }
+        throw DesktopConnectionError.remote(code: AppErrorCode.notFound, message: "No such task")
     }
 
     /// `queue.update`: edits the project's queue as `applyPromptQueueOp` does and
@@ -1535,14 +1627,14 @@ public actor MockDesktopConnection: DesktopConnection {
         continuation.yield(.features([
             DesktopFeature.taskNew, DesktopFeature.chatSettings, DesktopFeature.chatFast,
             DesktopFeature.taskClose, DesktopFeature.taskCloseChoice, DesktopFeature.tabClose, DesktopFeature.chatImage,
-            DesktopFeature.pin, DesktopFeature.taskTriage,
+            DesktopFeature.pin, DesktopFeature.folders, DesktopFeature.taskTitles, DesktopFeature.taskTriage,
             DesktopFeature.streamNew, DesktopFeature.branchesList, DesktopFeature.chatCommands,
-            DesktopFeature.taskLand, DesktopFeature.sendImages, DesktopFeature.taskBusy, DesktopFeature.taskFolder, DesktopFeature.taskAgent, DesktopFeature.queue,
+            DesktopFeature.taskLand, DesktopFeature.sendImages, DesktopFeature.taskBusy, DesktopFeature.taskFolder, DesktopFeature.taskAgent, DesktopFeature.taskModel, DesktopFeature.queue,
             DesktopFeature.chatBash, DesktopFeature.chatQueue, DesktopFeature.projectNew, DesktopFeature.streamRun,
             DesktopFeature.streamRunTask, DesktopFeature.streamRunCommands, DesktopFeature.streamCommands, DesktopFeature.chatTasks,
             DesktopFeature.tokensUsage, DesktopFeature.chatSearch, DesktopFeature.schedules, DesktopFeature.taskChildren,
             DesktopFeature.chatFork, DesktopFeature.chatPlugins, DesktopFeature.streamPush, DesktopFeature.projectMove,
-            DesktopFeature.taskDraft,
+            DesktopFeature.taskDraft, DesktopFeature.taskWorktree,
         ]))
         set(.online)
         continuation.yield(.lastSeen(Date()))
@@ -1787,16 +1879,29 @@ public enum MockInbox {
                             proposedBy: "theme-audit", at: ago(7))
                         return draft
                     }(),
+                    // Git still writes its worktree's files (§8.37).
+                    {
+                        var preparing = task("t-worktree", "sticky-table-header", webLogin, lastInteractedAt: ago(8), tabs: [
+                            InboxTab(id: "tab-18", type: .claudeChat, title: "Claude", status: .idle),
+                        ])
+                        preparing.worktree = InboxTaskWorktree(state: "creating", percent: 45)
+                        return preparing
+                    }(),
                     task("t-login", "login-redesign", webLogin, lastInteractedAt: ago(60 * 26), snoozedUntil: t + 3 * 3_600_000, tabs: [
                         InboxTab(id: "tab-8", type: .claudeChat, title: "Claude", status: .idle, since: ago(60 * 26)),
                     ]),
                 ]),
                 InboxProject(id: "p-infra", name: "infra", emoji: "🛠️", remote: true, streams: [infraMain], tasks: [
                     // Your turn: the agent finished after your last word.
-                    task("t-k8s", "k8s-upgrade", infraMain, lastInteractedAt: ago(90), eventAt: ago(15), unread: true, tabs: [
-                        InboxTab(id: "tab-9", type: .claude, title: "Claude Code", status: .idle, since: ago(15), topic: "Done: upgraded the staging cluster to 1.31"),
-                        InboxTab(id: "tab-10", type: .terminal, title: "ssh prod-1", status: .working, since: ago(15), activity: "kubectl rollout"),
-                    ]),
+                    // Its agent marked it finished (§4.4).
+                    {
+                        var done = task("t-k8s", "k8s-upgrade", infraMain, lastInteractedAt: ago(90), eventAt: ago(15), unread: true, tabs: [
+                            InboxTab(id: "tab-9", type: .claude, title: "Claude Code", status: .idle, since: ago(15), topic: "Done: upgraded the staging cluster to 1.31"),
+                            InboxTab(id: "tab-10", type: .terminal, title: "ssh prod-1", status: .working, since: ago(15), activity: "kubectl rollout"),
+                        ])
+                        done.finished = InboxTaskFinished(at: ago(15), summary: "Staging cluster upgraded to 1.31, all pods healthy")
+                        return done
+                    }(),
                     task("t-tail", "Terminal", infraMain, lastInteractedAt: ago(50), tabs: [
                         InboxTab(id: "tab-12", type: .terminal, title: "tail -f api.log", status: .working, since: ago(50)),
                     ]),
@@ -1812,6 +1917,12 @@ public enum MockInbox {
                 InboxPin(projectId: "p-web", streamId: webMain.id, taskId: "t-charts"),
                 InboxPin(projectId: "p-api", streamId: api050.id),
                 InboxPin(projectId: "p-infra"),
+            ],
+            // Inbox folders (§8.35): one with a task that needs you, one folded
+            // on the desktop, holding a task of its server (studio-mini's) too.
+            folders: [
+                InboxFolder(id: "f-release", name: "Release 0.5", taskIds: ["t-auth", "t-rate", "t-k8s"]),
+                InboxFolder(id: "f-later", name: "Later", taskIds: ["t-docs", "t-bench"], collapsed: true),
             ],
             // Plan limits per Claude account (§4.4 `limits`): the work account is
             // close to its 5-hour limit.
@@ -1833,12 +1944,23 @@ public enum MockInbox {
             agents: [
                 InboxAgent(agent: "codex", modes: [
                     .init(value: "read-only", label: "Read only"), .init(value: "ask", label: "Ask"),
-                    .init(value: "auto", label: "Auto"), .init(value: "full-access", label: "Full access"),
-                ]),
+                    .init(value: "auto", label: "Auto"),
+                    .init(value: "ask-review", label: "Ask with reviewer"),
+                    .init(value: "full-access", label: "Full access"),
+                ], models: [
+                    .init(value: "gpt-6.3-astra", label: "GPT-6.3-Astra", description: "Our most capable and intuitive model."),
+                    .init(value: "gpt-6.2-sol", label: "GPT-6.2-Sol", description: "Fast, go-to model for coding and everyday work."),
+                    .init(value: "gpt-6-luna", label: "GPT-6-Luna", description: "Fast and affordable model for easier tasks."),
+                ], defaultModel: "GPT-6.3-Astra"),
                 InboxAgent(agent: "claude", modes: [
                     .init(value: "default", label: "Ask"), .init(value: "acceptEdits", label: "Accept edits"),
                     .init(value: "plan", label: "Plan"), .init(value: "auto", label: "Auto"),
                     .init(value: "bypassPermissions", label: "Bypass"),
+                ], models: [
+                    .init(value: "opus", label: "Opus 5.6", description: "For complex work and everyday tasks"),
+                    .init(value: "fable", label: "Fable 5.2", description: "For your toughest challenges"),
+                    .init(value: "sonnet", label: "Sonnet 5.6", description: "Most efficient for simpler tasks"),
+                    .init(value: "haiku", label: "Haiku 5.5", description: "Fastest for quick answers"),
                 ]),
                 InboxAgent(agent: "pi"),
             ],

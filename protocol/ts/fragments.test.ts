@@ -183,6 +183,11 @@ describe('chat parsers', () => {
     expect(() => parseTaskNewParams({ projectId: 'p1', prompt: 'Go', agent: 'gpt' })).toThrow(ProtocolError)
   })
 
+  it('parses task.new model (§8.4, task.model)', () => {
+    expect(parseTaskNewParams({ projectId: 'p1', prompt: 'Go', agent: 'codex', model: 'gpt-6.3-astra' })).toEqual({ projectId: 'p1', prompt: 'Go', agent: 'codex', model: 'gpt-6.3-astra' })
+    expect(() => parseTaskNewParams({ projectId: 'p1', prompt: 'Go', model: ' ' })).toThrow(ProtocolError)
+  })
+
   it('parses task.new images (§8.4) within their caps', () => {
     const png = { mediaType: 'image/png', data: 'iVBO' }
     expect(parseTaskNewParams({ projectId: 'p1', prompt: 'Go', images: [png] })).toEqual({ projectId: 'p1', prompt: 'Go', images: [png] })

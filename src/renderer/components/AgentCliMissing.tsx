@@ -4,6 +4,7 @@ import { AGENT_INSTALLERS, agentCliCommand, agentInstallScript } from '../../sha
 import { useApp } from '../context/AppContext'
 import { serverName, useServersState } from '../serversState'
 import { noteAgentInstall, refreshServerAgentClis, type ServerAgentClis } from '../agentClis'
+import { openBench } from './desk/benchState'
 import { setPendingRun } from './terminalStartup'
 
 interface Props {
@@ -34,7 +35,7 @@ export default function AgentCliMissing({ serverId, agent, entry, projectId, tas
   const label = AI_TAB_META[agent].label
   const command = agentCliCommand(agent)
   const install = entry.installs[agent]
-  const running = install?.state === 'running'
+  const busy = install?.state === 'starting' || install?.state === 'running'
   const checking = entry.checking
 
   const startInstall = (): void => {
@@ -42,10 +43,16 @@ export default function AgentCliMissing({ serverId, agent, entry, projectId, tas
     if (!tab) return
     setPendingRun(tab.id, agentInstallScript(agent))
     noteAgentInstall(serverId, agent, { tabId: tab.id, projectId, taskId })
+    // TerminalTab only launches its PTY once the pane is visible.
+    openBench(taskId, 'panes')
   }
 
   let detail: React.ReactNode
-  if (running) {
+  if (install?.state === 'starting') {
+    detail = <>Starting the installer in the Install {label} tab…</>
+  } else if (install?.state === 'failed') {
+    detail = <span className="text-danger">{install.error}</span>
+  } else if (install?.state === 'running') {
     detail = <>The installer is running in the <span className="text-text">Install {label}</span> tab. This tab starts {label} when it is done.</>
   } else if (install?.state === 'exited' && install.exitCode !== 0) {
     detail = <span className="text-danger">The installer failed with exit code {install.exitCode}. Its tab shows why.</span>
@@ -62,7 +69,7 @@ export default function AgentCliMissing({ serverId, agent, entry, projectId, tas
         <div className="text-sm text-text-muted leading-relaxed">{detail}</div>
         {entry.error && <div className="text-sm text-danger">{entry.error}</div>}
         <div className="flex items-center gap-2">
-          <button type="button" className={primaryCls} disabled={running} onClick={startInstall}>
+          <button type="button" className={primaryCls} disabled={busy} onClick={startInstall}>
             {install ? 'Install again' : 'Install'}
           </button>
           <button

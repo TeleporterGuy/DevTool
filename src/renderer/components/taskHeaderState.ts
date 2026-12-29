@@ -1,6 +1,7 @@
 import { AI_TAB_META, CHAT_TAB_LABEL, isAgentTabType, isChatTabType } from '../../shared/types'
 import type { AiTabType, Tab, TabStatusValue, Task } from '../../shared/types'
 import { resolveMainTabId, taskTabs } from '../../shared/streams'
+import { finishedMark } from '../../shared/inbox-state'
 import { waitingLine } from '../../shared/delegation'
 import { formatWaitTime, isSnoozed, isYourTurn, taskStatus, taskStatusSince } from './inbox'
 
@@ -20,7 +21,7 @@ export function taskAgentLabel(task: Task): string | null {
   return main?.type === 'terminal' ? 'Terminal' : null
 }
 
-export type TaskChipTone = 'attention' | 'working' | 'turn' | 'quiet'
+export type TaskChipTone = 'attention' | 'working' | 'turn' | 'finished' | 'quiet'
 
 export interface TaskChip {
   label: string
@@ -31,7 +32,7 @@ export interface TaskChip {
  * The header's status chip, in the Inbox's order: Needs you (with how long it has
  * waited), a stopped landing (Conflicts / Blocked), Working (Fixing conflicts
  * while the agent resolves a landing's), a running landing, then Snoozed,
- * then Your turn; nothing for a quiet task.
+ * then Finished (its agent said so), then Your turn; nothing for a quiet task.
  */
 export function taskStatusChip(
   task: Task,
@@ -56,6 +57,7 @@ export function taskStatusChip(
   if (task.draft) return { label: 'Draft', tone: 'quiet' }
   if (task.queued) return { label: 'Queued', tone: 'quiet' }
   if (isSnoozed(task, now)) return { label: 'Snoozed', tone: 'quiet' }
+  if (finishedMark(task, status)) return { label: 'Finished', tone: 'finished' }
   if (isYourTurn(task, status)) return { label: 'Your turn', tone: 'turn' }
   return null
 }

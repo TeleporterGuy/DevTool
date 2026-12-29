@@ -1,8 +1,8 @@
-import type { SshConfig, WorkspaceCreateRequest, WorkspaceCreateResult, WorkspaceDeleteRequest, WorkspaceDeleteResult, WorkspaceRestoreRequest, WorkspaceRestoreResult, WorkspaceTarget } from '../../shared/types'
+import type { SshConfig, WorkspaceCreateProgress, WorkspaceCreateRequest, WorkspaceCreateResult, WorkspaceDeleteRequest, WorkspaceDeleteResult, WorkspaceRestoreRequest, WorkspaceRestoreResult, WorkspaceTarget } from '../../shared/types'
 import type { RemoteWorkspaceManager } from '../remote-workspace-manager'
-import type { WorkspaceManager } from '../workspace-manager'
+import type { WorkspaceManager, WorktreeAddOptions } from '../workspace-manager'
 import type { IpcRegistrar } from './registrar'
-import { workspaceCreateRequest, workspaceDeleteRequest, workspaceListBranchesRequest, workspaceRestoreRequest } from './schemas'
+import { workspaceCreateCancelRequest, workspaceCreateRequest, workspaceDeleteRequest, workspaceListBranchesRequest, workspaceRestoreRequest } from './schemas'
 
 export interface WorkspaceDeps {
   workspaceManager: WorkspaceManager
@@ -11,6 +11,8 @@ export interface WorkspaceDeps {
   socketPath: (projectId: string) => string
   /** Shared with main's own callers (a phone's new task cleanup). */
   deleteWorkspace: (request: WorkspaceDeleteRequest) => Promise<WorkspaceDeleteResult>
+  /** To the window that asked. */
+  send: (clientId: string, channel: string, ...args: unknown[]) => void
 }
 
 /**
@@ -26,7 +28,28 @@ export interface WorkspaceDeps {
 export function registerWorkspaceHandlers(ipc: IpcRegistrar, deps: WorkspaceDeps): void {
   ipc.handle('workspace-list-branches', [workspaceListBranchesRequest], (_event, request) => listWorkspaceBranches(deps, request))
 
-  ipc.handle('workspace-create', [workspaceCreateRequest], (_event, request) => createWorkspace(deps, request))
+  /** Running creates a window can cancel, by its request id. */
+  const creating = new Map<string, AbortController>()
+  ipc.handle('workspace-create', [workspaceCreateRequest], async (ctx, request) => {
+    const { requestId } = request
+    if (!requestId) return createWorkspace(deps, request)
+    const abort = new AbortController()
+    creating.set(requestId, abort)
+    const progress = (update: WorkspaceCreateProgress): void => deps.send(ctx.clientId, 'workspace-create-progress', requestId, update)
+    try {
+      return await createWorkspace(deps, request, {
+        signal: abort.signal,
+        onProgress: (percent) => progress({ step: 'files', percent }),
+        onSetupStart: () => progress({ step: 'setup' })
+      })
+    } finally {
+      creating.delete(requestId)
+    }
+  })
+
+  ipc.handle('workspace-create-cancel', [workspaceCreateCancelRequest], (_event, { requestId }) => {
+    creating.get(requestId)?.abort()
+  })
 
   ipc.handle('workspace-delete', [workspaceDeleteRequest], (_event, request) => deps.deleteWorkspace(request))
 
@@ -54,7 +77,11 @@ export async function listWorkspaceBranches(deps: WorkspaceGit, request: Workspa
  * (`.devtool/worktree.json`); when that fails or its commands await approval
  * the worktree is still returned, with `setupError`/`setupPending`.
  */
-export async function createWorkspace(deps: WorkspaceGit, request: WorkspaceCreateRequest): Promise<WorkspaceCreateResult> {
+export async function createWorkspace(
+  deps: WorkspaceGit,
+  request: WorkspaceCreateRequest,
+  watch: WorktreeAddOptions & { onSetupStart?: () => void } = {}
+): Promise<WorkspaceCreateResult> {
   const { projectId, sshConfig } = request
   if (sshConfig && projectId) {
     await deps.ensureSshConnected(projectId, sshConfig)
@@ -66,7 +93,7 @@ export async function createWorkspace(deps: WorkspaceGit, request: WorkspaceCrea
     return { ...result, baseBranch: request.baseBranch }
   }
   const { worktreePath, branchName, relativeProjectPath, setup } =
-    await deps.workspaceManager.create(request.projectDir, request.name, request.baseBranch)
+    await deps.workspaceManager.create(request.projectDir, request.name, request.baseBranch, watch)
   return {
     worktreePath, branchName, relativeProjectPath, baseBranch: request.baseBranch,
     ...(setup.status === 'failed' ? { setupError: setup.error } : {}),

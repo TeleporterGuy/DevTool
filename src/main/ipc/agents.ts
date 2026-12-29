@@ -228,6 +228,10 @@ export function registerAgentHandlers(ipc: IpcRegistrar, deps: AgentDeps): void 
   ipc.handle('chat-send', [safeId, str, chatImages, chatSendMode], (_event, tabId, text, images, mode) =>
     deps.chatManager().send(tabId, text, images ?? [], mode))
   ipc.handle('chat-queue', [safeId, chatQueueOp], (_event, tabId, op) => deps.chatManager().queueOp(tabId, op))
+  ipc.handle('chat-review-masked', [safeId, str, v.string({ nonEmpty: true, max: 20_000 })], (ctx, tabId, itemId, command) =>
+    deps.chatManager().reviewMasked(ctx.clientId, tabId, itemId, command))
+  ipc.handle('chat-run-reviewed', [safeId, safeId], (ctx, tabId, token) =>
+    deps.chatManager().runReviewed(ctx.clientId, tabId, token))
   ipc.handle('chat-bash', [safeId, v.string({ nonEmpty: true, max: 20_000 })], (_event, tabId, command) =>
     deps.chatManager().runBash(tabId, command))
   ipc.handle('chat-login', [safeId, v.literal('claudeai', 'console', 'sso', 'chatgpt', 'device')], (_event, tabId, method) =>

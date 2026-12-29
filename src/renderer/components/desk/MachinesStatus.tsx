@@ -5,7 +5,7 @@ import { cpuTone, formatCpu, formatMem, LOCAL_USAGE_HOST, memTone, type HostUsag
 import type { Project, Task } from '../../../shared/types'
 import { paletteEvents } from '../../palette/paletteEvents'
 import { taskUsage, useTaskUsageSnapshot } from '../../taskUsage'
-import { USAGE_TONE_CLS } from './TaskUsagePills'
+import { USAGE_TONE_CLS } from './TaskUsageChart'
 import { hostAlert, machinesLabel, type StatusHost, type StatusTone } from './statusBar'
 
 const BUTTON = 'flex items-center gap-1.5 h-full px-2.5 border-r-[0.5px] border-hair text-xs text-text-muted whitespace-nowrap min-w-0 bg-transparent border-y-0 border-l-0 cursor-pointer hover:text-text hover:bg-sel transition-colors duration-(--motion-fast) tabular-nums'

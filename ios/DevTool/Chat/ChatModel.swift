@@ -9,7 +9,7 @@ import UIKit
 /// the composer and prompt actions. One per `ChatScreen`.
 ///
 /// It also keeps the chat's last transcript in the chat cache (§8.3), and
-/// shows that read-only when the first open finds the desktop unreachable.
+/// shows it read-only while waiting for a slow or unreachable desktop.
 @MainActor
 @Observable
 final class ChatModel {
@@ -56,7 +56,7 @@ final class ChatModel {
     /// Where the model gets its connection, cached transcript and answer authorization.
     struct Dependencies {
         var connection: @MainActor () -> (any DesktopConnection)?
-        var loadCache: @MainActor () -> CachedChat? = { nil }
+        var loadCache: @MainActor () async -> CachedChat? = { nil }
         var saveCache: @MainActor (ChatView) -> Void = { _ in }
         /// "Require Face ID for approvals" (§8.3).
         var authorizeAnswer: @MainActor () async -> AuthOutcome = { .success }
@@ -67,6 +67,7 @@ final class ChatModel {
 
     @ObservationIgnored private let dependencies: Dependencies
     @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var retryOpen: Task<Void, Never>?
     @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     /// Events that arrive while `chat.open` is in flight.
@@ -113,6 +114,19 @@ final class ChatModel {
         runs += 1
         let run = runs
         listener?.cancel()
+        // Give fast opens a chance to finish without flashing stale content.
+        // Never delay the network request or replace a live result with disk data.
+        let preview = Task { [weak self] in
+            guard (try? await Task.sleep(for: .milliseconds(120))) != nil,
+                  let self, self.runs == run, self.state == nil,
+                  let cached = await self.dependencies.loadCache(),
+                  self.runs == run, self.state == nil, !Task.isCancelled,
+                  self.phase == .loading || self.phase == .waiting else { return }
+            self.showingCache = true
+            self.cachedAt = cached.savedAt
+            self.state = ChatState(view: cached.view, seq: -1)
+        }
+        defer { preview.cancel() }
         let stream = await connection.chatEvents()
         guard run == runs else { return }
         let listener = Task { [weak self] in
@@ -135,6 +149,7 @@ final class ChatModel {
     /// Stops listening and tells the desktop the chat is closed.
     func stop() {
         guard let listener else { return }
+        retryOpen?.cancel()
         listener.cancel()
         self.listener = nil
         saveNow()
@@ -152,6 +167,8 @@ final class ChatModel {
             reopen = true
             return
         }
+        retryOpen?.cancel()
+        retryOpen = nil
         opening = true
         defer { opening = false }
         repeat {
@@ -180,17 +197,22 @@ final class ChatModel {
             showingCache = false
             cachedAt = nil
             phase = .ready
-            saveNow()
+            // Let SwiftUI present the result before serializing the transcript.
+            scheduleSave()
         } catch let error as DesktopConnectionError {
             if reopen { return }
             switch error {
             case .desktopOffline, .notConnected, .connectionLost, .timeout:
-                if state == nil, let cached = dependencies.loadCache() {
-                    state = ChatState(view: cached.view, seq: -1)
-                    showingCache = true
-                    cachedAt = cached.savedAt
-                }
                 phase = state == nil || showingCache ? .waiting : .ready
+                // A request timeout can leave the session healthy. In that case
+                // there won't be a sessionStarted event to restore our subscription.
+                if error == .timeout, listener != nil {
+                    retryOpen = Task { [weak self] in
+                        guard (try? await Task.sleep(for: .seconds(2))) != nil else { return }
+                        self?.retryOpen = nil
+                        await self?.open()
+                    }
+                }
             case .remote(let code, _) where code == AppErrorCode.notFound:
                 phase = .failed("This chat isn't available any more. It may have been closed on the desktop.")
             default:
@@ -242,7 +264,7 @@ final class ChatModel {
         }
     }
 
-    /// Writes the live transcript to the cache now (open, close, session
+    /// Writes the live transcript to the cache now (close, session
     /// lost, app backgrounded). A cached one isn't written back.
     func saveNow() {
         saveTask?.cancel()

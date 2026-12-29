@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { emptyArchive, type ProjectArchive } from '../src/shared/archive'
 import { queuedLine, queuedTasksToStart } from '../src/shared/queued-tasks'
-import { afterCycle, afterTask, markAfters, resolveAfter, taskPlans } from '../src/shared/task-plan'
+import { taskForOtherProject, taskProjectMoveBlocker } from '../src/shared/task-project-move'
+import { afterCycle, afterTask, markAfters, planMoveBlocker, resolveAfter, taskPlans } from '../src/shared/task-plan'
 import { automaticReview, normalizeReview, projectReview, reviewOf, reviewersText } from '../src/shared/review'
-import { findTaskInProject, singlePane } from '../src/shared/streams'
+import { findTaskInProject, singlePane, taskMoveBlocker } from '../src/shared/streams'
 import { createMainStream, type Project, type Task } from '../src/shared/types'
 
 function task(id: string, extra: Partial<Task> = {}): Task {
@@ -79,10 +80,40 @@ describe('starting after other tasks', () => {
     const p = project(task('a'), queued('b', ['a']), queued('c', ['b']))
     expect(afterCycle(p, 'b', 'c')).toBe(true)
     expect(afterCycle(p, 'c', 'a')).toBe(false)
-    expect(resolveAfter(p, ['c'], () => emptyArchive(), 'b')).toMatchObject({ ok: false })
-    expect(resolveAfter(p, ['nope'], () => emptyArchive())).toMatchObject({ ok: false })
-    expect(resolveAfter(p, ['z'], () => archive(task('z', { closedUnlanded: true })))).toMatchObject({ ok: false })
-    expect(resolveAfter(p, ['z', 'c'], () => archive(task('z')))).toEqual({ ok: true, after: [{ taskId: 'z', name: 'z', state: 'landed' }, { taskId: 'c', name: 'c' }] })
+    expect(resolveAfter(p, ['c'], () => emptyArchive(), 'stream:main-p', 'b')).toMatchObject({ ok: false })
+    expect(resolveAfter(p, ['nope'], () => emptyArchive(), 'stream:main-p')).toMatchObject({ ok: false })
+    expect(resolveAfter(p, ['z'], () => archive(task('z', { closedUnlanded: true })), 'stream:main-p')).toMatchObject({ ok: false })
+    expect(resolveAfter(p, ['z', 'c'], () => archive(task('z')), 'stream:main-p')).toEqual({ ok: true, after: [{ taskId: 'z', name: 'z', state: 'landed' }, { taskId: 'c', name: 'c' }] })
+  })
+})
+
+describe('where the steps land', () => {
+  const child = { delegatedFrom: { taskId: 'boss', name: 'Boss', parentBranch: 'main--boss' } }
+
+  it('only takes tasks that land where the new one starts from', () => {
+    const p = project(task('boss'), task('sibling', child), task('loose'))
+    const into = (ids: string[], target: string) => resolveAfter(p, ids, () => archive(task('done', { ...child, landedCommits: ['c'] })), target).ok
+    expect(into(['sibling', 'done'], 'branch:main--boss')).toBe(true)
+    expect(into(['loose'], 'branch:main--boss')).toBe(false)
+    expect(into(['sibling'], 'stream:main-p')).toBe(false)
+    expect(into(['done'], 'stream:main-p')).toBe(false)
+    expect(into(['loose', 'boss'], 'stream:main-p')).toBe(true)
+  })
+
+  it('keeps a task a step waits for, and the waiting step, where they are', () => {
+    const p = project(task('a'), queued('b', ['a']))
+    const other = { id: 's2', name: '2', tasks: [] }
+    for (const id of ['a', 'b']) {
+      const t = findTaskInProject(p, id)!
+      expect(taskProjectMoveBlocker(p, t)).toBeTruthy()
+      expect(taskMoveBlocker(t, p.streams[0], other)).toBe(planMoveBlocker(p, t))
+    }
+    const landed = project(task('a'), queued('b', ['a'], { after: [{ taskId: 'a', name: 'a', state: 'landed' }] }))
+    expect(planMoveBlocker(landed, findTaskInProject(landed, 'a')!)).toBeNull()
+  })
+
+  it('drops the plan of a task that goes to another project', () => {
+    expect(taskForOtherProject(task('b', { after: [{ taskId: 'a', name: 'a', state: 'landed' }], closedUnlanded: true }))).toEqual(task('b'))
   })
 })
 

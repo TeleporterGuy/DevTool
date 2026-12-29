@@ -19,8 +19,8 @@ export function takePendingCommand(tabId: string): string | undefined {
 /**
  * A terminal tab that runs one script instead of a login shell (an agent's
  * installer on a DevTool server): `/bin/sh -c <script>` on the tab's host, so
- * the tab ends, with its exit code, when the script does. Taken by the tab's
- * first successful spawn; a later attach (another window, a reload) finds the
+ * the tab ends, with its exit code, when the script does. Cleared after the first
+ * spawn attempt or when the tab closes; a later attach (another window, a reload) finds the
  * same process, or, once it is gone, a plain shell.
  */
 const pendingRuns = new Map<string, string>()

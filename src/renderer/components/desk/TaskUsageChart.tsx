@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react'
 import type { Task } from '../../../shared/types'
 import { cpuTone, formatCpu, formatMem, LOCAL_USAGE_HOST, memTone, type HostUsage, type ProcessUsage, type UsageTone } from '../../../shared/task-usage'
 import { HISTORY_STEP_MS, taskUsage, taskUsageSeries, useTaskUsageSnapshot } from '../../taskUsage'
-import { menuCls } from '../ui'
 
 export const USAGE_TONE_CLS: Record<UsageTone, string> = {
   quiet: 'text-text-muted bg-border',
@@ -12,48 +11,14 @@ export const USAGE_TONE_CLS: Record<UsageTone, string> = {
 
 const TONE_TEXT: Record<UsageTone, string> = { quiet: 'text-text-muted', warm: 'text-warn', hot: 'text-danger' }
 
-const PILL = 'font-mono text-[10.5px] leading-[15px] px-1 rounded tabular-nums whitespace-nowrap'
-
 /**
- * A desk row's CPU and memory, each shown only once it is worth noticing (half a
- * core, 1 GB), amber then red as it climbs. Nothing on a quiet task. Hovering
- * shows the last two minutes of both.
+ * A task's CPU and memory over the last two minutes, on its row's hover card.
+ * Only once either is worth noticing (half a core, 1 GB): nothing on a quiet task.
  */
-export default function TaskUsagePills({ task }: { task: Task }): React.ReactElement | null {
-  const snapshot = useTaskUsageSnapshot()
-  const [hover, setHover] = useState<DOMRect | null>(null)
-  const found = taskUsage(snapshot, task)
-  if (!found) return null
-  const { usage, host } = found
-  const cpu = cpuTone(usage.cpu)
-  const mem = memTone(usage.rss)
-  if (!cpu && !mem) return null
-  const show = (e: React.SyntheticEvent<HTMLElement>): void => setHover(e.currentTarget.getBoundingClientRect())
-  return (
-    <>
-      <span
-        className="flex items-center gap-1"
-        // An empty title keeps the row's own tooltip from covering the chart.
-        title=""
-        tabIndex={0}
-        aria-label={usageSummary(usage, host)}
-        onMouseEnter={show}
-        onFocus={show}
-        onMouseLeave={() => setHover(null)}
-        onBlur={() => setHover(null)}
-        data-testid="desk-row-usage"
-      >
-        {cpu && <span className={`${PILL} ${USAGE_TONE_CLS[cpu]}`}>{formatCpu(usage.cpu)}</span>}
-        {mem && <span className={`${PILL} ${USAGE_TONE_CLS[mem]}`}>{formatMem(usage.rss)}</span>}
-      </span>
-      {hover && <UsageChart task={task} usage={usage} host={host} rect={hover} />}
-    </>
-  )
-}
-
-function usageSummary(usage: ProcessUsage, host: HostUsage): string {
-  const where = host.id === LOCAL_USAGE_HOST ? '' : ` on ${host.label}`
-  return `${formatCpu(usage.cpu)} CPU, ${formatMem(usage.rss)} memory, ${usage.procs === 1 ? '1 process' : `${usage.procs} processes`}${where}`
+export default function TaskUsageChart({ task }: { task: Task }): React.ReactElement | null {
+  const found = taskUsage(useTaskUsageSnapshot(), task)
+  if (!found || (!cpuTone(found.usage.cpu) && !memTone(found.usage.rss))) return null
+  return <UsageChart task={task} usage={found.usage} host={found.host} />
 }
 
 /** The clock, stepping with the samples while the chart is open. */
@@ -66,24 +31,14 @@ function useNow(): number {
   return now
 }
 
-/** The popover under the pills: fixed, so the row's clip doesn't cut it; right-aligned to them. */
-function UsageChart({ task, usage, host, rect }: { task: Task; usage: ProcessUsage; host: HostUsage; rect: DOMRect }): React.ReactElement {
+function UsageChart({ task, usage, host }: { task: Task; usage: ProcessUsage; host: HostUsage }): React.ReactElement {
   const now = useNow()
   const series = taskUsageSeries(task, now)
   const peakCpu = Math.max(...series.cpu)
   const peakRss = Math.max(...series.rss)
-  const below = rect.bottom + 230 < window.innerHeight
   return (
-    <div
-      role="tooltip"
-      className={`fixed z-(--z-menu) pointer-events-none w-72 flex flex-col gap-3 px-3 py-2.5 text-xs tabular-nums ${menuCls}`}
-      style={{
-        right: Math.max(8, window.innerWidth - rect.right),
-        ...(below ? { top: rect.bottom + 6 } : { bottom: window.innerHeight - rect.top + 6 })
-      }}
-      data-testid="desk-row-usage-chart"
-    >
-      <div className="flex items-baseline justify-between gap-3 text-text-muted">
+    <div className="flex flex-col gap-3 pt-2 border-t-[0.5px] border-hair tabular-nums" data-testid="desk-row-usage">
+      <div className="flex items-baseline justify-between gap-3 text-text-subtle">
         <span>Last 2 minutes{host.id === LOCAL_USAGE_HOST ? '' : ` · ${host.label}`}</span>
         <span>{usage.procs === 1 ? '1 process' : `${usage.procs} processes`}</span>
       </div>

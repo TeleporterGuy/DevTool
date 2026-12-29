@@ -221,6 +221,10 @@ public enum DesktopFeature {
     public static let chatImageUser = "chat.image.user"
     /// The desktop answers `pin.set` (§8.10).
     public static let pin = "pin"
+    /// The desktop's inbox carries `folders`, and it answers `folder.update` (§8.35).
+    public static let folders = "folders"
+    /// The desktop answers `task.titles` and `task.rename` (§8.36).
+    public static let taskTitles = "task.titles"
     /// The desktop answers `task.triage` and sends the triage fields (§8.11, §4.4).
     public static let taskTriage = "task.triage"
     /// The desktop answers `stream.new` (§8.12).
@@ -241,6 +245,8 @@ public enum DesktopFeature {
     public static let taskFolder = "task.folder"
     /// The desktop's `task.new` takes `agent`, and its inbox lists `agents` (§8.4, §4.4).
     public static let taskAgent = "task.agent"
+    /// The desktop's `task.new` takes `model`, and its `agents` list `models` (§8.4, §4.4).
+    public static let taskModel = "task.model"
     /// The desktop answers `queue.update` and `queue.run`, and sends `queue` (§8.16, §4.4).
     public static let queue = "queue"
     /// The desktop answers `schedule.update` and `schedule.run`, and sends `schedules` (§8.25, §4.4).
@@ -285,6 +291,8 @@ public enum DesktopFeature {
     public static let taskChildren = "task.children"
     /// Tasks carry `draft`, and the desktop answers `task.draft.start` (§8.31).
     public static let taskDraft = "task.draft"
+    /// Tasks carry `worktree`, and the desktop answers `task.worktree.cancel` (§8.37).
+    public static let taskWorktree = "task.worktree"
     /// The host answers `project.secrets.*`: a project's secrets, write-only (§8.32).
     public static let projectSecrets = "project.secrets"
     /// The inbox carries `secrets` (open secret prompts) and the host answers
@@ -396,6 +404,7 @@ extension Inbox {
             generatedAt: try o.int("generatedAt"),
             projects: try o.array("projects").map { (v) throws(ProtocolError) in try parseProject(v) },
             pinned: o.isUnset("pinned") ? [] : try o.array("pinned").map { (v) throws(ProtocolError) in try parsePin(v) },
+            folders: o.isUnset("folders") ? [] : try o.array("folders").map { (v) throws(ProtocolError) in try parseFolder(v) },
             // A malformed account is dropped, not the inbox.
             limits: o.isUnset("limits") ? nil : (try? o.array("limits"))?.compactMap { try? parsePlanLimit($0) },
             codexLimits: o.isUnset("codexLimits") ? nil : (try? o.array("codexLimits"))?.compactMap { try? parsePlanLimit($0) },
@@ -404,6 +413,17 @@ extension Inbox {
             moves: o.isUnset("moves") ? [] : try o.array("moves").map { (v) throws(ProtocolError) in try parseMove(v) },
             secrets: o.isUnset("secrets") ? [] : try o.array("secrets").map { (v) throws(ProtocolError) in try parseSecretRequest(v) }
         )
+    }
+
+    /// A folder of the Inbox (§8.35).
+    private static func parseFolder(_ value: JSONValue) throws(ProtocolError) -> InboxFolder {
+        let o = try Fields(value, "folder")
+        var taskIds: [String] = []
+        for id in try o.array("taskIds") {
+            guard let id = id.stringValue else { throw ProtocolError("taskIds must be strings") }
+            taskIds.append(id)
+        }
+        return InboxFolder(id: try o.str("id"), name: try o.str("name"), taskIds: taskIds, collapsed: o.flag("collapsed"))
     }
 
     /// One of New task's agents (§4.4 `agents`); nil for one this build doesn't know.
@@ -417,7 +437,9 @@ extension Inbox {
             let mode = InboxAgent.Mode(value: try m.str("value"), label: try m.str("label"))
             if known.contains(mode.value) { modes.append(mode) }
         }
-        return InboxAgent(agent: agent, modes: modes)
+        // A model list this build can't read leaves the agent without one.
+        let models = o.isUnset("models") ? [] : ((try? o.array("models")) ?? []).compactMap { try? ChatModelOption.parse($0) }
+        return InboxAgent(agent: agent, modes: modes, models: models, defaultModel: (try? o.optStr("defaultModel")) ?? nil)
     }
 
     /// An open secret prompt (§8.32); an unknown `kind` reads as a value prompt.
@@ -564,7 +586,23 @@ extension Inbox {
             diff: o.isUnset("diff") ? nil : try? parseDiff(o["diff"]),
             scheduled: try optStr(o, "scheduled"),
             draft: o.isUnset("draft") ? nil : try parseDraft(o["draft"]),
+            finished: o.isUnset("finished") ? nil : try parseFinished(o["finished"]),
+            worktree: o.isUnset("worktree") ? nil : try parseWorktree(o["worktree"]),
             tabs: tabs
+        )
+    }
+
+    private static func parseFinished(_ value: JSONValue?) throws(ProtocolError) -> InboxTaskFinished {
+        let o = try Fields(value, "finished")
+        return InboxTaskFinished(at: try o.int("at"), summary: try optStr(o, "summary"))
+    }
+
+    /// §8.37: an unknown state is kept as it is.
+    private static func parseWorktree(_ value: JSONValue?) throws(ProtocolError) -> InboxTaskWorktree {
+        let o = try Fields(value, "worktree")
+        return InboxTaskWorktree(
+            state: try o.str("state"), percent: try optInt(o, "percent").map { Int($0) },
+            cancelling: o["cancelling"] == .bool(true), error: try optStr(o, "error")
         )
     }
 
@@ -604,15 +642,27 @@ extension Inbox {
             "projects": .array(projects.map(\.json)),
         ]
         if !pinned.isEmpty { o["pinned"] = .array(pinned.map(\.json)) }
+        if !folders.isEmpty { o["folders"] = .array(folders.map(\.json)) }
         if let limits, !limits.isEmpty { o["limits"] = .array(limits.map(\.json)) }
         if let codexLimits, !codexLimits.isEmpty { o["codexLimits"] = .array(codexLimits.map(\.json)) }
         if !agents.isEmpty {
             o["agents"] = .array(agents.map { agent in
-                .object(["agent": .string(agent.agent), "modes": .array(agent.modes.map { .object(["value": .string($0.value), "label": .string($0.label)]) })])
+                var fields: JSONObject = ["agent": .string(agent.agent), "modes": .array(agent.modes.map { .object(["value": .string($0.value), "label": .string($0.label)]) })]
+                if !agent.models.isEmpty { fields["models"] = .array(agent.models.map(\.json)) }
+                if let defaultModel = agent.defaultModel { fields["defaultModel"] = .string(defaultModel) }
+                return .object(fields)
             })
         }
         if !moves.isEmpty { o["moves"] = .array(moves.map(\.json)) }
         if !secrets.isEmpty { o["secrets"] = .array(secrets.map(\.json)) }
+        return .object(o)
+    }
+}
+
+extension InboxFolder {
+    var json: JSONValue {
+        var o: JSONObject = ["id": .string(id), "name": .string(name), "taskIds": .array(taskIds.map(JSONValue.string))]
+        if collapsed { o["collapsed"] = true }
         return .object(o)
     }
 }
@@ -719,6 +769,11 @@ extension InboxTask {
         if let landing { o["landing"] = landing.json }
         if let diff { o["diff"] = .object(["added": .int(Int64(diff.added)), "deleted": .int(Int64(diff.deleted))]) }
         if let scheduled { o["scheduled"] = .string(scheduled) }
+        if let finished {
+            var f: JSONObject = ["at": .int(finished.at)]
+            if let summary = finished.summary { f["summary"] = .string(summary) }
+            o["finished"] = .object(f)
+        }
         if let draft {
             var d: JSONObject = ["prompt": .string(draft.prompt), "agent": .string(draft.agent)]
             if let model = draft.model { d["model"] = .string(model) }
@@ -726,6 +781,13 @@ extension InboxTask {
             if let proposedBy = draft.proposedBy { d["proposedBy"] = .string(proposedBy) }
             d["at"] = .int(draft.at)
             o["draft"] = .object(d)
+        }
+        if let worktree {
+            var w: JSONObject = ["state": .string(worktree.rawState)]
+            if let percent = worktree.percent { w["percent"] = .int(Int64(percent)) }
+            if worktree.cancelling { w["cancelling"] = .bool(true) }
+            if let error = worktree.error { w["error"] = .string(error) }
+            o["worktree"] = .object(w)
         }
         o["tabs"] = .array(tabs.map(\.json))
         return .object(o)

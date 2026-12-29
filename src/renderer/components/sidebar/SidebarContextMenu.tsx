@@ -16,6 +16,10 @@ import {
   MoveToStreamItems, ProjectMenuItems, StreamMenuHeader, StreamMenuItems, SubmenuBack, SubmenuButton
 } from '../menus/EntityMenus'
 import { revealFolder } from '../menus/projectMenuRules'
+import { taskAgentTab } from '../taskHeaderState'
+import { taskMoveTargets } from '../../../shared/task-project-move'
+import { openEntityDialog } from '../../entityActions'
+import { openTaskTitles } from '../../taskTitles'
 import { TaskRunMenuItems } from '../StreamRunControls'
 
 export {
@@ -27,7 +31,7 @@ export type SidebarContextMenuState = {
   x: number; y: number; type: 'project' | 'stream' | 'task'; projectId: string; streamId?: string; taskId?: string
 }
 
-/** A task menu's other pages: its stream's menu, its project's, and the streams it can move to. */
+/** A task menu's other pages: its stream's menu, its project's and the streams it can move to. */
 type TaskMenuPage = 'main' | 'stream' | 'project' | 'move'
 
 /**
@@ -253,6 +257,18 @@ export default function SidebarContextMenu({
           beginEdit(taskId, task.name, contextMenu.projectId, stream?.id)
           closeContextMenu()
         }}>Rename</button>
+        {taskAgentTab(task) && (
+          <button className={menuItemCls} onClick={() => {
+            openTaskTitles({ x: contextMenu.x, y: contextMenu.y, projectId: contextMenu.projectId, taskId })
+            closeContextMenu()
+          }}>New title…</button>
+        )}
+        {project && taskMoveTargets(project, projects).length > 0 && (
+          <button className={menuItemCls} onClick={() => {
+            openEntityDialog({ kind: 'move-task', projectId: project.id, taskId })
+            closeContextMenu()
+          }}>Move to project…</button>
+        )}
         <button className={menuItemCls} onClick={() => {
           togglePinnedItem(pinItem)
           closeContextMenu()

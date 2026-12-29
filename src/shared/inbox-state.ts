@@ -1,3 +1,4 @@
+import { autopilotActive, autopilotNeedsYou } from './autopilot'
 import { resolveMainTabId, taskTabs } from './streams'
 import { isAgentTabType } from './types'
 import type { Tab, Task, TabStatusValue, TaskInboxState, TaskLanding } from './types'
@@ -112,6 +113,16 @@ export function landingStatusLabel(landing: TaskLanding | undefined, streamName:
     case 'blocked':
       return files > 0 ? `${streamName} has local changes${inFiles}` : `can't land into ${streamName}`
   }
+}
+
+/**
+ * The agent's own "everything you asked for is finished" (`Task.finished`), or
+ * null while it doesn't show: an agent at work, a question, a stopped landing or
+ * an Autopilot run (going, or handed back) says more than the mark.
+ */
+export function finishedMark(task: Task, status: TabStatusValue): Task['finished'] | null {
+  if (!task.finished || task.draft || task.queued || task.landing || autopilotActive(task) || autopilotNeedsYou(task)) return null
+  return status === 'working' || status === 'attention' ? null : task.finished
 }
 
 /**

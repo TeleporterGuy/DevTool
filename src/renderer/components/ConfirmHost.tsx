@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { registerConfirmHost, type ConfirmRequest } from '../confirmAction'
 import Modal from './ui/Modal'
 
@@ -15,7 +16,9 @@ export default function ConfirmHost(): React.ReactElement | null {
     setQueue(q => q.slice(1))
   }
   const { request } = current
-  return (
+  // A body-level dialog can make the app root inert. Mount above it so the
+  // confirmation is reachable and receives Escape as the last dialog.
+  return createPortal(
     <Modal
       key={queue.length}
       title={request.title}
@@ -49,6 +52,6 @@ export default function ConfirmHost(): React.ReactElement | null {
       {request.message
         ? <p className="m-0 text-base text-text-muted whitespace-pre-line leading-relaxed [overflow-wrap:anywhere]" data-testid="confirm-message">{request.message}</p>
         : <span className="sr-only">Confirm</span>}
-    </Modal>
+    </Modal>, document.body
   )
 }
