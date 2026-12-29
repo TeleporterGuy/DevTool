@@ -531,7 +531,7 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
     <div
       ref={rootRef}
       data-chat-tab={tabId}
-      className={compact ? 'absolute inset-x-0 bottom-0 max-h-[75%] flex-col drop-shadow-[0_8px_24px_rgba(0,0,0,0.22)]' : 'absolute inset-0 flex-col bg-bg'}
+      className={compact ? 'absolute inset-x-0 bottom-0 max-h-[75%] flex-col drop-shadow-[0_8px_24px_rgba(0,0,0,0.22)]' : 'absolute inset-0 pr-2 flex-col bg-bg'}
       style={{ display: visible ? 'flex' : 'none' }}
       data-compact={compact || undefined}
       onKeyDownCapture={() => noteAgentTabTyped(taskId, tabId)}
@@ -552,13 +552,15 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
           stickRef.current = true
           void window.api.chatRunReviewed(tabId, review.token).catch(reportError)
         }} />}
-      <div className="flex-1 min-h-0 relative" hidden={compact}>
+      {/* The list's 8px scrollbar sits in the tab's right padding, so the messages and the
+          composer center in the same width and their edges line up. */}
+      <div className="flex-1 min-h-0 relative -mr-2" hidden={compact}>
         <div className="absolute top-2 right-3 z-(--z-sticky) flex items-start gap-1.5">
           <ArtifactIndicator artifacts={artifacts} onOpen={openArtifact} onOpenExternal={openExternal} />
           <TaskIndicator tasks={tasks} onStop={stopTask} onBackground={backgroundTask} onJump={jumpToTool} canJump={canJump} />
           {find.open && <ChatFindBar find={find} />}
         </div>
-        <div ref={scrollRef} onScroll={onScroll} className="h-full overflow-y-auto relative">
+        <div ref={scrollRef} onScroll={onScroll} className="h-full overflow-y-auto [scrollbar-gutter:stable] relative">
           {/* Room for the pills so they never cover the first message. */}
           <div className={`max-w-[860px] mx-auto px-5 pb-3 ${hasPills ? 'pt-11' : 'pt-4'}`}>
             {empty ? (

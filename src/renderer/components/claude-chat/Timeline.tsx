@@ -652,7 +652,7 @@ function ProgressCard({ turnKey, turn, compacting, waiting, since, backgroundTas
     : onlyHooks ? `${agent} picks up anything they find`
     : background ? `${agent} picks it up when it finishes` : "Folds into the answer when it's done · esc to stop"
   return (
-    <div className="rounded-lg border-[0.5px] border-border bg-surface-2 px-3 py-2.5 text-sm" data-testid="progress-card" data-background={background || undefined} data-chat-item={`card:${turnKey}`}>
+    <div className="mt-1.5 rounded-lg border-[0.5px] border-border bg-surface-2 px-3 py-2.5 text-sm" data-testid="progress-card" data-background={background || undefined} data-chat-item={`card:${turnKey}`}>
       <div className="flex items-center gap-2" data-find-skip>
         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${waiting ? 'bg-status-attention' : background ? 'bg-text-muted' : 'bg-text-muted desk-pulse'}`} />
         <span className="text-text">{label}</span>

@@ -60,7 +60,7 @@ struct TaskScreen: View {
                         .safeAreaInset(edge: .top, spacing: 0) {
                             if task.landing != nil {
                                 TaskLandingBanner(ref: ref, task: task, onClosed: onClosed)
-                                    .padding(.horizontal, 12)
+                                    .padding(.horizontal, 16)
                                     .padding(.vertical, 8)
                                     .frame(maxWidth: 780)
                                     .frame(maxWidth: .infinity)

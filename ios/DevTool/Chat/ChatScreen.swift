@@ -392,7 +392,7 @@ struct ChatScreen: View {
                 if !model.showingCache, !findOpen, supportsTasks, let tasks = model.view?.status.tasks, !tasks.isEmpty {
                     ChatTasksPill(tasks: tasks) { showingTasks = true }
                         .padding(.top, 8)
-                        .padding(.trailing, 12)
+                        .padding(.trailing, 16)
                 }
             }
         }
@@ -505,7 +505,8 @@ struct ChatScreen: View {
             }
             composer
         }
-        .padding(.horizontal, 12)
+        // The transcript's margin, so the cards and the composer line up with the messages.
+        .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 8)
         .frame(maxWidth: 780)
@@ -550,7 +551,6 @@ struct ChatScreen: View {
         .font(.caption)
         .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 4)
         .accessibilityElement(children: .combine)
     }
 
@@ -998,7 +998,7 @@ extension ChatScreen {
                 .fontWeight(.semibold)
         }
         .font(.subheadline)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(.bar)
         .overlay(alignment: .bottom) { Divider() }
