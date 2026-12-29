@@ -48,6 +48,8 @@ export function stepState(step: PlanStep, chip: ReturnType<typeof taskStatusChip
   if (needsYou) return { text: chip?.label ?? 'Needs you', tone: 'attention' }
   const line = task.autopilot?.phase === 'stopped' ? null : autopilotLine(task.autopilot)
   if (line) return { text: line.replace(/^Autopilot · /, ''), tone: 'working' }
+  // Its agent is through, but steps after it wait for the landing.
+  if (task.finished && chip?.tone !== 'working') return { text: 'finished: Done lands it', tone: 'attention' }
   if (chip) return { text: chip.label.toLowerCase(), tone: chip.tone === 'working' ? 'working' : chip.tone === 'quiet' ? 'waiting' : 'attention' }
   return { text: task.autopilot && task.autopilot.phase !== 'stopped' ? 'working' : 'open, not landed', tone: 'waiting' }
 }

@@ -75,6 +75,11 @@ describe('PlansCard', () => {
     await waitFor(() => expect(api.planStepAdd).toHaveBeenCalledWith('p', { prompt: 'Write docs', after: ['emails'], agent: 'claude' }))
   })
 
+  it('says a finished step still has to land', () => {
+    card(project(task('a', { finished: { at: 1 } }), task('b', { after: [{ taskId: 'a', name: 'a' }], queued: { prompt: 'x', at: 1 } })))
+    expect(screen.getByText('finished: Done lands it')).toBeTruthy()
+  })
+
   it('says why a step is on hold and lets it start anyway', () => {
     card(project(task('b', { after: [{ taskId: 'a', name: 'a', state: 'closed' }], queued: { prompt: 'x', at: 1 } })))
     expect(screen.getByText('“a” closed without landing')).toBeTruthy()
