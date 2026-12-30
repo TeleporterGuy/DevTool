@@ -1,4 +1,4 @@
-import type { ChatBashItem, ChatItem, ChatToolItem } from '../../../shared/claude-chat'
+import { isTaskEvent, type ChatBashItem, type ChatItem, type ChatTaskEvent, type ChatToolItem } from '../../../shared/claude-chat'
 import { firstLine } from '../../../shared/agent-activity'
 
 /**
@@ -18,6 +18,9 @@ import { firstLine } from '../../../shared/agent-activity'
  *   follow-up: the answer to your message stays the turn's answer, and the
  *   follow-up folds to its own line under it, with its answer inside.
  *
+ * - DevTool telling the agent that tasks it started have finished opens a turn of its
+ *   own, like a message from you, drawn as an event row (`event`) in place of yours.
+ *
  * Error and warning notices at the end of a turn stay visible under the answer.
  * A `!command` you ran is yours, not Claude's work, so it stands on its own.
  */
@@ -27,6 +30,8 @@ export type ConversationBlock =
 
 export interface Turn {
   user?: Extract<ChatItem, { kind: 'user' }>
+  /** In place of `user`: DevTool's message that tasks the agent started have finished. */
+  event?: ChatTaskEvent
   /** Everything Claude did before the answer: notes, calls, muted notices. */
   work: ChatItem[]
   /** The text after the last call. */
@@ -45,7 +50,7 @@ export interface Turn {
 }
 
 /** A follow-up: what woke Claude (`note`), and that work as a turn of its own. */
-export interface FollowUp extends Omit<Turn, 'user' | 'followUps'> {
+export interface FollowUp extends Omit<Turn, 'user' | 'event' | 'followUps'> {
   key: string
   note: string
 }
@@ -87,10 +92,10 @@ function closeSegment(visible: ChatItem[], first?: Turn['user'] | ChatItem): Seg
   }
 }
 
-function closeTurn(items: ChatItem[], user: Turn['user'], live: boolean): Turn {
+function closeTurn(items: ChatItem[], user: Turn['user'], event: Turn['event'], live: boolean): Turn {
   const visible = items.filter(hasText)
   const wakes = visible.flatMap((item, index) => isWake(item) ? [index] : [])
-  const main = closeSegment(wakes.length > 0 ? visible.slice(0, wakes[0]) : visible, user)
+  const main = closeSegment(wakes.length > 0 ? visible.slice(0, wakes[0]) : visible, user ?? event)
   const followUps = wakes.map((at, index): FollowUp => {
     const wake = visible[at] as Extract<ChatItem, { kind: 'notice' }>
     const last = index === wakes.length - 1
@@ -101,18 +106,19 @@ function closeTurn(items: ChatItem[], user: Turn['user'], live: boolean): Turn {
       live: live && last
     }
   })
-  return { user, ...main, live: live && followUps.length === 0, followUps }
+  return { ...(user ? { user } : {}), ...(event ? { event } : {}), ...main, live: live && followUps.length === 0, followUps }
 }
 
 /** `background`: tasks the agent left running past its turn are still live. */
 export function buildConversation(items: ChatItem[], busy: boolean, background = false): ConversationBlock[] {
   const blocks: ConversationBlock[] = []
   let user: Turn['user']
+  let event: Turn['event']
   let pending: ChatItem[] = []
   let key = 'start'
   const flush = (live: boolean): void => {
-    if (!user && pending.every((item) => !hasText(item))) return
-    const turn = closeTurn(pending, user, live)
+    if (!user && !event && pending.every((item) => !hasText(item))) return
+    const turn = closeTurn(pending, user, event, live)
     if (live && !busy) {
       const followUp = turn.followUps[turn.followUps.length - 1]
       if (followUp) followUp.background = true
@@ -120,12 +126,17 @@ export function buildConversation(items: ChatItem[], busy: boolean, background =
     }
     blocks.push({ type: 'turn', key, turn })
     user = undefined
+    event = undefined
     pending = []
   }
   for (const item of items) {
     if (item.kind === 'user') {
       flush(false)
       user = item
+      key = item.id
+    } else if (isTaskEvent(item)) {
+      flush(false)
+      event = item
       key = item.id
     } else if (item.kind === 'bash') {
       flush(false)

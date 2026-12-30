@@ -1,5 +1,5 @@
 import { summarizeTool } from '../../shared/agent-activity'
-import { RESULT_TEXT_LIMIT, USER_IMAGE_LIMIT, imageBlock, type ChatCommand, type ChatImage, type ChatItem, type ChatModelOption, type ChatToolItem, type ChatToolStatus, type ChatUsage } from '../../shared/claude-chat'
+import { RESULT_TEXT_LIMIT, USER_IMAGE_LIMIT, imageBlock, type ChatCommand, type ChatImage, type ChatItem, type ChatModelOption, type ChatToolItem, type ChatToolStatus, type ChatUsage, userRow } from '../../shared/claude-chat'
 
 /**
  * Pi's RPC messages as chat rows. Pure and lenient, like the Codex translator.
@@ -123,7 +123,7 @@ export function piHistoryRows(messages: unknown): ChatItem[] {
     switch (message.role) {
       case 'user': {
         const { text, images, pictures } = userText(message.content)
-        if (text || images) rows.push({ kind: 'user', id: key, text, images, ...(pictures.length > 0 ? { pictures } : {}) })
+        if (text || images) rows.push(userRow(key, text, images, pictures))
         return
       }
       case 'assistant':

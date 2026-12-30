@@ -91,6 +91,17 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
   const state = useChatState(tabId)
   // A moving project's chats take no prompts until it is there (the host refuses them too).
   const frozen = useMoveFreeze(projectId)
+  // Where each open task is, for the rows that say a task this one started has finished.
+  const openTask = useMemo(() => {
+    const where = new Map<string, string>()
+    for (const project of projects) {
+      for (const stream of project.streams ?? []) for (const task of stream.tasks) where.set(task.id, project.id)
+    }
+    return (id: string): (() => void) | undefined => {
+      const project = where.get(id)
+      return project ? () => switchToTask(project, id) : undefined
+    }
+  }, [projects, switchToTask])
   const attachedRef = useRef(false)
   const visibleRef = useRef(visible)
   visibleRef.current = visible
@@ -608,6 +619,7 @@ export default function ClaudeChatTab({ agent = 'claude', tabId, visible, sessio
                 onFork={canFork ? forkAt : undefined}
                 forking={forking}
                 agentLabel={features.label}
+                openTask={openTask}
               />
               </>
             )}

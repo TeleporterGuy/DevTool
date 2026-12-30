@@ -1,6 +1,6 @@
 import { devtoolArtifactResult } from '../../shared/artifact-preview'
 import { summarizeTool } from '../../shared/agent-activity'
-import { RESULT_TEXT_LIMIT, USER_IMAGE_LIMIT, imageBlock, type ChatImage, type ChatItem, type ChatLimitWindow, type ChatModelOption, type ChatServiceTier, type ChatToolItem, type ChatToolStatus, type ChatUsage } from '../../shared/claude-chat'
+import { RESULT_TEXT_LIMIT, USER_IMAGE_LIMIT, imageBlock, type ChatImage, type ChatItem, type ChatLimitWindow, type ChatModelOption, type ChatServiceTier, type ChatToolItem, type ChatToolStatus, type ChatUsage, userRow } from '../../shared/claude-chat'
 
 /**
  * `codex app-server` thread items as chat rows. Pure, and lenient on purpose: the
@@ -187,7 +187,7 @@ export function codexItemRows(raw: unknown): ChatItem[] {
         const picture = match ? imageBlock({ source: { type: 'base64', media_type: match[1], data: match[2] } }) : undefined
         return picture ? [picture] : []
       })
-      return [{ kind: 'user', id, text, images: blocks.length, ...(pictures.length > 0 ? { pictures } : {}) }]
+      return [userRow(id, text, blocks.length, pictures)]
     }
     case 'agentMessage': {
       const text = str(item.text) ?? ''
