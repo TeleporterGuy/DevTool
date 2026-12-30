@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { parseAgentAnswer, runAgentReview, wholeDiff, type AgentReviewDeps } from '../src/main/agent-review'
 import { LocalGitRunner } from '../src/main/git-runner'
+import { removeTempDir } from './helpers/files'
 
 const ask = { base: 'HEAD', target: 'the branch `main`', taskName: 'Fix add', summary: 'Done.' }
 
@@ -47,7 +48,7 @@ describe('runAgentReview', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-review-'))
     script = path.join(dir, 'cli.cjs')
   })
-  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
+  afterEach(() => removeTempDir(dir))
 
   const asked = async (agent: 'claude' | 'pi' | 'gemini') => {
     const review = await runAgentReview(agent, dir, ask, deps(ECHO))
@@ -73,6 +74,20 @@ describe('runAgentReview', () => {
     expect(await runAgentReview('claude', dir, ask, deps('console.error("no login");process.exit(3)'))).toEqual({ status: 'failed', error: 'Claude exited with 3: no login' })
     expect(await runAgentReview('pi', dir, ask, deps('setTimeout(()=>{},60000)'), 300)).toEqual({ status: 'failed', error: 'Pi took too long' })
   })
+
+  // A `.cmd` shim, or an agent running git: killing only what was spawned would leave the rest at work in the task's folder.
+  it.each(['claude', 'codex'] as const)('stops all a %s that takes too long has started', async (agent) => {
+    const pidFile = path.join(dir, 'pid')
+    const body = `const c=require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},60000)'],{stdio:'ignore'});
+      require('fs').writeFileSync(${JSON.stringify(pidFile)},String(c.pid));setTimeout(()=>{},60000)`
+    expect(await runAgentReview(agent, dir, ask, deps(body), 3000)).toMatchObject({ status: 'failed', error: expect.stringContaining('took too long') })
+    const pid = Number(fs.readFileSync(pidFile, 'utf8'))
+    try {
+      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 5000 })
+    } finally {
+      try { process.kill(pid) } catch { /* gone, as it should be */ }
+    }
+  }, 20_000)
 
   it('takes new and changed files into the diff and leaves the index alone', async () => {
     const git = (...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.email=t@e.x', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' })

@@ -2,6 +2,7 @@ import { spawn } from 'child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { endProcessGroup } from './process-group'
 
 /**
  * Autopilot's Codex review: one headless `codex exec` over a task's diff
@@ -70,6 +71,7 @@ export function runCodexReview(cwd: string, prompt: string, deps: CodexReviewDep
   const outFile = join(dir, 'last-message.txt')
   return new Promise<AgentReview>((resolve) => {
     let settled = false
+    let timedOut = false
     let stderr = ''
     const finish = (review: AgentReview): void => {
       if (settled) return
@@ -86,18 +88,19 @@ export function runCodexReview(cwd: string, prompt: string, deps: CodexReviewDep
         '--output-schema', join(dir, 'schema.json'), '-o', outFile, '-C', cwd, '-'
       ]
       const argv = deps.wrap ? deps.wrap(file, args) : { file, args }
-      child = spawn(argv.file, argv.args, { cwd, env: deps.env(), stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true })
+      child = spawn(argv.file, argv.args, { cwd, env: deps.env(), stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' })
     } catch (err) {
       finish({ status: 'failed', error: err instanceof Error ? err.message : String(err) })
       return
     }
     const timer = setTimeout(() => {
-      child.kill()
-      finish({ status: 'failed', error: 'Codex took too long' })
+      timedOut = true
+      void endProcessGroup(child).then(() => finish({ status: 'failed', error: 'Codex took too long' }))
     }, timeoutMs)
     child.stderr?.on('data', (chunk: Buffer) => { stderr = (stderr + chunk.toString('utf8')).slice(-2000) })
     child.on('error', (err) => finish({ status: 'failed', error: err.message }))
     child.on('close', (code) => {
+      if (timedOut) return
       let out = ''
       try { out = readFileSync(outFile, 'utf8') } catch { /* no answer written */ }
       if (code !== 0 && !out.trim()) {
