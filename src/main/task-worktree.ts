@@ -15,7 +15,8 @@ import type {
   WorktreeSetupDecision,
   WorktreeSetupOfferAnswer
 } from '../shared/types'
-import { parentWorkspace, findStreamOfTask, findTaskInProject, mapTaskInProject, needsTaskWorktree, streamGivesTaskWorktrees, taskWorktreesSupported } from '../shared/streams'
+import { parentWorkspace, findStreamOfTask, findTaskInProject, mapTaskInProject, needsTaskWorktree, streamGivesTaskWorktrees, taskWorktreesSupported, waitsForAfters } from '../shared/streams'
+import { afterLine } from '../shared/task-plan'
 import { taskBranchName } from '../shared/branch-name'
 import { WorktreeCancelledError, type WorkspaceManager } from './workspace-manager'
 import { depsMatch, staleDepsFolders, staleDepsLinks, type WorktreeSetupResult } from './worktree-setup'
@@ -40,7 +41,7 @@ import { depsMatch, staleDepsFolders, staleDepsLinks, type WorktreeSetupResult }
 export type TaskWorktreeGit = Pick<
   WorkspaceManager,
   'listBranches' | 'create' | 'restore' | 'runSetup' | 'approveSetup' | 'delete' | 'repoRoot' | 'currentBranch' |
-  'setupOffer' | 'addSuggestedSetup' | 'declineSetupOffer' | 'headCommit' | 'copyUncommitted'
+  'setupOffer' | 'addSuggestedSetup' | 'declineSetupOffer' | 'headCommit' | 'copyUncommitted' | 'worktreeHolds'
 >
 
 export interface TaskWorktreeDeps {
@@ -155,6 +156,44 @@ export class TaskWorktreeManager {
    */
   ensureTaskWorktree(projectId: string, taskId: string, options: EnsureTaskWorktreeOptions = {}): Promise<TaskWorktreeResult> {
     return this.single(taskId, () => this.ensure(projectId, taskId, options))
+  }
+
+  /**
+   * A queued task about to start whose worktree was made before what it
+   * waited for landed (`commits`, from those tasks' `landedCommits`) is
+   * dropped, so the next {@link ensureTaskWorktree} cuts it again from the
+   * branch's tip. Not when it holds work of its own: that stays, logged, for
+   * the user. A check git can't make leaves the worktree as it is.
+   */
+  recutIfStale(projectId: string, taskId: string, commits: readonly string[]): Promise<void> {
+    if (commits.length === 0) return Promise.resolve()
+    return this.single(taskId, async () => {
+      const found = this.find(projectId, taskId)
+      const workspace = found?.task.workspace
+      if (!found || !workspace || this.isGone(found, workspace)) return this.current(taskId)
+      let holds: { contains: boolean; ownWork: boolean }
+      try {
+        holds = await this.deps.git.worktreeHolds(workspace.worktreePath, workspace.baseBranch, commits)
+      } catch (err) {
+        this.deps.log?.(`task worktree task=${taskId} stale check error=${errorMessage(err)}`)
+        return this.current(taskId)
+      }
+      if (holds.contains) return this.current(taskId)
+      if (holds.ownWork) {
+        this.deps.log?.(`task worktree task=${taskId} lacks what it waited for, but has work of its own: left as it is`)
+        return this.current(taskId)
+      }
+      this.deps.log?.(`task worktree task=${taskId} lacks what it waited for: cutting it again`)
+      await this.discard(found.project, workspace)
+      this.held.delete(taskId)
+      this.setState(taskId, null)
+      this.commitTask(projectId, taskId, t => {
+        if (t.workspace?.worktreePath !== workspace.worktreePath) return t
+        const { workspace: _gone, ...rest } = t
+        return rest
+      })
+      return this.current(taskId)
+    }).then(() => undefined)
   }
 
   /**
@@ -310,6 +349,8 @@ export class TaskWorktreeManager {
       return this.restore(found, task.workspace, options)
     }
     if (!needsTaskWorktree(project, stream, task)) return { status: 'not-needed' }
+    // Cut now, it would start from the parent branch without their work.
+    if (waitsForAfters(task)) return { status: 'failed', error: `It starts ${afterLine(task) ?? 'after other tasks'}: its worktree is made once they have landed.` }
     return this.createOffBase(found, options)
   }
 

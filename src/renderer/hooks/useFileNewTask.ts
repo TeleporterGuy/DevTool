@@ -7,6 +7,7 @@ import { createTab } from '../components/newTaskTabs'
 import { agentTakesMode, isCodexAgent, setPendingPrompt, taskNameFromPrompt } from '../components/promptBox'
 import { modeFamily, rememberCodexPatch, rememberModePatch } from '../components/promptChips'
 import { newLoop } from '../../shared/loop'
+import { autopilotReview, normalizeReview } from '../../shared/review'
 
 /**
  * File what a composer asked for (the New task dialog, the desk's compose box,
@@ -72,7 +73,7 @@ export function useFileNewTask(): (submission: NewTaskSubmission) => Task {
     const task = target.kind === 'dir'
       ? addTaskInDirectory(target.directory, name, tabs)
       : addTask(target.projectId, name, tabs, streamId, {
-        ...(autopilot && start && isChatTabType(start.agent) ? { autopilot: { phase: 'working', ...(autopilot.review ? { review: true } : {}) } } : {}),
+        ...(autopilot && start && isChatTabType(start.agent) ? { autopilot: { phase: 'working', ...(autopilot.review ? autopilotReview(autopilot.reviewWith ?? normalizeReview({ reviewers: ['codex'] })) : {}) } } : {}),
         ...(ownWorktree ? { ownWorktree: true } : {}),
         ...(inStreamFolder && !ownWorktree ? { sharesStreamWorktree: true } : {})
       })

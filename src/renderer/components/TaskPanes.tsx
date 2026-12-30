@@ -14,8 +14,9 @@ import NoteTab from './NoteTab'
 import { AI_TAB_META, AI_TAB_TYPES, chatTabAgent, isChatTabType } from '../../shared/types'
 import { isNotebookFile } from '../../shared/notebook'
 import { dragDivider, showsTabBars } from '../../shared/panes'
-import { findStreamOfTask, needsTaskWorktree, streamTakesLandings, taskGetsOwnWorktree, tabSpawnDir, taskTabs, taskWorktreesSupported, waitsForTaskWorktree } from '../../shared/streams'
+import { findStreamOfTask, needsTaskWorktree, streamTakesLandings, taskWorktreeDue, taskGetsOwnWorktree, tabSpawnDir, taskTabs, taskWorktreesSupported, waitsForTaskWorktree } from '../../shared/streams'
 import { isStatusTab } from '../../shared/inbox-state'
+import { afterLine } from '../../shared/task-plan'
 import { featureAvailable } from '../../shared/project-features'
 import ClaudeChatTab from './claude-chat/ClaudeChatTab'
 import TaskPromptBox from './TaskPromptBox'
@@ -368,6 +369,7 @@ export default function TaskPanes({ project, task, visible, projectDir, desk }: 
           <TaskWorktreePanel
             state={worktree.state}
             closing={worktree.closing}
+            after={worktree.after}
             serverId={project.host}
             onDecide={(decision) => window.api.taskWorktreeDecide(task.id, decision)}
             onRetry={worktree.retry}
@@ -491,6 +493,8 @@ function useTaskWorktreeGate(project: Project, task: Task, visible: boolean): {
   state: ReturnType<typeof useTaskWorktreeState>
   closing: boolean
   retry: () => void
+  /** Queued behind tasks still to land (`afterLine`): no worktree yet. */
+  after: string | null
 } {
   const stream = findStreamOfTask(project, task.id)
   const possible = (taskGetsOwnWorktree(stream, task) || (!!task.workspace && streamTakesLandings(stream))) && taskWorktreesSupported(project) && !task.sharesStreamWorktree
@@ -501,6 +505,8 @@ function useTaskWorktreeGate(project: Project, task: Task, visible: boolean): {
   // Being closed: its worktree just went (landed or discarded) and the task goes next.
   const closing = useTaskClosing(task.id)
   const needed = !!stream && needsTaskWorktree(project, stream, task)
+  // Queued behind tasks still to land: its worktree comes once they have, from their work.
+  const due = !!stream && taskWorktreeDue(project, stream, task)
   const hasWaitingTabs = taskTabs(task).some(waitsForTaskWorktree)
   const busy = state?.phase === 'creating' || state?.phase === 'needs-approval' || state?.phase === 'setup' || state?.phase === 'failed'
   const waiting = hasWaitingTabs && (held || (possible && (needed || busy)))
@@ -514,11 +520,11 @@ function useTaskWorktreeGate(project: Project, task: Task, visible: boolean): {
 
   useEffect(() => {
     // An existing state is main at work, or a failure waiting for Retry.
-    if (!visible || !needed || !hasWaitingTabs || state || closing || !hostOnline) return
+    if (!visible || !due || !hasWaitingTabs || state || closing || !hostOnline) return
     ask()
-  }, [visible, needed, hasWaitingTabs, state, closing, hostOnline, ask])
+  }, [visible, due, hasWaitingTabs, state, closing, hostOnline, ask])
 
-  return { waiting, state, closing, retry: ask }
+  return { waiting, state, closing, retry: ask, after: needed && !due && !state ? afterLine(task) : null }
 }
 
 /**

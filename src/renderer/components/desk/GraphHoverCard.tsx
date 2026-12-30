@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check } from 'lucide-react'
+import { queuedLine } from '../../../shared/queued-tasks'
 import type { GitDiffSummary, GitGraphCommit, TabStatusValue, Task } from '../../../shared/types'
 import type { AgentActivity } from '../../../shared/agent-activity'
 import type { ArchivedTask } from '../../../shared/archive'
@@ -184,7 +185,7 @@ export function TaskHoverDetails({ task, status, statuses, diff, progress, now, 
       {doing && <span className="text-text-muted break-words">{doing}</span>}
       {task.finished?.summary && !doing && <Quote>{task.finished.summary}</Quote>}
       {task.draft && <Quote lines={4}>{task.draft.prompt}</Quote>}
-      {task.queued && <Quote lines={3}>Queued: {task.queued.prompt}</Quote>}
+      {task.queued && <Quote lines={4}>{queuedLine(task)}: {task.queued.prompt}</Quote>}
       {activity?.lastPrompt && <Quote lines={2}><span className="text-text-subtle">You: </span>{activity.lastPrompt}</Quote>}
       {answer && <Quote>{answer}</Quote>}
       <Facts>

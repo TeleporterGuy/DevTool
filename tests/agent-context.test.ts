@@ -73,11 +73,12 @@ describe('buildAgentContext', () => {
 
   it('tells an Autopilot chat that nobody is watching and not to end on a question', () => {
     const base = { project, stream: { name: 'main', isMain: true as const }, task: { name: 'Fix', workspace: ownWs }, dir: ownWs.worktreePath }
-    const plain = buildAgentContext({ ...base, autopilot: { review: false } })
+    const plain = buildAgentContext({ ...base, autopilot: { reviewers: [] } })
     expect(plain).toContain('started on Autopilot: until the user writes to you, nobody is watching')
     expect(plain).toContain('not a question')
     expect(plain).not.toContain('Codex')
-    expect(buildAgentContext({ ...base, autopilot: { review: true } })).toContain('has Codex review the diff')
+    expect(buildAgentContext({ ...base, autopilot: { reviewers: ['codex'] } })).toContain('has Codex review the diff')
+    expect(buildAgentContext({ ...base, autopilot: { reviewers: ['claude', 'you'] } })).toContain('has Claude, then the user review the diff')
   })
 })
 

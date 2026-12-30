@@ -3,6 +3,7 @@ import path from 'path'
 import type { Project, Stream, Task } from '../shared/types'
 import { taskDirectory, taskTabs } from '../shared/streams'
 import { autopilotActive, autopilotSupported, autopilotTab } from '../shared/autopilot'
+import { reviewersText, reviewOf, type Reviewer } from '../shared/review'
 import { HOOK_PORT_ENV, HOOK_TAB_ID_HEADER, HOOK_TOKEN_HEADER, TASK_TOKEN_ENV } from '../shared/hook-protocol'
 import { readWorktreeConfig } from './worktree-setup'
 
@@ -49,7 +50,7 @@ export interface AgentContextInput {
   hook?: AgentContextHook
   links?: SharedLink[]
   /** The task runs on Autopilot and this is the chat it follows: what Autopilot does when the turn ends. */
-  autopilot?: { review: boolean; loop?: boolean }
+  autopilot?: { reviewers: readonly Reviewer[]; loop?: boolean }
   /** The agent has DevTool's MCP tools (`devtool-mcp.ts`). */
   mcp?: boolean
 }
@@ -137,7 +138,7 @@ export function buildAgentContext(input: AgentContextInput): string {
 
   lines.push(...sharedLines(input.links ?? []))
   if (input.mcp) lines.push(...mcpLines(!!own, !!task.delegatedFrom?.parentBranch))
-  if (input.autopilot) lines.push(...autopilotLines(input.autopilot.review, !!input.autopilot.loop))
+  if (input.autopilot) lines.push(...autopilotLines(input.autopilot.reviewers, !!input.autopilot.loop))
   if (task.scheduledFrom) lines.push(...scheduledRunLines(task.scheduledFrom.name, !!input.mcp))
   if (task.forkedFrom) lines.push(forkLine(task.forkedFrom.name, !!own))
   return lines.join('\n')
@@ -178,11 +179,11 @@ function mcpLines(ownWorktree: boolean, child: boolean): string[] {
  * the turn waiting on the user, a closing question included. The note is fixed
  * for the session, so it has to stay true after the user takes over.
  */
-function autopilotLines(review: boolean, loop = false): string[] {
+function autopilotLines(reviewers: readonly Reviewer[], loop = false): string[] {
   const after = loop
     ? 'commits your changes as a checkpoint and has independent judges score the round; below the target their findings come back to you as the next round, and once every judge is satisfied DevTool lands the task'
-    : review
-    ? 'checks that files changed, has Codex review the diff (any findings come back to you once to fix), then lands the task'
+    : reviewers.length > 0
+    ? `checks that files changed and has ${reviewersText(reviewers).replace(/\byou$/i, 'the user')} review the diff (any findings come back to you to fix, and your fix is reviewed again), then lands the task`
     : 'checks that files changed, then lands the task'
   return [
     '- This task was started on Autopilot: until the user writes to you, nobody is watching. ' +
@@ -263,7 +264,7 @@ export function agentContextForTab(
         mcp: hasMcpTools(taskTabs(task).find(tab => tab.id === tabId)?.type),
         // Only the chat Autopilot follows (`autopilotTab`).
         ...(task.autopilot && autopilotActive(task) && autopilotSupported(project) && autopilotTab(task)?.id === tabId
-          ? { autopilot: { review: !!task.autopilot.review, ...(task.autopilot.loop ? { loop: true } : {}) } }
+          ? { autopilot: { reviewers: reviewOf(task.autopilot).reviewers, ...(task.autopilot.loop ? { loop: true } : {}) } }
           : {})
       })
     }

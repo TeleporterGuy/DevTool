@@ -28,6 +28,7 @@ import { CommitHeatmap } from '../CommitHeatmap'
 import { ProjectTokensCard, tokenUsageAvailable } from '../TokenUsage'
 import { ArchivedStreamsLine } from './DoneItems'
 import { SchedulesCard, schedulesShown } from './DeskSchedules'
+import { PlansCard, plansShown } from './DeskPlans'
 import { StreamRunButtons } from '../StreamRunControls'
 import { bucketByDay, formatRelativeTime, quartileBins } from '../projectStats'
 import { taskAgentLabel, taskStatusChip, type TaskChipTone } from '../taskHeaderState'
@@ -705,6 +706,7 @@ export default function DeskProjectMap({ projectId }: { projectId: string }): Re
       )}
 
       <div className="flex flex-wrap gap-4 px-7 pt-2 pb-6 border-t border-hair">
+        {plansShown(project) && <PlansCard project={project} statuses={statuses} statusSince={statusSince} now={now} />}
         <div className="flex-[1_1_320px] min-w-0 self-start mt-2 border border-border rounded-[10px] bg-field px-4 py-3.5 flex flex-col gap-2.5" data-testid="map-activity">
           <div className="flex items-center gap-2">
             <span className={headCls}>Activity</span>

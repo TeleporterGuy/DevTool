@@ -18,6 +18,8 @@ import { autopilotNeedsYou } from '../../../shared/autopilot'
 import { prNeedsYou } from '../../../shared/stream-pr'
 import { wakeHint } from './deskSnooze'
 import type { TaskBackground } from './deskInbox'
+import { YOUR_REVIEW_REASON } from '../../../shared/review'
+import { afterBroken } from '../../../shared/task-plan'
 import type { HoverAnchorProps } from './GraphHoverCard'
 import AgentIcon from '../AgentIcon'
 import { taskAgentLabel, taskAgentTab } from '../taskHeaderState'
@@ -58,6 +60,7 @@ function needLine(kind: DeskRowKind, entry: InboxEntry, agent: TaskActivitySumma
   if (waiting?.kind === 'question' || waiting?.kind === 'plan') return { lead: 'Asks:', text: activity?.lastAnswer ?? waiting.label }
   if (waiting?.kind === 'error') return { lead: 'Stopped:', text: waiting.label }
   if (waiting?.kind === 'secret') return { lead: 'Needs secret:', text: waiting.label }
+  if (autopilotNeedsYou(entry.task) && entry.task.autopilot?.reason === YOUR_REVIEW_REASON) return { lead: 'Autopilot:', text: YOUR_REVIEW_REASON }
   if (autopilotNeedsYou(entry.task)) return { lead: 'Autopilot stopped:', text: entry.task.autopilot?.reason ?? null }
   // Behind the agent's own question, which holds it up now.
   if (prNeedsYou(entry.task) && entry.status !== 'attention') return { lead: 'CI failed:', text: entry.task.prAlert?.text ?? null }
@@ -66,7 +69,7 @@ function needLine(kind: DeskRowKind, entry: InboxEntry, agent: TaskActivitySumma
 
 /** When a put-away task comes back, for the end of its row. */
 function wakeLine(task: Task): string {
-  if (task.queued) return 'queued'
+  if (task.queued) return afterBroken(task).length > 0 ? 'on hold' : 'queued'
   const inbox = inboxState(task)
   if (inbox.snoozeUntilAttention) return 'until it needs you'
   return typeof inbox.snoozedUntil === 'number' ? wakeHint(inbox.snoozedUntil, true) : ''

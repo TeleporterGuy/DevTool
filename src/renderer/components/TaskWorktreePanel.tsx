@@ -36,6 +36,8 @@ interface Props {
   state: TaskWorktreeState | undefined
   /** The task is closing and its worktree is gone already. */
   closing?: boolean
+  /** Queued behind tasks still to land (`afterLine`): its worktree comes once they have. */
+  after?: string | null
   /** The DevTool server the task's project is on, which makes the worktree and runs its setup. */
   serverId?: string
   onDecide: (decision: WorktreeSetupDecision) => Promise<unknown>
@@ -48,7 +50,7 @@ interface Props {
  * What a task's tab area shows while its own worktree is being made: progress
  * and Cancel with the tail of the setup output, the setup approval, or why there is none.
  */
-export default function TaskWorktreePanel({ state, closing, serverId, onDecide, onRetry, onCancel }: Props): React.ReactElement {
+export default function TaskWorktreePanel({ state, closing, after, serverId, onDecide, onRetry, onCancel }: Props): React.ReactElement {
   const [deciding, setDeciding] = useState(false)
   const decide = (decision: WorktreeSetupDecision): void => {
     setDeciding(true)
@@ -65,6 +67,13 @@ export default function TaskWorktreePanel({ state, closing, serverId, onDecide, 
   let body: React.ReactNode
   if (closing) {
     body = <div className="text-md text-text" role="status">Closing…</div>
+  } else if (after) {
+    body = (
+      <>
+        <div className="text-md text-text" role="status">Starts {after}</div>
+        <div className="text-sm text-text-muted">Its worktree is made once they have landed, so it starts from their work.</div>
+      </>
+    )
   } else if (state?.phase === 'needs-approval') {
     body = (
       <>

@@ -186,6 +186,9 @@ export const MOVING_PROJECT_CHANNELS: Readonly<Record<string, MovingProjectGuard
   // [projectId, streamId, commandId, action, taskId?]: a run may still be stopped.
   'stream-run-control': { projectOf: (args) => (args[3] === 'stop' ? null : args[0]), answer: 'result' },
   'schedule-update': { projectOf: firstArg, answer: 'result' },
+  'plan-step-add': { projectOf: firstArg, answer: 'result' },
+  'plan-step-edit': { projectOf: firstArg, answer: 'result' },
+  'task-review-again': { projectOf: firstArg, answer: 'result' },
   // A new stream's worktree: [{projectDir, projectId?, …}].
   'workspace-create': {
     projectOf: (args) => (args[0] && typeof args[0] === 'object' ? (args[0] as { projectId?: unknown }).projectId : null),

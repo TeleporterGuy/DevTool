@@ -1,10 +1,12 @@
+import { createHash } from 'crypto'
 import { shellsRunning, type AgentActivity } from '../shared/agent-activity'
 import { autopilotActive, autopilotSupported, autopilotTab, loopResumable, resumedAutopilot, stoppedAutopilot } from '../shared/autopilot'
 
 export { autopilotTab }
-import { landingTargetName, mapTaskInProject, needsTaskWorktree, streamTakesLandings, taskDirectory, taskWorktreesSupported } from '../shared/streams'
-import type { Project, ProjectsData, Stream, Tab, TabStatusValue, Task, TaskAutopilot, TaskLandingIntent, TaskLandingResult } from '../shared/types'
-import { codexFindingsPrompt, codexReviewPrompt, type CodexReview } from './codex-review'
+import { findTaskInProject, landingTargetName, mapTaskInProject, needsTaskWorktree, streamTakesLandings, taskDirectory, taskWorktreesSupported } from '../shared/streams'
+import type { AiTabType, Project, ProjectsData, Stream, Tab, TabStatusValue, Task, TaskAutopilot, TaskLandingIntent, TaskLandingResult } from '../shared/types'
+import { canReviewAgain, reviewerLabel, reviewOf, YOUR_REVIEW_REASON } from '../shared/review'
+import { findingsPrompt, type AgentReview, type ReviewAsk } from './agent-review'
 import type { GitRunner } from './git-runner'
 import { LoopDriver, type LoopDeps } from './autopilot-loop'
 import type { TaskLandingManager } from './task-landing'
@@ -12,18 +14,22 @@ import type { TaskLandingManager } from './task-landing'
 /**
  * Autopilot (desk redesign decision 7): a task fired with the chip goes from
  * its first turn to the Done tab with nobody looking. Claude works in auto
- * mode; when its turn ends the task needs files changed, then (with "+ Codex
- * review") one headless Codex review whose findings go back to Claude once,
- * and a second review after that turn; then it lands as ✓ Done does, a
- * conflict going to the agent first (`TaskLandingManager.fixWithAgent`).
+ * mode; when its turn ends the task needs files changed, then its reviewers
+ * (`shared/review.ts`) look at the diff one after the other, each headless. The
+ * first findings go back to the agent, and its next turn is reviewed again from
+ * the first reviewer on, up to the run's number of reviews; then it lands as
+ * ✓ Done does, a conflict going to the agent first
+ * (`TaskLandingManager.fixWithAgent`). With the user among the reviewers it
+ * waits for their Done instead.
  *
  * Anything that wants a person hands the task back (`phase: 'stopped'`, which
  * the inbox shows as Needs you): a question or a permission, a turn that
- * failed, the agent gone, you pressing Stop, no files changed, Codex still
- * unhappy after the fix round, Codex failing, a landing that won't go through.
- * A stopped run is never picked up again: you take it from there. A loop is
- * the exception: stopped while its worker had the turn (an API error, say),
- * writing to the worker again resumes it (`loopResumable`).
+ * failed, the agent gone, you pressing Stop, no files changed, findings left
+ * after the last review, a reviewer failing, a landing that won't go through.
+ * A stopped run is never picked up again: you take it from there. Two
+ * exceptions: a loop stopped while its worker had the turn (an API error, say)
+ * resumes when you write to the worker (`loopResumable`), and a run out of
+ * reviews goes on when you ask for more (`reviewAgain`).
  *
  * A turn is over when the tab leaves `working`, which waits for what the turn
  * left running: background agents and shells (see `statusOf`), and hooks still going after its
@@ -38,8 +44,6 @@ import type { TaskLandingManager } from './task-landing'
 
 /** How long a finished turn must stay finished before Autopilot acts (a resumed turn, a Done clicked meanwhile). */
 const SETTLE_MS = 1500
-/** A review whose findings go back to Claude, then the one after Claude's fix. */
-const MAX_REVIEWS = 2
 /** DevTool's hooks file is never the task's work. */
 const HOOK_FILE = '.claude/settings.local.json'
 const REASON_MAX = 240
@@ -53,8 +57,8 @@ export interface AutopilotDeps {
   activityOf(tabId: string): AgentActivity | null
   subscribe(listener: (tabId: string) => void): () => void
   runner: GitRunner
-  /** One headless Codex review in `cwd` (`runCodexReview`). */
-  review(cwd: string, prompt: string): Promise<CodexReview>
+  /** One headless review by `agent` in `cwd` (`runAgentReview`). */
+  review(agent: AiTabType, cwd: string, ask: ReviewAsk): Promise<AgentReview>
   /** Types `text` into the agent tab and submits it. Throws when it can't. */
   sendToAgent(project: Project, task: Task, tab: Tab, text: string): Promise<void>
   landing: Pick<TaskLandingManager, 'landTask' | 'fixWithAgent' | 'isBusy'>
@@ -85,7 +89,7 @@ interface Found {
 export interface AutopilotDiff {
   root: string
   base: string
-  /** Where the work goes, in words for Codex. */
+  /** Where the work goes, in words for a reviewer. */
   target: string
   files: number
 }
@@ -183,6 +187,43 @@ export class AutopilotRunner {
     const found = this.findByTab(tabId)
     if (!found || (found.autopilot.phase !== 'working' && found.autopilot.phase !== 'fixing')) return
     this.stop(found.task.id, 'You stopped it')
+  }
+
+  /**
+   * The user gives a run stopped with findings another set of reviews: the
+   * findings go to the agent once more, and its turn is reviewed like the first.
+   */
+  async reviewAgain(taskId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+    const located = this.locate(taskId)
+    const autopilot = located?.task.autopilot
+    const tab = located ? autopilotTab(located.task) : undefined
+    if (!located || !autopilot || !tab) return { ok: false, error: 'The task is gone.' }
+    if (!canReviewAgain(autopilot)) return { ok: false, error: 'It has no findings left to fix.' }
+    if (located.task.landing || this.statusOf(tab.id) !== null) return { ok: false, error: 'Its agent is at work. Try again when it is done.' }
+    const { findings = '', reviewer } = autopilot
+    const { reason: _reason, stoppedAt: _stoppedAt, stoppedFrom: _stoppedFrom, findings: _findings, ...rest } = autopilot
+    const put = (next: TaskAutopilot): void => {
+      const data = this.deps.peek()
+      this.deps.commit({ ...data, projects: data.projects.map(p => (p.id === located.project.id ? mapTaskInProject(p, taskId, t => ({ ...t, autopilot: next })) : p)) })
+    }
+    put({ ...rest, phase: 'fixing', reviews: 0 })
+    this.deps.log(`autopilot task=${taskId} more reviews`)
+    try {
+      await this.deps.sendToAgent(located.project, located.task, tab, findingsPrompt(reviewer && reviewer !== 'you' ? reviewer : 'codex', findings))
+      return { ok: true }
+    } catch (err) {
+      put(autopilot)
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  private locate(taskId: string): { project: Project; task: Task } | null {
+    for (const project of this.deps.peek().projects) {
+      if (!autopilotSupported(project)) continue
+      const task = findTaskInProject(project, taskId)
+      if (task) return { project, task }
+    }
+    return null
   }
 
   /**
@@ -313,35 +354,77 @@ export class AutopilotRunner {
       this.stop(task.id, 'No files changed')
       return
     }
-    const summary = this.deps.activityOf(tab.id)?.lastAnswer
-    const reviews = autopilot.reviews ?? 0
-    if (autopilot.review && reviews < MAX_REVIEWS) {
-      this.update(task.id, current => ({ ...current, phase: 'reviewing' }))
-      this.deps.log(`autopilot task=${task.id} codex review ${reviews + 1}`)
-      const review = await this.deps.review(diff.root, codexReviewPrompt({ base: diff.base, target: diff.target, taskName: task.name, summary }))
-      // Handed back, or Done, while Codex read.
-      const current = this.find(task.id)
-      if (!current || current.autopilot.phase !== 'reviewing') return
-      this.update(task.id, ap => ({ ...ap, reviews: reviews + 1 }))
-      if (review.status === 'failed') {
-        this.stop(task.id, `Codex couldn't review: ${review.error}`)
-        return
-      }
-      if (review.status === 'findings') {
-        if (reviews + 1 >= MAX_REVIEWS) {
-          this.stop(task.id, `Codex still has findings: ${review.text}`)
-          return
-        }
-        this.update(task.id, ap => ({ ...ap, phase: 'fixing' }))
-        try {
-          await this.deps.sendToAgent(current.project, current.task, current.tab, codexFindingsPrompt(review.text))
-        } catch (err) {
-          this.stop(task.id, `Couldn't send Codex's findings to the agent: ${err instanceof Error ? err.message : String(err)}`)
-        }
-        return
-      }
+    const review = reviewOf(autopilot)
+    const agents = review.reviewers.filter((reviewer): reviewer is AiTabType => reviewer !== 'you')
+    if (agents.length > 0 && !await this.reviewed(found, diff, agents, review.rounds)) return
+    if (review.reviewers.includes('you')) {
+      this.stop(task.id, YOUR_REVIEW_REASON)
+      return
     }
     await this.land(task.id, project.id)
+  }
+
+  /**
+   * One review: each of `agents` in turn, until one finds something. True when
+   * none did. Otherwise the run has moved on: the findings are with the author,
+   * or it was handed back (findings after the last review, a reviewer that
+   * failed, files that changed under the review), or someone else took it.
+   */
+  private async reviewed(found: Found, diff: AutopilotDiff, agents: readonly AiTabType[], rounds: number): Promise<boolean> {
+    const { task, autopilot, tab } = found
+    const reviews = (autopilot.reviews ?? 0) + 1
+    const summary = this.deps.activityOf(tab.id)?.lastAnswer
+    // Someone else may be working in a shared folder; the task's own worktree must hold still.
+    const watched = !!task.workspace
+    const before = watched ? await this.snapshot(diff.root) : null
+    for (const agent of agents) {
+      const label = reviewerLabel(agent)
+      if (!this.update(task.id, current => ({ ...current, phase: 'reviewing', reviewer: agent }))) return false
+      this.deps.log(`autopilot task=${task.id} review ${reviews} by ${agent}`)
+      const review = await this.deps.review(agent, diff.root, { base: diff.base, target: diff.target, taskName: task.name, summary })
+      // Handed back, or Done, while it read.
+      const current = this.find(task.id)
+      if (!current || current.autopilot.phase !== 'reviewing') return false
+      if (review.status === 'failed') {
+        this.stop(task.id, `${label} couldn't review: ${review.error}`)
+        return false
+      }
+      if (watched && before !== await this.snapshot(diff.root)) {
+        this.stop(task.id, `Files changed while ${label} was reviewing`)
+        return false
+      }
+      if (review.status === 'clean') continue
+      if (reviews >= rounds) {
+        this.update(task.id, ap => ({ ...ap, reviews, findings: review.text }))
+        this.stop(task.id, `${label} still has findings: ${review.text}`)
+        return false
+      }
+      this.update(task.id, ap => ({ ...ap, reviews, phase: 'fixing' }))
+      try {
+        await this.deps.sendToAgent(current.project, current.task, current.tab, findingsPrompt(agent, review.text))
+      } catch (err) {
+        this.stop(task.id, `Couldn't send ${label}'s findings to the agent: ${err instanceof Error ? err.message : String(err)}`)
+      }
+      return false
+    }
+    this.update(task.id, ap => ({ ...ap, reviews }))
+    return this.find(task.id) !== null
+  }
+
+  /** What the folder holds, for telling whether a review left it alone; null when git can't say. */
+  private async snapshot(root: string): Promise<string | null> {
+    const run = async (args: string[]): Promise<string | null> => {
+      const result = await this.deps.runner.run(args, { cwd: root })
+      return result.code === 0 ? result.stdout : null
+    }
+    const head = await run(['rev-parse', 'HEAD'])
+    const changed = await run(['diff', 'HEAD', '--binary', '--no-ext-diff', '--no-color'])
+    const untracked = await run(['ls-files', '--others', '--exclude-standard', '-z'])
+    if (head === null || changed === null || untracked === null) return null
+    const files = untracked.split('\0').filter(Boolean)
+    // Enough to notice a reviewer that writes; thousands of new files are told apart by name only.
+    const contents = files.length > 0 && files.length <= 500 ? await run(['hash-object', '--', ...files]) : ''
+    return createHash('sha256').update([head, changed, untracked, contents ?? ''].join('\0')).digest('hex')
   }
 
   /** Lands as ✓ Done does; a task with no worktree of its own just closes. */
@@ -433,7 +516,8 @@ export class AutopilotRunner {
       const task = stream.tasks.find(candidate => candidate.id === taskId)
       if (!task) continue
       const tab = autopilotTab(task)
-      if (!task.autopilot || !autopilotActive(task) || !tab) return null
+      // Queued: its run begins with its first prompt.
+      if (!task.autopilot || !autopilotActive(task) || task.queued || !tab) return null
       return { project, stream, task, autopilot: task.autopilot, tab }
     }
     return null

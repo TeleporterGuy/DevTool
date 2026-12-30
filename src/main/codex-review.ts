@@ -4,21 +4,22 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 
 /**
- * Autopilot's "+ Codex review": one headless `codex exec` over a task's diff
- * against its stream. Codex runs read-only in the task's directory with the
+ * Autopilot's Codex review: one headless `codex exec` over a task's diff
+ * against its stream (the other agents' are in `agent-review.ts`). Codex runs read-only in the task's directory with the
  * user's own config (model, provider, flags: nothing is passed), keeps no
  * session, and answers in a fixed JSON shape so the verdict needs no guessing.
  */
 
-export type CodexReview =
+/** What a reviewer said. */
+export type AgentReview =
   | { status: 'clean' }
   | { status: 'findings'; text: string }
   | { status: 'failed'; error: string }
 
 /** A review that takes longer than this is given up on. */
-export const CODEX_REVIEW_TIMEOUT_MS = 20 * 60_000
+export const REVIEW_TIMEOUT_MS = 20 * 60_000
 
-const SCHEMA = {
+export const REVIEW_SCHEMA = {
   type: 'object',
   properties: {
     clean: { type: 'boolean' },
@@ -28,39 +29,12 @@ const SCHEMA = {
   additionalProperties: false
 }
 
-export interface CodexReviewAsk {
-  /** The commit the task's work is measured from (merge-base with the stream, or where its folder was). */
-  base: string
-  /** What the diff goes into, for the prompt ("the stream branch `0.7.0`"). */
-  target: string
-  /** The task's name: what was asked. */
-  taskName: string
-  /** Claude's own summary of what it did, when there is one. */
-  summary?: string
-}
-
-export function codexReviewPrompt(ask: CodexReviewAsk): string {
-  return [
-    `Review the changes an agent made for this task: "${ask.taskName}".`,
-    ...(ask.summary ? ['', `The agent's summary: ${ask.summary}`] : []),
-    '',
-    `The changes go into ${ask.target}. See them with \`git diff ${ask.base}\` (committed and uncommitted work)`,
-    'and `git status --porcelain` (new untracked files count too). Read the surrounding code where you need to.',
-    '',
-    'Report only what should be fixed before this lands: bugs, broken behaviour, missed cases of the task, security problems, a build or test that will fail.',
-    'Not style, naming or taste. Don\'t change any file.',
-    '',
-    'Answer with `clean: true` and empty `findings` when nothing needs fixing.',
-    'Otherwise `clean: false`, and `findings` as a short Markdown list: file and line, what is wrong, what to do.'
-  ].join('\n')
-}
-
-/** Codex's last message (the schema's JSON) as a verdict. */
-export function parseCodexVerdict(raw: string): CodexReview {
+/** A reviewer's last message (the schema's JSON, perhaps in a code fence) as a verdict. */
+export function parseVerdict(raw: string, label = 'Codex'): AgentReview {
   const text = raw.trim()
-  if (!text) return { status: 'failed', error: 'Codex gave no answer' }
+  if (!text) return { status: 'failed', error: `${label} gave no answer` }
   try {
-    const parsed: unknown = JSON.parse(text)
+    const parsed: unknown = JSON.parse(/^```(?:json)?\s*\n([\s\S]*?)\n```$/.exec(text)?.[1] ?? text)
     if (parsed && typeof parsed === 'object' && typeof (parsed as { clean?: unknown }).clean === 'boolean') {
       const { clean, findings } = parsed as { clean: boolean; findings?: unknown }
       const list = typeof findings === 'string' ? findings.trim() : ''
@@ -68,20 +42,9 @@ export function parseCodexVerdict(raw: string): CodexReview {
       return { status: 'findings', text: list }
     }
   } catch {
-    // Not JSON: a Codex that ignored the schema. Its prose is the findings.
+    // Not JSON: a reviewer that ignored the schema. Its prose is the findings.
   }
   return { status: 'findings', text }
-}
-
-/** What Claude is told when Codex found something (once per task). */
-export function codexFindingsPrompt(findings: string): string {
-  return [
-    'Codex reviewed your changes and found:',
-    '',
-    findings,
-    '',
-    'Fix what is right. If you disagree with a point, leave it and say why in a sentence. Don\'t commit; DevTool lands the task when you are done.'
-  ].join('\n')
 }
 
 export interface CodexReviewDeps {
@@ -94,21 +57,21 @@ export interface CodexReviewDeps {
 }
 
 /** Runs one review in `cwd`. Never throws: anything that goes wrong is `failed`. */
-export function runCodexReview(cwd: string, prompt: string, deps: CodexReviewDeps, timeoutMs = CODEX_REVIEW_TIMEOUT_MS): Promise<CodexReview> {
+export function runCodexReview(cwd: string, prompt: string, deps: CodexReviewDeps, timeoutMs = REVIEW_TIMEOUT_MS): Promise<AgentReview> {
   const file = deps.executable()
   if (!file) return Promise.resolve({ status: 'failed', error: 'Codex isn\'t installed (Settings › AI Tools)' })
   let dir: string
   try {
     dir = mkdtempSync(join(tmpdir(), 'devtool-codex-review-'))
-    writeFileSync(join(dir, 'schema.json'), JSON.stringify(SCHEMA))
+    writeFileSync(join(dir, 'schema.json'), JSON.stringify(REVIEW_SCHEMA))
   } catch (err) {
     return Promise.resolve({ status: 'failed', error: err instanceof Error ? err.message : String(err) })
   }
   const outFile = join(dir, 'last-message.txt')
-  return new Promise<CodexReview>((resolve) => {
+  return new Promise<AgentReview>((resolve) => {
     let settled = false
     let stderr = ''
-    const finish = (review: CodexReview): void => {
+    const finish = (review: AgentReview): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
@@ -142,7 +105,7 @@ export function runCodexReview(cwd: string, prompt: string, deps: CodexReviewDep
         finish({ status: 'failed', error: `Codex exited with ${code}${last ? `: ${last}` : ''}` })
         return
       }
-      finish(parseCodexVerdict(out))
+      finish(parseVerdict(out))
     })
     child.stdin?.on('error', () => {})
     child.stdin?.end(prompt)

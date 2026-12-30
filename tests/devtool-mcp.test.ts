@@ -162,7 +162,7 @@ describe('tools', () => {
   it('start_task starts in the caller\'s project and stream, on Autopilot, naming the caller', async () => {
     const { deps, started } = fakeDeps(data())
     const { json } = await call(deps, 'start_task', { prompt: '  Add a dark mode toggle  ' })
-    expect(started).toEqual([{ projectId: 'p1', streamId: 'main-p1', prompt: 'Add a dark mode toggle', agent: 'claude', autopilot: true, review: false, callerTabId: 'parent-tab', from: { taskId: 'parent', name: 'Parent' } }])
+    expect(started).toEqual([{ projectId: 'p1', streamId: 'main-p1', prompt: 'Add a dark mode toggle', agent: 'claude', autopilot: true, callerTabId: 'parent-tab', from: { taskId: 'parent', name: 'Parent' } }])
     expect(json).toMatchObject({ taskId: 'child', autopilot: true })
   })
 
@@ -838,5 +838,39 @@ describe('schedule_task callers', () => {
     const args = { name: 'x', prompt: 'y', every: 1, unit: 'day' }
     expect((await call(deps, 'schedule_task', args)).isError).toBe(true)
     expect((await call(deps, 'schedule_task', args, 'other-tab')).isError).toBe(true)
+  })
+})
+
+describe('start_task: order and review', () => {
+  it('passes on what it starts after and who reviews', async () => {
+    const { deps, started } = fakeDeps(data())
+    const { isError } = await call(deps, 'start_task', { prompt: 'Step 2', after: ['other', 'other'], reviewers: ['user', 'antigravity', 'codex'], reviewRounds: 2 })
+    expect(isError).toBe(false)
+    expect(started[0]).toMatchObject({ after: ['other'], review: { reviewers: ['gemini', 'codex', 'you'], rounds: 2 }, streamId: 'main-p1' })
+  })
+
+  it('leaves the review to the project unless told, an empty list and the old codexReview included', async () => {
+    const { deps, started } = fakeDeps(data())
+    await call(deps, 'start_task', { prompt: 'a' })
+    await call(deps, 'start_task', { prompt: 'b', reviewers: [] })
+    await call(deps, 'start_task', { prompt: 'c', codexReview: true })
+    expect(started.map(input => input.review?.reviewers)).toEqual([undefined, [], ['codex']])
+  })
+
+  it('refuses to wait for its own task, the one above it, or nonsense', async () => {
+    const { deps, started } = fakeDeps(data())
+    expect((await call(deps, 'start_task', { prompt: 'x', after: ['parent'] })).text).toContain('can\'t wait for your own task')
+    expect((await call(deps, 'start_task', { prompt: 'x', after: ['parent'] }, 'other-tab')).isError).toBe(true)
+    expect((await call(deps, 'start_task', { prompt: 'x', after: 'other' })).isError).toBe(true)
+    expect((await call(deps, 'start_task', { prompt: 'x', reviewers: ['gpt'] })).isError).toBe(true)
+    expect((await call(deps, 'start_task', { prompt: 'x', reviewers: ['codex'], reviewRounds: 0 })).isError).toBe(true)
+    expect(started).toEqual([])
+  })
+
+  it('tells an agent what a queued task waits for, and when it never will start', () => {
+    const lookup = { statusOf: () => null, activityOf: () => null }
+    const waiting = fixtureTask({ id: 'q', queued: { prompt: 'x', at: 1 }, after: [{ taskId: 'a', name: 'Step 1' }] })
+    expect(liveTaskState(waiting, lookup, 0)).toEqual({ state: 'queued', detail: 'Starts after Step 1, once that has landed' })
+    expect(liveTaskState({ ...waiting, after: [{ taskId: 'a', name: 'Step 1', state: 'closed' }] }, lookup, 0).state).toBe('needs_you')
   })
 })

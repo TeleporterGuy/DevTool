@@ -7,6 +7,7 @@
  */
 import { autopilotActive } from './autopilot'
 import { retireSpentProject } from './archive'
+import { planMoveBlocker } from './task-plan'
 import { isEphemeralProject } from './types'
 import type { Project, ProjectsData, TabType, Task } from './types'
 import { addTaskToStream, findStreamOfTask, findTaskInProject, mapTaskTabs, projectTasks, removeTaskFromProject } from './streams'
@@ -40,6 +41,8 @@ export function taskProjectMoveBlocker(project: Project, task: Task): string | n
   if (others.some(other => other.delegatedFrom?.taskId === task.id || other.judgeOf?.taskId === task.id)) {
     return 'Finish or close its subtasks first.'
   }
+  const planned = planMoveBlocker(project, task)
+  if (planned) return planned
   if (task.landing) return 'It is landing. Finish or abort that first.'
   if (autopilotActive(task)) return 'It is on Autopilot. End Autopilot first.'
   return null
@@ -56,7 +59,7 @@ export function closesOnProjectMove(type: TabType): boolean {
 export function taskForOtherProject(task: Task): Task {
   const {
     workspace: _workspace, landing: _landing, landedCommits: _landed, sharesStreamWorktree: _shares, prAlert: _pr,
-    autopilot: _autopilot, delegatedFrom: _parent, startedTaskIds: _children, scheduledFrom: _schedule, quietRun: _quiet,
+    after: _after, closedUnlanded: _unlanded, autopilot: _autopilot, delegatedFrom: _parent, startedTaskIds: _children, scheduledFrom: _schedule, quietRun: _quiet,
     ...rest
   } = task
   return mapTaskTabs(rest, tabs => {

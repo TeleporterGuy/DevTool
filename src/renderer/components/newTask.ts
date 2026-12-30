@@ -4,6 +4,7 @@
  * start-up command), send. The prompt or command names the task.
  */
 
+import type { ReviewSettings } from '../../shared/review'
 import { fuzzyMatch } from '../palette/fuzzy'
 import type { PromptBoxAgent } from '../../shared/types'
 import type { LoopSettings } from '../../shared/loop'
@@ -36,7 +37,7 @@ export interface NewTaskSubmission {
   /** A terminal task, with the command to type into it once it starts (if any). */
   terminal?: { command?: string }
   /** Autopilot (desk only, a Claude chat start): main takes the task to Done by itself; `loop`: as a scored loop. */
-  autopilot?: { review: boolean; loop?: LoopSettings }
+  autopilot?: { review: boolean; reviewWith?: ReviewSettings; loop?: LoopSettings }
   /**
    * Queue it (same-folder warning): a chat `start` waits, snoozed, until no other
    * agent works in its folder, and main sends the prompt then (`Task.queued`).

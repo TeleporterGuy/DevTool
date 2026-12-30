@@ -3,6 +3,7 @@ import { DelegationDelivery } from '../delegation-delivery'
 import { delegationTree, openDescendants, waitingOnChildren } from '../../shared/delegation'
 import { randomUUID } from 'crypto'
 import path from 'path'
+import { existsSync } from 'fs'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { Storage } from '../storage'
@@ -94,7 +95,7 @@ import { MobileMoveFeed } from '../mobile/moves'
 import { moveStreamKinds } from './link/move-streams'
 import type { StreamHandler } from './link/stream'
 import { detectAgentClis } from '../agent-clis'
-import { agentOfTab, CHAT_TAB_LABEL, chatTabAgent, chatTabTypeFor, isAgentTabType, isChatTabType, isRemoteProject, isShellCommandProject, type AiTabType, type TaskForkResult } from '../../shared/types'
+import { agentOfTab, AI_TAB_TYPES, CHAT_TAB_LABEL, chatTabAgent, chatTabTypeFor, isAgentTabType, isChatTabType, isRemoteProject, isShellCommandProject, type AiTabType, type TaskForkResult } from '../../shared/types'
 import {
   archiveTasksInData, archivedTabIds, archivedTaskEntry, doneRetentionCutoff, pruneArchive, syncArchiveCounts, vanishedProjectIds, withArchivedStream,
   withArchivedTasks, type ProjectArchive
@@ -125,10 +126,13 @@ import { QueuedTaskRunner } from '../queued-task-runner'
 import { AutopilotRunner } from '../autopilot'
 import type { StartJudgeInput } from '../autopilot-loop'
 import { JUDGE_LABEL } from '../../shared/loop'
-import { runCodexReview } from '../codex-review'
+import { runAgentReview, wholeDiff } from '../agent-review'
+import { registerTaskPlanHandlers } from '../ipc/task-plan'
+import { autopilotReview, enabledAgents, normalizeReview, projectReview, reviewerLabel, reviewOf, type ReviewSettings } from '../../shared/review'
+import { landsIn, resolveAfter, taskLandsIn, type PlanStepEdit, type PlanStepRequest, type PlanStepResult } from '../../shared/task-plan'
 import { agentCommandFor, findAgentCli } from '../agent-clis'
 import { featureUnavailableReason } from '../../shared/project-features'
-import { canHaveMainTaskWorktrees, currentStreamId, findMainStream, findStreamOfTask, findTaskInProject, streamTakesLandings, mapTaskInProject, projectTasks, removeTaskFromProject, streamDirectory, streamGivesTaskWorktrees, taskDirectory, taskTabs, taskWorktreesSupported } from '../../shared/streams'
+import { canHaveMainTaskWorktrees, currentStreamId, findMainStream, findStreamOfTask, findTaskInProject, streamTakesLandings, mapProjectTasks, mapTaskInProject, projectTasks, removeTaskFromProject, streamDirectory, streamGivesTaskWorktrees, taskDirectory, taskTabs, taskWorktreesSupported } from '../../shared/streams'
 import { projectRunCommands } from '../../shared/stream-run'
 import { chatTabConfig } from '../../shared/chat-tab-config'
 import { MobileService } from '../mobile/mobile-service'
@@ -255,6 +259,7 @@ import type {
   TabStatusValue,
   StreamPushResult,
   Stream,
+  TaskAfter,
   TaskDraft,
   TaskQueuedStart
 } from '../../shared/types'
@@ -268,6 +273,14 @@ const execFileAsync = promisify(execFile)
 /** Settings → Keep done tasks: first sweep a minute after launch, then every six hours. */
 const DONE_PRUNE_FIRST_MS = 60_000
 const DONE_PRUNE_EVERY_MS = 6 * 60 * 60_000
+
+/** Whether `dir` is inside a git checkout: a `.git` in it or above it. */
+function insideGitRepo(dir: string): boolean {
+  for (let at = path.resolve(dir); ; at = path.dirname(at)) {
+    if (existsSync(path.join(at, '.git'))) return true
+    if (path.dirname(at) === at) return false
+  }
+}
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
@@ -703,10 +716,12 @@ export class HostServices {
       activityOf: (tabId) => this.activityRegistry.getActivity(tabId),
       subscribe: (listener) => this.activityRegistry.subscribe(listener),
       runner: gitRunner,
-      review: (cwd, prompt) => runCodexReview(cwd, prompt, {
-        executable: () => findAgentCli(agentCommandOverride('codex', this.config).trim() || 'codex', getShellEnv()),
+      review: (agent, cwd, ask) => runAgentReview(agent, cwd, ask, {
+        // Turned off since the review was chosen: it can't be asked.
+        executable: (cli) => (this.reviewAgents().includes(cli) ? findAgentCli(agentCommandFor(cli, this.config), getShellEnv()) : null),
         env: () => getShellEnv(),
         wrap: (file, args) => conptySpawnArgv(file, args, { env: getShellEnv() }),
+        diff: (dir, base) => wholeDiff(gitRunner, dir, base),
         log: (message) => this.logDebug(message)
       }),
       sendToAgent: (project, task, tab, text) => this.sendToAgentTab(project, task, tab, text),
@@ -776,6 +791,7 @@ export class HostServices {
     this.queuedTasks = new QueuedTaskRunner({
       peek: () => this.projectsStore.peek(),
       commit: (data) => { this.commitProjects(data) },
+      archive: (projectId) => this.archiveStorage.load(projectId),
       subscribeProjects: (listener) => this.projectsStore.subscribe(() => listener()),
       statusOf: (tabId) => this.activityRegistry.getStatus(tabId),
       subscribe: (listener) => this.activityRegistry.subscribe(listener),
@@ -785,6 +801,7 @@ export class HostServices {
         const result = await this.taskWorktrees.ensureTaskWorktree(projectId, taskId)
         return result.status === 'failed' ? { ok: false, error: result.error } : { ok: true }
       },
+      recutIfStale: (projectId, taskId, commits) => this.taskWorktrees.recutIfStale(projectId, taskId, commits),
       sendFirstPrompt: (projectId, taskId, tabId, prompt, mode, model) => this.sendFirstChatPrompt(projectId, taskId, tabId, prompt, mode, model),
       log: (message) => this.logDebug(message)
     })
@@ -2090,7 +2107,7 @@ export class HostServices {
       agent: input.agent,
       mode,
       model: input.model,
-      decorate: task => (autopilot ? { ...task, autopilot: { phase: 'working' as const, ...(input.review ? { review: true } : {}) } } : task),
+      decorate: task => (autopilot ? { ...task, autopilot: { phase: 'working' as const, ...autopilotReview(input.review ? normalizeReview({ reviewers: ['codex'] }) : project.review ? normalizeReview(project.review) : null) } } : task),
       log: `externalMcpStartTask agent=${input.agent} model=${input.model ?? '-'} mode=${mode ?? '-'} autopilot=${autopilot}`
     })
     if (!started.ok) return started
@@ -2218,7 +2235,14 @@ export class HostServices {
     }
     // A delegated run may auto-land only into its parent. Drafts are started by the user.
     const autopilot = !!(input.draft || parentBranch) && input.autopilot && allowsAutopilot && autopilotSupported(project)
+    const missing = this.reviewProblem(input.review)
+    if (missing) return { ok: false, error: missing }
+    const review = autopilotReview(input.review ?? projectReview(project, input.agent, this.reviewAgents()))
+    const delegatedFrom = parentBranch ? { ...input.from, parentBranch } : input.from
+    const links = resolveAfter(project, input.after ?? [], () => this.archiveStorage.load(project.id), landsIn({ delegatedFrom }, input.streamId ?? currentStreamId(project) ?? ''))
+    if (!links.ok) return links
     if (input.draft) {
+      if (links.after.length > 0) return { ok: false, error: 'A draft waits for the user, so it can\'t also start after other tasks.' }
       const drafted = this.addDraftTask({
         project,
         streamId: input.streamId,
@@ -2228,7 +2252,7 @@ export class HostServices {
           ...(mode ? { mode } : {}),
           ...(input.model ? { model: input.model } : {}),
           ...(autopilot ? { autopilot: true as const } : {}),
-          ...(autopilot && input.review ? { review: true as const } : {}),
+          ...(autopilot ? review : {}),
           at: Date.now()
         },
         from: input.from,
@@ -2244,10 +2268,11 @@ export class HostServices {
       agent: input.agent,
       mode,
       model: input.model,
+      after: links.after,
       decorate: task => ({
         ...task,
-        ...(autopilot ? { autopilot: { phase: 'working' as const, ...(input.review ? { review: true } : {}) } } : {}),
-        delegatedFrom: parentBranch ? { ...input.from, parentBranch } : input.from,
+        ...(autopilot ? { autopilot: { phase: 'working' as const, ...review } } : {}),
+        delegatedFrom,
         ...(parentBranch ? { ownWorktree: true as const } : {})
       }),
       // The parent keeps count of what it started, closed ones too ("2 of 3 done").
@@ -2279,6 +2304,111 @@ export class HostServices {
     return (stream ?? findMainStream(project))?.isMain && canHaveMainTaskWorktrees(project)
       ? { ownWorktree: true }
       : { queued: { prompt: start.prompt, ...(start.mode ? { mode: start.mode } : {}), ...(start.model ? { model: start.model } : {}), at: start.at } }
+  }
+
+  /**
+   * A task that starts after others: queued, and on `main` with a worktree of
+   * its own when it can have one, so that it lands like the ones before it and
+   * doesn't wait for whoever works in the project folder.
+   */
+  private plannedPlacement(project: Project, stream: Stream | undefined, start: TaskQueuedStart): NewTaskExtra {
+    const target = stream ?? findMainStream(project)
+    const own = !!target?.isMain && !streamGivesTaskWorktrees(target) && canHaveMainTaskWorktrees(project) && insideGitRepo(project.directory)
+    return { queued: start, ...(own ? { ownWorktree: true as const } : {}) }
+  }
+
+  /** The agents that can review here: turned on in Settings (a server has no switches), with their CLI installed. */
+  private reviewAgents(): AiTabType[] {
+    const on = this.isServer ? [...AI_TAB_TYPES] : enabledAgents(this.config)
+    return on.filter(agent => findAgentCli(agentCommandFor(agent, this.config), getShellEnv()) !== null)
+  }
+
+  /** Why the reviewers asked for can't all review here, or null. */
+  private reviewProblem(review: ReviewSettings | undefined): string | null {
+    const there = this.reviewAgents()
+    const missing = review?.reviewers.find(reviewer => reviewer !== 'you' && !there.includes(reviewer))
+    return missing ? `${reviewerLabel(missing)} can't review here: it is turned off in DevTool's Settings or not installed.` : null
+  }
+
+  /** The Plan card's New step (`ipc/task-plan.ts`): an Autopilot task the user queues after others, under the task that made their plan. */
+  async addPlanStep(projectId: string, req: PlanStepRequest): Promise<PlanStepResult> {
+    const project = this.projectsStore.peek().projects.find(p => p.id === projectId)
+    if (!project) return { ok: false, error: 'No such project.' }
+    const prompt = req.prompt.trim()
+    if (!prompt) return { ok: false, error: 'The prompt is empty.' }
+    if (req.after.length === 0) return { ok: false, error: 'Pick the task it starts after.' }
+    if (!autopilotSupported(project)) return { ok: false, error: 'Plans run only in projects on this machine.' }
+    const missing = this.reviewProblem(req.review)
+    if (missing) return { ok: false, error: missing }
+    const archive = (): ProjectArchive => this.archiveStorage.load(projectId)
+    // It joins the plan of the task before it: the same stream, or the same parent's branch.
+    const last = req.after[req.after.length - 1]
+    const target = taskLandsIn(project, last, archive)
+    if (!target) return { ok: false, error: 'The task it starts after is gone.' }
+    const links = resolveAfter(project, req.after, archive, target)
+    if (!links.ok) return links
+    const open = findTaskInProject(project, last)
+    const closed = open ? undefined : archive().tasks.find(entry => entry.task.id === last)
+    const from = (open ?? closed?.task)?.delegatedFrom
+    const parent = from ? findTaskInProject(project, from.taskId) : undefined
+    const parentBranch = from?.parentBranch
+    if (parentBranch && parent?.workspace?.branchName !== parentBranch) return { ok: false, error: `"${from.name}" is closed, and its steps land into its branch. Reopen it, or add the step after another task.` }
+    const agent = req.agent ?? 'claude'
+    const review = autopilotReview(req.review ?? projectReview(project, agent, this.reviewAgents()))
+    return this.startChatTaskFromMain({
+      project,
+      // Where what it builds on lands.
+      streamId: findStreamOfTask(project, last)?.id ?? project.streams.find(stream => stream.id === closed?.streamId)?.id,
+      prompt,
+      agent,
+      mode: agentModeFor(agent, 'auto'),
+      after: links.after,
+      decorate: task => ({
+        ...task,
+        autopilot: { phase: 'working' as const, ...review },
+        ...(parent ? { delegatedFrom: { taskId: parent.id, name: parent.name, ...(parentBranch ? { parentBranch } : {}) } } : {}),
+        ...(parentBranch ? { ownWorktree: true as const } : {})
+      }),
+      ...(parent
+        ? { decorateProject: (p: Project, taskId: string) => mapTaskInProject(p, parent.id, t => ({ ...t, startedTaskIds: [...(t.startedTaskIds ?? []), taskId] })) }
+        : {}),
+      log: `planStep after=${req.after.join(',')} agent=${agent}`
+    })
+  }
+
+  /** The Plan card's Edit, for a step still queued. */
+  editPlanStep(projectId: string, taskId: string, edit: PlanStepEdit): PlanStepResult {
+    const project = this.projectsStore.peek().projects.find(p => p.id === projectId)
+    const task = findTaskInProject(project, taskId)
+    if (!project || !task) return { ok: false, error: 'The task is gone.' }
+    if (!task.queued) return { ok: false, error: 'It has started already.' }
+    const prompt = edit.prompt?.trim()
+    if (prompt === '') return { ok: false, error: 'The prompt is empty.' }
+    const missing = this.reviewProblem(edit.review)
+    if (missing) return { ok: false, error: missing }
+    let after = task.after
+    if (edit.after) {
+      const links = resolveAfter(project, edit.after, () => this.archiveStorage.load(projectId), landsIn(task, findStreamOfTask(project, taskId)?.id ?? ''), taskId)
+      if (!links.ok) return links
+      after = links.after
+    }
+    const data = this.projectsStore.peek()
+    this.commitProjects({
+      ...data,
+      projects: data.projects.map(p => p.id !== projectId ? p : mapTaskInProject(p, taskId, t => {
+        if (!t.queued) return t
+        const { after: _after, ...rest } = t
+        const { error: _error, ...queued } = t.queued
+        const { reviewers: _reviewers, reviewRounds: _rounds, review: _review, ...autopilot } = t.autopilot ?? { phase: 'working' as const }
+        return {
+          ...rest,
+          ...(after?.length ? { after } : {}),
+          queued: { ...queued, ...(prompt ? { prompt } : {}) },
+          ...(t.autopilot ? { autopilot: edit.review ? { ...autopilot, ...autopilotReview(edit.review) } : t.autopilot } : {})
+        }
+      }))
+    })
+    return { ok: true, taskId }
   }
 
   /**
@@ -2352,7 +2482,7 @@ export class HostServices {
           lastInteractedAt: now,
           ...(extra?.ownWorktree ? { ownWorktree: true as const } : {}),
           ...(extra?.queued ? { queued: extra.queued } : {}),
-          ...(autopilot ? { autopilot: { phase: 'working' as const, ...(draft.review ? { review: true } : {}) } } : {})
+          ...(autopilot ? { autopilot: { phase: 'working' as const, ...autopilotReview(reviewOf(draft)) } } : {})
         }
       }))
     })
@@ -2395,6 +2525,8 @@ export class HostServices {
     decorate?: (task: Task) => Task
     /** The project as committed with the new task (`taskId`): what else changes with it. */
     decorateProject?: (project: Project, taskId: string) => Project
+    /** Tasks it starts after: it is queued until they landed (`shared/task-plan.ts`). */
+    after?: TaskAfter[]
     /** Start in the task's folder whoever works there (a loop's judge, which takes turns with its worker). */
     here?: boolean
     log: string
@@ -2410,14 +2542,18 @@ export class HostServices {
     const stream = project.streams.find(s => s.id === streamId)
 
     const now = Date.now()
-    const extra: NewTaskExtra | undefined = opts.here ? undefined : this.startPlacement(project, stream, { prompt: opts.prompt, mode: opts.mode, model: opts.model, at: now })
+    const start: TaskQueuedStart = { prompt: opts.prompt, ...(opts.mode ? { mode: opts.mode } : {}), ...(opts.model ? { model: opts.model } : {}), at: now }
+    const after = opts.after ?? []
+    const extra: NewTaskExtra | undefined = opts.here ? undefined
+      : after.length > 0 ? this.plannedPlacement(project, stream, start)
+      : this.startPlacement(project, stream, start)
     const added = addChatTaskToProject(data, project, opts.prompt, streamId, undefined, now, extra, opts.agent)
     this.commitProjects({
       ...added.data,
       projects: added.data.projects.map(p => {
         if (p.id !== project.id) return p
         const withTask = mapTaskInProject(p, added.taskId, task => {
-          const named = opts.name ? { ...task, name: opts.name } : task
+          const named: Task = { ...task, ...(opts.name ? { name: opts.name } : {}), ...(after.length > 0 ? { after } : {}) }
           return opts.decorate ? opts.decorate(named) : named
         })
         return opts.decorateProject ? opts.decorateProject(withTask, added.taskId) : withTask
@@ -2647,6 +2783,17 @@ export class HostServices {
     if (action === 'keep') return 0
     const start = this.projectsStore.peek().projects.find(p => p.id === projectId)
     if (!start) return 0
+    // Those still waiting to start come off the queue first: closing one task mustn't start the next.
+    const under = new Set(openDescendants(delegationTree([start]), taskId))
+    const held = this.projectsStore.peek()
+    this.commitProjects({
+      ...held,
+      projects: held.projects.map(p => (p.id !== projectId ? p : mapProjectTasks(p, task => {
+        if (!task.queued || !under.has(task.id)) return task
+        const { queued: _queued, ...rest } = task
+        return { ...rest, closedUnlanded: true as const }
+      })))
+    })
     let stopped = 0
     for (const id of openDescendants(delegationTree([start]), taskId)) {
       this.delegation.suppress(id)
@@ -2878,6 +3025,9 @@ export class HostServices {
         if (project.ssh) return 'DevTool does not land tasks of SSH projects.'
         if (!task.workspace) return 'This task has no worktree of its own, so there is nothing for DevTool to land: its commits are already on the branch it works on.'
         if (endpoint === 'land' && !task.delegatedFrom?.parentBranch) return 'Only the user or DevTool Autopilot can land into a stream.'
+        if (endpoint === 'land' && autopilotActive(task) && reviewOf(task.autopilot).reviewers.length > 0) {
+          return 'This task is reviewed before it lands. End your turn when the work is finished: DevTool has it reviewed, then lands it.'
+        }
         if (task.landing && (task.landing.intent === 'update') !== (endpoint === 'update')) {
           return 'A different operation is pending. Finish it in DevTool first.'
         }
@@ -3228,7 +3378,11 @@ export class HostServices {
 
     registerArchiveHandlers(projectIpc, {
       archive: this.archiveStorage,
-      broadcastChanged: (projectId) => this.clients.broadcast('archive-changed', projectId),
+      broadcastChanged: (projectId) => {
+        this.clients.broadcast('archive-changed', projectId)
+        // A window takes a closed task out of the projects first: tasks after it look for it here.
+        this.queuedTasks.poke()
+      },
       deleteScrollback: (tabId) => this.scrollbackStorage.delete(tabId),
       readCodexTranscript: async (threadId) => {
         const env = getShellEnv()
@@ -3269,6 +3423,11 @@ export class HostServices {
     registerTaskWorktreeHandlers(ipc, { taskWorktrees: this.taskWorktrees })
     registerTaskForkHandlers(ipc, { forkTask: (projectId, taskId, tabId, messageUuid) => this.forkTask(projectId, taskId, tabId, messageUuid) })
     registerTaskDraftHandlers(ipc, { startDraftTask: (projectId, taskId, prompt) => this.startDraftTask(projectId, taskId, prompt) })
+    registerTaskPlanHandlers(projectIpc, {
+      addStep: (projectId, req) => this.addPlanStep(projectId, req),
+      editStep: (projectId, taskId, edit) => this.editPlanStep(projectId, taskId, edit),
+      reviewAgain: (_projectId, taskId) => this.autopilot.reviewAgain(taskId)
+    })
     registerTaskLandingHandlers(ipc, {
       taskLanding: this.taskLanding,
       closeChildTasks: (projectId, taskId, action) => this.closeChildTasks(projectId, taskId, action),

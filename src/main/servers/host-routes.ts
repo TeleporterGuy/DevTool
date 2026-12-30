@@ -227,6 +227,10 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   'task-land': project0,
   'task-fork': project0,
   'task-draft-start': project0,
+  // the Plan card (ipc/task-plan.ts)
+  'plan-step-add': project0,
+  'plan-step-edit': project0,
+  'task-review-again': project0,
   'task-landing-retry': project0,
   'task-landing-set-aside': project0,
   'task-landing-abort': project0,
