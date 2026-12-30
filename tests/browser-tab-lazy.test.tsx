@@ -69,6 +69,7 @@ describe('BrowserTab lazy webview', () => {
     fireEvent.click(button)
     await screen.findByText(origin)
     expect(publish).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText('Sharing mode'), { target: { value: 'view' } })
     fireEvent.click(screen.getByText('Create encrypted link'))
     expect(await screen.findByDisplayValue(share.url)).toBeTruthy()
     expect(publish).toHaveBeenCalledWith(url, { title: 'Settings', origin, mode: 'view', image, choices: [] })
