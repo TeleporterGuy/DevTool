@@ -82,6 +82,9 @@ describe.skipIf(process.platform === 'win32')('direct path end to end', () => {
     const numbers = d.ptyText('tab-1').replace(/\r/g, '').split('\n').filter((l) => l.startsWith('n ')).map((l) => Number(l.slice(2)))
     expect(numbers).toEqual(Array.from({ length: 3000 }, (_, i) => i + 1))
 
+    // Each side's last relay message may still be on its way, and closing the relay would lose it:
+    // the other side would then hold what the pipe brings for good. A round trip over the pipe means both arrived.
+    await d.hub.call(s.id, 'win:1', 'load-config')
     // Without the relay the session lives on over the pipe.
     await r.close()
     await waitFor(() => d.log.some((line) => line.includes('staying on the direct path')), 'desktop noticed the relay is gone', 10_000)
