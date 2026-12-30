@@ -39,6 +39,8 @@ import type {
   StreamMergeResult,
   StreamPushResult,
   StreamPushStatus,
+  StreamUnpushed,
+  ProjectFetchResult,
   TaskForkResult,
   TaskLandingResult,
   TaskWorktreeResult,
@@ -448,7 +450,7 @@ const api = {
     ipcRenderer.on('stream-run-state', handler)
     return () => ipcRenderer.removeListener('stream-run-state', handler)
   },
-  /** A stream was pushed (from any window or the phone): its unpushed count changed. */
+  /** A stream was pushed (from any window or the phone) or its remote fetched: its unpushed count may have changed. */
   onStreamPushed: (callback: (projectId: string, streamId: string) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, projectId: string, streamId: string) => callback(projectId, streamId)
     ipcRenderer.on('stream-pushed', handler)
@@ -771,6 +773,12 @@ const api = {
   /** Unpushed commits of the stream's branch (as last fetched); null when it can't tell. */
   streamPushStatus: (projectId: string, streamId: string): Promise<StreamPushStatus | null> =>
     ipcRenderer.invoke('stream-push-status', projectId, streamId),
+  /** The same, with the commits a push would send. */
+  streamUnpushed: (projectId: string, streamId: string): Promise<StreamUnpushed | null> =>
+    ipcRenderer.invoke('stream-unpushed', projectId, streamId),
+  /** Fetch the project's remotes, at most every few minutes unless `force`d; never prompts, moves no branch. */
+  projectFetchRemotes: (projectId: string, force: boolean): Promise<ProjectFetchResult> =>
+    ipcRenderer.invoke('project-fetch-remotes', projectId, force),
   onTaskLandingState: (callback: (taskId: string, landing: TaskLanding | null) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, taskId: string, landing: TaskLanding | null) => callback(taskId, landing)
     ipcRenderer.on('task-landing-state', handler)

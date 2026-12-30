@@ -3,7 +3,7 @@ import { execFileSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { pushStream, streamPushStatus } from '../src/main/stream-push'
+import { fetchProjectRemotes, pushStream, streamPushStatus, streamUnpushed } from '../src/main/stream-push'
 import { LocalGitRunner } from '../src/main/git-runner'
 import { canonicalFilePath } from '../src/main/workspace-manager'
 import type { ProjectsData, Stream } from '../src/shared/types'
@@ -108,5 +108,50 @@ describe('stream push', () => {
     git(repo, 'checkout', '-q', '--detach')
     expect(await pushStream(deps(), 'p1', 's-main')).toEqual({ status: 'failed', error: 'The project folder is not on a branch (detached HEAD)' })
     expect(await streamPushStatus(deps(), 'p1', 's-main')).toBeNull()
+  })
+
+  it('lists the commits a push would send, newest first', async () => {
+    expect(await streamUnpushed(deps(), 'p1', 's-main')).toMatchObject({ ahead: 0, commits: [] })
+    commit(repo, 'b.txt', 'two')
+    commit(repo, 'c.txt', 'three')
+    const main = await streamUnpushed(deps(), 'p1', 's-main')
+    expect(main).toMatchObject({ upstream: 'origin/master', ahead: 2, behind: 0 })
+    expect(main?.commits.map(c => c.subject)).toEqual(['three', 'two'])
+    expect(main?.commits[0].hash).toBe(git(repo, 'rev-parse', 'HEAD').trim())
+    // Never pushed: only what no branch of the remote has.
+    commit(streamPath, 'r.txt', 'release work')
+    const release = await streamUnpushed(deps(), 'p1', 's-release')
+    expect(release).toMatchObject({ upstream: null, ahead: 1 })
+    expect(release?.commits.map(c => c.subject)).toEqual(['release work'])
+  })
+
+  it('fetches what the remote gained, once in a while unless forced, and moves no branch', async () => {
+    // Its answers are remembered by project id, so this test has one of its own.
+    data = { projects: [{ ...data.projects[0], id: 'p-fetch' }] } as ProjectsData
+    const other = path.join(root, 'other')
+    execFileSync('git', ['clone', '-q', remote, other])
+    identity(other)
+    commit(other, 'x.txt', 'from elsewhere')
+    git(other, 'push', '-q', 'origin', 'master')
+    const head = git(repo, 'rev-parse', 'HEAD')
+    expect((await streamPushStatus(deps(), 'p-fetch', 's-main'))?.behind).toBe(0)
+    const [first, shared] = await Promise.all([fetchProjectRemotes(deps(), 'p-fetch'), fetchProjectRemotes(deps(), 'p-fetch')])
+    expect(first).toEqual({ at: expect.any(Number), ran: true })
+    expect(shared).toEqual({ at: first.at, ran: false })
+    expect((await streamPushStatus(deps(), 'p-fetch', 's-main'))?.behind).toBe(1)
+    expect(git(repo, 'rev-parse', 'HEAD')).toBe(head)
+
+    commit(other, 'y.txt', 'more')
+    git(other, 'push', '-q', 'origin', 'master')
+    expect((await fetchProjectRemotes(deps(), 'p-fetch')).ran).toBe(false)
+    expect((await streamPushStatus(deps(), 'p-fetch', 's-main'))?.behind).toBe(1)
+    expect((await fetchProjectRemotes(deps(), 'p-fetch', true)).ran).toBe(true)
+    expect((await streamPushStatus(deps(), 'p-fetch', 's-main'))?.behind).toBe(2)
+
+    // Unreachable: says so, and keeps when it last worked.
+    git(repo, 'remote', 'set-url', 'origin', path.join(root, 'gone.git'))
+    const failed = await fetchProjectRemotes(deps(), 'p-fetch', true)
+    expect(failed.error).toMatch(/origin/)
+    expect(failed.at).toEqual(expect.any(Number))
   })
 })

@@ -248,6 +248,28 @@ export interface StreamPushStatus {
   behind: number
 }
 
+/** A commit on a stream's branch that its remote doesn't have. */
+export interface UnpushedCommit {
+  hash: string
+  subject: string
+  author: string
+  isoDate: string
+}
+
+/** Where a stream's branch stands, with the commits a push would send. */
+export interface StreamUnpushed extends StreamPushStatus {
+  /** Newest first, at most `UNPUSHED_LIMIT`; `ahead` counts them all. */
+  commits: UnpushedCommit[]
+}
+
+/** Asking a project's remotes what they have (`fetchProjectRemotes`). */
+export interface ProjectFetchResult {
+  /** When the remotes last answered; null when they haven't since DevTool started. */
+  at: number | null
+  /** Why the last try failed (offline, not logged in). */
+  error?: string
+}
+
 /** Pushing a stream's branch (`stream-push.ts`). Never forced. */
 export type StreamPushResult =
   | { status: 'pushed'; branch: string; remote: string; upstream: string; commits: number }
@@ -1371,6 +1393,19 @@ export interface GitBranchGraph {
   head: string | null
   /** More commits than were asked for. */
   more: boolean
+  /** Of `commits`, those no remote has (as last fetched). Left out for a repo with no remote. */
+  unpushed?: string[]
+  /** Where each branch's remote copy stands; a branch never pushed has none. */
+  remotes?: Record<string, GitRemoteTip>
+}
+
+export interface GitRemoteTip {
+  /** `origin/master`. */
+  ref: string
+  /** The remote branch's own tip, as last fetched. */
+  tip: string
+  /** The newest commit both have: everything up to it is pushed. Null when they share none. */
+  pushed: string | null
 }
 
 export interface GitOperationResult {

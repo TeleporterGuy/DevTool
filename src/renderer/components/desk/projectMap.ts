@@ -26,10 +26,12 @@ export type GraphItem =
   /**
    * A commit, with the streams whose branch ends there, other branches git
    * knows that end there, and (with done tasks shown) the done tasks that landed it.
+   * `remotes`: the remote branches (`origin/master`) that have everything up to
+   * it. `unpushed`: no remote has it.
    */
-  | { kind: 'commit'; key: string; commit: GitGraphCommit; heads: string[]; branches: string[]; done: ArchivedTask[] }
-  /** A run of plain commits, folded. Its key opens it. */
-  | { kind: 'fold'; key: string; commits: GitGraphCommit[] }
+  | { kind: 'commit'; key: string; commit: GitGraphCommit; heads: string[]; branches: string[]; done: ArchivedTask[]; remotes: string[]; unpushed: boolean }
+  /** A run of plain commits, folded: all pushed, or none (`unpushed`). Its key opens it. */
+  | { kind: 'fold'; key: string; commits: GitGraphCommit[]; unpushed: boolean }
   /** With done tasks shown: one that landed no commit on the graph, at the time it closed. */
   | { kind: 'done'; key: string; entry: ArchivedTask }
   /** With done tasks shown: a stream that closed or was deleted, at the time it went. */
@@ -223,11 +225,13 @@ function passThrough(below: GraphRow | undefined, above: GraphRow | undefined): 
 /** A commit with nothing on it in the middle of its lane, where no line joins or leaves. */
 function isPlain(row: GraphRow): boolean {
   const { item } = row
-  if (item.kind !== 'commit' || row.merge || item.heads.length > 0 || item.branches.length > 0 || item.done.length > 0) return false
+  if (item.kind !== 'commit' || row.merge || item.heads.length > 0 || item.branches.length > 0 || item.done.length > 0 || item.remotes.length > 0) return false
   if (row.segments.some(s => s.from !== s.to)) return false
   const own = row.segments.filter(s => s.lane === row.column)
   return own.some(s => s.part === 'top') && own.some(s => s.part === 'bottom')
 }
+
+const isUnpushed = (row: GraphRow): boolean => row.item.kind === 'commit' && row.item.unpushed
 
 /**
  * The project's graph as rows, newest first: its open tasks on top, each
@@ -284,6 +288,17 @@ export function projectGraph(
     if (!claimed.has(name)) branches.set(sha, [...(branches.get(sha) ?? []), name])
   }
 
+  // How far each stream's branch is pushed; tasks' own branches never are.
+  const remotes = new Map<string, string[]>()
+  for (const stream of project.streams) {
+    const branch = stream.workspace?.branchName ?? (stream.isMain ? graph?.head : null)
+    const remote = branch ? graph?.remotes?.[branch] : undefined
+    if (!remote?.pushed) continue
+    const here = remotes.get(remote.pushed) ?? []
+    if (!here.includes(remote.ref)) remotes.set(remote.pushed, [...here, remote.ref])
+  }
+  const unpushed = new Set(graph?.unpushed ?? [])
+
   // Done tasks on the commits they landed; the rest at the time they closed.
   const doneAt = new Map<string, ArchivedTask[]>()
   const events: { at: number; item: GraphItem }[] = []
@@ -323,7 +338,7 @@ export function projectGraph(
     const task = taskOf.get(row.commit.hash)
     const item: GraphItem = task
       ? { kind: 'task', key: row.commit.hash, ...task }
-      : { kind: 'commit', key: row.commit.hash, commit: row.commit, heads: heads.get(row.commit.hash) ?? [], branches: branches.get(row.commit.hash) ?? [], done: doneAt.get(row.commit.hash) ?? [] }
+      : { kind: 'commit', key: row.commit.hash, commit: row.commit, heads: heads.get(row.commit.hash) ?? [], branches: branches.get(row.commit.hash) ?? [], done: doneAt.get(row.commit.hash) ?? [], remotes: remotes.get(row.commit.hash) ?? [], unpushed: unpushed.has(row.commit.hash) }
     return { item, column: row.column, segments: row.segments, dotted: [], merge: row.merge }
   })
 
@@ -350,12 +365,12 @@ export function projectGraph(
   const folded: GraphRow[] = []
   for (let i = 0; i < rows.length;) {
     let j = i
-    while (j < rows.length && isPlain(rows[j])) j++
+    while (j < rows.length && isPlain(rows[j]) && isUnpushed(rows[j]) === isUnpushed(rows[i])) j++
     const run = rows.slice(i, j)
     const first = run[0]
     if (run.length >= FOLD_MIN && first.item.kind === 'commit' && !opts.expanded.has(first.item.key)) {
       folded.push({
-        item: { kind: 'fold', key: first.item.key, commits: run.flatMap(r => r.item.kind === 'commit' ? [r.item.commit] : []) },
+        item: { kind: 'fold', key: first.item.key, commits: run.flatMap(r => r.item.kind === 'commit' ? [r.item.commit] : []), unpushed: first.item.unpushed },
         column: null,
         segments: passThrough(first, undefined),
         dotted: [...new Set(run.map(r => r.column as number))],
@@ -402,6 +417,18 @@ export function projectGraph(
     width = Math.max(width, (row.column ?? -1) + 1, ...row.segments.map(s => Math.max(s.from, s.to, s.lane) + 1))
   }
   return { rows: shown, width, owner, edgeOwner, cut: folded.length > limit }
+}
+
+/** The tasks that landed commits, by commit: open ones (Land and keep working) and done ones. */
+export function landedTasks(project: Project, archive: ProjectArchive | null): Map<string, { task: Task; done: boolean }> {
+  const out = new Map<string, { task: Task; done: boolean }>()
+  const add = (task: Task, done: boolean) => {
+    for (const hash of task.landedCommits ?? []) if (!out.has(hash)) out.set(hash, { task, done })
+  }
+  for (const stream of project.streams) for (const task of stream.tasks) add(task, false)
+  for (const entry of archive?.tasks ?? []) add(entry.task, true)
+  for (const closed of archive?.streams ?? []) for (const entry of closed.doneTasks) add(entry.task, true)
+  return out
 }
 
 /** "Quiet for 6 days", "Quiet since yesterday", null within the day or with nothing to go on. */

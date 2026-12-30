@@ -145,8 +145,8 @@ export function DeskTaskTools({ project, task }: { project: Project; task: Task 
 /**
  * The header's ✓ Done, the one light button on the screen: lands the task and
  * closes it, like Done on its inbox row (`useDeskDone`). A task with a worktree
- * of its own also gets Done's ▾ (decision 4 of the redesign): Land and keep
- * working · Land and push · Update from stream · Close and keep branch · Discard.
+ * of its own also gets Done's ▾ (decision 4 of the redesign): Done and push ·
+ * Land and keep working · Land and push · Update from stream · Close and keep branch · Discard.
  */
 export function DeskDoneButton({ project, task }: { project: Project; task: Task }): React.ReactElement {
   const closeTaskFlow = useCloseTask()
@@ -199,6 +199,7 @@ export function DeskDoneButton({ project, task }: { project: Project; task: Task
         onPick={(choice) => {
           setMenu(null)
           if (choice === 'land') void landingActions.land(project, task)
+          else if (choice === 'done-push') void done(project.id, task.id, 'land-push')
           else if (choice === 'land-push') void landingActions.landAndPush(project, task)
           else if (choice === 'update') void landingActions.update(project, task)
           else if (choice === 'keep') void done(project.id, task.id, 'keep')
@@ -213,13 +214,13 @@ export function DeskDoneButton({ project, task }: { project: Project; task: Task
   )
 }
 
-type DoneChoice = 'land' | 'land-push' | 'update' | 'keep' | 'discard'
+type DoneChoice = 'done-push' | 'land' | 'land-push' | 'update' | 'keep' | 'discard'
 
 function DoneMenu({ anchor, streamName, child, canPush, onPick, onClose }: {
   anchor: MenuAnchor | null
   streamName: string
   child: boolean
-  /** Offer Land and push: the project's streams can be pushed (`canPushStream`). */
+  /** Offer Done and push, and Land and push: the project's streams can be pushed (`canPushStream`). */
   canPush: boolean
   onPick: (choice: DoneChoice) => void
   onClose: () => void
@@ -238,6 +239,7 @@ function DoneMenu({ anchor, streamName, child, canPush, onPick, onClose }: {
   }, [anchor, onClose])
   if (!anchor) return null
   const items: { id: DoneChoice; label: string; hint: string; danger?: boolean }[] = [
+    ...(canPush ? [{ id: 'done-push' as const, label: 'Done and push', hint: `Into ${streamName}, then push ${streamName}; the task closes` }] : []),
     { id: 'land', label: 'Land and keep working', hint: `Into ${streamName}; the task stays open` },
     ...(canPush ? [{ id: 'land-push' as const, label: 'Land and push', hint: `Into ${streamName}, then push ${streamName}; the task stays open` }] : []),
     { id: 'update', label: child ? 'Update from parent' : 'Update from stream', hint: `Take in what ${streamName} gained` },

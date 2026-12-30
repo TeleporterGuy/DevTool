@@ -1,4 +1,4 @@
-import type { StreamMergeFixResult, StreamMergeResult, StreamPushResult, StreamPushStatus } from '../../shared/types'
+import type { ProjectFetchResult, StreamMergeFixResult, StreamMergeResult, StreamPushResult, StreamPushStatus, StreamUnpushed } from '../../shared/types'
 import type { TaskLandingManager } from '../task-landing'
 import type { IpcRegistrar } from './registrar'
 import { safeId } from './schemas'
@@ -18,6 +18,8 @@ export interface TaskLandingIpcDeps {
   pushStream(projectId: string, streamId: string): Promise<StreamPushResult>
   /** Unpushed commits of the stream's branch, as last fetched; null when it can't tell. */
   streamPushStatus(projectId: string, streamId: string): Promise<StreamPushStatus | null>
+  streamUnpushed(projectId: string, streamId: string): Promise<StreamUnpushed | null>
+  fetchRemotes(projectId: string, force: boolean): Promise<ProjectFetchResult>
 }
 
 const landOptions = v.object({
@@ -81,4 +83,10 @@ export function registerTaskLandingHandlers(ipc: IpcRegistrar, deps: TaskLanding
 
   ipc.handle('stream-push-status', [safeId, safeId], (_event, projectId, streamId) =>
     deps.streamPushStatus(projectId, streamId))
+
+  ipc.handle('stream-unpushed', [safeId, safeId], (_event, projectId, streamId) =>
+    deps.streamUnpushed(projectId, streamId))
+
+  ipc.handle('project-fetch-remotes', [safeId, v.boolean()], (_event, projectId, force) =>
+    deps.fetchRemotes(projectId, force))
 }
