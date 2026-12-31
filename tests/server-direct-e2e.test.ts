@@ -1,8 +1,9 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { RelayServer } from '../relay/src/server.ts'
+import { LinkPaths, PATH_MESSAGE_TYPE } from '../src/main/host/link/paths'
 import { pairByCode, startTestDesktop, startTestRelay, startTestServer, waitFor, type TestDesktop, type TestServer } from './helpers/host-link'
 
 /**
@@ -63,6 +64,27 @@ function serverPipe(s: TestServer, desktopId: string): { close(why?: string): vo
   return pipe
 }
 
+/** Whether these are the desktop's own paths, not the server's: both run in this process. */
+function isDesktops(paths: LinkPaths, d: TestDesktop): boolean {
+  const { connections } = d.hub as unknown as { connections: Map<string, { paths: LinkPaths | null }> }
+  return [...connections.values()].some((connection) => connection.paths === paths)
+}
+
+/** Loses the `path` marker on its way to one side, as when the relay goes before it delivers it. */
+function losePathMarker(d: TestDesktop, to: 'desktop' | 'server'): { lost: number } {
+  const seen = { lost: 0 }
+  const fromRelay = LinkPaths.prototype.fromRelay
+  const spy = vi.spyOn(LinkPaths.prototype, 'fromRelay').mockImplementation(function (this: LinkPaths, plaintext) {
+    if (plaintext[0] === PATH_MESSAGE_TYPE && isDesktops(this, d) === (to === 'desktop')) {
+      seen.lost++
+      return
+    }
+    fromRelay.call(this, plaintext)
+  })
+  cleanups.push(() => spy.mockRestore())
+  return seen
+}
+
 describe.skipIf(process.platform === 'win32')('direct path end to end', () => {
   it('moves to a direct pipe after the relay handshake, keeps output in order, and survives the relay going away', { timeout: 60_000 }, async () => {
     const r = await relay()
@@ -115,5 +137,22 @@ describe.skipIf(process.platform === 'win32')('direct path end to end', () => {
     expect(info).toBeTruthy()
     await waitFor(() => d.status(s.id)?.path === 'direct', 'direct again', 30_000)
     expect(d.log.filter((line) => line.includes('direct path up')).length).toBeGreaterThanOrEqual(2)
+  })
+  it.each(['desktop', 'server'] as const)('ends the session when the relay goes before the %s hears that the other side moved', { timeout: 60_000 }, async (side) => {
+    const r = await relay()
+    const s = await server(r.url)
+    const d = desktop(r.url)
+    const desktopId = d.identity.get().id
+    const marker = losePathMarker(d, side)
+    await pairByCode(d, s)
+    await waitFor(() => d.status(s.id)?.path === 'direct', 'desktop on the direct path', 30_000)
+    await waitFor(() => s.link.directDesktops().includes(desktopId) && marker.lost === 1, 'the marker lost', 10_000)
+    // One direction works and the other waits for the marker, so this call gets no answer.
+    const call = d.hub.call(s.id, 'win:1', 'load-config').then(() => 'answered', (err: { code?: string }) => err.code)
+
+    await r.close()
+    expect(await Promise.race([call, new Promise((resolve) => setTimeout(resolve, 10_000, 'hung'))])).toBe('server-offline')
+    expect(d.status(s.id)?.state).not.toBe('online')
+    await waitFor(() => !s.link.directDesktops().includes(desktopId), 'the server let go of the session', 10_000)
   })
 })

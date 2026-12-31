@@ -400,8 +400,8 @@ export class ServerLink {
 
   private onRelayState(state: RelayTransportState): void {
     if (state.kind !== 'online') {
-      // A session on a direct path doesn't need the relay any more.
-      for (const [desktopId, link] of [...this.links]) if (!link.onDirect) this.dropLink(desktopId, 'the relay connection dropped')
+      // A session that has moved to a direct path doesn't need the relay any more.
+      for (const [desktopId, link] of [...this.links]) if (!link.settled) this.dropLink(desktopId, 'the relay connection dropped')
       return
     }
     // An offer lives with the socket that made it.
@@ -422,7 +422,7 @@ export class ServerLink {
       // The desktop removed this server: forget it too.
       if (this.desktops.remove(message.id)) this.options.log(`link desktop=${message.id} revoked the pairing`)
     }
-    if (message.state !== 'revoked' && this.links.get(message.id)?.onDirect) return
+    if (message.state !== 'revoked' && this.links.get(message.id)?.settled) return
     this.dropLink(message.id, message.state === 'revoked' ? 'the desktop revoked the pairing' : 'the desktop went offline')
   }
 
@@ -435,7 +435,7 @@ export class ServerLink {
       return
     }
     if (message.to && message.code === 'offline') {
-      if (!this.links.get(message.to)?.onDirect) this.dropLink(message.to, 'the desktop went offline')
+      if (!this.links.get(message.to)?.settled) this.dropLink(message.to, 'the desktop went offline')
       return
     }
     this.options.log(`link relayError code=${message.code}${message.to ? ` to=${message.to}` : ''}${message.message ? ` message=${message.message}` : ''}`)
@@ -650,7 +650,8 @@ class DesktopLink {
     this.paths = new LinkPaths(
       relayLinkTransport(port, desktopId, channel),
       (plaintext) => this.session.receive(plaintext),
-      (why) => this.direct?.lost(why)
+      (why) => this.direct?.lost(why),
+      options.timers
     )
     this.session = new LinkSession({
       transport: this.paths,
@@ -683,6 +684,11 @@ class DesktopLink {
     return this.paths.onDirect
   }
 
+  /** It moved both ways, so it lives on without the relay. */
+  get settled(): boolean {
+    return this.paths.settled
+  }
+
   sendEvent(client: string, ch: string, args: unknown[]): void {
     if (!this.closed) this.session.sendEvent(client, ch, args)
   }
@@ -690,6 +696,7 @@ class DesktopLink {
   close(why: string): void {
     if (this.closed) return
     this.closed = true
+    this.paths.close()
     this.session.close(new LinkError(LinkErrorCode.ServerOffline, `The link closed: ${why}`))
     this.answering?.close()
     this.answering = null

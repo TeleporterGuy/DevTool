@@ -137,12 +137,13 @@ export class ServerConnection {
   /**
    * The server went offline, or the relay socket did. Without a `reason` that is
    * only the relay's view: a session on a direct path lives on, and ends when the
-   * pipe does.
+   * pipe does. Halfway through the move it can't: what the relay still had to
+   * deliver is lost, so one direction would never work again.
    */
   serverOffline(reason?: { error?: string; problem?: Problem }): void {
     this.present = false
     this.cancelRetry()
-    if (!reason && !this.stopped && this.session && this.paths?.onDirect) {
+    if (!reason && !this.stopped && this.session && this.paths?.settled) {
       this.deps.log(`server=${this.deps.id} relay lost; staying on the direct path`)
       return
     }
@@ -260,7 +261,8 @@ export class ServerConnection {
     const paths = new LinkPaths(
       relayLinkTransport(this.deps.port, this.deps.id, channel),
       (plaintext) => this.deliver(session!, plaintext),
-      (why) => this.directBroke(paths, why)
+      (why) => this.directBroke(paths, why),
+      this.deps.timers
     )
     session = new LinkSession({
       transport: paths,
@@ -361,8 +363,8 @@ export class ServerConnection {
       })
       this.pipe = opened
       if (!paths.useDirect(pipeLinkTransport(opened, channel))) {
-        this.pipe = null
-        opened.close('the relay went away before the move')
+        // The server may have moved already, and then this ends the session.
+        this.directBroke(paths, 'the relay went away before the move')
         return
       }
       pipe = null
@@ -466,6 +468,7 @@ export class ServerConnection {
     this.initiator = null
     this.channel = null
     this.cancelDirectRetry()
+    this.paths?.close()
     this.paths = null
     this.serverDirect = false
     const pipe = this.pipe
