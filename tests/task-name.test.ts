@@ -1,6 +1,15 @@
 import { describe, it, expect } from 'vitest'
-import { cleanTaskTitle, renameTaskIfStill, TASK_TITLE_MAX } from '../src/shared/task-name'
+import { cleanTaskTitle, renameTaskIfStill, shouldSuggestTaskName, TASK_TITLE_MAX } from '../src/shared/task-name'
 import { createMainStream, type ProjectsData, type Task } from '../src/shared/types'
+
+describe('shouldSuggestTaskName', () => {
+  it('only suggests a title for tasks created independently of another task', () => {
+    const parent = { taskId: 'parent', name: 'Parent' }
+    expect(shouldSuggestTaskName({ delegatedFrom: parent })).toBe(false)
+    expect(shouldSuggestTaskName({ proposedBy: parent })).toBe(false)
+    expect(shouldSuggestTaskName({})).toBe(true)
+  })
+})
 
 describe('cleanTaskTitle', () => {
   it('keeps a plain title', () => {

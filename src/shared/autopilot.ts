@@ -1,4 +1,5 @@
 import { loopLine } from './loop'
+import { reviewerLabel, reviewOf } from './review'
 import { taskTabs } from './streams'
 import { isChatTabType, type Project, type Tab, type Task, type TaskAutopilot } from './types'
 
@@ -15,7 +16,7 @@ export function autopilotNeedsYou(task: Task): boolean {
   return (autopilot.stoppedAt ?? 0) > (task.lastInteractedAt ?? 0)
 }
 
-/** Main is at work on the task with no agent turn to show it (Codex reviewing, landing): it sits in Working. */
+/** Main is at work on the task with no agent turn to show it (an agent reviewing, landing): it sits in Working. */
 export function autopilotBusy(task: Task): boolean {
   const phase = task.autopilot?.phase
   return phase === 'reviewing' || phase === 'judging' || phase === 'landing'
@@ -36,11 +37,17 @@ export function autopilotActive(task: Task): boolean {
 export function autopilotLine(autopilot: TaskAutopilot | undefined): string | null {
   if (autopilot?.loop && autopilot.phase !== 'stopped') return loopLine(autopilot)
   switch (autopilot?.phase) {
-    case 'reviewing': return 'Autopilot · Codex reviewing'
-    case 'fixing': return 'Autopilot · fixing Codex’s findings'
+    case 'reviewing': return `Autopilot · ${reviewerLabel(autopilot.reviewer ?? 'codex')} reviewing${reviewCount(autopilot, 1)}`
+    case 'fixing': return `Autopilot · fixing ${reviewerLabel(autopilot.reviewer ?? 'codex')}’s findings${reviewCount(autopilot, 0)}`
     case 'landing': return 'Autopilot · landing'
     default: return null
   }
+}
+
+/** " (2 of 3)" from the second review on: which one runs (`ahead` 1) or was last. */
+function reviewCount(autopilot: TaskAutopilot, ahead: 0 | 1): string {
+  const at = (autopilot.reviews ?? 0) + ahead
+  return at > 1 ? ` (${at} of ${reviewOf(autopilot).rounds})` : ''
 }
 
 /** An archived task Autopilot landed: the Done tab's "autopilot" mark. */

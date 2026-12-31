@@ -6,6 +6,9 @@ import { useMoveFreeze } from '../projectMoves'
 import type { MoveEndpoint } from '../../shared/host-move'
 import { canHaveMainTaskWorktrees, findMainStream } from '../../shared/streams'
 import type { Project, AiTabType, RunCommand, ShellCommandConfig } from '../../shared/types'
+import { autopilotSupported } from '../../shared/autopilot'
+import { automaticReview, enabledAgents, normalizeReview, reviewersText, type ReviewSettings } from '../../shared/review'
+import ReviewPicker from './desk/ReviewPicker'
 import { projectRunCommands } from '../../shared/stream-run'
 import RunCommandsEditor, { cleanRunCommandDrafts, runCommandDraftsProblem } from './RunCommandsEditor'
 import {
@@ -47,6 +50,8 @@ interface Props {
     /** Saved as the project's list; `runCommand` (older data) is cleared alongside. */
     runCommands?: RunCommand[]
     runCommand?: string
+    /** Who reviews its tasks before Autopilot lands them; undefined: automatic. */
+    review?: ReviewSettings
     /** A custom-shell project switched to another shell host (the Host field). */
     shellCommand?: ShellCommandConfig
   }) => void
@@ -91,6 +96,8 @@ export default function ProjectSettings({ project, onSave, onClose, onMove }: Pr
   const canMainTaskWorktrees = canHaveMainTaskWorktrees(project)
   const [mainTaskWorktrees, setMainTaskWorktrees] = useState(() => !!findMainStream(project)?.taskWorktrees)
   const [runCommands, setRunCommands] = useState<RunCommand[]>(() => projectRunCommands(project))
+  const [review, setReview] = useState<ReviewSettings | null>(() => (project.review ? normalizeReview(project.review) : null))
+  const reviewAgents = enabledAgents(config)
   const runCommandsProblem = runCommandDraftsProblem(runCommands)
   const suggestionsRef = useRef<HTMLDivElement>(null)
   const canEditDirectory = !isRemoteProject(project) && !isShellCommandProject(project)
@@ -171,6 +178,7 @@ export default function ProjectSettings({ project, onSave, onClose, onMove }: Pr
       updates.runCommand = undefined
     }
     if (canEditDirectory) updates.directory = cleanedDirectory
+    if (autopilotSupported(project)) updates.review = review ?? undefined
     if (canMainTaskWorktrees) updates.mainTaskWorktrees = mainTaskWorktrees
     if (pickedHost?.kind === 'shell' && pickedHost.command && pickedHost.key !== projectHostKey(project)) {
       updates.shellCommand = { command: pickedHost.command }
@@ -430,6 +438,22 @@ export default function ProjectSettings({ project, onSave, onClose, onMove }: Pr
             </HelperText>
             <Switch checked={mainTaskWorktrees} onChange={setMainTaskWorktrees} />
           </div>
+        </SetBlock>
+      )}
+
+      {autopilotSupported(project) && (
+        <SetBlock label="Review before landing" divider>
+          <div className="flex items-center justify-between gap-3">
+            <HelperText>
+              {review
+                ? review.reviewers.length > 0
+                  ? 'Tasks on Autopilot that an agent or a plan starts are reviewed by these, in this order. Findings go back to the task’s agent to fix, and the review runs again.'
+                  : 'Nobody reviews: these tasks land as soon as their agent is done.'
+                : `Automatic: an agent that didn’t write the code reviews tasks that an agent or a plan starts. For Claude’s that is ${reviewersText(automaticReview('claude', reviewAgents).reviewers)}.`}
+            </HelperText>
+            <Switch checked={review !== null} onChange={(on) => setReview(on ? automaticReview('claude', reviewAgents) : null)} />
+          </div>
+          {review && <ReviewPicker value={review} agents={reviewAgents} onChange={setReview} />}
         </SetBlock>
       )}
 

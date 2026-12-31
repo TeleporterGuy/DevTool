@@ -1,10 +1,11 @@
 import { DEFAULT_MOBILE_CONFIG, type MobileConfig } from './mobile'
 import type { OutputStyle } from './output-style'
+import type { Reviewer, ReviewSettings } from './review'
 import type { TaskPrAlert } from './stream-pr'
 
-export type TabType = 'terminal' | 'browser' | 'claude' | 'claude-chat' | 'codex' | 'codex-chat' | 'pi' | 'pi-chat' | 'gemini' | 'gemini-chat' | 'diff' | 'editor' | 'notebook' | 'note'
+export type TabType = 'terminal' | 'browser' | 'claude' | 'claude-chat' | 'codex' | 'codex-chat' | 'pi' | 'pi-chat' | 'gemini' | 'gemini-chat' | 'vibe' | 'vibe-chat' | 'diff' | 'editor' | 'notebook' | 'note'
 
-export const AI_TAB_TYPES = ['claude', 'codex', 'pi', 'gemini'] as const
+export const AI_TAB_TYPES = ['claude', 'codex', 'pi', 'gemini', 'vibe'] as const
 export type AiTabType = typeof AI_TAB_TYPES[number]
 
 export const AI_TAB_META: Record<AiTabType, { label: string; command: string }> = {
@@ -12,15 +13,18 @@ export const AI_TAB_META: Record<AiTabType, { label: string; command: string }> 
   codex: { label: 'Codex', command: 'codex' },
   pi: { label: 'Pi', command: 'pi' },
   // Keep the persisted tab and protocol ID for existing tasks.
-  gemini: { label: 'Antigravity', command: 'agy' }
+  gemini: { label: 'Antigravity', command: 'agy' },
+  // Mistral's CLI. Its chat runs the `vibe-acp` installed beside it (`vibeAcpCommand`).
+  vibe: { label: 'Vibe', command: 'vibe' }
 }
 
 /**
  * DevTool's chat view, one tab type per agent: the same CLI, login and session
  * files as the agent's terminal tab, driven from main instead of a PTY (Claude
- * through the Agent SDK, Codex through `codex app-server`, Pi through `pi --mode rpc`, Antigravity through `agy acp`).
+ * through the Agent SDK, Codex through `codex app-server`, Pi through `pi --mode rpc`, Antigravity through `agy acp`,
+ * Mistral Vibe through `vibe-acp`).
  */
-export const CHAT_TAB_TYPES = ['claude-chat', 'codex-chat', 'pi-chat', 'gemini-chat'] as const
+export const CHAT_TAB_TYPES = ['claude-chat', 'codex-chat', 'pi-chat', 'gemini-chat', 'vibe-chat'] as const
 export type ChatTabType = typeof CHAT_TAB_TYPES[number]
 
 export function isChatTabType(type: TabType | string): type is ChatTabType {
@@ -29,7 +33,7 @@ export function isChatTabType(type: TabType | string): type is ChatTabType {
 
 /** The agent a chat tab runs. */
 export function chatTabAgent(type: ChatTabType): AiTabType {
-  return type === 'claude-chat' ? 'claude' : type === 'codex-chat' ? 'codex' : type === 'pi-chat' ? 'pi' : 'gemini'
+  return type === 'claude-chat' ? 'claude' : type === 'codex-chat' ? 'codex' : type === 'pi-chat' ? 'pi' : type === 'vibe-chat' ? 'vibe' : 'gemini'
 }
 
 /** The chat tab type for an agent. */
@@ -54,7 +58,7 @@ export function agentOfTab(type: TabType): AiTabType | null {
 export const CLAUDE_CHAT_LABEL = 'Claude'
 
 /** A chat tab's title: the agent's short name. */
-export const CHAT_TAB_LABEL: Record<ChatTabType, string> = { 'claude-chat': CLAUDE_CHAT_LABEL, 'codex-chat': 'Codex', 'pi-chat': 'Pi', 'gemini-chat': 'Antigravity' }
+export const CHAT_TAB_LABEL: Record<ChatTabType, string> = { 'claude-chat': CLAUDE_CHAT_LABEL, 'codex-chat': 'Codex', 'pi-chat': 'Pi', 'gemini-chat': 'Antigravity', 'vibe-chat': 'Vibe' }
 
 /** Which way a new agent tab opens: the terminal UI, or DevTool's chat. */
 export type ClaudeView = 'terminal' | 'chat'
@@ -63,7 +67,7 @@ export type ClaudeView = 'terminal' | 'chat'
 export const NEW_TASK_NAME = 'New Task'
 
 /** The agents an empty task's prompt box can start, each as a chat or a terminal. */
-export const PROMPT_BOX_AGENTS = ['claude-chat', 'claude', 'codex-chat', 'codex', 'pi-chat', 'pi', 'gemini-chat', 'gemini'] as const
+export const PROMPT_BOX_AGENTS = ['claude-chat', 'claude', 'codex-chat', 'codex', 'pi-chat', 'pi', 'gemini-chat', 'gemini', 'vibe-chat', 'vibe'] as const
 export type PromptBoxAgent = typeof PROMPT_BOX_AGENTS[number]
 
 /**
@@ -247,6 +251,28 @@ export interface StreamPushStatus {
   behind: number
 }
 
+/** A commit on a stream's branch that its remote doesn't have. */
+export interface UnpushedCommit {
+  hash: string
+  subject: string
+  author: string
+  isoDate: string
+}
+
+/** Where a stream's branch stands, with the commits a push would send. */
+export interface StreamUnpushed extends StreamPushStatus {
+  /** Newest first, at most `UNPUSHED_LIMIT`; `ahead` counts them all. */
+  commits: UnpushedCommit[]
+}
+
+/** Asking a project's remotes what they have (`fetchProjectRemotes`). */
+export interface ProjectFetchResult {
+  /** When the remotes last answered; null when they haven't since DevTool started. */
+  at: number | null
+  /** Why the last try failed (offline, not logged in). */
+  error?: string
+}
+
 /** Pushing a stream's branch (`stream-push.ts`). Never forced. */
 export type StreamPushResult =
   | { status: 'pushed'; branch: string; remote: string; upstream: string; commits: number }
@@ -272,6 +298,12 @@ export type StreamMergeFixResult =
 export interface Task {
   id: string
   name: string
+  /**
+   * The name DevTool gave the task from its first prompt. While it is still the
+   * task's name, main retitles the task once from the conversation, after the
+   * agent's first answer (`main/task-titles.ts`), and drops this.
+   */
+  autoTitle?: string
   /**
    * The agent (or terminal) tab the task is about. Absent while the task has no tab
    * yet (a new task on its prompt box) or holds neither an agent nor a terminal.
@@ -318,6 +350,13 @@ export interface Task {
    */
   queued?: TaskQueuedStart
   /**
+   * The tasks it starts after (`shared/task-plan.ts`): while it is queued it
+   * waits until each has landed. Kept once it started, so a plan stays readable.
+   */
+  after?: TaskAfter[]
+  /** Closed by dropping its work or keeping it on its branch: nothing landed, so tasks after it don't start. */
+  closedUnlanded?: true
+  /**
    * A draft another task's agent proposed (MCP `start_task` with `draft`): its
    * first prompt, written but not sent. It waits in the Inbox's Drafts group
    * until the user opens it, edits the prompt if needed and starts it
@@ -327,7 +366,7 @@ export interface Task {
   /** Proposed as a draft by another task's agent: that task, as it was named then. It is the user's task, so that agent is never woken by it. */
   proposedBy?: { taskId: string; name: string }
   /** Started by another task's agent through DevTool's MCP tools (`main/devtool-mcp.ts`): that task, as it was named then. */
-  delegatedFrom?: { taskId: string; name: string }
+  delegatedFrom?: { taskId: string; name: string; parentBranch?: string }
   /**
    * A judge of another task's Autopilot loop (`shared/loop.ts`): it works in
    * that task's folder (never a worktree of its own), scores the round through
@@ -347,6 +386,13 @@ export interface Task {
    */
   quietRun?: { note?: string }
   /**
+   * The task's agent says everything asked of it is finished (MCP `mark_done`):
+   * the row's green ✓ Finished, `summary` its preview. Only a mark: nothing
+   * lands or closes. Main drops it when the agent gets another prompt
+   * (`main/finished-mark.ts`). Shown through `finishedMark` (inbox-state.ts).
+   */
+  finished?: { at: number; summary?: string }
+  /**
    * The tasks this task's agent started (`delegatedFrom` names this task on
    * each), oldest first, closed ones included: what "2 of 3 done" counts.
    */
@@ -362,10 +408,23 @@ export interface TaskDraft {
   model?: string
   /** Start it on Autopilot (asked for, and allowed by `mode`). */
   autopilot?: true
-  /** Autopilot's Codex review before landing. */
+  /** Older data: a Codex review before landing. `reviewers` replaces it. */
   review?: true
+  /** Autopilot's reviewers before landing, and how many reviews (`shared/review.ts`). */
+  reviewers?: Reviewer[]
+  reviewRounds?: number
   /** When it was proposed. */
   at: number
+}
+
+/** A task another one starts after (`Task.after`), as it was named then. */
+export interface TaskAfter {
+  taskId: string
+  name: string
+  /** Landings it already had when the link was made: only a later one counts. */
+  landedBefore?: number
+  /** As main last saw it (`markAfters`): absent while it is still at it. */
+  state?: 'landed' | 'closed' | 'removed'
 }
 
 /** A queued task's first prompt, held until its folder is free (see `Task.queued`). */
@@ -386,8 +445,8 @@ export interface TaskQueuedStart {
 /**
  * Where an Autopilot task is (main's `AutopilotRunner` moves it on):
  *  - `working`: Claude's first turn, in auto mode.
- *  - `reviewing`: headless Codex reviews the task's diff (`review` only).
- *  - `fixing`: Claude works on Codex's findings; another review follows.
+ *  - `reviewing`: a headless agent (`reviewer`) reviews the task's diff.
+ *  - `fixing`: the task's agent works on its findings; another review follows.
  *  - `judging`: a loop's judge task scores the round (`loop` only).
  *  - `landing`: landing like ✓ Done (a conflict goes to the agent first). The
  *    archived task keeps this phase: that is the Done tab's "autopilot" mark.
@@ -398,10 +457,18 @@ export interface TaskAutopilot {
   phase: 'working' | 'reviewing' | 'fixing' | 'judging' | 'landing' | 'stopped'
   /** A scored improvement loop instead of one Codex review (`shared/loop.ts`). */
   loop?: TaskLoop
-  /** "+ Codex review": one review of the diff, its findings sent back to Claude once. */
+  /** Reviewed by Codex alone (older data, the phone). `reviewers` replaces it. */
   review?: boolean
-  /** Codex reviews run so far. */
+  /** Who reviews the diff before it lands, in order (`shared/review.ts`). */
+  reviewers?: Reviewer[]
+  /** Reviews before it is handed back with findings left. */
+  reviewRounds?: number
+  /** `reviewing`: the one at it now. `fixing`: whose findings. */
+  reviewer?: Reviewer
+  /** Reviews run so far (one goes through the reviewers until the first that finds something). */
   reviews?: number
+  /** `stopped` with the reviews used up: the findings left, whole. */
+  findings?: string
   /** A task with no worktree of its own: the commit its folder was on when Autopilot first saw it (what it diffs against). */
   base?: string
   /** `stopped`: one line on why ("No files changed", "Codex still has findings: …"). */
@@ -584,7 +651,19 @@ export interface WorkspaceListBranchesRequest extends WorkspaceTarget {}
 export interface WorkspaceCreateRequest extends WorkspaceTarget {
   name: string
   baseBranch: string
+  /** Names this call for `workspace-create-cancel` and its `workspace-create-progress` events (local and server projects). */
+  requestId?: string
 }
+
+/** Stops a `workspace-create`: git's work is undone, or the setup stops and the worktree stays. */
+export interface WorkspaceCreateCancelRequest {
+  /** Whose host is making it. */
+  projectId?: string
+  requestId: string
+}
+
+/** How far a `workspace-create` is: git writing the files, then the repo's setup. */
+export type WorkspaceCreateProgress = { step: 'files'; percent: number } | { step: 'setup' }
 
 /**
  * `setup` commands from a repo's `.devtool/worktree.json` that did not run
@@ -613,11 +692,14 @@ export interface WorkspaceCreateResult {
 /**
  * Where a task's own worktree is (main's `TaskWorktreeManager`), pushed to every
  * window. No entry: nothing going on (made and set up, or not needed).
- *  - `creating`: `git worktree add` plus links, copies and approved commands.
+ *  - `creating`: `git worktree add`, for as long as it takes; `percent` is how
+ *    much of the files git has written. Cancel undoes it.
  *  - `needs-approval`: made and recorded on the task; its setup commands wait
  *    for a yes or a skip. The task's tabs wait too.
- *  - `setup`: approved commands running.
- *  - `failed`: no worktree (git refused); the tabs can't start. Retry asks again.
+ *  - `setup`: links, copies and approved commands. Cancel stops the commands and
+ *    keeps the worktree (`setup-failed`).
+ *  - `failed`: no worktree (git refused, or the user `cancelled`); the tabs can't
+ *    start. Retry asks again.
  *  - `setup-failed`: made, but a setup step failed. The tabs start anyway; the
  *    task shows the error until dismissed.
  *  - `setup-offer`: made, but the repo has no `.devtool/worktree.json`, so it
@@ -626,10 +708,10 @@ export interface WorkspaceCreateResult {
  *    being added and run.
  */
 export type TaskWorktreeState =
-  | { phase: 'creating'; branch?: string; log?: string }
+  | { phase: 'creating'; branch?: string; log?: string; percent?: number; cancelling?: true }
   | { phase: 'needs-approval'; branch: string; pending: PendingWorktreeSetup }
-  | { phase: 'setup'; branch: string; log?: string }
-  | { phase: 'failed'; error: string }
+  | { phase: 'setup'; branch: string; log?: string; cancelling?: true }
+  | { phase: 'failed'; error: string; cancelled?: true }
   | { phase: 'setup-failed'; branch: string; error: string }
   | { phase: 'setup-offer'; branch: string; commands: string[]; adding?: boolean }
 
@@ -646,7 +728,7 @@ export type TaskWorktreeResult =
   | { status: 'needs-approval'; workspace: WorkspaceConfig; pending: PendingWorktreeSetup }
   /** The task works in its stream's directory: `main`, a shared or SSH worktree. */
   | { status: 'not-needed' }
-  | { status: 'failed'; error: string }
+  | { status: 'failed'; error: string; cancelled?: true }
 
 /** Hints from the asking window, whose latest save may not have reached main yet. */
 export interface TaskForkedFrom {
@@ -737,7 +819,7 @@ export interface WorkspaceDeleteResult {
   reason?: string
 }
 
-const RENAMABLE_TAB_TYPES: readonly TabType[] = ['terminal', 'browser', 'claude', 'claude-chat', 'codex', 'codex-chat', 'pi', 'pi-chat']
+const RENAMABLE_TAB_TYPES: readonly TabType[] = ['terminal', 'browser', 'claude', 'claude-chat', 'codex', 'codex-chat', 'pi', 'pi-chat', 'vibe', 'vibe-chat']
 
 export function isRenamableTab(tab: Tab): boolean {
   return RENAMABLE_TAB_TYPES.includes(tab.type)
@@ -806,6 +888,8 @@ export interface Project {
   promptQueue?: QueuedPrompt[]
   /** Prompts run again and again, each run a new task (`shared/schedules.ts`). */
   schedules?: Schedule[]
+  /** Who reviews its tasks before Autopilot lands them (Project settings); absent: an agent that didn't write the code. */
+  review?: ReviewSettings
 }
 
 export type ScheduleUnit = 'hour' | 'day' | 'week'
@@ -917,6 +1001,17 @@ export interface ProjectsData {
   tags: Tag[]
   projectOrder: string[]
   pinnedItems: PinnedItem[]
+  /** The Inbox column's folders, in order (`shared/task-folders.ts`). */
+  taskFolders?: TaskFolder[]
+}
+
+/** A folder in the Inbox column. Its tasks stay in it whatever state they are in. */
+export interface TaskFolder {
+  id: string
+  name: string
+  /** Tasks of any project, server projects included. */
+  taskIds: string[]
+  collapsed?: true
 }
 
 /**
@@ -1066,11 +1161,15 @@ export interface AppConfig {
   enableCodex: boolean
   enablePi: boolean
   enableGemini: boolean
-  /** Absolute path or command name. Empty uses the default (`claude` / `codex` / `pi` / `gemini`). */
+  enableVibe: boolean
+  /** Absolute path or command name. Empty uses the default (`claude` / `codex` / `pi` / `gemini` / `vibe`). */
   claudeCommand: string
   codexCommand: string
   piCommand: string
   geminiCommand: string
+  vibeCommand: string
+  /** Trust a project for Vibe without asking when all it brings is AGENTS.md; `.vibe/` and `.agents/`, which can run commands, still ask. */
+  vibeAutoTrust: boolean
   lazyLoadClaude: boolean
   /** Hold off system sleep while any agent tab is working (the display may still sleep). */
   keepAwakeWhileWorking: boolean
@@ -1083,16 +1182,21 @@ export interface AppConfig {
   autoCheckUpdates: boolean
   /** New Claude tabs (task auto-open, the tab bar's ✦) open as a terminal or a chat. */
   claudeDefaultView: ClaudeView
-  /** The same for new Codex, Pi and Antigravity tabs. */
+  /** The same for new Codex, Pi, Antigravity and Vibe tabs. */
   codexDefaultView: ClaudeView
   piDefaultView: ClaudeView
   geminiDefaultView: ClaudeView
+  vibeDefaultView: ClaudeView
   lastProjectId: string | null
   lastTaskId: string | null
   /** The inbox column's rows by status (Needs you, Answered…), or under a heading per project. */
   inboxLayout: 'flat' | 'grouped'
+  /** An inbox row: project above the title, or everything on one line. */
+  inboxRow: 'project-first' | 'one-line'
   /** A project's tile beside its name in the sidebar and the task header. */
   showProjectIcons: boolean
+  /** Settings → Inbox: the desk's short playful animations (`desk/whimsy.ts`). */
+  whimsy: boolean
   /**
    * Settings → Inbox: new projects give main's new tasks worktrees of their own
    * (`setMainTaskWorktrees`). Flipping it applies to every project once; Project
@@ -1117,6 +1221,8 @@ export interface AppConfig {
   promptBoxMode: string
   /** The Antigravity mode (GEMINI_CHAT_MODES) the prompt boxes last started Antigravity in; '' is its own default. */
   promptBoxGeminiMode: string
+  /** The Vibe approval policy (VIBE_CHAT_MODES) the prompt boxes last started Vibe in; '' is what its own settings pick. */
+  promptBoxVibeMode: string
   /** The Codex mode (CODEX_CHAT_MODES) the prompt boxes last started Codex in; '' is its own default (Ask with reviewer). */
   promptBoxCodexMode: string
   /** The Codex model, effort and Fast the prompt boxes last started Codex on; '' and false are Codex's own defaults. */
@@ -1297,6 +1403,19 @@ export interface GitBranchGraph {
   head: string | null
   /** More commits than were asked for. */
   more: boolean
+  /** Of `commits`, those no remote has (as last fetched). Left out for a repo with no remote. */
+  unpushed?: string[]
+  /** Where each branch's remote copy stands; a branch never pushed has none. */
+  remotes?: Record<string, GitRemoteTip>
+}
+
+export interface GitRemoteTip {
+  /** `origin/master`. */
+  ref: string
+  /** The remote branch's own tip, as last fetched. */
+  tip: string
+  /** The newest commit both have: everything up to it is pushed. Null when they share none. */
+  pushed: string | null
 }
 
 export interface GitOperationResult {
@@ -1411,10 +1530,13 @@ export const DEFAULT_CONFIG: AppConfig = {
   enableCodex: false,
   enablePi: false,
   enableGemini: false,
+  enableVibe: false,
   claudeCommand: '',
   codexCommand: '',
   piCommand: '',
   geminiCommand: '',
+  vibeCommand: '',
+  vibeAutoTrust: true,
   lazyLoadClaude: true,
   keepAwakeWhileWorking: true,
   doneRetentionDays: 30,
@@ -1423,16 +1545,20 @@ export const DEFAULT_CONFIG: AppConfig = {
   codexDefaultView: 'chat',
   piDefaultView: 'chat',
   geminiDefaultView: 'chat',
+  vibeDefaultView: 'chat',
   lastProjectId: null,
   lastTaskId: null,
   inboxLayout: 'flat',
+  inboxRow: 'project-first',
   showProjectIcons: false,
+  whimsy: true,
   mainTaskWorktrees: false,
   mainTaskWorktreesAsked: true,
   autoWorktreeSetup: true,
   promptBoxAgent: 'claude-chat',
   promptBoxMode: '',
   promptBoxGeminiMode: '',
+  promptBoxVibeMode: '',
   promptBoxCodexMode: '',
   promptBoxCodexModel: '',
   promptBoxCodexEffort: '',

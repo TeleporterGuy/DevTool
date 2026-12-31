@@ -1,4 +1,6 @@
 // src/renderer/palette/sources/commands.ts
+import { taskAgentTab } from '../../components/taskHeaderState'
+import { openTaskTitles } from '../../taskTitles'
 import { commandRegistry } from '../CommandRegistry'
 import type { AppCtx } from '../types'
 import { getPaletteReturnFocus, paletteEvents } from '../paletteEvents'
@@ -6,6 +8,8 @@ import { AI_TAB_TYPES, AI_TAB_META, NEW_TASK_NAME, isShellCommandProject, pinned
 import { shortcutPlatform } from '../../../shared/shortcut-label'
 import { agentTabType, createTab, defaultAgentView } from '../../components/newTaskTabs'
 import { featureAvailable } from '../../../shared/project-features'
+import { taskMoveTargets } from '../../../shared/task-project-move'
+import { openEntityDialog } from '../../entityActions'
 import { currentStreamId, findStreamOfTask, findTaskInProject, taskTabs } from '../../../shared/streams'
 
 function currentPinTargets(actions: any): { project: PinnedItem | null; task: PinnedItem | null; isPinned: (item: PinnedItem) => boolean } {
@@ -22,11 +26,12 @@ function currentPinTargets(actions: any): { project: PinnedItem | null; task: Pi
   return { project: projectTarget, task: taskTarget, isPinned }
 }
 
-const ENABLE_FLAG: Record<AiTabType, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini'> = {
+const ENABLE_FLAG: Record<AiTabType, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini' | 'enableVibe'> = {
   claude: 'enableClaude',
   codex: 'enableCodex',
   pi: 'enablePi',
-  gemini: 'enableGemini'
+  gemini: 'enableGemini',
+  vibe: 'enableVibe'
 }
 
 commandRegistry.register({
@@ -61,6 +66,21 @@ commandRegistry.register({
   run: ctx => {
     // Home, not just "no task": a closed task shown read-only gives way too.
     if (ctx.actions.selectedProjectId) ctx.actions.selectProjectHome(ctx.actions.selectedProjectId)
+  }
+})
+
+commandRegistry.register({
+  id: 'cmd.moveTaskToProject',
+  title: 'Move Task to Project…',
+  aliases: ['move task', 'other project'],
+  when: ctx => {
+    const { projects, selectedProjectId, selectedTaskId } = ctx.actions
+    const project = projects.find(p => p.id === selectedProjectId)
+    return !!project && !!findTaskInProject(project, selectedTaskId) && taskMoveTargets(project, projects).length > 0
+  },
+  run: ctx => {
+    const { selectedProjectId, selectedTaskId } = ctx.actions
+    if (selectedProjectId && selectedTaskId) openEntityDialog({ kind: 'move-task', projectId: selectedProjectId, taskId: selectedTaskId })
   }
 })
 
@@ -287,6 +307,20 @@ commandRegistry.register({
   run: ctx => {
     const { project, isPinned } = currentPinTargets(ctx.actions)
     if (project && isPinned(project)) ctx.actions.togglePinnedItem(project)
+  }
+})
+
+commandRegistry.register({
+  id: 'cmd.newTaskTitle',
+  title: 'New Title for Current Task',
+  aliases: ['regenerate title', 'rename task'],
+  when: ctx => !!ctx.actions.selectedTask && !!taskAgentTab(ctx.actions.selectedTask),
+  run: ctx => {
+    const { task } = currentPinTargets(ctx.actions)
+    if (task?.type !== 'task') return
+    // Under the task's row, or near the top when it isn't listed.
+    const row = document.querySelector(`[data-testid="desk-row"][data-task-id="${task.taskId}"]`)?.getBoundingClientRect()
+    openTaskTitles({ x: row ? row.left + 24 : 120, y: row ? row.bottom : 80, projectId: task.projectId, taskId: task.taskId })
   }
 })
 

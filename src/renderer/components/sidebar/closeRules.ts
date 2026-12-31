@@ -126,7 +126,7 @@ export function landingActionBlocker(task: Task, statusOf: StatusOf, busy: boole
   if (isTaskWorking(task, statusOf)) return 'agent working'
   if (busy || task.landing?.state === 'landing') return 'landing…'
   if (task.landing?.state === 'fixing') return 'agent fixing'
-  if (task.landing) return 'landing stopped'
+  if (task.landing) return task.landing.intent === 'update' ? 'update stopped' : 'landing stopped'
   return null
 }
 
@@ -167,7 +167,7 @@ function taskHolds(check: StreamTaskCheck): string {
   if (preview?.commits) parts.push(plural(preview.commits, 'commit'))
   if (preview?.uncommitted) parts.push(`uncommitted changes in ${plural(preview.uncommitted, 'file')}`)
   if (!preview && !task.landing) parts.push('work DevTool could not check')
-  if (task.landing?.state === 'conflict' || task.landing?.state === 'fixing') parts.push('a landing stopped on conflicts')
+  if (task.landing?.state === 'conflict' || task.landing?.state === 'fixing') parts.push(task.landing.intent === 'update' ? 'an update stopped on conflicts' : 'a landing stopped on conflicts')
   else if (task.landing?.state === 'blocked') parts.push('a landing blocked by local changes in the stream')
   else if (task.landing?.state === 'landing') parts.push('a landing under way')
   if (working) parts.push('its agent is working')

@@ -14,7 +14,7 @@ import type {
   TaskLandingResult,
   WorkspaceConfig
 } from '../shared/types'
-import { findStreamOfTask, findTaskInProject, mapTaskInProject, projectTasks, taskTabs, taskWorktreesSupported } from '../shared/streams'
+import { parentWorkspace, findStreamOfTask, findTaskInProject, mapTaskInProject, projectTasks, taskTabs, taskWorktreesSupported } from '../shared/streams'
 import { joinWorkspaceDir } from '../shared/workspace-path'
 import { gitErrorText, gitOutput, type GitResult, type GitRunner } from './git-runner'
 import type { WorkspaceManager } from './workspace-manager'
@@ -253,9 +253,9 @@ function agentTabOf(task: Task): Tab | undefined {
 export function conflictPrompt(options: { streamBranch: string; taskBranch: string; files: string[]; intent: TaskLandingIntent }): string {
   const after = options.intent === 'update'
     ? 'Once the rebase has finished, stop. Don\'t start other work.'
-    : 'Once the rebase has finished, stop. DevTool lands the task into the stream on its own.'
+    : 'Once the rebase has finished, stop. DevTool lands the task on its own.'
   return [
-    `Rebasing this task's branch \`${options.taskBranch}\` onto the stream branch \`${options.streamBranch}\` stopped on merge conflicts in this worktree.`,
+    `Rebasing this task's branch \`${options.taskBranch}\` onto the target branch \`${options.streamBranch}\` stopped on merge conflicts in this worktree.`,
     '',
     'Conflicted files:',
     // Quoted: a file name is anyone's bytes, and odd ones show as escapes.
@@ -281,7 +281,7 @@ export function conflictPrompt(options: { streamBranch: string; taskBranch: stri
 export function blockedPrompt(options: { streamBranch: string; streamPath: string; files: string[]; message?: string }): string {
   const quoted = JSON.stringify(options.streamPath)
   return [
-    `Landing this task into the stream branch \`${options.streamBranch}\` is blocked: the stream's checkout at ${quoted} has uncommitted changes in files this landing touches.`,
+    `Landing this task into the target branch \`${options.streamBranch}\` is blocked: the target checkout at ${quoted} has uncommitted changes in files this landing touches.`,
     '',
     'Files in the way:',
     ...(options.files.length > 0 ? options.files.map(file => `- ${JSON.stringify(file)}`) : ['- (run `git status` there to see them)']),
@@ -380,6 +380,7 @@ export class TaskLandingManager {
     return this.enqueue(projectId, taskId, async at => {
       const landing = at.task.landing
       if (!landing) return failed('Nothing to retry')
+      if (options.byAgent && landing.intent !== 'update' && !at.task.delegatedFrom?.parentBranch) return failed('Only the user or DevTool Autopilot can resume a stream landing.')
       if (!options.byAgent && this.agentWorking(at.task)) return { status: 'working' }
       this.stopWatching(taskId)
       return this.resume(at, landing.intent ?? 'close')
@@ -397,6 +398,7 @@ export class TaskLandingManager {
     return this.enqueue(projectId, taskId, async at => {
       const landing = at.task.landing
       if (landing?.state !== 'blocked') return failed('The landing is not blocked')
+      if (options.byAgent && landing.intent !== 'update' && !at.task.delegatedFrom?.parentBranch) return failed('Only the user or DevTool Autopilot can resume a stream landing.')
       if (!options.byAgent && this.agentWorking(at.task)) return { status: 'working' }
       const moved = await this.setAsideUntracked(at)
       if (moved.files.length > 0) {
@@ -526,7 +528,7 @@ export class TaskLandingManager {
         }
         await this.autoCommit(at)
       }
-      await this.remove(at, { keepBranch: mode === 'keep', archive: options.archive !== false })
+      await this.remove(at, { keepBranch: mode === 'keep', archive: options.archive !== false, unlanded: options.archive !== false })
       return { status: 'removed' }
     })
   }
@@ -577,6 +579,7 @@ export class TaskLandingManager {
   // ---- the steps -------------------------------------------------------------------
 
   private async land(at: Located, intent: TaskLandingIntent, summary: string | undefined, byAgent: boolean): Promise<TaskLandingResult> {
+    if (byAgent && !at.task.delegatedFrom?.parentBranch) return failed('Only the user or DevTool Autopilot can land into a stream.')
     if (!byAgent && this.agentWorking(at.task)) return { status: 'working' }
     this.stopWatching(at.task.id)
     const root = at.own.worktreePath
@@ -729,7 +732,7 @@ export class TaskLandingManager {
     const branch = at.target.branchName
     const head = await this.deps.runner.run(['symbolic-ref', '--short', '-q', 'HEAD'], { cwd: streamRoot })
     if (head.stdout.trim() !== branch) {
-      const where = at.stream.workspace ? 'The stream\'s worktree' : 'The project folder'
+      const where = at.task.delegatedFrom?.parentBranch ? 'The parent worktree' : at.stream.workspace ? 'The stream\'s worktree' : 'The project folder'
       return { status: 'blocked', files: [], message: `${where} is not on ${branch}`, untracked: 0 }
     }
     const merged = await this.deps.runner.run(
@@ -783,7 +786,7 @@ export class TaskLandingManager {
    * would make it a new one. `archive: false` leaves the task in place with
    * `Task.workspace` kept as the record of its worktree (its stream closes next).
    */
-  private async remove(at: Located, options: { keepBranch: boolean; archive: boolean; keepRecord?: boolean }): Promise<void> {
+  private async remove(at: Located, options: { keepBranch: boolean; archive: boolean; keepRecord?: boolean; unlanded?: boolean }): Promise<void> {
     const dir = joinWorkspaceDir(at.own.worktreePath, at.own.relativeProjectPath)
     await this.deps.stopTabs?.(at.project, at.task)
     const removed = await this.deps.git.delete({
@@ -799,8 +802,9 @@ export class TaskLandingManager {
     this.deps.forgetWorktree?.(at.task.id)
     const keepRecord = options.keepRecord ?? (options.keepBranch || !options.archive)
     const closed = (task: Task): Task => {
-      const { landing: _landing, workspace, ...rest } = task
-      return keepRecord && workspace ? { ...rest, workspace } : rest
+      const { landing: _landing, closedUnlanded: _closed, workspace, ...rest } = task
+      const next: Task = options.unlanded ? { ...rest, closedUnlanded: true } : rest
+      return keepRecord && workspace ? { ...next, workspace } : next
     }
     if (options.archive && this.deps.archiveTask) {
       const latest = findTaskInProject(this.deps.projects.peek().projects.find(p => p.id === at.project.id), at.task.id) ?? at.task
@@ -921,6 +925,9 @@ export class TaskLandingManager {
         // Re-read: the queue may have waited a while (and the project may have frozen meanwhile).
         const at = this.locate(projectId, taskId)
         if (typeof at === 'string') return failed(at)
+        // Squashing, rebasing or removing the parent would orphan the child's base.
+        const child = at.stream.tasks.find(t => t.delegatedFrom?.parentBranch && t.delegatedFrom.taskId === taskId)
+        if (child) return failed(`Finish or close subtask "${child.name}" first. It uses this task’s branch.`)
         const frozen = this.deps.refusal?.(projectId)
         return frozen ? failed(frozen) : run(at)
       })
@@ -964,6 +971,11 @@ export class TaskLandingManager {
     if (!project || !stream || !task) return 'No such task'
     if (!taskWorktreesSupported(project)) return 'Landing is not supported for SSH projects yet'
     if (!task.workspace) return 'This task has no worktree of its own'
+    if (task.delegatedFrom?.parentBranch) {
+      const target = parentWorkspace(stream, task)
+      if (!target) return 'The parent worktree is unavailable. Reopen the parent task first.'
+      return { project, stream, task, own: task.workspace, target }
+    }
     if (stream.workspace) return { project, stream, task, own: task.workspace, target: stream.workspace }
     if (!stream.isMain) return 'The task\'s stream has no worktree'
     // Main lands into the project folder, on the branch the task left (fastForward checks the folder is still on it).

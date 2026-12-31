@@ -1,11 +1,14 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react'
-import { ArrowLeft, ArrowRight, Globe, RotateCw, TriangleAlert, Wrench } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { ArrowLeft, ArrowRight, Ellipsis, Globe, RotateCw, TriangleAlert, Wrench } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import type { SshConfig } from '../../shared/types'
 import { BLANK_BROWSER_URL, normalizeBrowserUrl } from '../browserUrl'
 import { formatShortcutForApp } from '../../shared/shortcut-label'
 import LinkContextMenu, { type LinkMenuState } from './LinkContextMenu'
 import { useServerStatus } from '../serversState'
+import ContextMenu, { type ContextMenuItem } from './ui/ContextMenu'
+import { projectSnapshot } from './projectSnapshot'
 import { ShareArtifact } from './ShareArtifact'
 import { addSelection, selectionFromMessage } from './artifactSelections'
 import { isLocalArtifact, isProjectPreview, STANDALONE_PARTITION, ARTIFACT_COPY_PARTITION, ARTIFACT_PARTITION, artifactPreviewKey, artifactPreviewUrl, isArtifactPreviewUrl, type ArtifactPreviewFile } from '../../shared/artifact-preview'
@@ -22,6 +25,11 @@ interface Props {
   serverId?: string
   /** A chat's Artifact page: shown from its local files, or published on claude.ai. */
   artifact?: Tab['artifact']
+  /**
+   * Set when the task view has a bar above this tab: an artifact puts its controls
+   * there instead of a second bar (null until the bar is up, or while hidden).
+   */
+  barSlot?: HTMLElement | null
 }
 
 const iconBtn = 'inline-flex items-center justify-center size-7 bg-transparent border-0 text-text-muted cursor-pointer rounded-md hover:bg-surface-3 hover:text-text transition-colors duration-(--motion-fast)'
@@ -40,12 +48,20 @@ async function loadArtifactCopy(artifact: NonNullable<Tab['artifact']>): Promise
   return window.api.artifactPreviewLoad(artifactPreviewKey(artifact.url), files)
 }
 
+/** By scheme and host: `origin` is "null" for the artifact scheme. */
+function sameOrigin(a: string, b: string): boolean {
+  try {
+    const [x, y] = [new URL(a), new URL(b)]
+    return x.protocol === y.protocol && x.host === y.host
+  } catch { return false }
+}
+
 function ipcMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err)
   return raw.replace(/^Error invoking remote method '[^']+': (?:Error: )?/u, '')
 }
 
-export default function BrowserTab({ tabId, visible, initialUrl, projectId, taskId, sshConfig, serverId, artifact: artifactProp }: Props): React.ReactElement {
+export default function BrowserTab({ tabId, visible, initialUrl, projectId, taskId, sshConfig, serverId, artifact: artifactProp, barSlot }: Props): React.ReactElement {
   const { updateTabUrl, browserZoomFactor, markTaskInteracted, addTab, setActiveTab } = useApp()
   const local = !!artifactProp && isLocalArtifact(artifactProp.url)
   const artifact = local || artifactProp?.url.startsWith('https://claude.ai/') ? artifactProp : undefined
@@ -66,6 +82,8 @@ export default function BrowserTab({ tabId, visible, initialUrl, projectId, task
   const [serverProxyAttempt, setServerProxyAttempt] = useState(0)
   const server = useServerStatus(serverId)
   const serverName = server?.name ?? 'the server'
+  const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null)
+  const closeMoreMenu = useCallback(() => setMoreMenu(null), [])
   const [linkMenu, setLinkMenu] = useState<LinkMenuState | null>(null)
   const webviewRef = useRef<Electron.WebviewTag>(null)
   // Lazy like terminals: hidden tabs (e.g. restored at startup) don't load their page
@@ -355,12 +373,70 @@ export default function BrowserTab({ tabId, visible, initialUrl, projectId, task
     }
   }
 
+  const toggleDevTools = (): void => {
+    if (devToolsOpen) webviewRef.current?.closeDevTools()
+    else webviewRef.current?.openDevTools()
+    setDevToolsOpen(!devToolsOpen)
+  }
+
+  const reloadBtn = <button type="button" className={iconBtn} onClick={() => { if (showingCopy) void showCopy(); else webviewRef.current?.reload() }} title={`Reload (${formatShortcutForApp('CmdOrCtrl+R')})`} aria-label="Reload"><RotateCw size={14} className={loading ? 'animate-spin [animation-duration:1.2s] motion-reduce:animate-none' : ''} /></button>
+  // Off its own site the page needs its address in view, so it gets the full bar back.
+  const atHome = !!artifactProp && (showingCopy || sameOrigin(url, artifactProp.url))
+  const inTaskBar = atHome && barSlot !== undefined
+  const moreItems: ContextMenuItem[] = inTaskBar ? [
+    { label: 'Back', onSelect: () => webviewRef.current?.goBack() },
+    { label: 'Forward', onSelect: () => webviewRef.current?.goForward() },
+    ...(artifact && !local ? [showingCopy
+      ? { label: 'Open the published page', onSelect: () => navigate(artifact.url), dividerBefore: true }
+      : { label: 'Show the local copy', onSelect: () => void showCopy(), dividerBefore: true }] : []),
+    ...(isRemote ? [{
+      label: proxyEnabled ? 'Connect directly' : 'Route through the remote host',
+      onSelect: () => void handleProxyToggle(),
+      disabled: proxyLoading,
+      dividerBefore: true
+    }] : []),
+    { label: devToolsOpen ? 'Close DevTools' : 'Open DevTools', onSelect: toggleDevTools, shortcut: 'CmdOrCtrl+Alt+I', dividerBefore: true }
+  ] : []
+
   return (
     <div className="w-full h-full flex flex-col" style={{ display: visible ? 'flex' : 'none' }}>
-      <div className="flex items-center gap-1 px-2 py-1 bg-surface-2 border-b-[0.5px] border-border">
+      {inTaskBar && barSlot && visible && createPortal(
+        <>
+          {reloadBtn}
+          <button type="button" className={toolbarBtn} onClick={() => setSharing(true)}>Share</button>
+          <button
+            type="button"
+            className={iconBtn}
+            title="More"
+            aria-label="More"
+            aria-haspopup="menu"
+            aria-expanded={!!moreMenu}
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect()
+              setMoreMenu({ x: rect.left, y: rect.bottom + 4 })
+            }}
+          >
+            <Ellipsis size={15} />
+          </button>
+        </>, barSlot
+      )}
+      {inTaskBar && createPortal(<ContextMenu menu={visible ? moreMenu : null} items={moreItems} onClose={closeMoreMenu} />, document.body)}
+      {artifactProp && sharing && visible && <ShareArtifact
+        key={artifactProp.url}
+        artifact={artifactProp}
+        ready={webviewMounted && !loading && !loadError && (!!artifact && !local || url === artifactProp.url)}
+        snapshot={() => projectSnapshot(webviewRef.current, artifactProp.url)}
+        capture={async () => {
+          const view = webviewRef.current
+          if (!view) throw new Error('Wait for the preview to load.')
+          return (await view.capturePage()).toDataURL()
+        }}
+        close={() => setSharing(false)}
+      />}
+      {!inTaskBar && <div className="flex items-center gap-1 px-2 py-1 bg-surface-2 border-b-[0.5px] border-border">
         <button type="button" className={iconBtn} onClick={() => webviewRef.current?.goBack()} title="Back" aria-label="Back"><ArrowLeft size={15} /></button>
         <button type="button" className={iconBtn} onClick={() => webviewRef.current?.goForward()} title="Forward" aria-label="Forward"><ArrowRight size={15} /></button>
-        <button type="button" className={iconBtn} onClick={() => { if (showingCopy) void showCopy(); else webviewRef.current?.reload() }} title={`Reload (${formatShortcutForApp('CmdOrCtrl+R')})`} aria-label="Reload"><RotateCw size={14} className={loading ? 'animate-spin [animation-duration:1.2s] motion-reduce:animate-none' : ''} /></button>
+        {reloadBtn}
         <div className="flex-1 flex items-center relative">
           {isRemote && proxyEnabled && <span className="absolute right-2 bg-accent text-accent-ink text-2xs font-semibold px-1.5 py-px rounded-sm uppercase tracking-wider pointer-events-none z-(--z-sticky)">Remote</span>}
           {isServer && proxyReady && (
@@ -376,24 +452,15 @@ export default function BrowserTab({ tabId, visible, initialUrl, projectId, task
             aria-label={local ? 'Artifact' : 'Address'}
             placeholder="Type a URL, e.g. localhost:3000"
             className="flex-1 bg-field text-text border border-control px-2 h-(--ctl-h-sm) rounded-md text-sm outline-none placeholder:text-text-subtle focus:border-border-focus focus:shadow-focus"
-            value={local ? artifactProp?.title ?? inputUrl : inputUrl}
+            value={local && atHome ? artifactProp?.title ?? inputUrl : inputUrl}
             onChange={(e) => setInputUrl(e.target.value)}
             onKeyDown={local ? undefined : handleKeyDown}
             spellCheck={false}
           />
         </div>
-        {artifactProp && webviewMounted && !loadError && (!local || url === artifactProp.url) && (
+        {artifactProp && (
           <button type="button" className={toolbarBtn} onClick={() => setSharing(true)}>Share</button>
         )}
-        {artifactProp && sharing && visible && <ShareArtifact
-          artifact={artifactProp}
-          capture={async () => {
-            const view = webviewRef.current
-            if (!view) throw new Error('Wait for the preview to load.')
-            return (await view.capturePage()).toDataURL()
-          }}
-          close={() => setSharing(false)}
-        />}
         {artifact && !local && (showingCopy ? (
           <button
             className={toolbarBtn}
@@ -429,19 +496,12 @@ export default function BrowserTab({ tabId, visible, initialUrl, projectId, task
           aria-label="DevTools"
           aria-pressed={devToolsOpen}
           className={[iconBtn, devToolsOpen ? 'bg-sel text-text' : ''].join(' ').trim()}
-          onClick={() => {
-            if (devToolsOpen) {
-              webviewRef.current?.closeDevTools()
-            } else {
-              webviewRef.current?.openDevTools()
-            }
-            setDevToolsOpen(!devToolsOpen)
-          }}
+          onClick={toggleDevTools}
           title={`Toggle DevTools (${formatShortcutForApp('CmdOrCtrl+Alt+I')})`}
         >
           <Wrench size={14} />
         </button>
-      </div>
+      </div>}
       <div className="flex-1 flex flex-col overflow-hidden relative">
         {loading && <div className="absolute top-0 inset-x-0 h-0.5 z-(--z-sticky) overflow-hidden" aria-hidden="true"><div className="h-full w-1/3 bg-info animate-pulse" /></div>}
         {loadError && !copyPending && proxyReady && (

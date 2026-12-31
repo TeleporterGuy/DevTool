@@ -1,5 +1,6 @@
 import { execFile } from 'child_process'
 import fs from 'fs'
+import { HOOK_PORT_ENV, HOOK_TOKEN_ENV, TASK_TOKEN_ENV } from '../shared/hook-protocol'
 
 /**
  * Set on every local agent DevTool starts (a chat tab's `claude`, an agent PTY
@@ -17,6 +18,23 @@ import fs from 'fs'
 export const TAB_OWNER_ENV = 'DEVTOOL_TAB_OWNER'
 
 const KILL_GRACE_MS = 3000
+
+/**
+ * Drop what a DevTool started from an agent's shell (an agent that installs a
+ * build and `open`s it) inherited from that agent's tab. Otherwise every process
+ * this instance starts, its own Electron helpers included, counts as the tab's
+ * and dies when the tab closes. Call before anything is spawned.
+ */
+export function clearInheritedTabEnv(env: NodeJS.ProcessEnv = process.env): void {
+  for (const key of [TAB_OWNER_ENV, TASK_TOKEN_ENV, HOOK_PORT_ENV, HOOK_TOKEN_ENV, 'DEVTOOL_TAB_ID']) delete env[key]
+}
+
+let ownHelperPids: () => number[] = () => []
+
+/** Tell the reaper which processes are this app's own (Electron's GPU, network and renderer helpers). */
+export function setOwnHelperPids(list: () => number[]): void {
+  ownHelperPids = list
+}
 
 /** Of `ps -axEww -o pid=,command=` lines, the pids whose environment carries the tab's tag. */
 export function pidsWithTag(psOutput: string, tagId: string, exclude: readonly number[]): number[] {
@@ -119,12 +137,13 @@ function signal(pids: readonly number[], sig: NodeJS.Signals): number[] {
 
 /**
  * End whatever a closed agent tab left running: SIGTERM, then SIGKILL for what
- * is still there after a grace period. Never this process or its parent, which
- * a dev DevTool started from an agent tab would otherwise count among its own.
+ * is still there after a grace period. Never this process, its parent or its own
+ * helpers, which a DevTool started from an agent tab would otherwise count among
+ * the tab's.
  */
 export async function reapTabProcesses(tabId: string, log: (message: string) => void): Promise<void> {
-  const exclude = [process.pid, process.ppid]
   try {
+    const exclude = [process.pid, process.ppid, ...ownHelperPids()]
     const pids = signal(await listTagged(tabId, exclude), 'SIGTERM')
     if (pids.length === 0) return
     log(`tabReap tab=${tabId} term=${pids.join(',')}`)

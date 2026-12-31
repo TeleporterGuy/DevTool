@@ -32,6 +32,13 @@ export function buildAiToolArgs(toolType: AiTabType, parsedExtraArgs: string[], 
     return [...parsedExtraArgs, ...(resumeSessionId ? ['--resume', resumeSessionId] : [])]
   }
 
+  if (toolType === 'vibe') {
+    // As pi's: main turns it into `--resume` once Vibe has saved the session. The
+    // project's own pick of a session wins; Vibe refuses the two together.
+    const picksSession = parsedExtraArgs.some((arg) => /^(-c|--continue|--resume|--session-id)(=|$)/.test(arg))
+    return [...(resumeSessionId && !picksSession ? ['--session-id', resumeSessionId] : []), ...parsedExtraArgs]
+  }
+
   return parsedExtraArgs
 }
 

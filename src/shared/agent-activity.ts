@@ -123,6 +123,11 @@ function promptLine(prompt: string | undefined): string | undefined {
   return firstLine(trimmed)
 }
 
+/** A prompt the harness wrote, not the user: a background task's notice, a system reminder. */
+export function isHarnessPrompt(prompt: string): boolean {
+  return prompt.trim().length > 0 && promptLine(prompt) === undefined
+}
+
 function basename(filePath: string | undefined): string | undefined {
   if (!filePath) return undefined
   const parts = filePath.split(/[\\/]/).filter(Boolean)

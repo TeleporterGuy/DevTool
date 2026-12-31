@@ -7,6 +7,18 @@ import Testing
         try JSONDecoder().decode(Inbox.self, from: Data(json.utf8))
     }
 
+    @Test func codexDefaultsToReviewerOnlyWhenOffered() throws {
+        let inbox = try decode("""
+        {"desktop":{"id":"d1","name":"mbp"},"generatedAt":1,"projects":[],"agents":[
+            {"agent":"codex","modes":[{"value":"auto","label":"Auto"},{"value":"ask-review","label":"Ask with reviewer"}]},
+            {"agent":"claude","modes":[{"value":"auto","label":"Auto"}]}
+        ]}
+        """)
+        #expect(inbox.agents.map(\.initialTaskMode) == ["ask-review", nil])
+        let older = InboxAgent(agent: "codex", modes: [.init(value: "ask", label: "Ask")])
+        #expect(older.initialTaskMode == nil)
+    }
+
     static let limitsJSON = """
     {
       "desktop": { "id": "d1", "name": "mbp" }, "generatedAt": 1, "projects": [],
@@ -62,6 +74,23 @@ import Testing
         #expect(InboxPlanLimit(account: "x", fiveHour: past, sevenDay: future).nextReset(now: now) == nil)
     }
 
+    /// §8.37 `worktree`: what the row says, and an unknown state shows nothing.
+    @Test func decodesWorktree() throws {
+        func worktree(_ json: String) throws -> InboxTaskWorktree? {
+            try JSONDecoder().decode(InboxTask.self, from: Data(#"{"id":"t","name":"n","status":"idle","tabs":[],"worktree":\#(json)}"#.utf8)).worktree
+        }
+        let creating = try #require(try worktree(#"{"state":"creating","percent":35}"#))
+        #expect(creating.isPreparing && creating.progressLine == "Creating worktree · 35%")
+        #expect(try worktree(#"{"state":"creating"}"#)?.progressLine == "Creating worktree")
+        #expect(try worktree(#"{"state":"creating","percent":35,"cancelling":true}"#)?.progressLine == "Cancelling…")
+        #expect(try worktree(#"{"state":"setup"}"#)?.progressLine == "Setting up worktree")
+        let failed = try #require(try worktree(#"{"state":"failed","error":"fatal: disk full"}"#))
+        #expect(!failed.isPreparing && failed.state == .failed && failed.error == "fatal: disk full")
+        #expect(try worktree(#"{"state":"later"}"#)?.isPreparing == false)
+        #expect(try worktree("null") == nil)
+        #expect(try JSONDecoder().decode(InboxTaskWorktree.self, from: JSONEncoder().encode(creating)) == creating)
+    }
+
     @Test func mergesAccountsAcrossDesktops() {
         func inbox(_ at: Int64, _ limits: [InboxPlanLimit]?) -> Inbox {
             Inbox(desktop: InboxDesktop(id: "d\(at)", name: "n"), generatedAt: at, projects: [], limits: limits)
@@ -100,10 +129,13 @@ import Testing
     @Test func decodesAgents() throws {
         let json = #"""
         { "desktop": { "id": "d", "name": "n" }, "generatedAt": 1, "projects": [],
-          "agents": [{ "agent": "codex", "modes": [{ "value": "ask", "label": "Ask" }, { "value": "warp", "label": "?" }] },
+          "agents": [{ "agent": "codex", "modes": [{ "value": "ask", "label": "Ask" }, { "value": "warp", "label": "?" }],
+                      "models": [{ "value": "gpt-6.3-astra", "label": "GPT-6.3-Astra", "description": "Most capable" }, { "value": "gpt-6-sol", "label": "GPT-6-Sol" }], "defaultModel": "GPT-6-Sol" },
                      { "agent": "robot", "modes": [] }, { "agent": "pi", "modes": [] }] }
         """#
-        let expected = [InboxAgent(agent: "codex", modes: [.init(value: "ask", label: "Ask")]), InboxAgent(agent: "pi")]
+        let expected = [InboxAgent(agent: "codex", modes: [.init(value: "ask", label: "Ask")], models: [
+            .init(value: "gpt-6.3-astra", label: "GPT-6.3-Astra", description: "Most capable"), .init(value: "gpt-6-sol", label: "GPT-6-Sol"),
+        ], defaultModel: "GPT-6-Sol"), InboxAgent(agent: "pi")]
         #expect(try decode(json).agents == expected)
         let wire = try Inbox.parse(try JSONValue.parse(json))
         #expect(wire.agents == expected)
@@ -207,6 +239,21 @@ import Testing
         #expect(!tasks[2].unread && tasks[2].snoozeUntilAttention)
     }
 
+    @Test func finishedMarkShowsOnlyWhileNothingRunsOrWaits() throws {
+        let inbox = try decode("""
+        {
+          "desktop": { "id": "d1", "name": "desk" }, "generatedAt": 1,
+          "projects": [{ "id": "p1", "name": "a", "tasks": [
+            { "id": "t1", "name": "x", "finished": { "at": 5, "summary": "Fixed" }, "tabs": [] },
+            { "id": "t2", "name": "y", "status": "working", "finished": { "at": 5 }, "tabs": [] },
+            { "id": "t3", "name": "z", "finished": "yes", "tabs": [] }
+          ] }]
+        }
+        """)
+        let tasks = try #require(inbox.projects.first?.tasks)
+        #expect(tasks.map { $0.finishedMark(now: Date()) } == [InboxTaskFinished(at: 5, summary: "Fixed"), nil, nil])
+    }
+
     @Test func resolvesPinsInOrderSkippingUnknownOnes() throws {
         let inbox = try decode("""
         {
@@ -225,6 +272,15 @@ import Testing
         #expect(inbox.isPinned(InboxPin(projectId: "p1", streamId: "s2")))
         #expect(!inbox.isPinned(InboxPin(projectId: "p1", streamId: "s1")))
         #expect(!inbox.isPinned(InboxPin(projectId: "p1")))
+    }
+
+    @Test func decodesFolders() throws {
+        let head = #"{ "desktop": { "id": "d1", "name": "desk" }, "generatedAt": 1, "projects": []"#
+        let inbox = try decode(head + #", "folders": [{ "id": "f1", "name": "Release", "taskIds": ["t1"], "color": 1 }, { "id": "f2", "name": "Later", "taskIds": [], "collapsed": true }] }"#)
+        #expect(inbox.folders == [InboxFolder(id: "f1", name: "Release", taskIds: ["t1"]), InboxFolder(id: "f2", name: "Later", collapsed: true)])
+        #expect(try JSONDecoder().decode(Inbox.self, from: JSONEncoder().encode(inbox)) == inbox)
+        // An inbox cached before folders, or one from an older desktop.
+        #expect(try decode(head + " }").folders.isEmpty)
     }
 
     @Test func toleratesUnknownValuesAndFields() throws {

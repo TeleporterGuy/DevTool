@@ -1,3 +1,4 @@
+import { landingTargetName } from '../../shared/streams'
 import React from 'react'
 import type { Project, Stream, Task } from '../../shared/types'
 import { LinkBtn, PrimaryButton } from './ui'
@@ -51,7 +52,7 @@ export default function TaskLandingBanner({ project, stream, task }: { project: 
   const landing = task.landing
   if (!landing && !op && !notice) return null
 
-  const streamName = stream.name
+  const streamName = landingTargetName(task, stream.name)
   const busy = !!op
   const updating = landing?.intent === 'update'
   const files = landing?.files ?? []

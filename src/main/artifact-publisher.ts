@@ -4,7 +4,7 @@ import { atomicWriteFileSync } from './atomic-write'
 import { join } from 'node:path'
 import { CONFIG_DIR } from './config-dir'
 import { artifactHostOrigin, publishArtifact, readFeedback, redeemInvite, revokeArtifact, type ArtifactShare } from '../shared/artifact-sharing'
-import type { PublishingStatus } from '../shared/artifact-preview'
+import { isProjectPreview, type PublishingStatus } from '../shared/artifact-preview'
 import type { IpcRegistrar } from './ipc/registrar'
 import { v } from './ipc/validate'
 
@@ -58,12 +58,17 @@ export function registerArtifactPublisher(ipc: IpcRegistrar, page: (source: stri
   ipc.handle('artifact-publish', [source, v.object({
     origin: v.string({ max: 1024 }), title: v.string({ max: 120 }),
     mode: v.literal('view', 'interactive', 'feedback'),
+    projectHtml: v.optional(v.string({ max: 20 * 1024 * 1024 })),
     image: v.optional(v.string({ max: 20 * 1024 * 1024 })),
     choices: v.array(v.string({ max: 160 }), { max: 100 })
-  })], async (_, key, { origin, title, mode, image, choices }) => {
+  })], async (_, key, { origin, title, mode, image, projectHtml, choices }) => {
     const token = read().tokens[origin]
     if (!token) throw new Error('Redeem an invitation first.')
-    const html = mode === 'view' ? '' : page(key)
+    if (projectHtml !== undefined) {
+      const source = JSON.parse(key)
+      if (!Array.isArray(source) || !isProjectPreview(source[1]) || !projectHtml.trim()) throw new Error('Invalid project preview.')
+    }
+    const html = mode === 'view' ? '' : projectHtml ?? page(key)
     const share = await publishArtifact(origin, token, { title, html, image, choices }, mode)
     const vault = read()
     vault.links.unshift({ ...share, source: key })

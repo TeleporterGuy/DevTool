@@ -1,11 +1,12 @@
 import { redactDeep } from '../src/shared/secrets'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { emptyChatState, reduceChat, type ChatEvent, type ChatState } from '../src/shared/claude-chat'
 import { ClaudeChatManager, type ChatManagerDeps, type ChatTabConfig } from '../src/main/claude-chat/chat-manager'
 import { codexContextUsage, codexHistoryRows, codexItemRows, codexModels, codexRateLimits, unifiedDiffEdits, unwrapShellCommand } from '../src/main/agent-chat/codex-translate'
+import { CodexSessionManager } from '../src/main/codex-session-manager'
 import { codexConfigArgs } from '../src/main/agent-chat/codex-session'
 import { piHistoryRows, piModels, piTool, piUsage } from '../src/main/agent-chat/pi-translate'
 import { piExtraArgs } from '../src/main/agent-chat/pi-session'
@@ -172,7 +173,7 @@ function manager(redact?: ChatManagerDeps['redact']) {
   const events: ChatEvent[] = []
   const hooks: string[] = []
   const bodies: Record<string, unknown>[] = []
-  const fakes = { codex: path.resolve('tests/helpers/fake-codex.mjs'), pi: path.resolve('tests/helpers/fake-pi.mjs'), gemini: path.resolve('tests/helpers/fake-gemini.mjs') }
+  const fakes = { codex: path.resolve('tests/helpers/fake-codex.mjs'), pi: path.resolve('tests/helpers/fake-pi.mjs'), gemini: path.resolve('tests/helpers/fake-gemini.mjs'), vibe: path.resolve('tests/helpers/fake-vibe.mjs') }
   const deps: ChatManagerDeps = {
     redact,
     sendToClient: (_clientId, channel, _tabId, _seq, event) => { if (channel === 'chat-event') events.push(event as ChatEvent) },
@@ -192,16 +193,50 @@ function manager(redact?: ChatManagerDeps['redact']) {
   }
   const chats = new ClaudeChatManager(deps)
   managers.push(chats)
-  return { chats, events, hooks, bodies }
+  return { chats, events, hooks, bodies, deps }
 }
 
-function config(agent: 'codex' | 'pi' | 'gemini', sessionId: string): ChatTabConfig {
+function config(agent: 'codex' | 'pi' | 'gemini' | 'vibe', sessionId: string): ChatTabConfig {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'devtool-agent-chat-'))
   dirs.push(cwd)
   return { agent, cwd, sessionId, projectId: 'p' }
 }
 
 describe('codex chat session', () => {
+  it('shares startup between a draft listener and its first send so Stop reaches the turn', async () => {
+    const { chats, deps, hooks } = manager()
+    let release!: () => void
+    const env = new Promise<Record<string, string>>(resolve => { release = () => resolve({}) })
+    let starts = 0
+    deps.taskEnv = () => env
+    deps.onProcessChange = (_, running) => { if (running) starts++ }
+    const { stop } = await chats.listen('tab', config('codex', 'fresh-id'), () => {})
+    stop()
+    const sending = chats.send('tab', 'list files')
+    release()
+    await sending
+    expect(starts).toBe(1)
+    await expect.poll(() => chats.snapshot('tab')?.state.pending.length).toBe(1)
+    expect(chats.snapshot('tab')?.state.items[0]).toMatchObject({ kind: 'user', queued: false })
+    await chats.interrupt('tab')
+    await expect.poll(() => chats.snapshot('tab')?.state.busy).toBe(false)
+    expect(hooks.filter(hook => hook === 'SessionStart')).toHaveLength(1)
+  }, 20_000)
+
+  it('does not launch a session if the tab closes while loading its environment', async () => {
+    const { chats, deps } = manager()
+    let release!: () => void
+    deps.taskEnv = () => new Promise(resolve => { release = () => resolve({}) })
+    let starts = 0
+    deps.onProcessChange = (_, running) => { if (running) starts++ }
+    await chats.attach('win', 'tab', config('codex', 'fresh-id'))
+    const sending = chats.send('tab', 'list files')
+    chats.close('tab')
+    release()
+    await sending
+    expect(starts).toBe(0)
+  })
+
   it('starts a thread, holds the approval as a card and folds the turn', async () => {
     const { chats, hooks } = manager()
     await chats.attach('win', 'tab', config('codex', 'fresh-id'))
@@ -267,6 +302,27 @@ describe('codex chat session', () => {
     // Off: Codex's standard tier, sent to the running thread.
     await chats.setServiceTier('tab', 'default')
     expect(chats.snapshot('tab')?.state.info.serviceTier).toBe('default')
+  }, 20_000)
+
+  it('persists Codex ids for a phone-only listener, including recovered placeholders', async () => {
+    const { chats, deps } = manager()
+    const saved = vi.fn()
+    deps.onSessionId = saved
+    const placeholder = 'aaaabbbb-cccc-4000-8000-0123456789ab'
+    const lookup = vi.spyOn(CodexSessionManager.prototype, 'findChatThread')
+      .mockResolvedValueOnce('known').mockResolvedValue(null)
+    try {
+      const cfg = config('codex', placeholder)
+      await chats.listen('old', cfg, () => {})
+      await expect.poll(() => chats.snapshot('old')?.state.items.length).toBe(2)
+      expect(lookup).toHaveBeenCalledWith(cfg.cwd, 'old')
+      expect(saved).toHaveBeenCalledWith('old', placeholder, 'known')
+      await chats.listen('new', config('codex', placeholder), () => {})
+      await expect.poll(() => chats.snapshot('new')?.state.process).toBe('running')
+      expect(saved).toHaveBeenCalledWith('new', placeholder, 'thread-new')
+    } finally {
+      lookup.mockRestore()
+    }
   }, 20_000)
 
   it('resumes a known thread with its history', async () => {
@@ -435,7 +491,7 @@ describe('phone view of Codex and Pi chats', () => {
     const { viewSettings, toChatView } = await import('../src/main/mobile/chat-view')
     const codex = { ...emptyChatState(), info: { agent: 'codex' as const, permissionMode: 'ask' } }
     expect(toChatView(codex, { tabId: 't', title: 'Codex' })).toMatchObject({ agent: 'codex', permissionMode: 'ask' })
-    expect(viewSettings(codex.info, []).modes?.map((m) => m.value)).toEqual(['read-only', 'ask', 'ask-review', 'auto', 'full-access'])
+    expect(viewSettings(codex.info, []).modes?.map((m) => m.value)).toEqual(['read-only', 'ask', 'auto', 'ask-review', 'full-access'])
     expect(viewSettings({ agent: 'pi' }, [])).toMatchObject({ efforts: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'], effortLabel: 'Thinking', modes: [] })
     const claude = viewSettings({}, [])
     expect(claude.modes).toBeUndefined()
@@ -464,4 +520,29 @@ it('only reveals actual unambiguous matches to attached clients of that tab', as
   expect(chats.revealSecret('desktop', 'tab', 'DOMAIN')).toBe('one.example')
   chats.notice('tab', 'two.example')
   expect(chats.revealSecret('desktop', 'tab', 'DOMAIN')).toBeNull()
+})
+
+it.skipIf(process.platform === 'win32')('binds a masked Run to a genuine row, desktop and one use, then masks the output', async () => {
+  const value = 'private $(echo unsafe); *'
+  const { chats, deps, events } = manager((event, match) => redactDeep(event, [{ name: 'KEY', value }], match))
+  deps.canRunMasked = (_tab, name, actual) => name === 'KEY' && actual === value
+  const command = '/usr/bin/printf "<%s>" [secret KEY]'
+  const answer = '```bash\n' + command.replace('[secret KEY]', value) + '\n```'
+  deps.localEnv = () => ({ ...process.env, TEST_PI_ANSWER: answer })
+  await chats.attach('desktop', 'tab', config('pi', 'known'))
+  await expect.poll(() => chats.snapshot('tab')?.state.commands.length).toBe(1)
+  const row = chats.snapshot('tab')!.state.items[2]
+  expect(row).toMatchObject({ kind: 'text', text: '```bash\n' + command + '\n```' })
+  expect(() => chats.reviewMasked('other', 'tab', row.id, command)).toThrow()
+  expect(() => chats.reviewMasked('desktop', 'tab', row.id, 'echo [secret KEY]')).toThrow()
+  const token = chats.reviewMasked('desktop', 'tab', row.id, command)
+  await expect(chats.runReviewed('other', 'tab', token)).rejects.toThrow()
+  await chats.runReviewed('desktop', 'tab', token)
+  await expect(chats.runReviewed('desktop', 'tab', token)).rejects.toThrow()
+  expect(events).toContainEqual(expect.objectContaining({ t: 'bash-done', exitCode: 0, stdout: '<[secret KEY]>' }))
+  expect(JSON.stringify(events)).not.toContain(value)
+  await expect(chats.runBash('tab', command)).rejects.toThrow()
+  const stale = chats.reviewMasked('desktop', 'tab', row.id, command)
+  deps.canRunMasked = () => false
+  await expect(chats.runReviewed('desktop', 'tab', stale)).rejects.toThrow()
 })

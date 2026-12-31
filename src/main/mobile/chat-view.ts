@@ -14,6 +14,7 @@ import type {
   ChatViewPrompt,
   ChatViewLimitWindow,
   ChatViewModelLimitWindow,
+  ChatViewModelOption,
   ChatViewQuestion,
   ChatViewSettings,
   ChatViewStatus,
@@ -238,6 +239,16 @@ export function viewTasks(tasks: Record<string, ChatTask>, now: number = Date.no
   return visibleTasks(tasks, now).filter((task) => !task.nested).slice(0, ChatLimits.tasks).map(viewTask)
 }
 
+/** The rows a picker offers, without the CLI's own "Default" one: the phone adds that. */
+function pickableModels(models: readonly ChatModelOption[]): ChatModelOption[] {
+  return models.filter((m) => m.value !== 'default')
+}
+
+/** An agent's models as a phone's picker lists them (§6.2 `models`, §4.4 `agents`). */
+export function viewModels(models: readonly ChatModelOption[]): ChatViewModelOption[] {
+  return pickableModels(models).map((m) => ({ value: m.value, label: m.displayName, ...(m.description ? { description: m.description } : {}) }))
+}
+
 /**
  * The composer's model, effort and mode pickers, labelled as the desktop's are
  * (Composer.tsx). A Codex or Pi chat names its own modes (none for Pi) and Pi's
@@ -246,7 +257,7 @@ export function viewTasks(tasks: Record<string, ChatTask>, now: number = Date.no
 export function viewSettings(info: ChatSessionInfo, models: ChatModelOption[]): ChatViewSettings {
   const agent = info.agent ?? 'claude'
   // The CLI's own "Default" row resolves to a real model; the phone adds a Default row naming it.
-  const pickable = models.filter((m) => m.value !== 'default')
+  const pickable = pickableModels(models)
   const running = info.modelPicked ? info.model : info.applied?.model ?? info.model
   const current = findModelOption(pickable, info.applied?.model ?? info.model)
   // `info.model` turns into the wire id once the session reports it: send the row's value.
@@ -259,11 +270,11 @@ export function viewSettings(info: ChatSessionInfo, models: ChatModelOption[]): 
   return {
     ...(model !== undefined ? { model } : {}),
     ...(modelName !== undefined ? { modelName } : {}),
-    models: pickable.map((m) => ({ value: m.value, label: m.displayName, ...(m.description ? { description: m.description } : {}) })),
+    models: viewModels(pickable),
     ...(info.effort ? { effort: info.effort } : {}),
     ...(defaultEffort ? { defaultEffort } : {}),
-    efforts: current?.supportedEffortLevels?.length ? current.supportedEffortLevels : agent === 'pi' ? PI_THINKING_LEVELS : CHAT_EFFORT_LEVELS,
-    ...(agent === 'pi' ? { effortLabel: 'Thinking' } : {}),
+    efforts: current?.supportedEffortLevels?.length ? current.supportedEffortLevels : agent === 'pi' ? PI_THINKING_LEVELS : agent === 'vibe' ? [] : CHAT_EFFORT_LEVELS,
+    ...(agent === 'pi' || agent === 'vibe' ? { effortLabel: 'Thinking' } : {}),
     ...(fast ? { fast: fast.on } : {}),
     ...(agent !== 'claude' ? { modes: chatAgentFeatures(agent).modes.map((m) => ({ value: m.value, label: m.label, ...(m.description ? { description: m.description } : {}) })) } : {})
   }

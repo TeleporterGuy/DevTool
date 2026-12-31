@@ -21,15 +21,17 @@ export const PROMPT_BOX_AGENT_LABEL: Record<PromptBoxAgent, string> = {
   'pi-chat': 'Pi',
   pi: 'Pi (terminal)',
   'gemini-chat': 'Antigravity',
-  gemini: 'Antigravity (terminal)'
+  gemini: 'Antigravity (terminal)',
+  'vibe-chat': 'Vibe',
+  vibe: 'Vibe (terminal)'
 }
 
 /** What the first spawn or first send of an agent tab carries. */
 export interface PendingPrompt {
   text: string
-  /** Claude, Antigravity and Codex: a permission mode; '' or undefined leaves the agent's own default. */
+  /** Claude, Antigravity, Vibe and Codex: a permission mode; '' or undefined leaves the agent's own default. */
   mode?: string
-  /** Claude chat, and Antigravity and Codex in both views. */
+  /** Claude chat, and Antigravity, Vibe and Codex in both views. */
   model?: string
   /** Claude chat, and Codex in both views. */
   effort?: string
@@ -48,10 +50,10 @@ export function shouldNameTask(currentName: string): boolean {
 /**
  * The agents this project's prompt box offers: the ones switched on in Settings, in
  * a fixed order. A shell-command project runs one command, not agents, so it gets none.
- * Codex, Pi and Antigravity chats don't run over SSH yet (their terminals do).
+ * Codex, Pi, Antigravity and Vibe chats don't run over SSH yet (their terminals do).
  */
 export function availablePromptAgents(
-  config: Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini'>,
+  config: Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini' | 'enableVibe'>,
   project: Pick<Project, 'shellCommand' | 'host'> & { ssh?: unknown }
 ): PromptBoxAgent[] {
   if (project.shellCommand) return []
@@ -64,6 +66,7 @@ export function availablePromptAgents(
     if (tool === 'claude') return config.enableClaude
     if (tool === 'codex') return config.enableCodex
     if (tool === 'gemini') return config.enableGemini
+    if (tool === 'vibe') return config.enableVibe
     return config.enablePi
   })
 }
@@ -74,14 +77,14 @@ export function pickPromptAgent(saved: PromptBoxAgent | undefined, available: re
   return available[0] ?? null
 }
 
-/** Claude, Antigravity and Codex take a permission mode in both views; Pi keeps its own config. */
+/** Claude, Antigravity, Vibe and Codex take a permission mode in both views; Pi keeps its own config. */
 export function agentTakesMode(agent: PromptBoxAgent): boolean {
   return agent !== 'pi-chat' && agent !== 'pi'
 }
 
-/** The model chip: Claude's chat, and Antigravity and Codex in both views (their terminals take `--model` / `-m`). */
+/** The model chip: Claude's chat, and Antigravity, Vibe and Codex in both views (their terminals take `--model` / `-m`). */
 export function agentTakesModel(agent: PromptBoxAgent): boolean {
-  return agent === 'claude-chat' || agent === 'gemini-chat' || agent === 'gemini' || agent === 'codex-chat' || agent === 'codex'
+  return agent === 'claude-chat' || agent === 'gemini-chat' || agent === 'gemini' || agent === 'vibe-chat' || agent === 'vibe' || agent === 'codex-chat' || agent === 'codex'
 }
 
 /** Codex in either view: its own model, effort and Fast chips. */
@@ -93,6 +96,7 @@ const PERMISSION_FLAGS = ['--permission-mode', '--dangerously-skip-permissions']
 /** Gemini CLI's and Antigravity's: a project that sets one of these keeps it. */
 const GEMINI_MODE_FLAGS = ['--mode', '--approval-mode', '--yolo', '-y', '--dangerously-skip-permissions']
 const GEMINI_MODEL_FLAGS = ['--model', '-m']
+const VIBE_MODE_FLAGS = ['--approval-policy', '--auto-approve', '--yolo', '--smart-approve']
 
 function hasFlag(args: readonly string[], flags: readonly string[]): boolean {
   return args.some((arg) => flags.some((flag) => arg === flag || arg.startsWith(`${flag}=`)))
@@ -107,6 +111,7 @@ function hasFlag(args: readonly string[], flags: readonly string[]): boolean {
  * into the TUI instead. Antigravity's goes after `-i` (`--prompt-interactive`).
  * Antigravity's mode goes as `--mode <DevTool's mode>`, which main turns into the
  * flags of the CLI it runs (`geminiTerminalArgs`); its model as `--model`.
+ * Vibe's go as `--approval-policy` and `--model`, then the prompt by itself.
  * Codex's picks go as its own flags (`codexTerminalArgs`).
  */
 export function initialPromptArgs(
@@ -123,12 +128,17 @@ export function initialPromptArgs(
     if (prompt.mode && prompt.mode !== 'default' && !hasFlag(projectArgs, GEMINI_MODE_FLAGS)) args.push('--mode', prompt.mode)
     if (prompt.model && !hasFlag(projectArgs, GEMINI_MODEL_FLAGS)) args.push('--model', prompt.model)
   }
+  if (toolType === 'vibe') {
+    if (prompt.mode && !hasFlag(projectArgs, VIBE_MODE_FLAGS)) args.push('--approval-policy', prompt.mode)
+    if (prompt.model && !hasFlag(projectArgs, ['--model'])) args.push('--model', prompt.model)
+  }
   if (toolType === 'codex') args.push(...codexTerminalArgs(prompt, projectArgs))
   const text = prompt.text.trim()
   if (!withPrompt || !text) return args
   // Antigravity's agy refuses a bare prompt argument; it and Gemini CLI both take `-i`.
   if (toolType === 'gemini') args.push('-i')
-  args.push(text.startsWith('-') ? ` ${text}` : text)
+  // One word could be a subcommand of Vibe's (`status`, `update`); with a space ahead it never is.
+  args.push(text.startsWith('-') || (toolType === 'vibe' && !/\s/.test(text)) ? ` ${text}` : text)
   return args
 }
 

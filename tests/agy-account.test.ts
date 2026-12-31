@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { AgyLimits } from '../src/main/agy-limits'
+import { LoginLimits } from '../src/main/login-limits'
 import { PlanLimits } from '../src/main/plan-limits'
 import { agyAccount, agyUsage, probeAgyAccount } from '../src/main/agent-chat/agy-account'
 
@@ -83,7 +83,7 @@ describe('probeAgyAccount', () => {
   })
 })
 
-describe('AgyLimits', () => {
+describe('LoginLimits (Antigravity)', () => {
   const read = { account: { email: 'old@example.com' }, usage: { fiveHour: { utilization: 99 } } }
 
   it('clears subscribers on logout and disable, ignoring late probes across re-enable', async () => {
@@ -98,7 +98,7 @@ describe('AgyLimits', () => {
       .mockResolvedValueOnce('signed-out')
       .mockResolvedValueOnce(read)
       .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
-    const agy = new AgyLimits(limits, probe)
+    const agy = new LoginLimits(limits, 'agy', { probe, intervalMs: 5 * 60_000, idleMs: 30 * 60_000 })
     try {
       agy.setEnabled(true)
       await vi.advanceTimersByTimeAsync(20_000)

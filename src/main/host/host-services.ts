@@ -3,6 +3,7 @@ import { DelegationDelivery } from '../delegation-delivery'
 import { delegationTree, openDescendants, waitingOnChildren } from '../../shared/delegation'
 import { randomUUID } from 'crypto'
 import path from 'path'
+import { existsSync } from 'fs'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { Storage } from '../storage'
@@ -31,7 +32,7 @@ import { registerTaskDraftHandlers } from '../ipc/task-draft'
 import { patchTabInTask } from '../../shared/panes'
 import { recordSetupArtifacts, TaskLandingManager } from '../task-landing'
 import { mergeStream } from '../stream-merge'
-import { pushStream, streamPushStatus } from '../stream-push'
+import { fetchProjectRemotes, pushStream, streamPushStatus, streamUnpushed } from '../stream-push'
 import { streamPushMessage } from '../../shared/stream-push'
 import { startStreamMergeFix, startStreamMergeUnblock, type StreamMergeFixDeps } from '../stream-merge-fix'
 import { LocalGitRunner } from '../git-runner'
@@ -43,6 +44,7 @@ import { freedesktopTrash } from '../trash'
 import { bracketedPaste } from '../pty-paste'
 import { NotesStorage } from '../notes-storage'
 import { RevisionStore } from '../revision-store'
+import { FinishedMarks } from '../finished-mark'
 import { TabActivityRegistry } from '../tab-activity-registry'
 import { KeyInterrupts } from '../key-interrupts'
 import { TerminalStatusTracker } from '../terminal-status-tracker'
@@ -51,7 +53,7 @@ import type { ActivityUpdate } from '../../shared/agent-activity'
 import { reapTabProcesses } from '../tab-processes'
 import { tearDownTabs, tearDownTaskTabs, type TaskTeardownTargets } from '../task-teardown'
 import { PaletteFrecencyStorage } from '../palette-frecency-storage'
-import { agentCommandOverride, conptySpawnArgv, resolveAgentCommand } from '../resolve-agent-command'
+import { agentCommandOverride, conptySpawnArgv, resolveAgentCommand, vibeAcpCommand } from '../resolve-agent-command'
 import { findGitBashExe, getShellEnv, resolveShellEnv, setPortableNodeDir } from '../shell-env'
 import { PI_EXTENSION_RESOURCE } from '../pi-extension-injector'
 import type { IpcRegistrar } from '../ipc/registrar'
@@ -72,11 +74,13 @@ import { PlanLimits } from '../plan-limits'
 import { CodexLimitsPoller } from '../codex-limits'
 import { readCodexTranscript } from '../agent-chat/codex-session'
 import { probeCodexAccount } from '../agent-chat/codex-account'
-import { AgyLimits } from '../agy-limits'
+import { probeClaudeAccount, probeClaudeModels } from '../claude-chat/claude-account'
+import { LoginLimits } from '../login-limits'
+import { probeVibeAccount } from '../agent-chat/vibe-account'
 import { probeAgyAccount } from '../agent-chat/agy-account'
-import { probeClaudeAccount } from '../claude-chat/claude-account'
 import { registerPlanLimitsHandlers } from '../ipc/plan-limits'
 import { ClaudeModels } from '../claude-models'
+import { ClaudeModelsRefresher } from '../claude-models-refresher'
 import { registerClaudeModelsHandlers } from '../ipc/claude-models'
 import { registerTaskUsageHandlers } from '../ipc/task-usage'
 import { registerOutputStyleHandlers } from '../ipc/output-style'
@@ -92,7 +96,7 @@ import { MobileMoveFeed } from '../mobile/moves'
 import { moveStreamKinds } from './link/move-streams'
 import type { StreamHandler } from './link/stream'
 import { detectAgentClis } from '../agent-clis'
-import { CHAT_TAB_LABEL, chatTabAgent, chatTabTypeFor, isAgentTabType, isChatTabType, isRemoteProject, isShellCommandProject, type AiTabType, type TaskForkResult } from '../../shared/types'
+import { agentOfTab, AI_TAB_TYPES, CHAT_TAB_LABEL, chatTabAgent, chatTabTypeFor, isAgentTabType, isChatTabType, isRemoteProject, isShellCommandProject, type AiTabType, type TaskForkResult } from '../../shared/types'
 import {
   archiveTasksInData, archivedTabIds, archivedTaskEntry, doneRetentionCutoff, pruneArchive, syncArchiveCounts, vanishedProjectIds, withArchivedStream,
   withArchivedTasks, type ProjectArchive
@@ -123,10 +127,13 @@ import { QueuedTaskRunner } from '../queued-task-runner'
 import { AutopilotRunner } from '../autopilot'
 import type { StartJudgeInput } from '../autopilot-loop'
 import { JUDGE_LABEL } from '../../shared/loop'
-import { runCodexReview } from '../codex-review'
+import { runAgentReview, wholeDiff } from '../agent-review'
+import { registerTaskPlanHandlers } from '../ipc/task-plan'
+import { autopilotReview, enabledAgents, normalizeReview, projectReview, reviewerLabel, reviewOf, type ReviewSettings } from '../../shared/review'
+import { landsIn, resolveAfter, taskLandsIn, type PlanStepEdit, type PlanStepRequest, type PlanStepResult } from '../../shared/task-plan'
 import { agentCommandFor, findAgentCli } from '../agent-clis'
 import { featureUnavailableReason } from '../../shared/project-features'
-import { canHaveMainTaskWorktrees, currentStreamId, findMainStream, findStreamOfTask, findTaskInProject, streamTakesLandings, mapTaskInProject, projectTasks, removeTaskFromProject, streamDirectory, streamGivesTaskWorktrees, taskDirectory, taskTabs, taskWorktreesSupported } from '../../shared/streams'
+import { canHaveMainTaskWorktrees, currentStreamId, findMainStream, findStreamOfTask, findTaskInProject, streamTakesLandings, mapProjectTasks, mapTaskInProject, projectTasks, removeTaskFromProject, streamDirectory, streamGivesTaskWorktrees, taskDirectory, taskTabs, taskWorktreesSupported } from '../../shared/streams'
 import { projectRunCommands } from '../../shared/stream-run'
 import { chatTabConfig } from '../../shared/chat-tab-config'
 import { MobileService } from '../mobile/mobile-service'
@@ -137,15 +144,16 @@ import { RelayClient } from '../mobile/relay-client'
 import { RelayMux } from './link/relay-mux'
 import { createNoiseChannelFactory } from '../mobile/channel'
 import { ChatBridge } from '../mobile/chat-bridge'
+import { viewModels } from '../mobile/chat-view'
 import { PushEmitter } from '../mobile/push-emitter'
 import { createStream, listProjectBranches, type StreamGit } from '../mobile/new-stream'
-import { addChatTaskToProject, addTaskWithChat, type NewTaskExtra } from '../mobile/new-task'
+import { addChatTaskToProject, addTaskWithChat, answerWithin, taskBackToDraft, type NewTaskExtra } from '../mobile/new-task'
 import { queuedTaskTab } from '../../shared/queued-tasks'
 import { ProjectSecretStore, secretRedactions } from '../secrets/project-secret-store'
 import { openMoveBox } from '../../../protocol/ts/seal.ts'
 import { moveKemKey } from '../../../protocol/ts/hybrid.ts'
 import { SafeStorageKeyProvider } from '../secrets/key-provider'
-import { TaskSecretDelivery, streamDeliveryId, vanishedDeliveryIds, type DeliveryTarget } from '../secrets/task-delivery'
+import { TaskSecretDelivery, movedTaskIds, streamDeliveryId, vanishedDeliveryIds, type DeliveryTarget } from '../secrets/task-delivery'
 import { importCandidates, listImportCandidates } from '../secrets/import-candidates'
 import { SecretRequests, type SecretOutcome } from '../secrets/secret-requests'
 import { checkSecretFile, writeSecretFile } from '../secrets/secret-file'
@@ -153,13 +161,14 @@ import { registerSecretHandlers } from '../ipc/secrets'
 import { registerProjectSecretHandlers, type ProjectSecretsIpcDeps } from '../ipc/project-secrets'
 import type { ProjectSecretInfo, ProjectSecretsSettings } from '../../shared/project-secrets'
 import { redactDeep, redactSecrets, SERVER_SECRET_REQUESTS_CHANNEL, type SecretRequest } from '../../shared/secrets'
-import { agentModeFor, callerClaudeMode, delegatedMode, handleMcpMessage, liveTaskState, unrestrictedCaller, lastReplyFromTranscript, type RequestSecretInput, type DevtoolMcpDeps, type DevtoolMcpEndpoint, type StartTaskInput, type StartTaskResult } from '../devtool-mcp'
+import { agentModeFor, delegatedPermissions, delegatedMode, handleMcpMessage, liveTaskState, lastReplyFromTranscript, type RequestSecretInput, type DevtoolMcpDeps, type DevtoolMcpEndpoint, type StartTaskInput, type StartTaskResult } from '../devtool-mcp'
 import { autopilotActive, autopilotSupported, stoppedAutopilot } from '../../shared/autopilot'
 import { statusTabs, taskStatus } from '../../shared/inbox-state'
 import { HOOK_TAB_ID_HEADER, HOOK_TOKEN_HEADER } from '../../shared/hook-protocol'
-import { suggestTaskName } from '../task-namer'
+import { improveTaskTitle, suggestTaskName, suggestTaskTitles, type TaskNamerDeps } from '../task-namer'
+import { TaskTitles } from '../task-titles'
 import { suggestRunCommands, type RunCommandSuggestResult, type SuggestedRunCommand } from '../run-command-suggester'
-import { renameTaskIfStill } from '../../shared/task-name'
+import { markAutoTitle, renameTaskIfStill, shouldSuggestTaskName } from '../../shared/task-name'
 import { registerTaskNameHandlers } from '../ipc/task-names'
 import { registerTokenUsageHandlers } from '../ipc/token-usage'
 import { registerStreamPrsHandlers } from '../ipc/stream-prs'
@@ -168,11 +177,13 @@ import { StreamPrs, syncPrAlerts } from '../stream-prs'
 import { TokenUsageIndex } from '../token-usage-index'
 import { readCodexModelOptions, readCodexModels, type AgentModel } from '../agent-models'
 import { codexEffortFor, codexStartTier } from '../../shared/codex-options'
-import { CHAT_PERMISSION_MODES, CODEX_CHAT_MODES, GEMINI_CHAT_MODES, type ChatModelOption } from '../../shared/claude-chat'
+import { CHAT_PERMISSION_MODES, CODEX_CHAT_MODES, GEMINI_CHAT_MODES, VIBE_CHAT_MODES, type ChatModelOption } from '../../shared/claude-chat'
 import type { TokenUsageReport } from '../../shared/token-usage'
 import { closeTask, findClosableTab, landTask, removeTabFromData } from '../mobile/close-task'
 import { setPinInData } from '../mobile/pin'
 import { triageTaskInData } from '../mobile/triage'
+import { mobileFolders, updateFoldersInData } from '../mobile/folders'
+import { mobileTaskTitles, renameTaskInData } from '../mobile/task-titles'
 import { queuedPromptForRun, updateQueueInData } from '../mobile/queue'
 import { scheduleForRun, updateScheduleInData } from '../mobile/schedules'
 import { tokensUsage } from '../mobile/token-usage'
@@ -197,11 +208,14 @@ import {
   TASK_BUSY_FEATURE,
   TASK_FOLDER_FEATURE,
   TASK_AGENT_FEATURE,
+  TASK_MODEL_FEATURE,
   type InboxAgent,
   type TaskNewAgent,
   CHAT_SETTINGS_FEATURE,
   CHAT_FAST_FEATURE,
   PIN_FEATURE,
+  FOLDERS_FEATURE,
+  TASK_TITLES_FEATURE,
   STREAM_NEW_FEATURE,
   STREAM_RUN_FEATURE,
   STREAM_RUN_TASK_FEATURE,
@@ -224,6 +238,7 @@ import {
   TOKENS_USAGE_FEATURE,
   TASK_CHILDREN_FEATURE,
   TASK_DRAFT_FEATURE,
+  TASK_WORKTREE_FEATURE,
   SERVER_APP_NAME
 } from '../../../protocol/ts/index.ts'
 import { normalizeMobileConfig, normalizeRelayUrl, type MobileConfig } from '../../shared/mobile'
@@ -244,7 +259,9 @@ import type {
   HostTabStatus,
   TabStatusValue,
   StreamPushResult,
+  ProjectFetchResult,
   Stream,
+  TaskAfter,
   TaskDraft,
   TaskQueuedStart
 } from '../../shared/types'
@@ -258,6 +275,14 @@ const execFileAsync = promisify(execFile)
 /** Settings → Keep done tasks: first sweep a minute after launch, then every six hours. */
 const DONE_PRUNE_FIRST_MS = 60_000
 const DONE_PRUNE_EVERY_MS = 6 * 60 * 60_000
+
+/** Whether `dir` is inside a git checkout: a `.git` in it or above it. */
+function insideGitRepo(dir: string): boolean {
+  for (let at = path.resolve(dir); ; at = path.dirname(at)) {
+    if (existsSync(path.join(at, '.git'))) return true
+    if (path.dirname(at) === at) return false
+  }
+}
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
@@ -348,6 +373,12 @@ export class HostServices {
   private readonly keyInterrupts = new KeyInterrupts()
   /** Main's authoritative view of what every tab's agent is doing. */
   private readonly activityRegistry = new TabActivityRegistry()
+  private readonly finishedMarks = new FinishedMarks({
+    peek: () => this.projectsStore.peek(),
+    commit: (data) => { this.commitProjects(data) },
+    statusOf: (tabId) => this.activityRegistry.getStatus(tabId),
+    sinceOf: (tabId) => this.activityRegistry.getSince(tabId)
+  })
   private readonly sleepBlocker: SleepBlocker
   /** Tabs with an unsaved editor buffer, per client — a task holding one is not swept. */
   private readonly dirtyTabsByClient = new Map<string, Set<string>>()
@@ -382,6 +413,7 @@ export class HostServices {
   private readonly projectsStore: RevisionStore<ProjectsData>
   /** Tasks' own worktrees, made just before their first spawn. */
   private readonly taskWorktrees: TaskWorktreeManager
+  private readonly taskWorktreeListeners = new Set<() => void>()
   /** Tasks' worktrees landing back into their streams. */
   private readonly taskLanding: TaskLandingManager
   private readonly gitRunner = new LocalGitRunner()
@@ -418,6 +450,8 @@ export class HostServices {
       this.broadcastSecretRequests()
     }
   }
+  /** A desktop's server projects, which its folders may name (none on a server). */
+  private readonly foreignProjects: () => readonly Project[]
   /** Local projects whose folder is gone, for the phone's inbox (SPEC.md §4.4). */
   private readonly missingFolders = new MissingFolderWatch(() => this.projectsStore.peek().projects)
   private missingFoldersUnsub: (() => void) | null = null
@@ -441,6 +475,7 @@ export class HostServices {
   /** Autopilot tasks, from their first turn to Done (desk redesign decision 7). */
   private readonly autopilot: AutopilotRunner
   private readonly delegation: DelegationDelivery
+  private readonly taskTitles: TaskTitles
   private readonly notesStore: RevisionStore<NotesRecord>
   private config: AppConfig
   private readonly env: HostEnv
@@ -457,10 +492,15 @@ export class HostServices {
   /** Reads the claude.ai login's windows now and then while no Claude chat does. */
   private readonly claudeLimits: CodexLimitsPoller
   /** Reads Antigravity's quota now and then: no chat reports it, so this is its only source. */
-  private readonly agyLimits: AgyLimits
+  private readonly agyLimits: LoginLimits
+  /** Vibe's plan while no chat of it is open; an open one reads it after its turns. */
+  private readonly vibeLimits: LoginLimits
   /** The models Claude Code last offered, for the New task box's model chip. */
   private readonly claudeModels: ClaudeModels
+  /** Rereads that list at startup and when the installed `claude` changes. */
+  private readonly claudeModelsRefresher: ClaudeModelsRefresher
   private readonly geminiModels: ClaudeModels
+  private readonly vibeModels: ClaudeModels
   /** What a Codex chat last listed, for when its models cache can't be read. */
   private readonly codexModels: ClaudeModels
 
@@ -502,7 +542,7 @@ export class HostServices {
       lastRead: () => this.planLimits.lastRead(undefined)
     })
     // Desktop only: a server sends its desktop Claude's and Codex's logins, not Antigravity's.
-    this.agyLimits = new AgyLimits(this.planLimits, async () => {
+    this.agyLimits = new LoginLimits(this.planLimits, 'agy', { intervalMs: 5 * 60_000, idleMs: 30 * 60_000, probe: async () => {
       const executable = findAgentCli(agentCommandOverride('agy', this.config).trim() || 'agy', getShellEnv())
       if (!executable) return null
       return probeAgyAccount({
@@ -511,11 +551,30 @@ export class HostServices {
         wrap: (file, args) => conptySpawnArgv(file, args, { env: getShellEnv() }),
         log: (message) => this.logDebug(message)
       })
-    })
+    } })
+    this.vibeLimits = new LoginLimits(this.planLimits, 'vibe', { intervalMs: 15 * 60_000, idleMs: 30 * 60_000, probe: async () => {
+      const executable = findAgentCli(vibeAcpCommand(agentCommandFor('vibe', this.config)), getShellEnv())
+      if (!executable) return null
+      return probeVibeAccount({
+        executable,
+        env: getShellEnv(),
+        wrap: (file, args) => conptySpawnArgv(file, args, { env: getShellEnv() }),
+        log: (message) => this.logDebug(message)
+      })
+    } })
     this.onTaskArchived = onTaskArchived ?? (() => {})
     const configDir = env.configDir
     this.claudeModels = new ClaudeModels(path.join(configDir, 'claude-models.json'))
+    this.claudeModelsRefresher = new ClaudeModelsRefresher({
+      executable: () => {
+        if (!this.isServer && !this.config.enableClaude) return null
+        return findAgentCli(agentCommandOverride('claude', this.config).trim() || 'claude', getShellEnv())
+      },
+      probe: (executable) => probeClaudeModels({ executable, env: getShellEnv(), log: (message) => this.logDebug(message) }),
+      report: (models) => this.claudeModels.set(models)
+    })
     this.geminiModels = new ClaudeModels(path.join(configDir, 'gemini-models.json'), 'gemini')
+    this.vibeModels = new ClaudeModels(path.join(configDir, 'vibe-models.json'), 'vibe')
     this.codexModels = new ClaudeModels(path.join(configDir, 'codex-models.json'), 'codex')
     const identity = new IdentityStore(path.join(configDir, 'mobile'), env.secrets, (message) => this.logDebug(message))
     this.identity = identity
@@ -588,9 +647,10 @@ export class HostServices {
       log: (message) => this.logDebug(`relay ${message}`)
     })
     this.relay = new RelayMux(this.relayClient, (message) => this.logDebug(message))
+    this.foreignProjects = () => projects?.foreign?.() ?? []
     this.storage = new Storage(configDir, {
       projectsNormalize: () => ({
-        foreignProjects: projects?.foreign?.() ?? [],
+        foreignProjects: this.foreignProjects(),
         keepUnknownTagIds: projects?.keepUnknownTagIds
       })
     })
@@ -628,7 +688,10 @@ export class HostServices {
         subscribe: (listener) => this.projectsStore.subscribe(() => listener())
       },
       git: this.workspaceManager,
-      onState: (taskId, state) => this.clients.broadcast('task-worktree-state', taskId, state),
+      onState: (taskId, state) => {
+        this.clients.broadcast('task-worktree-state', taskId, state)
+        for (const listener of this.taskWorktreeListeners) listener()
+      },
       log: (message) => this.logDebug(message),
       recordSetupArtifacts: (worktreeRoot) => recordSetupArtifacts(gitRunner, worktreeRoot),
       // Made just below; only asked once something calls ensure.
@@ -669,10 +732,12 @@ export class HostServices {
       activityOf: (tabId) => this.activityRegistry.getActivity(tabId),
       subscribe: (listener) => this.activityRegistry.subscribe(listener),
       runner: gitRunner,
-      review: (cwd, prompt) => runCodexReview(cwd, prompt, {
-        executable: () => findAgentCli(agentCommandOverride('codex', this.config).trim() || 'codex', getShellEnv()),
+      review: (agent, cwd, ask) => runAgentReview(agent, cwd, ask, {
+        // Turned off since the review was chosen: it can't be asked.
+        executable: (cli) => (this.reviewAgents().includes(cli) ? findAgentCli(agentCommandFor(cli, this.config), getShellEnv()) : null),
         env: () => getShellEnv(),
         wrap: (file, args) => conptySpawnArgv(file, args, { env: getShellEnv() }),
+        diff: (dir, base) => wholeDiff(gitRunner, dir, base),
         log: (message) => this.logDebug(message)
       }),
       sendToAgent: (project, task, tab, text) => this.sendToAgentTab(project, task, tab, text),
@@ -697,6 +762,17 @@ export class HostServices {
         lastReply: async (project, task, tab) =>
           (await this.fullLastReply(tab, taskDirectory(project, task))) ?? this.activityRegistry.getActivity(tab.id)?.lastAnswer ?? null
       },
+      log: (message) => this.logDebug(message)
+    })
+    this.taskTitles = new TaskTitles({
+      peek: () => this.projectsStore.peek(),
+      commit: (data) => { this.commitProjects(data) },
+      chatItems: (tabId) => this.chatManager.snapshot(tabId)?.state.items ?? null,
+      transcript: readLocalTranscript,
+      activityOf: (tabId) => this.activityRegistry.getActivity(tabId),
+      redact: (text) => redactDeep(text, this.secretRequests.redactionList()),
+      suggest: (current, conversation, agent) => suggestTaskTitles(current, conversation, this.taskNamerDeps(agent)),
+      improve: (current, conversation, agent) => improveTaskTitle(current, conversation, this.taskNamerDeps(agent)),
       log: (message) => this.logDebug(message)
     })
     this.delegation = new DelegationDelivery({
@@ -731,6 +807,7 @@ export class HostServices {
     this.queuedTasks = new QueuedTaskRunner({
       peek: () => this.projectsStore.peek(),
       commit: (data) => { this.commitProjects(data) },
+      archive: (projectId) => this.archiveStorage.load(projectId),
       subscribeProjects: (listener) => this.projectsStore.subscribe(() => listener()),
       statusOf: (tabId) => this.activityRegistry.getStatus(tabId),
       subscribe: (listener) => this.activityRegistry.subscribe(listener),
@@ -740,6 +817,7 @@ export class HostServices {
         const result = await this.taskWorktrees.ensureTaskWorktree(projectId, taskId)
         return result.status === 'failed' ? { ok: false, error: result.error } : { ok: true }
       },
+      recutIfStale: (projectId, taskId, commits) => this.taskWorktrees.recutIfStale(projectId, taskId, commits),
       sendFirstPrompt: (projectId, taskId, tabId, prompt, mode, model) => this.sendFirstChatPrompt(projectId, taskId, tabId, prompt, mode, model),
       log: (message) => this.logDebug(message)
     })
@@ -825,6 +903,7 @@ export class HostServices {
     )
     this.activityRegistry.subscribe(() => this.sleepBlocker.update())
     this.activityRegistry.subscribe((tabId) => this.broadcastTabStatus(tabId))
+    this.activityRegistry.subscribe((tabId) => this.finishedMarks.statusChanged(tabId))
     this.ptySessions = new PtySessions({
       ptyManager: this.ptyManager,
       scrollbackStorage: this.scrollbackStorage,
@@ -843,6 +922,7 @@ export class HostServices {
       secretEnv: (tabId) => this.secretEnvNow(tabId),
       mcpEndpoint: (tabId) => this.mcpEndpoint(tabId),
       condaEnvForProject: (projectId) => this.condaEnvForLocalProject(projectId),
+      onAgentReport: (tabId, endpoint, body) => this.handleHook(endpoint, tabId, body),
       onKill: (tabId) => this.shutdownNotebookKernel(tabId),
       onExit: (tabId, exitCode) => this.streamRuns.handleExit(tabId, exitCode),
       onInterruptKey: (tabId) => {
@@ -910,11 +990,14 @@ export class HostServices {
       this.clients.broadcast('notebook-kernel-event', tabId, event)
     })
     this.chatManager = this.createChatManager()
+    this.chatManager.watch((tabId, event) => { if (event.t === 'sent') this.finishedMarks.sent(tabId) })
     this.chatManager.watch((tabId, event, state) => this.planLimits.observe(tabId, event, state))
     this.chatManager.watch((tabId, event, state) => this.claudeModels.observe(tabId, event, state))
     this.claudeModels.subscribe(() => this.clients.broadcast('claude-models-changed', this.claudeModels.list()))
     this.chatManager.watch((tabId, event, state) => this.geminiModels.observe(tabId, event, state))
     this.geminiModels.subscribe(() => this.clients.broadcast('gemini-models-changed', this.geminiModels.list()))
+    this.chatManager.watch((tabId, event, state) => this.vibeModels.observe(tabId, event, state))
+    this.vibeModels.subscribe(() => this.clients.broadcast('vibe-models-changed', this.vibeModels.list()))
     this.chatManager.watch((tabId, event, state) => this.codexModels.observe(tabId, event, state))
     this.codexModels.subscribe(() => this.clients.broadcast('codex-models-changed', this.codexModelOptions()))
     this.planLimits.subscribe(() => {
@@ -924,7 +1007,9 @@ export class HostServices {
     })
     this.codexLimits.start()
     this.claudeLimits.start()
+    this.claudeModelsRefresher.start()
     this.agyLimits.setEnabled(!this.isServer && this.config.enableGemini)
+    this.vibeLimits.setEnabled(!this.isServer && this.config.enableVibe)
     this.mobileService = this.createMobileService()
     this.registerEventForwarders()
     void this.taskLanding.reconcile()
@@ -1014,7 +1099,7 @@ export class HostServices {
         // A phone shows a server as one (SPEC.md §4.3).
         app: `${this.isServer ? SERVER_APP_NAME : 'devtool'}/${this.env.appVersion}`,
         desktopName,
-        features: () => [TASK_NEW_FEATURE, CHAT_SETTINGS_FEATURE, CHAT_FAST_FEATURE, TASK_CLOSE_FEATURE, TASK_CLOSE_CHOICE_FEATURE, TAB_CLOSE_FEATURE, CHAT_ARTIFACT_OP, CHAT_IMAGE_FEATURE, CHAT_IMAGE_USER_FEATURE, PIN_FEATURE, TASK_TRIAGE_FEATURE, STREAM_NEW_FEATURE, PROJECT_NEW_FEATURE, BRANCHES_LIST_FEATURE, CHAT_COMMANDS_FEATURE, TASK_LAND_FEATURE, SEND_IMAGES_FEATURE, TASK_BUSY_FEATURE, TASK_FOLDER_FEATURE, TASK_AGENT_FEATURE, QUEUE_FEATURE, CHAT_BASH_FEATURE, CHAT_QUEUE_FEATURE, CHAT_SEARCH_FEATURE, STREAM_RUN_FEATURE, STREAM_RUN_TASK_FEATURE, STREAM_RUN_COMMANDS_FEATURE, STREAM_PUSH_FEATURE, STREAM_COMMANDS_FEATURE, CHAT_TASKS_FEATURE, TOKENS_USAGE_FEATURE, SCHEDULES_FEATURE, TASK_CHILDREN_FEATURE, TASK_DRAFT_FEATURE, CHAT_FORK_FEATURE, CHAT_PLUGINS_FEATURE, CHAT_PLUGINS_CODEX_FEATURE, CHAT_CODEX_PERMISSIONS_FEATURE, PROJECT_MOVE_FEATURE, PROJECT_SECRETS_FEATURE, SECRET_ANSWER_FEATURE],
+        features: () => [TASK_NEW_FEATURE, CHAT_SETTINGS_FEATURE, CHAT_FAST_FEATURE, TASK_CLOSE_FEATURE, TASK_CLOSE_CHOICE_FEATURE, TAB_CLOSE_FEATURE, CHAT_ARTIFACT_OP, CHAT_IMAGE_FEATURE, CHAT_IMAGE_USER_FEATURE, PIN_FEATURE, FOLDERS_FEATURE, TASK_TITLES_FEATURE, TASK_TRIAGE_FEATURE, STREAM_NEW_FEATURE, PROJECT_NEW_FEATURE, BRANCHES_LIST_FEATURE, CHAT_COMMANDS_FEATURE, TASK_LAND_FEATURE, SEND_IMAGES_FEATURE, TASK_BUSY_FEATURE, TASK_FOLDER_FEATURE, TASK_AGENT_FEATURE, TASK_MODEL_FEATURE, QUEUE_FEATURE, CHAT_BASH_FEATURE, CHAT_QUEUE_FEATURE, CHAT_SEARCH_FEATURE, STREAM_RUN_FEATURE, STREAM_RUN_TASK_FEATURE, STREAM_RUN_COMMANDS_FEATURE, STREAM_PUSH_FEATURE, STREAM_COMMANDS_FEATURE, CHAT_TASKS_FEATURE, TOKENS_USAGE_FEATURE, SCHEDULES_FEATURE, TASK_CHILDREN_FEATURE, TASK_DRAFT_FEATURE, TASK_WORKTREE_FEATURE, CHAT_FORK_FEATURE, CHAT_PLUGINS_FEATURE, CHAT_PLUGINS_CODEX_FEATURE, CHAT_CODEX_PERMISSIONS_FEATURE, PROJECT_MOVE_FEATURE, PROJECT_SECRETS_FEATURE, SECRET_ANSWER_FEATURE],
         log
       }),
       createInvite: (options) => createInvite(identity.get(), options),
@@ -1022,7 +1107,7 @@ export class HostServices {
       broadcastState: (state) => this.clients.broadcast(this.isServer ? SERVER_MOBILE_STATE_CHANNEL : 'mobile-state-changed', state),
       log,
       chat: bridge,
-      newTask: async (phoneId, { projectId, streamId, prompt, agent = 'claude', mode, images, start, streamFolder }) => {
+      newTask: async (phoneId, { projectId, streamId, prompt, agent = 'claude', mode, model, images, start, streamFolder }) => {
         // A server has no Claude switch: its desktops' settings are theirs.
         if (agent === 'claude' && !this.isServer && !this.config.enableClaude) {
           return { ok: false, code: AppErrorCode.Unsupported, message: 'Claude is turned off on this desktop' }
@@ -1030,41 +1115,51 @@ export class HostServices {
         if (agent !== 'claude' && !this.mobileAgents().some(a => a.agent === agent)) {
           return { ok: false, code: AppErrorCode.Unsupported, message: `${CHAT_TAB_LABEL[chatTabTypeFor(agent)]} is turned off on this desktop` }
         }
+        // As chat.settings checks it: a list the phone had before the models changed.
+        const models = model ? viewModels(this.agentModels(agent)) : []
+        if (models.length > 0 && !models.some(m => m.value === model)) {
+          return { ok: false, code: AppErrorCode.BadRequest, message: `This desktop no longer offers the model ${model}` }
+        }
         if (this.missingFolders.peek().has(projectId)) {
           return { ok: false, code: AppErrorCode.Unsupported, message: 'This project\'s folder is gone. Point it at its new place in DevTool\'s Project settings.' }
         }
         const moving = this.moves.frozenReason(projectId)
         if (moving) return { ok: false, code: AppErrorCode.Unsupported, message: moving }
-        const added = addTaskWithChat(this.projectsStore.peek(), projectId, prompt, streamId, undefined, undefined, { start, mode, streamFolder, agent })
+        const added = addTaskWithChat(this.projectsStore.peek(), projectId, prompt, streamId, undefined, undefined, { start, mode, model, streamFolder, agent })
         if (!added.ok) return added
         this.commitProjects(added.data)
         this.nameTaskInBackground(projectId, added.taskId, prompt)
         // Queued: it waits, snoozed, and the queue runner sends the prompt (and
         // makes its worktree, if any) once no other agent works in its folder.
         if (start === 'queue') return { ok: true, taskId: added.taskId, tabId: added.tabId }
-        // In a worktree stream the chat starts in the task's own worktree. Setup
-        // commands awaiting approval don't hold it up: that question is the desktop's.
-        const worktree = await this.taskWorktrees.ensureTaskWorktree(projectId, added.taskId)
-        if (worktree.status === 'failed') {
-          // Nothing ran in it yet and the phone gets the error, so the task goes again.
-          const data = this.projectsStore.peek()
-          this.commitProjects({
-            ...data,
-            projects: data.projects.map(p => (p.id === projectId ? removeTaskFromProject(p, added.taskId) : p))
-          })
-          return { ok: false, code: AppErrorCode.Internal, message: `Couldn't create the task's worktree: ${worktree.error}` }
-        }
-        // The task exists from here on, so a failed start is logged rather than
-        // reported: the phone opens the chat either way and sees its state there,
-        // where a retry of task.new would only make a second task.
-        try {
-          // Another agent starts as the desktop's prompt boxes last started it (Codex's model, effort and Fast too).
-          if (agent !== 'claude') await this.applyChatStartSettings(projectId, added.taskId, added.tabId, mode)
-          await bridge.startTask(phoneId, added.tabId, prompt, agent === 'claude' ? mode : undefined, images)
-        } catch (err) {
-          log(`task.new start tab=${added.tabId} error=${err instanceof Error ? err.message : String(err)}`)
-        }
-        return { ok: true, taskId: added.taskId, tabId: added.tabId }
+        const started = { ok: true as const, taskId: added.taskId, tabId: added.tabId }
+        return answerWithin(async (answered) => {
+          // In a worktree stream the chat starts in the task's own worktree. Setup
+          // commands awaiting approval don't hold it up: that question is the desktop's.
+          const worktree = await this.taskWorktrees.ensureTaskWorktree(projectId, added.taskId)
+          if (worktree.status === 'failed') {
+            const data = this.projectsStore.peek()
+            // Nothing ran in it yet. A phone still waiting gets the error, so the
+            // task goes again; one already told it started finds the prompt as a draft.
+            this.commitProjects(answered()
+              ? taskBackToDraft(data, projectId, added.taskId, { prompt, ...(mode ? { mode } : {}), ...(model ? { model } : {}), at: Date.now() })
+              : { ...data, projects: data.projects.map(p => (p.id === projectId ? removeTaskFromProject(p, added.taskId) : p)) })
+            log(`task.new worktree task=${added.taskId} late=${answered()} error=${worktree.error}`)
+            return { ok: false, code: AppErrorCode.Internal, message: `Couldn't create the task's worktree: ${worktree.error}` }
+          }
+          // The task exists from here on, so a failed start is logged rather than
+          // reported: the phone opens the chat either way and sees its state there,
+          // where a retry of task.new would only make a second task.
+          try {
+            // Another agent starts as the desktop's prompt boxes last started it (Codex's model, effort and Fast too).
+            if (agent !== 'claude') await this.applyChatStartSettings(projectId, added.taskId, added.tabId, mode, model)
+            const claude = agent === 'claude'
+            await bridge.startTask(phoneId, added.tabId, prompt, claude ? mode : undefined, images, claude ? model : undefined)
+          } catch (err) {
+            log(`task.new start tab=${added.tabId} error=${err instanceof Error ? err.message : String(err)}`)
+          }
+          return started
+        }, () => started)
       },
       closeTask: (params, phone) => closeTask({
         peek: () => this.projectsStore.peek(),
@@ -1080,7 +1175,8 @@ export class HostServices {
       startDraft: async ({ taskId, prompt }) => {
         const project = this.projectsStore.peek().projects.find(p => isVisibleOnMobile(p) && findTaskInProject(p, taskId)?.draft)
         if (!project) return { ok: false, code: AppErrorCode.NotFound, message: 'No such draft.' }
-        const started = await this.startDraftTask(project.id, taskId, prompt)
+        // A start that fails after the answer leaves the draft as it was, with the reason in `worktree` (§8.37).
+        const started = await answerWithin(() => this.startDraftTask(project.id, taskId, prompt), () => ({ ok: true as const }))
         return started.ok ? { ok: true } : { ok: false, code: AppErrorCode.Internal, message: started.error }
       },
       forkChat: async ({ tabId, itemId }) => {
@@ -1104,6 +1200,28 @@ export class HostServices {
         if (!outcome.ok) return outcome
         if (outcome.changed) this.commitProjects(outcome.data)
         return { ok: true }
+      },
+      folders: {
+        list: () => mobileFolders(this.projectsStore.peek(), this.foreignProjects()),
+        update: (params) => {
+          const outcome = updateFoldersInData(this.projectsStore.peek(), params, this.foreignProjects(), randomUUID())
+          if (!outcome.ok) return outcome
+          if (outcome.changed) this.commitProjects(outcome.data)
+          return { ok: true, result: outcome.folderId !== undefined ? { folderId: outcome.folderId } : {} }
+        }
+      },
+      taskTitles: {
+        choices: (params) => mobileTaskTitles({
+          peek: () => this.projectsStore.peek(),
+          claudeOff: () => !this.isServer && !this.config.enableClaude,
+          choices: (projectId, taskId) => this.taskTitles.choices(projectId, taskId)
+        }, params),
+        rename: (params) => {
+          const outcome = renameTaskInData(this.projectsStore.peek(), params)
+          if (!outcome.ok) return outcome
+          if (outcome.changed) this.commitProjects(outcome.data)
+          return { ok: true }
+        }
       },
       triageTask: (params) => {
         const outcome = triageTaskInData(this.projectsStore.peek(), params, Date.now())
@@ -1146,8 +1264,19 @@ export class HostServices {
         }
       },
       taskDiffs: this.taskDiffs,
+      taskWorktrees: {
+        stateOf: (taskId) => this.taskWorktrees.stateOf(taskId),
+        cancel: (taskId) => this.taskWorktrees.cancel(taskId),
+        subscribe: (listener) => {
+          this.taskWorktreeListeners.add(listener)
+          return () => { this.taskWorktreeListeners.delete(listener) }
+        }
+      },
       planLimits: { peek: () => this.planLimits.accounts(), subscribe: (listener) => this.planLimits.subscribe(listener) },
-      agents: { peek: () => this.mobileAgents(), subscribe: (listener) => this.onConfigChanged(() => listener()) },
+      agents: { peek: () => this.mobileAgents(), subscribe: (listener) => {
+        const stops = [this.onConfigChanged(() => listener()), ...[this.claudeModels, this.geminiModels, this.vibeModels, this.codexModels].map(models => models.subscribe(listener))]
+        return () => { for (const stop of stops) stop() }
+      } },
       newProject: async ({ name }) => {
         let directory: string
         try {
@@ -1472,6 +1601,21 @@ export class HostServices {
     return result
   }
 
+  /** Fetch the project's remotes (`fetchProjectRemotes`); a fetch that ran refreshes the windows' unpushed counts like a push. */
+  private async fetchRemotes(projectId: string, force: boolean): Promise<ProjectFetchResult> {
+    const { ran, ...result } = await fetchProjectRemotes({
+      projects: this.projectsStore,
+      runner: this.gitRunner,
+      log: (message) => this.logDebug(message)
+    }, projectId, force)
+    if (ran && !result.error) {
+      for (const stream of this.projectsStore.peek().projects.find(p => p.id === projectId)?.streams ?? []) {
+        this.clients.broadcast('stream-pushed', projectId, stream.id)
+      }
+    }
+    return result
+  }
+
   /** An agent that just ended its turn may have pushed or opened a PR: its project's are looked up again. */
   private watchTurnsForPrs(): () => void {
     const working = new Set<string>()
@@ -1657,7 +1801,7 @@ export class HostServices {
     const tab = task ? taskTabs(task).find(t => t.id === tabId) : undefined
     if (!project || !task || !tab) throw new Error('The task is gone')
     // The permission mode the New task composer last used for this agent, as a window's first prompt carries it.
-    const mode = permissionMode ?? (tab.type === 'claude-chat' ? this.config.promptBoxMode : tab.type === 'gemini-chat' ? this.config.promptBoxGeminiMode : tab.type === 'codex-chat' ? this.config.promptBoxCodexMode : undefined)
+    const mode = permissionMode ?? (tab.type === 'claude-chat' ? this.config.promptBoxMode : tab.type === 'gemini-chat' ? this.config.promptBoxGeminiMode : tab.type === 'codex-chat' ? this.config.promptBoxCodexMode : tab.type === 'vibe-chat' ? this.config.promptBoxVibeMode : undefined)
     // Pi has no permission modes.
     const setMode = mode && tab.type !== 'pi-chat'
     // Codex also starts on the model, effort and Fast the prompt boxes last picked.
@@ -1676,26 +1820,49 @@ export class HostServices {
     return { project, task, tab }
   }
 
+  private agentEnabled(agent: AiTabType): boolean {
+    if (this.isServer) return true
+    switch (agent) {
+      case 'claude': return this.config.enableClaude
+      case 'codex': return this.config.enableCodex
+      case 'pi': return this.config.enablePi
+      case 'gemini': return this.config.enableGemini
+      case 'vibe': return this.config.enableVibe
+    }
+  }
+
   /**
    * The agents a phone's New task can start here (§4.4 `agents`): the one the
    * prompt boxes last started first, then the others turned on. A server has no
    * switches, so it offers the ones whose CLI it finds.
    */
   private mobileAgents(): InboxAgent[] {
-    const all: TaskNewAgent[] = ['claude', 'codex', 'gemini', 'pi']
+    const all: TaskNewAgent[] = ['claude', 'codex', 'gemini', 'vibe', 'pi']
     const on = (agent: TaskNewAgent): boolean => {
       if (this.isServer) return agent === 'claude' || !!findAgentCli(agentCommandFor(agent, this.config), getShellEnv())
-      return agent === 'claude' ? this.config.enableClaude : agent === 'codex' ? this.config.enableCodex : agent === 'gemini' ? this.config.enableGemini : this.config.enablePi
+      return this.agentEnabled(agent)
     }
     const last = this.config.promptBoxAgent.replace(/-chat$/, '') as TaskNewAgent
     const ordered = all.includes(last) ? [last, ...all.filter(a => a !== last)] : all
     const modes = (agent: TaskNewAgent): InboxAgent['modes'] => {
-      const list = agent === 'claude' ? CHAT_PERMISSION_MODES : agent === 'codex' ? CODEX_CHAT_MODES : agent === 'gemini' ? GEMINI_CHAT_MODES : []
+      const list = agent === 'claude' ? CHAT_PERMISSION_MODES : agent === 'codex' ? CODEX_CHAT_MODES : agent === 'gemini' ? GEMINI_CHAT_MODES : agent === 'vibe' ? VIBE_CHAT_MODES : []
       return list.map(({ value, label }) => ({ value, label }))
     }
-    const agents = ordered.filter(on).map(agent => ({ agent, modes: modes(agent) }))
-    // Only Claude: an older inbox says as much without the field.
-    return agents.length === 1 && agents[0].agent === 'claude' ? [] : agents
+    const agents = ordered.filter(on).map((agent): InboxAgent => {
+      const models = viewModels(this.agentModels(agent))
+      // Only Codex's picks are remembered here; the other CLIs settle their default themselves.
+      const remembered = agent === 'codex' ? models.find(m => m.value === this.config.promptBoxCodexModel)?.label : undefined
+      return { agent, modes: modes(agent), ...(models.length > 0 ? { models } : {}), ...(remembered ? { defaultModel: remembered } : {}) }
+    })
+    // Only Claude, and no models to pick: an older inbox says as much without the field.
+    return agents.length === 1 && agents[0].agent === 'claude' && !agents[0].models ? [] : agents
+  }
+
+  /** The models an agent last offered on this machine; empty where DevTool can't tell (Pi, or no chat of it yet). */
+  private agentModels(agent: AiTabType): ChatModelOption[] {
+    if (agent === 'claude') return this.claudeModels.list()
+    if (agent === 'codex') return this.codexModelOptions()
+    return agent === 'gemini' ? this.geminiModels.list() : agent === 'vibe' ? this.vibeModels.list() : []
   }
 
   /** The Codex picks a task started without a window takes: the remembered ones, a named model winning over the remembered one. */
@@ -1801,7 +1968,9 @@ export class HostServices {
     this.taskUsage.stop()
     this.codexLimits.stop()
     this.claudeLimits.stop()
+    this.claudeModelsRefresher.stop()
     this.agyLimits.setEnabled(false)
+    this.vibeLimits.setEnabled(false)
     this.missingFoldersUnsub?.()
     this.missingFolders.stop()
     this.taskDiffs.stop()
@@ -1919,11 +2088,11 @@ export class HostServices {
     return readCodexModelOptions() ?? this.codexModels.list()
   }
 
-  /** The models start_task checks a named one against: Codex's cache, the list Antigravity last offered; null where DevTool can't tell. */
+  /** The models start_task checks a named one against: Codex's cache, the list Antigravity or Vibe last offered; null where DevTool can't tell. */
   private modelsFor(agent: AiTabType): AgentModel[] | null {
     if (agent === 'codex') return readCodexModels()
-    if (agent === 'gemini') {
-      const models = this.geminiModels.list().map(m => ({ id: m.value }))
+    if (agent === 'gemini' || agent === 'vibe') {
+      const models = this.agentModels(agent).map(m => ({ id: m.value }))
       return models.length > 0 ? models : null
     }
     return null
@@ -1975,7 +2144,7 @@ export class HostServices {
       agent: input.agent,
       mode,
       model: input.model,
-      decorate: task => (autopilot ? { ...task, autopilot: { phase: 'working' as const, ...(input.review ? { review: true } : {}) } } : task),
+      decorate: task => (autopilot ? { ...task, autopilot: { phase: 'working' as const, ...autopilotReview(input.review ? normalizeReview({ reviewers: ['codex'] }) : project.review ? normalizeReview(project.review) : null) } } : task),
       log: `externalMcpStartTask agent=${input.agent} model=${input.model ?? '-'} mode=${mode ?? '-'} autopilot=${autopilot}`
     })
     if (!started.ok) return started
@@ -2019,6 +2188,13 @@ export class HostServices {
         const gone = store.delete(projectId, name)
         if (gone) this.taskSecrets.changed(projectId)
         return gone
+      },
+      sensitivity: (projectId, name, change) => {
+        if (!change) return store.sensitivity(projectId, name)
+        const before = store.get(projectId, name)
+        const rows = store.sensitivity(projectId, name, change)
+        this.secretRequests.refreshSensitivity(before ? secretRedactions(before) : [])
+        return rows
       },
       setConfirm: (projectId, name, confirm) => {
         const done = store.setConfirm(projectId, name, confirm)
@@ -2073,7 +2249,7 @@ export class HostServices {
   }
 
   /**
-   * `start_task` (`devtool-mcp.ts`): a Claude chat task an agent starts, the way
+   * `start_task` (`devtool-mcp.ts`): a chat task an agent starts, the way
    * the phone's New task does (no window needed), on Autopilot unless asked not
    * to. Two agents in one folder edit the same files, so a task that would start
    * where another agent works gets a worktree of its own when it can, and
@@ -2083,18 +2259,27 @@ export class HostServices {
     const data = this.projectsStore.peek()
     const project = data.projects.find(p => p.id === input.projectId)
     if (!project) return { ok: false, error: 'No such project.' }
-    // Never looser than the agent asking: a task it starts can't do what it couldn't.
-    // The caller's mode is read in its own agent's terms: a Codex preset is not a Claude mode.
     const callerType = data.projects.flatMap(p => p.streams).flatMap(st => st.tasks).flatMap(t => taskTabs(t)).find(t => t.id === input.callerTabId)?.type
-    const callerMode = this.callerPermissionMode(input.callerTabId)
-    const claudeMode = callerClaudeMode(callerType, callerMode)
-    const mode = agentModeFor(input.agent, claudeMode)
-    // Pi asks no permissions at all: only a caller that runs with none either can start one.
-    if (input.agent === 'pi' && !unrestrictedCaller(callerType, callerMode)) {
-      return { ok: false, error: 'Pi asks no permissions, so only an agent that runs with none either (Claude bypassing permissions, Codex full access, Antigravity YOLO) can start a Pi task.' }
+    const permissions = delegatedPermissions(callerType, this.callerPermissionMode(input.callerTabId), input.agent)
+    if (!permissions) {
+      return { ok: false, error: 'Pi asks no permissions, so only an agent that runs with none either (Claude bypassing permissions, Codex full access, Antigravity YOLO, Vibe auto-approve) can start a Pi task.' }
     }
-    const autopilot = input.autopilot && claudeMode === 'auto' && autopilotSupported(project)
+    const { mode, allowsAutopilot } = permissions
+    const parent = project.streams.find(s => s.id === input.streamId)?.tasks.find(t => t.id === input.from.taskId)
+    const parentBranch = !input.draft ? parent?.workspace?.branchName : undefined
+    if (parentBranch && parent && (parent.landing || this.taskLanding.isBusy(parent.id))) {
+      return { ok: false, error: 'Wait for the parent task to finish landing or updating before starting a subtask.' }
+    }
+    // A delegated run may auto-land only into its parent. Drafts are started by the user.
+    const autopilot = !!(input.draft || parentBranch) && input.autopilot && allowsAutopilot && autopilotSupported(project)
+    const missing = this.reviewProblem(input.review)
+    if (missing) return { ok: false, error: missing }
+    const review = autopilotReview(input.review ?? projectReview(project, input.agent, this.reviewAgents()))
+    const delegatedFrom = parentBranch ? { ...input.from, parentBranch } : input.from
+    const links = resolveAfter(project, input.after ?? [], () => this.archiveStorage.load(project.id), landsIn({ delegatedFrom }, input.streamId ?? currentStreamId(project) ?? ''))
+    if (!links.ok) return links
     if (input.draft) {
+      if (links.after.length > 0) return { ok: false, error: 'A draft waits for the user, so it can\'t also start after other tasks.' }
       const drafted = this.addDraftTask({
         project,
         streamId: input.streamId,
@@ -2104,7 +2289,7 @@ export class HostServices {
           ...(mode ? { mode } : {}),
           ...(input.model ? { model: input.model } : {}),
           ...(autopilot ? { autopilot: true as const } : {}),
-          ...(autopilot && input.review ? { review: true as const } : {}),
+          ...(autopilot ? review : {}),
           at: Date.now()
         },
         from: input.from,
@@ -2120,10 +2305,12 @@ export class HostServices {
       agent: input.agent,
       mode,
       model: input.model,
+      after: links.after,
       decorate: task => ({
         ...task,
-        ...(autopilot ? { autopilot: { phase: 'working' as const, ...(input.review ? { review: true } : {}) } } : {}),
-        delegatedFrom: input.from
+        ...(autopilot ? { autopilot: { phase: 'working' as const, ...review } } : {}),
+        delegatedFrom,
+        ...(parentBranch ? { ownWorktree: true as const } : {})
       }),
       // The parent keeps count of what it started, closed ones too ("2 of 3 done").
       decorateProject: (p, taskId) => mapTaskInProject(p, input.from.taskId, parent => ({ ...parent, startedTaskIds: [...(parent.startedTaskIds ?? []), taskId] })),
@@ -2154,6 +2341,111 @@ export class HostServices {
     return (stream ?? findMainStream(project))?.isMain && canHaveMainTaskWorktrees(project)
       ? { ownWorktree: true }
       : { queued: { prompt: start.prompt, ...(start.mode ? { mode: start.mode } : {}), ...(start.model ? { model: start.model } : {}), at: start.at } }
+  }
+
+  /**
+   * A task that starts after others: queued, and on `main` with a worktree of
+   * its own when it can have one, so that it lands like the ones before it and
+   * doesn't wait for whoever works in the project folder.
+   */
+  private plannedPlacement(project: Project, stream: Stream | undefined, start: TaskQueuedStart): NewTaskExtra {
+    const target = stream ?? findMainStream(project)
+    const own = !!target?.isMain && !streamGivesTaskWorktrees(target) && canHaveMainTaskWorktrees(project) && insideGitRepo(project.directory)
+    return { queued: start, ...(own ? { ownWorktree: true as const } : {}) }
+  }
+
+  /** The agents that can review here: turned on in Settings (a server has no switches), with their CLI installed. */
+  private reviewAgents(): AiTabType[] {
+    const on = this.isServer ? [...AI_TAB_TYPES] : enabledAgents(this.config)
+    return on.filter(agent => findAgentCli(agentCommandFor(agent, this.config), getShellEnv()) !== null)
+  }
+
+  /** Why the reviewers asked for can't all review here, or null. */
+  private reviewProblem(review: ReviewSettings | undefined): string | null {
+    const there = this.reviewAgents()
+    const missing = review?.reviewers.find(reviewer => reviewer !== 'you' && !there.includes(reviewer))
+    return missing ? `${reviewerLabel(missing)} can't review here: it is turned off in DevTool's Settings or not installed.` : null
+  }
+
+  /** The Plan card's New step (`ipc/task-plan.ts`): an Autopilot task the user queues after others, under the task that made their plan. */
+  async addPlanStep(projectId: string, req: PlanStepRequest): Promise<PlanStepResult> {
+    const project = this.projectsStore.peek().projects.find(p => p.id === projectId)
+    if (!project) return { ok: false, error: 'No such project.' }
+    const prompt = req.prompt.trim()
+    if (!prompt) return { ok: false, error: 'The prompt is empty.' }
+    if (req.after.length === 0) return { ok: false, error: 'Pick the task it starts after.' }
+    if (!autopilotSupported(project)) return { ok: false, error: 'Plans run only in projects on this machine.' }
+    const missing = this.reviewProblem(req.review)
+    if (missing) return { ok: false, error: missing }
+    const archive = (): ProjectArchive => this.archiveStorage.load(projectId)
+    // It joins the plan of the task before it: the same stream, or the same parent's branch.
+    const last = req.after[req.after.length - 1]
+    const target = taskLandsIn(project, last, archive)
+    if (!target) return { ok: false, error: 'The task it starts after is gone.' }
+    const links = resolveAfter(project, req.after, archive, target)
+    if (!links.ok) return links
+    const open = findTaskInProject(project, last)
+    const closed = open ? undefined : archive().tasks.find(entry => entry.task.id === last)
+    const from = (open ?? closed?.task)?.delegatedFrom
+    const parent = from ? findTaskInProject(project, from.taskId) : undefined
+    const parentBranch = from?.parentBranch
+    if (parentBranch && parent?.workspace?.branchName !== parentBranch) return { ok: false, error: `"${from.name}" is closed, and its steps land into its branch. Reopen it, or add the step after another task.` }
+    const agent = req.agent ?? 'claude'
+    const review = autopilotReview(req.review ?? projectReview(project, agent, this.reviewAgents()))
+    return this.startChatTaskFromMain({
+      project,
+      // Where what it builds on lands.
+      streamId: findStreamOfTask(project, last)?.id ?? project.streams.find(stream => stream.id === closed?.streamId)?.id,
+      prompt,
+      agent,
+      mode: agentModeFor(agent, 'auto'),
+      after: links.after,
+      decorate: task => ({
+        ...task,
+        autopilot: { phase: 'working' as const, ...review },
+        ...(parent ? { delegatedFrom: { taskId: parent.id, name: parent.name, ...(parentBranch ? { parentBranch } : {}) } } : {}),
+        ...(parentBranch ? { ownWorktree: true as const } : {})
+      }),
+      ...(parent
+        ? { decorateProject: (p: Project, taskId: string) => mapTaskInProject(p, parent.id, t => ({ ...t, startedTaskIds: [...(t.startedTaskIds ?? []), taskId] })) }
+        : {}),
+      log: `planStep after=${req.after.join(',')} agent=${agent}`
+    })
+  }
+
+  /** The Plan card's Edit, for a step still queued. */
+  editPlanStep(projectId: string, taskId: string, edit: PlanStepEdit): PlanStepResult {
+    const project = this.projectsStore.peek().projects.find(p => p.id === projectId)
+    const task = findTaskInProject(project, taskId)
+    if (!project || !task) return { ok: false, error: 'The task is gone.' }
+    if (!task.queued) return { ok: false, error: 'It has started already.' }
+    const prompt = edit.prompt?.trim()
+    if (prompt === '') return { ok: false, error: 'The prompt is empty.' }
+    const missing = this.reviewProblem(edit.review)
+    if (missing) return { ok: false, error: missing }
+    let after = task.after
+    if (edit.after) {
+      const links = resolveAfter(project, edit.after, () => this.archiveStorage.load(projectId), landsIn(task, findStreamOfTask(project, taskId)?.id ?? ''), taskId)
+      if (!links.ok) return links
+      after = links.after
+    }
+    const data = this.projectsStore.peek()
+    this.commitProjects({
+      ...data,
+      projects: data.projects.map(p => p.id !== projectId ? p : mapTaskInProject(p, taskId, t => {
+        if (!t.queued) return t
+        const { after: _after, ...rest } = t
+        const { error: _error, ...queued } = t.queued
+        const { reviewers: _reviewers, reviewRounds: _rounds, review: _review, ...autopilot } = t.autopilot ?? { phase: 'working' as const }
+        return {
+          ...rest,
+          ...(after?.length ? { after } : {}),
+          queued: { ...queued, ...(prompt ? { prompt } : {}) },
+          ...(t.autopilot ? { autopilot: edit.review ? { ...autopilot, ...autopilotReview(edit.review) } : t.autopilot } : {})
+        }
+      }))
+    })
+    return { ok: true, taskId }
   }
 
   /**
@@ -2227,7 +2519,7 @@ export class HostServices {
           lastInteractedAt: now,
           ...(extra?.ownWorktree ? { ownWorktree: true as const } : {}),
           ...(extra?.queued ? { queued: extra.queued } : {}),
-          ...(autopilot ? { autopilot: { phase: 'working' as const, ...(draft.review ? { review: true } : {}) } } : {})
+          ...(autopilot ? { autopilot: { phase: 'working' as const, ...autopilotReview(reviewOf(draft)) } } : {})
         }
       }))
     })
@@ -2237,11 +2529,7 @@ export class HostServices {
     const worktree = await this.taskWorktrees.ensureTaskWorktree(projectId, taskId)
     if (worktree.status === 'failed') {
       // Back to a draft, so the prompt isn't lost and Start can be tried again.
-      const after = this.projectsStore.peek()
-      this.commitProjects({ ...after, projects: after.projects.map(p => p.id !== projectId ? p : mapTaskInProject(p, taskId, t => {
-        const { autopilot: _autopilot, ...rest } = t
-        return { ...rest, draft: { ...draft, prompt: text } }
-      })) })
+      this.commitProjects(taskBackToDraft(this.projectsStore.peek(), projectId, taskId, { ...draft, prompt: text }))
       return { ok: false, error: `Couldn't create the task's worktree: ${worktree.error}` }
     }
     try {
@@ -2250,11 +2538,7 @@ export class HostServices {
       const error = err instanceof Error ? err.message : String(err)
       this.logDebug(`startDraftTask start tab=${tab.id} error=${error}`)
       // Nothing reached the agent: back to a draft, so the prompt isn't lost and Start can be tried again.
-      const after = this.projectsStore.peek()
-      this.commitProjects({ ...after, projects: after.projects.map(p => p.id !== projectId ? p : mapTaskInProject(p, taskId, t => {
-        const { autopilot: _autopilot, ...rest } = t
-        return { ...rest, draft: { ...draft, prompt: text } }
-      })) })
+      this.commitProjects(taskBackToDraft(this.projectsStore.peek(), projectId, taskId, { ...draft, prompt: text }))
       return { ok: false, error }
     }
     return { ok: true }
@@ -2273,11 +2557,13 @@ export class HostServices {
     agent: AiTabType
     mode: string | undefined
     model?: string
-    /** The task's name; absent: one made from the prompt in the background. */
+    /** Defaults to the prompt's first line, with background naming for top-level tasks. */
     name?: string
     decorate?: (task: Task) => Task
     /** The project as committed with the new task (`taskId`): what else changes with it. */
     decorateProject?: (project: Project, taskId: string) => Project
+    /** Tasks it starts after: it is queued until they landed (`shared/task-plan.ts`). */
+    after?: TaskAfter[]
     /** Start in the task's folder whoever works there (a loop's judge, which takes turns with its worker). */
     here?: boolean
     log: string
@@ -2293,14 +2579,18 @@ export class HostServices {
     const stream = project.streams.find(s => s.id === streamId)
 
     const now = Date.now()
-    const extra: NewTaskExtra | undefined = opts.here ? undefined : this.startPlacement(project, stream, { prompt: opts.prompt, mode: opts.mode, model: opts.model, at: now })
+    const start: TaskQueuedStart = { prompt: opts.prompt, ...(opts.mode ? { mode: opts.mode } : {}), ...(opts.model ? { model: opts.model } : {}), at: now }
+    const after = opts.after ?? []
+    const extra: NewTaskExtra | undefined = opts.here ? undefined
+      : after.length > 0 ? this.plannedPlacement(project, stream, start)
+      : this.startPlacement(project, stream, start)
     const added = addChatTaskToProject(data, project, opts.prompt, streamId, undefined, now, extra, opts.agent)
     this.commitProjects({
       ...added.data,
       projects: added.data.projects.map(p => {
         if (p.id !== project.id) return p
         const withTask = mapTaskInProject(p, added.taskId, task => {
-          const named = opts.name ? { ...task, name: opts.name } : task
+          const named: Task = { ...task, ...(opts.name ? { name: opts.name } : {}), ...(after.length > 0 ? { after } : {}) }
           return opts.decorate ? opts.decorate(named) : named
         })
         return opts.decorateProject ? opts.decorateProject(withTask, added.taskId) : withTask
@@ -2465,6 +2755,7 @@ export class HostServices {
     if (!this.isServer && agent === 'codex' && !this.config.enableCodex) return 'Codex is turned off in DevTool\'s Settings.'
     if (!this.isServer && agent === 'pi' && !this.config.enablePi) return 'Pi is turned off in DevTool\'s Settings.'
     if (!this.isServer && agent === 'gemini' && !this.config.enableGemini) return 'Antigravity is turned off in DevTool\'s Settings.'
+    if (!this.isServer && agent === 'vibe' && !this.config.enableVibe) return 'Vibe is turned off in DevTool\'s Settings.'
     return featureUnavailableReason(project, 'chat')
   }
 
@@ -2530,6 +2821,17 @@ export class HostServices {
     if (action === 'keep') return 0
     const start = this.projectsStore.peek().projects.find(p => p.id === projectId)
     if (!start) return 0
+    // Those still waiting to start come off the queue first: closing one task mustn't start the next.
+    const under = new Set(openDescendants(delegationTree([start]), taskId))
+    const held = this.projectsStore.peek()
+    this.commitProjects({
+      ...held,
+      projects: held.projects.map(p => (p.id !== projectId ? p : mapProjectTasks(p, task => {
+        if (!task.queued || !under.has(task.id)) return task
+        const { queued: _queued, ...rest } = task
+        return { ...rest, closedUnlanded: true as const }
+      })))
+    })
     let stopped = 0
     for (const id of openDescendants(delegationTree([start]), taskId)) {
       this.delegation.suppress(id)
@@ -2707,10 +3009,19 @@ export class HostServices {
     this.taskSecrets.sweep(this.liveDeliveryIds())
   }
 
-  /** A task (or stream) that leaves the data, however it went, has its secrets taken away. */
+  /** A task (or stream) that leaves the data, however it went, has its secrets taken away; one moved to another project gives up the old one's. */
   private forgetSecretsOfVanishedTasks(): void {
     let before = this.liveDeliveryIds()
+    const projectsOf = (data: ProjectsData): Map<string, string> =>
+      new Map(data.projects.flatMap(project => projectTasks(project).map(task => [task.id, project.id] as const)))
+    let projectOf = projectsOf(this.projectsStore.peek())
     this.projectsStore.subscribe((data) => {
+      const nowOf = projectsOf(data)
+      for (const id of movedTaskIds(projectOf, nowOf)) {
+        this.taskSecrets.movedProject(id)
+        this.secretRequests.cancelTask(id)
+      }
+      projectOf = nowOf
       const now = this.liveDeliveryIds(data)
       for (const id of vanishedDeliveryIds(before, now)) {
         this.taskSecrets.forget(id)
@@ -2751,6 +3062,13 @@ export class HostServices {
         // An SSH project's agent reaches this server through the reverse tunnel; its tasks never land.
         if (project.ssh) return 'DevTool does not land tasks of SSH projects.'
         if (!task.workspace) return 'This task has no worktree of its own, so there is nothing for DevTool to land: its commits are already on the branch it works on.'
+        if (endpoint === 'land' && !task.delegatedFrom?.parentBranch) return 'Only the user or DevTool Autopilot can land into a stream.'
+        if (endpoint === 'land' && autopilotActive(task) && reviewOf(task.autopilot).reviewers.length > 0) {
+          return 'This task is reviewed before it lands. End your turn when the work is finished: DevTool has it reviewed, then lands it.'
+        }
+        if (task.landing && (task.landing.intent === 'update') !== (endpoint === 'update')) {
+          return 'A different operation is pending. Finish it in DevTool first.'
+        }
         const target = task.workspace.baseBranch
         this.logDebug(`agentLanding endpoint=${endpoint} task=${task.id}`)
         const result = task.landing
@@ -2785,7 +3103,9 @@ export class HostServices {
     const before = this.activityRegistry.getStatus(tabId)
     const prior = this.activityRegistry.getActivity(tabId)
     this.dispatchHook(endpoint, tabId, body)
+    this.finishedMarks.hook(tabId, body)
     this.logBackgroundFlip(tabId, event, before, (prior?.subagents ?? 0) + (prior?.background ?? 0) > 0)
+    if (endpoint === 'stopped') void this.taskTitles.turnEnded(tabId)
   }
 
   /**
@@ -2859,14 +3179,17 @@ export class HostServices {
     return { rows: this.tokenUsage.rowsFor(roots, others), scannedAt: this.tokenUsage.scannedAt }
   }
 
-  /** A short title for a task's first prompt from the user's `claude`; null when Claude is off. */
-  private suggestTaskName(prompt: string): Promise<string | null> {
-    if (!this.isServer && !this.config.enableClaude) return Promise.resolve(null)
-    return suggestTaskName(prompt, {
-      executable: () => resolveAgentCommand(agentCommandOverride('claude', this.config).trim() || 'claude'),
+  private suggestTaskName(prompt: string, agent: AiTabType | null): Promise<string | null> {
+    return suggestTaskName(redactDeep(prompt, this.secretRequests.redactionList()), this.taskNamerDeps(agent))
+  }
+
+  private taskNamerDeps(agent: AiTabType | null): TaskNamerDeps {
+    return {
+      agent: agent && this.agentEnabled(agent) ? agent : null,
+      executable: () => agent && findAgentCli(agentCommandFor(agent, this.config), getShellEnv()),
       env: () => getShellEnv(),
       log: (message) => this.logDebug(message)
-    })
+    }
   }
 
   /**
@@ -2900,9 +3223,14 @@ export class HostServices {
   /** Main-made tasks (a phone's `task.new`, the queue): retitled once a title comes back. */
   private nameTaskInBackground(projectId: string, taskId: string, prompt: string): void {
     const project = this.projectsStore.peek().projects.find(p => p.id === projectId)
-    const from = findTaskInProject(project, taskId)?.name
-    if (from === undefined) return
-    void this.suggestTaskName(prompt).then((name) => {
+    const task = findTaskInProject(project, taskId)
+    if (!task || !shouldSuggestTaskName(task)) return
+    const from = task.name
+    const marked = markAutoTitle(this.projectsStore.peek(), taskId, from)
+    if (marked !== this.projectsStore.peek()) this.commitProjects(marked)
+    const tabs = taskTabs(task)
+    const tab = tabs.find(t => t.id === task.mainTabId) ?? tabs.find(t => agentOfTab(t.type))
+    void this.suggestTaskName(prompt, tab ? agentOfTab(tab.type) : null).then((name) => {
       if (!name) return
       const data = this.projectsStore.peek()
       const next = renameTaskIfStill(data, taskId, from, name)
@@ -2919,7 +3247,11 @@ export class HostServices {
       mcpEndpoint: (tabId) => this.mcpEndpoint(tabId),
       redact: (event, match) => redactDeep(event, this.secretRequests.redactionList(), match),
       resolveLocalClaude: () => resolveAgentCommand(agentCommandOverride('claude', this.config).trim() || 'claude'),
-      resolveLocalAgent: (agent) => resolveAgentCommand(agentCommandFor(agent, this.config)),
+      vibeAutoTrust: () => this.config.vibeAutoTrust,
+      resolveLocalAgent: (agent) => {
+        const command = agentCommandFor(agent, this.config)
+        return resolveAgentCommand(agent === 'vibe' ? vibeAcpCommand(command) : command)
+      },
       wrapSpawn: (file, args) => conptySpawnArgv(file, args, { env: getShellEnv() }),
       localEnv: () => getShellEnv(),
       // A chat spawns a fresh remote process per session, so check the master
@@ -2929,6 +3261,10 @@ export class HostServices {
         file: this.sshManager.getSshCommand(),
         args: this.sshManager.buildStdioSpawnArgs(projectId, sshConfig, 'claude', claudeArgs, env, cwd)
       }),
+      canRunMasked: (tabId, name, value) => {
+        const target = this.deliveryTargetOfTab(tabId)
+        return !!target && this.taskSecrets.canRunMasked(target, name, value)
+      },
       bashSpawn: async (config, command, tabId) => {
         if (config.sshConfig && config.projectId) {
           return {
@@ -2953,6 +3289,22 @@ export class HostServices {
         return { file, args, cwd: config.cwd, env: { ...getShellEnv(), ...(await this.secretEnvOfTab(tabId)) } }
       },
       remoteExec: (projectId, sshConfig, script) => this.remoteExec(projectId, sshConfig, script),
+      onSessionId: (tabId, previous, sessionId) => {
+        const data = this.projectsStore.peek()
+        for (const project of data.projects) {
+          for (const task of projectTasks(project)) {
+            const tab = taskTabs(task).find(t => t.id === tabId)
+            if (!tab) continue
+            if (tab.sessionId !== previous || !isChatTabType(tab.type)) return
+            this.commitProjects({
+              ...data,
+              projects: data.projects.map(p => p !== project ? p :
+                mapTaskInProject(p, task.id, t => patchTabInTask(t, tabId, { sessionId })))
+            })
+            return
+          }
+        }
+      },
       onHook: (tabId, body) => {
         const event = typeof body.hook_event_name === 'string' ? body.hook_event_name : ''
         this.handleHook(hookEndpointFor(event), tabId, body)
@@ -3062,12 +3414,17 @@ export class HostServices {
 
     registerWorkspaceHandlers(projectIpc, {
       ...this.workspaceGit(),
-      deleteWorkspace: (request) => this.deleteWorkspace(request)
+      deleteWorkspace: (request) => this.deleteWorkspace(request),
+      send: (clientId, channel, ...args) => this.clients.send(clientId, channel, ...args)
     })
 
     registerArchiveHandlers(projectIpc, {
       archive: this.archiveStorage,
-      broadcastChanged: (projectId) => this.clients.broadcast('archive-changed', projectId),
+      broadcastChanged: (projectId) => {
+        this.clients.broadcast('archive-changed', projectId)
+        // A window takes a closed task out of the projects first: tasks after it look for it here.
+        this.queuedTasks.poke()
+      },
       deleteScrollback: (tabId) => this.scrollbackStorage.delete(tabId),
       readCodexTranscript: async (threadId) => {
         const env = getShellEnv()
@@ -3108,6 +3465,11 @@ export class HostServices {
     registerTaskWorktreeHandlers(ipc, { taskWorktrees: this.taskWorktrees })
     registerTaskForkHandlers(ipc, { forkTask: (projectId, taskId, tabId, messageUuid) => this.forkTask(projectId, taskId, tabId, messageUuid) })
     registerTaskDraftHandlers(ipc, { startDraftTask: (projectId, taskId, prompt) => this.startDraftTask(projectId, taskId, prompt) })
+    registerTaskPlanHandlers(projectIpc, {
+      addStep: (projectId, req) => this.addPlanStep(projectId, req),
+      editStep: (projectId, taskId, edit) => this.editPlanStep(projectId, taskId, edit),
+      reviewAgain: (_projectId, taskId) => this.autopilot.reviewAgain(taskId)
+    })
     registerTaskLandingHandlers(ipc, {
       taskLanding: this.taskLanding,
       closeChildTasks: (projectId, taskId, action) => this.closeChildTasks(projectId, taskId, action),
@@ -3120,7 +3482,9 @@ export class HostServices {
       unblockStreamMerge: (projectId, streamId, checkoutStreamId, files) =>
         startStreamMergeUnblock(this.streamMergeFixDeps(), projectId, streamId, checkoutStreamId, files),
       pushStream: (projectId, streamId) => this.pushStream(projectId, streamId),
-      streamPushStatus: (projectId, streamId) => streamPushStatus({ projects: this.projectsStore, runner: this.gitRunner }, projectId, streamId)
+      streamPushStatus: (projectId, streamId) => streamPushStatus({ projects: this.projectsStore, runner: this.gitRunner }, projectId, streamId),
+      streamUnpushed: (projectId, streamId) => streamUnpushed({ projects: this.projectsStore, runner: this.gitRunner }, projectId, streamId),
+      fetchRemotes: (projectId, force) => this.fetchRemotes(projectId, force)
     })
     registerPromptQueueHandlers(ipc, { promptQueue: this.promptQueue })
     registerScheduleHandlers(projectIpc, {
@@ -3130,7 +3494,10 @@ export class HostServices {
       },
       run: (projectId, scheduleId) => this.runScheduleNow(projectId, scheduleId)
     })
-    registerTaskNameHandlers(ipc, { suggest: (prompt) => this.suggestTaskName(prompt) })
+    registerTaskNameHandlers(ipc, {
+      suggest: (prompt, agent) => this.suggestTaskName(prompt, agent),
+      titles: (projectId, taskId) => this.taskTitles.choices(projectId, taskId)
+    })
     registerSecretHandlers(ipc, {
       requests: { list: () => this.allSecretRequests(), answer: (id, answer) => this.secretRequests.answer(id, answer) }
     })
@@ -3147,7 +3514,7 @@ export class HostServices {
       accounts: () => this.isServer ? this.planLimits.own('claude') : this.planLimits.accounts(),
       ...(this.isServer ? { codexAccounts: () => this.planLimits.own('codex') } : {})
     })
-    registerClaudeModelsHandlers(ipc, { list: () => this.claudeModels.list(), geminiList: () => this.geminiModels.list(), codexList: () => this.codexModelOptions() })
+    registerClaudeModelsHandlers(ipc, { list: () => this.claudeModels.list(), geminiList: () => this.geminiModels.list(), vibeList: () => this.vibeModels.list(), codexList: () => this.codexModelOptions() })
     // A server answers its own machine (its desktop merges it); a desktop every host it knows.
     registerTaskUsageHandlers(ipc, { snapshot: () => this.isServer ? this.taskUsage.own() : this.taskUsage.snapshot() })
     ipc.handle('loop-shot-read', [v.string({ max: 80 }), v.string({ max: 120 })], (_ctx, taskId, file) => this.loopEvidence.read(taskId, file))
@@ -3267,6 +3634,7 @@ export class HostServices {
     const retention = this.config.doneRetentionDays
     this.config = { ...this.config, ...patch }
     this.agyLimits.setEnabled(!this.isServer && this.config.enableGemini)
+    this.vibeLimits.setEnabled(!this.isServer && this.config.enableVibe)
     if (this.config.doneRetentionDays !== retention) this.scheduleDonePrune(0)
     this.storage.saveConfig(this.config)
     setPortableNodeDir(this.config.portableNodeDir)

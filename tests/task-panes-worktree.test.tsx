@@ -38,6 +38,7 @@ const api = {
   taskWorktreeEnsure: vi.fn(),
   taskWorktreeDecide: vi.fn(),
   taskWorktreeDismiss: vi.fn(),
+  taskWorktreeCancel: vi.fn(),
   taskWorktreeSetupOffer: vi.fn(),
   taskWorktreeStates: vi.fn(),
   onTaskWorktreeState: vi.fn()
@@ -74,6 +75,21 @@ afterEach(() => {
 })
 
 describe('TaskPanes and task worktrees', () => {
+  it('makes no worktree for a step still waiting for another to land', () => {
+    const { project, task } = setup({ queued: { prompt: 'go', at: 0 }, after: [{ taskId: 'd', name: 'Step D' }] })
+    mount(project, task)
+
+    expect(screen.getByText('Starts after Step D')).toBeTruthy()
+    expect(screen.queryByTestId('chat-body')).toBeNull()
+    expect(api.taskWorktreeEnsure).not.toHaveBeenCalled()
+  })
+
+  it('asks for it once the step it waits for has landed', () => {
+    const { project, task } = setup({ queued: { prompt: 'go', at: 0 }, after: [{ taskId: 'd', name: 'Step D', state: 'landed' }] })
+    mount(project, task)
+    expect(api.taskWorktreeEnsure).toHaveBeenCalledWith('p1', 't1', { name: 'Fix it', streamId: 'stream-rel' })
+  })
+
   it('asks for the worktree and holds the tabs until it is recorded', async () => {
     const { project, task } = setup()
     const view = mount(project, task)
@@ -123,6 +139,26 @@ describe('TaskPanes and task worktrees', () => {
     act(() => pushState('t1', { phase: 'setup-offer', branch: 'rel--fix', commands: ['npm ci'], adding: true }))
     expect(screen.getByText('Adding the worktree setup…')).toBeTruthy()
     expect((screen.getByText('Not for this repo') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('shows how far git is and cancels', async () => {
+    api.taskWorktreeCancel.mockResolvedValue(true)
+    const { project, task } = setup()
+    mount(project, task)
+    act(() => pushState('t1', { phase: 'creating', branch: 'rel--fix-it', percent: 42 }))
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('42')
+    await act(async () => { fireEvent.click(screen.getByText('Cancel')) })
+    expect(api.taskWorktreeCancel).toHaveBeenCalledWith('t1')
+
+    act(() => pushState('t1', { phase: 'creating', branch: 'rel--fix-it', percent: 42, cancelling: true }))
+    expect((screen.getByText('Cancel') as HTMLButtonElement).disabled).toBe(true)
+    act(() => pushState('t1', { phase: 'setup', branch: 'rel--fix-it' }))
+    expect(screen.getByText('Skip the setup')).toBeTruthy()
+
+    act(() => pushState('t1', { phase: 'failed', error: 'Cancelled', cancelled: true }))
+    expect(screen.getByText('Worktree cancelled')).toBeTruthy()
+    await act(async () => { fireEvent.click(screen.getByText('Create worktree')) })
+    expect(api.taskWorktreeEnsure).toHaveBeenCalled()
   })
 
   it('offers Retry after a git failure', async () => {

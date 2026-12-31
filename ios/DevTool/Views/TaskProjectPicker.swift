@@ -40,6 +40,8 @@ struct TaskProjectPicker: View {
     @State private var search = ""
     let desktopIds: [String]
     @Binding var selection: NewTaskProject?
+    /// New project…, where a desktop can make one (§8.18); called once the list is closed.
+    var newProject: (title: String, action: () -> Void)?
 
     var body: some View {
         let choices = model.projectChoices(desktopIds)
@@ -97,5 +99,18 @@ struct TaskProjectPicker: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search projects or desktops")
         .autocorrectionDisabled()
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") { dismiss() }
+            }
+            if let newProject {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(newProject.title, systemImage: "folder.badge.plus") {
+                        newProject.action()
+                        dismiss()
+                    }
+                }
+            }
+        }
     }
 }

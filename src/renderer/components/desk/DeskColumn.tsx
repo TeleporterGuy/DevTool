@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { confirmAction } from '../../confirmAction'
-import { CheckCheck, ChevronDown, Folders, Inbox, List, Search, X } from 'lucide-react'
-import type { DeskScope, DeskTab, Project } from '../../../shared/types'
+import { Activity, Check, CheckCheck, ChevronDown, Clock, FolderPlus, Folders, Inbox, List, Search, X, type LucideIcon } from 'lucide-react'
+import type { DeskScope, DeskTab, Project, TaskFolder } from '../../../shared/types'
 import { autopilotLanded } from '../../../shared/autopilot'
 import { useApp } from '../../context/AppContext'
 import { useAllTabStatuses, useAllTabStatusSince } from '../../context/TabStatusContext'
@@ -23,12 +23,20 @@ import DeskScopeMenu from './DeskScopeMenu'
 import DeskSnoozeMenu, { type DeskSnoozeRequest } from './DeskSnoozeMenu'
 import { deskEvents } from './deskEvents'
 import {
-  DONE_WINDOW_MS, checkRows, checkedRows, deskLists, deskTabCounts, doneEntries, keyTarget, liveScope, rowChord, nextNeedsYou, pinnedFirst, pinnedWorking, scopeLabel, scopeSources, shownRows, stepRow, taskBackground,
+  DONE_WINDOW_MS, checkRows, checkedRows, deskLists, deskTabCounts, doneEntries, keyTarget, liveScope, rowChord, folderState, nextNeedsYou, pinnedFirst, pinnedWorking, scopeLabel, scopeSources, shownRows, splitFolders, stepRow, taskBackground,
   childrenExpanded, nestDeskLists, nestedUnder, startedElsewhere, withChildren,
   type DeskLists, type StartedElsewhere, type DoneEntry, type InboxRename, type RowKey
 } from './deskInbox'
 import { childProgress, childProgressLine, delegationTree, rootOf, statusFrom, waitingOnChildren } from '../../../shared/delegation'
 import { stopBackground } from './useDeskDone'
+import { folderIndex, NEW_FOLDER_NAME } from '../../../shared/task-folders'
+import { openTaskTitles } from '../../taskTitles'
+import { showToast } from '../../toasts'
+import { HoverCard, useHoverCard } from './GraphHoverCard'
+import DeskFolderHead from './DeskFolderHead'
+import DeskRowCard from './DeskRowCard'
+import DeskPlant from './DeskPlant'
+import { MAX_SURFERS, newlyNeedsYou, playRaisedHand, playSurfers, playWorkingAgent, setOpenTasks, setWhimsyEnabled } from './whimsy'
 import { isTaskJumpKey, jumpDigit } from '../../hooks/useMetaHeld'
 
 export const DESK_DEFAULT_WIDTH = 420
@@ -44,11 +52,11 @@ function useWindowWidth(): number {
   return w
 }
 
-const TABS: ReadonlyArray<{ id: DeskTab; label: string }> = [
-  { id: 'inbox', label: 'Inbox' },
-  { id: 'working', label: 'Working' },
-  { id: 'snoozed', label: 'Snoozed' },
-  { id: 'done', label: 'Done' }
+const TABS: ReadonlyArray<{ id: DeskTab; label: string; icon: LucideIcon }> = [
+  { id: 'inbox', label: 'Inbox', icon: Inbox },
+  { id: 'working', label: 'Working', icon: Activity },
+  { id: 'snoozed', label: 'Snoozed', icon: Clock },
+  { id: 'done', label: 'Done', icon: Check }
 ]
 
 /** A key the row shortcuts must not steal: typing in a field, the terminal, an editor. */
@@ -86,6 +94,55 @@ function ProjectGroupHead({ project, count, theme, showTile, onScope }: { projec
       <span className="overflow-hidden text-ellipsis whitespace-nowrap">{project.name}</span>
       <span className="min-w-[18px] h-4 px-1 inline-flex items-center justify-center rounded-full bg-sel text-2xs tabular-nums">{count}</span>
     </button>
+  )
+}
+
+/** How often one working agent's logo moves, and the Working tab's icon plays. */
+const FIDGET_MS = 4_000
+
+/** The column's part of the playful animations: what is open, who newly needs you, and the agents' fidgeting. */
+function useDeskWhimsy(on: boolean, list: React.RefObject<HTMLDivElement | null>, { open, known, needsYou, anyWorking }: {
+  open: ReadonlySet<string>
+  /** Every task listed, whatever its tab. */
+  known: ReadonlySet<string>
+  needsYou: ReadonlySet<string>
+  anyWorking: boolean
+}): void {
+  // Every commit, before the microtask a leaving row waits on.
+  useLayoutEffect(() => {
+    setWhimsyEnabled(on)
+    setOpenTasks(open)
+  }, [on, open])
+
+  const before = useRef<{ known: ReadonlySet<string>; needsYou: ReadonlySet<string> } | null>(null)
+  useEffect(() => {
+    for (const taskId of newlyNeedsYou(before.current, needsYou)) playRaisedHand(list.current, taskId)
+    before.current = { known, needsYou }
+  }, [known, needsYou, list])
+
+  useEffect(() => {
+    if (!on || !anyWorking) return
+    let turn = 0
+    const id = window.setInterval(() => playWorkingAgent(list.current, turn++), FIDGET_MS)
+    return () => window.clearInterval(id)
+  }, [on, anyWorking, list])
+}
+
+/** The Working tab's icon: green while tasks work, a ball for each rolling over its line now and then. */
+function WorkingIcon({ working, whimsy }: { working: number; whimsy: boolean }): React.ReactElement {
+  const ref = useRef<SVGSVGElement>(null)
+  const count = useRef(working)
+  useEffect(() => { count.current = working }, [working])
+  const play = whimsy && working > 0
+  useEffect(() => {
+    if (!play) return
+    const id = window.setInterval(() => playSurfers(ref.current, count.current), FIDGET_MS)
+    return () => window.clearInterval(id)
+  }, [play])
+  return (
+    <Activity ref={ref} size={14} className={`shrink-0 overflow-visible ${working > 0 ? 'text-running' : ''}`} aria-hidden="true">
+      {Array.from({ length: MAX_SURFERS }, (_, i) => <circle key={i} r={2.7} fill="currentColor" stroke="none" opacity={0} />)}
+    </Activity>
   )
 }
 
@@ -178,7 +235,8 @@ export default function DeskColumn({
 }): React.ReactElement {
   const {
     config, updateConfig, desk, updateDesk, selectedTaskId, setSelectedProjectId, selectProjectHome, effectiveTheme,
-    snoozeTask, unsnoozeTask, markTaskUnread, markTaskVisited, showArchived, reopenTask, togglePinnedItem
+    snoozeTask, unsnoozeTask, markTaskUnread, markTaskVisited, showArchived, reopenTask, togglePinnedItem,
+    taskFolders, addTaskFolder, renameTaskFolder, removeTaskFolder, restoreTaskFolder, setTaskFolderCollapsed, shiftTaskFolder, moveTasksToFolder
   } = useApp()
   const allStatuses = useAllTabStatuses()
   const statusSince = useAllTabStatusSince()
@@ -199,12 +257,14 @@ export default function DeskColumn({
 
   // Who started whom, over every project: a parent waits for children in any stream.
   const tree = useMemo(() => delegationTree(projects), [projects])
+  /** Which folder each filed task is in. */
+  const filedIn = useMemo(() => folderIndex(taskFolders), [taskFolders])
   const { lists, nesting, allRows } = useMemo(() => {
     const statusOf = statusFrom(allStatuses)
     const raw = deskLists(partitionInbox(scopeSources(inboxSources([...projects]), scope), allStatuses, statusSince, now, task => waitingOnChildren(tree, task, statusOf)))
     // Started tasks go under the task that started them (`nestDeskLists`).
-    // Pinned tasks keep rows of their own, so the Inbox can keep them while they work.
-    const nest = nestDeskLists(raw, tree, pinnedTaskIds)
+    // Pinned and filed tasks keep rows of their own: in the Inbox while they work, in their folder.
+    const nest = nestDeskLists(raw, tree, new Set([...pinnedTaskIds, ...filedIn.keys()]))
     const top = nest.lists
     return {
       lists: {
@@ -218,7 +278,7 @@ export default function DeskColumn({
       nesting: nest,
       allRows: [...raw.needsYou, ...raw.answered, ...raw.waiting, ...raw.working, ...raw.snoozed, ...raw.drafts]
     }
-  }, [projects, tree, scope, allStatuses, statusSince, now, pinnedTaskIds])
+  }, [projects, tree, scope, allStatuses, statusSince, now, pinnedTaskIds, filedIn])
   // Lines added and removed on every row but the snoozed ones, as on the phone.
   const diffSources = useMemo(
     () => allRows.filter(entry => !lists.snoozed.includes(entry) && !lists.drafts.includes(entry)).map(({ project, task }) => ({ project, task })),
@@ -226,6 +286,7 @@ export default function DeskColumn({
   )
   const diffs = useTaskDiffSummaries(diffSources)
   const grouped = config?.inboxLayout === 'grouped'
+  const oneLine = config?.inboxRow === 'one-line'
   const showTiles = config?.showProjectIcons ?? false
   /** The run dock's height, so the list scrolls its last row clear of it. */
   const [dockHeight, setDockHeight] = useState(0)
@@ -272,7 +333,24 @@ export default function DeskColumn({
     () => projects.filter(p => (p.archivedStreamCount ?? 0) > 0 || p.streams.some(s => (s.archivedTaskCount ?? 0) > 0)).map(p => p.id),
     [projects]
   )
-  const archives = useProjectArchives(archiveIds, tab === 'done')
+  // Inbox zero's plant has a leaf for each task done today.
+  const whimsy = config?.whimsy ?? false
+  const inboxZero = tab === 'inbox' && !scope
+    && [lists.needsYou, lists.answered, lists.waiting, lists.drafts, pinnedWorking(lists, pinnedTaskIds)].every(rows => rows.length === 0)
+  const showPlant = whimsy && inboxZero
+  const archives = useProjectArchives(archiveIds, tab === 'done' || showPlant)
+  const today = new Date(now).setHours(0, 0, 0, 0)
+  const doneToday = useMemo(
+    () => (showPlant ? doneEntries(projects, archives, null, today).length : 0),
+    [showPlant, projects, archives, today]
+  )
+  const listRef = useRef<HTMLDivElement>(null)
+  useDeskWhimsy(whimsy, listRef, {
+    open: useMemo(() => new Set(projects.flatMap(p => p.streams.flatMap(s => s.tasks.map(t => t.id)))), [projects]),
+    known: useMemo(() => new Set(allRows.map(entry => entry.task.id)), [allRows]),
+    needsYou: useMemo(() => new Set(lists.needsYou.map(entry => entry.task.id)), [lists]),
+    anyWorking: Object.values(allStatuses).includes('working')
+  })
   // An expanded row lists the tasks it started that closed: their projects' archives load.
   const treeTasks = tree.tasks
   const startedArchiveIds = [...new Set(allRows
@@ -297,9 +375,14 @@ export default function DeskColumn({
   }
 
   // Pinned tasks stay in the Inbox while their agent works, so a conversation keeps its row.
-  const keptWorking = pinnedWorking(lists, pinnedTaskIds)
+  // Filed tasks leave the groups for their folder; `loose` is what the groups keep.
+  const { loose, folders: allFolders } = splitFolders(lists, taskFolders)
+  // Narrowed to a project, a folder with nothing of it would only be in the way.
+  const folders = scope ? allFolders.filter(({ rows }) => rows.length > 0) : allFolders
+  const openFolderRows = folders.flatMap(({ folder, rows }) => (folder.collapsed ? [] : rows))
+  const keptWorking = pinnedWorking(loose, pinnedTaskIds)
   const listed: InboxEntry[] = tab === 'inbox'
-    ? [...lists.needsYou, ...keptWorking, ...lists.answered, ...lists.waiting, ...lists.drafts]
+    ? [...loose.needsYou, ...keptWorking, ...loose.answered, ...loose.waiting, ...loose.drafts]
     : tab === 'working' ? lists.working : tab === 'snoozed' ? lists.snoozed : []
 
   const openSnooze = (targets: readonly Target[], at: MenuAnchor): void => {
@@ -309,7 +392,62 @@ export default function DeskColumn({
   // Row keys: E done, S snooze, W wake, U unread, ⌫ remove — on the hovered row,
   // else the selected one. ⌘E / ⌘⇧S / ⌘⇧W / ⌘⇧U do the same on the open task from
   // anywhere, its composer included. ⌥↓ / ⌥↑ walk the tab's rows; ⌘J goes to the next that needs you.
-  const shown = withChildren(shownRows(listed, grouped, [...pinnedIds]), nesting, expanded).map(row => row.entry)
+  // In drawn order: by status the folders sit under Needs you, by project they come first.
+  const inFolders = tab === 'inbox' ? openFolderRows : []
+  const top = grouped ? 0 : tab === 'inbox' ? loose.needsYou.length : 0
+  const flat = shownRows(listed, grouped, [...pinnedIds])
+  const shown = withChildren([...flat.slice(0, top), ...inFolders, ...flat.slice(top)], nesting, expanded).map(row => row.entry)
+
+  // Opening a filed task from elsewhere (⌘J, ⌘K, a notification) opens its folder.
+  useEffect(() => {
+    const folderId = selectedTaskId ? filedIn.get(selectedTaskId) : undefined
+    if (folderId) setTaskFolderCollapsed(folderId, false)
+  }, [selectedTaskId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const [namingFolder, setNamingFolder] = useState<string | null>(null)
+  const startNaming = useCallback((folderId: string) => {
+    updateDesk({ tab: 'inbox' })
+    setNamingFolder(folderId)
+    requestAnimationFrame(() => document.querySelector('[data-testid="desk-folder-name"]')?.scrollIntoView({ block: 'nearest' }))
+  }, [updateDesk])
+  const removeFolder = (folder: TaskFolder): void => {
+    const index = taskFolders.findIndex(f => f.id === folder.id)
+    removeTaskFolder(folder.id)
+    showToast(`Removed the folder “${folder.name}”`, { action: { label: 'Undo', run: () => restoreTaskFolder(folder, index) } })
+  }
+
+  // Dragging a row into a folder (the ticked rows with it), or back out onto the groups.
+  const [dragged, setDragged] = useState<readonly string[]>([])
+  const [dropAt, setDropAt] = useState<string | null>(null)
+  const endDrag = (): void => { setDragged([]); setDropAt(null) }
+  /** `folderId` null: the groups, for tasks that are in a folder. */
+  const dropProps = (folderId: string | null) => {
+    const takes = tab === 'inbox' && dragged.some(id => (filedIn.get(id) ?? null) !== folderId)
+    return {
+      onDragOver: (e: React.DragEvent) => {
+        // The list around the folders is a target of its own.
+        e.stopPropagation()
+        if (!takes) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'move'
+        if (dropAt !== (folderId ?? 'out')) setDropAt(folderId ?? 'out')
+      },
+      onDragLeave: (e: React.DragEvent) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropAt(null)
+      },
+      onDrop: (e: React.DragEvent) => {
+        e.stopPropagation()
+        if (!takes) return
+        e.preventDefault()
+        moveTasksToFolder(dragged, folderId)
+        clearChecked()
+        endDrag()
+      }
+    }
+  }
+  const dropCls = 'rounded-[10px] bg-[color-mix(in_srgb,var(--color-answered)_12%,transparent)] shadow-[inset_0_0_0_1px_var(--color-answered)]'
+
+  const hoverCard = useHoverCard<{ entry: InboxEntry; kind: DeskRowKind }>(500)
 
   // Ticked rows for a bulk action. A switch of tab or scope starts over; a row
   // that leaves the tab (snoozed, landed) drops out of `ticked` by itself.
@@ -501,7 +639,19 @@ export default function DeskColumn({
         offline={offlineIds.has(entry.project.id)}
         showTile={showTiles && !inGroup && !scope}
         hideProject={inGroup || !!scope}
-        now={now}
+        oneLine={oneLine}
+        dragging={dragged.includes(entry.task.id)}
+        onDragStart={tab !== 'inbox' ? undefined : (e) => {
+          hoverCard.close()
+          e.dataTransfer.effectAllowed = 'move'
+          e.dataTransfer.setData('text/plain', entry.task.name)
+          const ids = checked.has(entry.task.id) ? ticked.map(row => row.task.id) : [entry.task.id]
+          // Next tick: Chromium drops a drag whose source changes while it starts.
+          window.setTimeout(() => setDragged(ids), 0)
+        }}
+        onDragEnd={endDrag}
+        card={dragged.length > 0 ? undefined : hoverCard.anchor({ entry, kind })}
+        onNewTitle={(at) => openTaskTitles({ ...at, projectId: entry.project.id, taskId: entry.task.id })}
         theme={effectiveTheme}
         onSelect={(e) => {
           if (e.metaKey || e.ctrlKey) return check(entry.task.id, 'toggle')
@@ -512,7 +662,7 @@ export default function DeskColumn({
         }}
         onCheck={() => check(entry.task.id, 'toggle')}
         onScopeProject={(project) => pickScope({ projectId: project.id })}
-        onContextMenu={(e) => { e.preventDefault(); onTaskContextMenu(e, entry.project.id, entry.task.id) }}
+        onContextMenu={(e) => { e.preventDefault(); hoverCard.close(); onTaskContextMenu(e, entry.project.id, entry.task.id) }}
         onDone={() => void onDone(entry.project.id, entry.task.id)}
         onSnooze={(e) => { const r = e.currentTarget.getBoundingClientRect(); openSnooze([{ projectId: entry.project.id, taskId: entry.task.id }], { x: r.left, y: r.bottom + 4 }) }}
         onWake={() => unsnoozeTask(entry.project.id, entry.task.id)}
@@ -534,13 +684,41 @@ export default function DeskColumn({
     )
   }
 
+  const folderList = tab === 'inbox' && folders.length > 0 && (
+    <div className="pt-3" role="group" aria-label="Folders" data-testid="desk-folders">
+      {folders.map(({ folder, rows }, index) => (
+        <div key={folder.id} className={dropAt === folder.id ? dropCls : ''} {...dropProps(folder.id)}>
+          <DeskFolderHead
+            folder={folder}
+            count={rows.length}
+            state={folderState(rows, lists)}
+            first={index === 0}
+            last={index === folders.length - 1}
+            editing={namingFolder === folder.id}
+            onToggle={() => setTaskFolderCollapsed(folder.id, !folder.collapsed)}
+            onEdit={() => setNamingFolder(folder.id)}
+            onRename={(name) => { if (name !== null) renameTaskFolder(folder.id, name); setNamingFolder(null) }}
+            onShift={(step) => shiftTaskFolder(folder.id, step)}
+            onRemove={() => removeFolder(folder)}
+          />
+          {!folder.collapsed && (
+            <div className="pl-3.5">
+              {drawn(rows).map(row => renderRow(row.entry, row.kind ?? inboxKind(lists, row.entry), row.depth))}
+              {rows.length === 0 && <div className="pl-8 pr-4 py-1.5 text-sm text-text-subtle">{filedIn.size > 0 && folder.taskIds.length > 0 ? 'Its tasks are snoozed.' : 'Drag tasks here.'}</div>}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  )
+
   // A click on blank sidebar space lets go of the open task and puts the caret in
   // compose: the next keys are a new task, not E / S on the task you were reading.
   const onBlankClick = (e: React.MouseEvent<HTMLElement>): void => {
     const el = e.target as HTMLElement
     // Menus are React children but not in the column's DOM; their clicks bubble here too.
     if (!e.currentTarget.contains(el)) return
-    if (el.closest('button, a, input, textarea, select, label, [role="menu"], [role="tab"], [contenteditable="true"], [data-testid="desk-row"], [data-testid="desk-done-row"], [data-testid="desk-compose"]')) return
+    if (el.closest('button, a, input, textarea, select, label, [role="menu"], [role="tab"], [contenteditable="true"], [data-testid="desk-row"], [data-testid="desk-done-row"], [data-testid="desk-folders"], [data-testid="desk-compose"]')) return
     if (window.getSelection()?.toString()) return
     if (selectedTaskId) setSelectedProjectId(null)
     clearChecked()
@@ -551,6 +729,13 @@ export default function DeskColumn({
     <div className="px-6 py-12 flex flex-col items-center gap-3 text-center text-sm text-text-muted" data-testid="desk-empty">
       <span className="size-10 rounded-full flex items-center justify-center bg-sel text-text-subtle" aria-hidden="true"><Inbox size={18} strokeWidth={1.75} /></span>
       <span className="max-w-[220px]">{text}</span>
+    </div>
+  )
+
+  const plant = (
+    <div className="px-6 py-10 flex flex-col items-center gap-2 text-center text-sm text-text-muted" data-testid="desk-empty">
+      <DeskPlant done={doneToday} />
+      <span className="max-w-[220px]">{doneToday > 0 ? `Inbox zero. ${doneToday} done today.` : 'Inbox zero. Ask something above.'}</span>
     </div>
   )
 
@@ -606,38 +791,52 @@ export default function DeskColumn({
             onAll={() => setChecked(new Set(shown.map(entry => entry.task.id)))}
             onClear={clearChecked}
           />
-        ) : <div className="flex gap-2 items-center">
-          <div className="flex min-w-0 gap-0.5 items-center p-0.5 rounded-lg bg-sel overflow-x-auto [scrollbar-width:none]" role="tablist" aria-label="Lists">
-          {TABS.map(({ id, label }) => {
+        ) : <div className="flex items-center">
+          {/* Only the open list is named; the others are an icon and a count, so all four fit the narrowest column (340). */}
+          <div className="flex min-w-0 gap-0.5 items-center" role="tablist" aria-label="Lists">
+          {TABS.map(({ id, label, icon: Icon }) => {
             const active = tab === id
             const count = counts[id]
+            // Inbox counts what is unread (or needs you), in the unread colour; Working and Snoozed count every row.
+            const countLabel = count ? `${count} ${id === 'inbox' ? 'unread' : id === 'snoozed' ? 'snoozed' : 'running'}` : ''
             return (
               <button
                 key={id}
                 type="button"
                 role="tab"
                 aria-selected={active}
+                aria-label={countLabel ? `${label}, ${countLabel}` : label}
+                title={countLabel ? `${label}: ${countLabel}` : label}
                 className={[
-                  'h-6 shrink-0 rounded-md px-1 text-xs @[330px]/desk:px-1.5 @[330px]/desk:text-sm @[360px]/desk:px-2 border-0 cursor-pointer flex items-center whitespace-nowrap transition-[color,background-color,box-shadow] duration-(--motion-fast)',
-                  active ? 'bg-field text-text font-semibold shadow-(--shadow-raise)' : 'bg-transparent text-text-muted font-medium hover:text-text'
+                  'h-7 shrink-0 rounded-lg border-0 cursor-pointer flex items-center gap-1.5 text-sm whitespace-nowrap transition-[color,background-color] duration-(--motion-fast)',
+                  active ? 'pl-[9px] pr-[11px] bg-sel text-text font-semibold' : 'px-2 bg-transparent text-text-muted font-medium hover:text-text hover:bg-sel'
                 ].join(' ')}
                 onClick={() => updateDesk({ tab: id })}
                 data-testid={`desk-tab-${id}`}
               >
-                {label}{count ? (
-                  // Inbox counts what is unread (or needs you), in the unread colour; Working and Snoozed count every row.
-                  id === 'inbox'
-                    ? <span className="ml-1.5 min-w-[18px] h-4 px-1 inline-flex items-center justify-center rounded-full tabular-nums text-2xs font-semibold text-answered bg-[color-mix(in_srgb,var(--color-answered)_16%,transparent)]" title={`${count} unread`}>{count}<span className="sr-only"> unread</span></span>
-                    : <span className={`ml-1.5 tabular-nums text-xs ${active ? 'text-text-muted' : 'text-text-subtle'}`}>{count}<span className="sr-only">{id === 'snoozed' ? ' snoozed' : ' running'}</span></span>
-                ) : null}
+                {id === 'working'
+                  ? <WorkingIcon working={count ?? 0} whimsy={whimsy} />
+                  : <Icon size={14} className="shrink-0" aria-hidden="true" />}
+                {active && label}
+                {count ? <span className={`tabular-nums text-xs ${id === 'inbox' ? 'font-semibold text-answered' : 'font-medium'}`}>{count}</span> : null}
               </button>
             )
           })}
           </div>
-          <span className="flex-1" />
+          <span className="flex-1 min-w-1.5" />
+          {tab === 'inbox' && (
+            <button
+              type="button"
+              className="shrink-0 size-6 @[375px]/desk:size-7 flex items-center justify-center rounded-md border-0 bg-transparent text-text-muted cursor-pointer transition-colors duration-(--motion-fast) hover:text-text hover:bg-sel"
+              onClick={() => startNaming(addTaskFolder(NEW_FOLDER_NAME))}
+              title="New folder"
+              aria-label="New folder"
+              data-testid="desk-new-folder"
+            ><FolderPlus size={14} /></button>
+          )}
           <button
             type="button"
-            className={`shrink-0 size-7 flex items-center justify-center rounded-md border-0 cursor-pointer transition-colors duration-(--motion-fast) hover:text-text hover:bg-sel ${grouped ? 'bg-sel text-text' : 'bg-transparent text-text-muted'}`}
+            className={`shrink-0 size-6 @[375px]/desk:size-7 flex items-center justify-center rounded-md border-0 cursor-pointer transition-colors duration-(--motion-fast) hover:text-text hover:bg-sel ${grouped ? 'bg-sel text-text' : 'bg-transparent text-text-muted'}`}
             onClick={() => updateConfig({ inboxLayout: grouped ? 'flat' : 'grouped' })}
             title={grouped ? 'Group by status' : 'Group by project'}
             aria-pressed={grouped}
@@ -646,30 +845,34 @@ export default function DeskColumn({
         </div>}
       </div>
 
-      <div className="flex-1 overflow-y-auto pb-2" style={dockHeight ? { paddingBottom: dockHeight } : undefined} data-testid="desk-list">
+      <div ref={listRef} className={`flex-1 overflow-y-auto pb-2 ${dropAt === 'out' ? 'shadow-[inset_0_0_0_1px_var(--color-answered)]' : ''}`} {...dropProps(null)} style={dockHeight ? { paddingBottom: dockHeight } : undefined} data-testid="desk-list">
         {tab === 'inbox' && <DeskMoves projects={projects} scopeProjectId={scope?.projectId} theme={effectiveTheme} />}
+        {grouped && folderList}
         {grouped && tab !== 'done' && (listed.length === 0
-          ? empty(tab === 'inbox' ? (scope ? 'Nothing here. Ask something above.' : 'Inbox zero. Ask something above.') : tab === 'working' ? 'No agent is working.' : 'Nothing snoozed.')
+          ? showPlant ? plant : folderList ? null : empty(tab === 'inbox' ? (scope ? 'Nothing here. Ask something above.' : 'Inbox zero. Ask something above.') : tab === 'working' ? 'No agent is working.' : 'Nothing snoozed.')
           : groupInboxByProject(listed, [...pinnedIds]).map(group => (
             <React.Fragment key={group.project.id}>
               <ProjectGroupHead project={group.project} count={group.entries.length} theme={effectiveTheme} showTile={showTiles} onScope={() => pickScope({ projectId: group.project.id })} />
-              {drawn(group.entries).map(row => renderRow(row.entry, row.kind ?? (tab === 'inbox' ? inboxKind(lists, row.entry) : tab === 'working' ? 'working' : 'snoozed'), row.depth, true))}
+              {drawn(group.entries).map(row => renderRow(row.entry, row.kind ?? (tab === 'inbox' ? inboxKind(loose, row.entry) : tab === 'working' ? 'working' : 'snoozed'), row.depth, true))}
             </React.Fragment>
           )))}
         {!grouped && tab === 'inbox' && (
-          lists.needsYou.length + keptWorking.length + lists.answered.length + lists.waiting.length + lists.drafts.length === 0
+          showPlant
+            ? <>{folderList}{plant}</>
+            : listed.length === 0 && !folderList
             ? empty(scope ? 'Nothing here. Ask something above.' : 'Inbox zero. Ask something above.')
             : <>
-              {lists.needsYou.length > 0 && <GroupHead label="Needs you" count={lists.needsYou.length} tone="needs" />}
-              {drawn(lists.needsYou).map(row => renderRow(row.entry, row.kind ?? 'needsYou', row.depth))}
+              {loose.needsYou.length > 0 && <GroupHead label="Needs you" count={loose.needsYou.length} tone="needs" />}
+              {drawn(loose.needsYou).map(row => renderRow(row.entry, row.kind ?? 'needsYou', row.depth))}
+              {folderList}
               {keptWorking.length > 0 && <GroupHead label="Pinned · working" count={keptWorking.length} />}
               {drawn(keptWorking).map(row => renderRow(row.entry, row.kind ?? 'working', row.depth))}
-              {lists.answered.length > 0 && <GroupHead label="Answered" count={lists.answered.length} tone="answered" hint={`${formatShortcutForApp('CmdOrCtrl+E')} done · ${formatShortcutForApp('CmdOrCtrl+Shift+S')} snooze`} />}
-              {drawn(lists.answered).map(row => renderRow(row.entry, row.kind ?? 'answered', row.depth))}
-              {lists.waiting.length > 0 && <GroupHead label="Waiting on you" count={lists.waiting.length} />}
-              {drawn(lists.waiting).map(row => renderRow(row.entry, row.kind ?? 'waiting', row.depth))}
-              {lists.drafts.length > 0 && <GroupHead label="Drafts" count={lists.drafts.length} />}
-              {lists.drafts.map(entry => renderRow(entry, 'draft', 0))}
+              {loose.answered.length > 0 && <GroupHead label="Answered" count={loose.answered.length} tone="answered" hint={`${formatShortcutForApp('CmdOrCtrl+E')} done · ${formatShortcutForApp('CmdOrCtrl+Shift+S')} snooze`} />}
+              {drawn(loose.answered).map(row => renderRow(row.entry, row.kind ?? 'answered', row.depth))}
+              {loose.waiting.length > 0 && <GroupHead label="Waiting on you" count={loose.waiting.length} />}
+              {drawn(loose.waiting).map(row => renderRow(row.entry, row.kind ?? 'waiting', row.depth))}
+              {loose.drafts.length > 0 && <GroupHead label="Drafts" count={loose.drafts.length} />}
+              {loose.drafts.map(entry => renderRow(entry, 'draft', 0))}
             </>
         )}
         {!grouped && tab === 'working' && (lists.working.length === 0 ? empty('No agent is working.') : drawn(lists.working).map(row => renderRow(row.entry, row.kind ?? 'working', row.depth)))}
@@ -688,6 +891,26 @@ export default function DeskColumn({
           />
         )}
       </div>
+
+      {hoverCard.shown && (() => {
+        const { target, rect } = hoverCard.shown
+        // As it is now, not as it was when the card opened.
+        const entry = allRows.find(row => row.task.id === target.entry.task.id)
+        if (!entry) return null
+        return (
+          <HoverCard rect={rect} beside testId="desk-row-card">
+            <DeskRowCard
+              entry={entry}
+              diff={diffs.get(entry.task.id)}
+              folder={taskFolders.find(folder => folder.id === filedIn.get(entry.task.id))?.name}
+              pinned={pinnedTaskIds.has(entry.task.id)}
+              offline={offlineIds.has(entry.project.id)}
+              tree={tree}
+              now={now}
+            />
+          </HoverCard>
+        )
+      })()}
 
       <DeskRunDock onHeight={setDockHeight} />
 

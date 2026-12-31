@@ -764,13 +764,15 @@ var TASK_NEW_AGENT_MODES = {
   claude: TASK_NEW_MODES,
   codex: ["read-only", "ask", "ask-review", "auto", "full-access"],
   gemini: ["default", "autoEdit", "auto", "plan", "yolo"],
+  vibe: ["ask", "accept-edits", "smart-approve", "auto-approve"],
   pi: []
 };
 var TASK_NEW_AGENTS = Object.keys(TASK_NEW_AGENT_MODES);
-var CHAT_SETTINGS_MODES = [...TASK_NEW_MODES, "read-only", "ask", "ask-review", "full-access"];
+var CHAT_SETTINGS_MODES = [...TASK_NEW_MODES, "read-only", "ask", "ask-review", "full-access", "accept-edits", "smart-approve", "auto-approve"];
 var TASK_CLOSE_OP = "task.close";
 var TASK_LAND_OP = "task.land";
 var TASK_DRAFT_START_OP = "task.draft.start";
+var TASK_WORKTREE_CANCEL_OP = "task.worktree.cancel";
 var PROJECT_SECRETS_LIST_OP = "project.secrets.list";
 var PROJECT_SECRETS_SET_VALUE_OP = "project.secrets.setValue";
 var PROJECT_SECRETS_SET_FILE_OP = "project.secrets.setFile";
@@ -793,6 +795,9 @@ var ProjectSecretLimits = {
 };
 var TAB_CLOSE_OP = "tab.close";
 var PIN_SET_OP = "pin.set";
+var FOLDER_UPDATE_OP = "folder.update";
+var TASK_TITLES_OP = "task.titles";
+var TASK_RENAME_OP = "task.rename";
 var TASK_TRIAGE_OP = "task.triage";
 var STREAM_NEW_OP = "stream.new";
 var PROJECT_NEW_OP = "project.new";
@@ -840,6 +845,9 @@ var AppOp = {
   TaskClose: TASK_CLOSE_OP,
   TabClose: TAB_CLOSE_OP,
   PinSet: PIN_SET_OP,
+  FolderUpdate: FOLDER_UPDATE_OP,
+  TaskTitles: TASK_TITLES_OP,
+  TaskRename: TASK_RENAME_OP,
   QueueUpdate: QUEUE_UPDATE_OP,
   QueueRun: QUEUE_RUN_OP,
   ScheduleUpdate: SCHEDULE_UPDATE_OP,
@@ -847,6 +855,7 @@ var AppOp = {
   TaskTriage: TASK_TRIAGE_OP,
   TaskLand: TASK_LAND_OP,
   TaskDraftStart: TASK_DRAFT_START_OP,
+  TaskWorktreeCancel: TASK_WORKTREE_CANCEL_OP,
   ProjectSecretsList: PROJECT_SECRETS_LIST_OP,
   ProjectSecretsSetValue: PROJECT_SECRETS_SET_VALUE_OP,
   ProjectSecretsSetFile: PROJECT_SECRETS_SET_FILE_OP,
@@ -3594,18 +3603,23 @@ function parseSignal(value) {
 // src/main/host/link/paths.ts
 var PATH_MESSAGE_TYPE = 20;
 var PATH_TO_DIRECT = new Uint8Array([PATH_MESSAGE_TYPE, 0, 0, 0, 15, ...new TextEncoder().encode('{"to":"direct"}')]);
+var MARKER_LOST = "the relay never said the peer moved to the direct path";
 var MAX_EARLY_BYTES = 16 * 1024 * 1024;
+var PATH_MARKER_TIMEOUT_MS = 3e4;
 var LinkPaths = class {
-  constructor(relay, deliver, fail3) {
+  constructor(relay, deliver, fail3, timers = realTimers2) {
     this.relay = relay;
     this.deliver = deliver;
     this.fail = fail3;
+    this.timers = timers;
   }
   direct = null;
   /** The peer said `path`: what the pipe brings goes straight to the session. */
   receivingDirect = false;
   early = [];
   earlyBytes = 0;
+  markerTimer = null;
+  closed = false;
   /** This side sends over the direct pipe. */
   get sendingDirect() {
     return this.direct !== null;
@@ -3613,6 +3627,10 @@ var LinkPaths = class {
   /** Either direction has moved: losing the pipe now loses messages, so it ends the session. */
   get onDirect() {
     return this.direct !== null || this.receivingDirect;
+  }
+  /** Both directions have moved: only now can the session do without the relay. */
+  get settled() {
+    return this.direct !== null && this.receivingDirect;
   }
   send(plaintext) {
     return (this.direct ?? this.relay).send(plaintext);
@@ -3629,12 +3647,29 @@ var LinkPaths = class {
     if (this.direct) return true;
     if (!this.relay.send(PATH_TO_DIRECT)) return false;
     this.direct = direct;
+    if (!this.receivingDirect && !this.closed) {
+      this.markerTimer = this.timers.setTimeout(() => {
+        this.markerTimer = null;
+        this.fail(MARKER_LOST);
+      }, PATH_MARKER_TIMEOUT_MS);
+    }
     return true;
+  }
+  /** The session is over: nothing waits for the peer's marker any more. */
+  close() {
+    this.closed = true;
+    this.stopWaiting();
+  }
+  stopWaiting() {
+    if (this.markerTimer === null) return;
+    this.timers.clearTimeout(this.markerTimer);
+    this.markerTimer = null;
   }
   /** A whole link message that came through the relay. */
   fromRelay(plaintext) {
     if (plaintext.length > 0 && plaintext[0] === PATH_MESSAGE_TYPE) {
       this.receivingDirect = true;
+      this.stopWaiting();
       const early = this.early;
       this.early = [];
       this.earlyBytes = 0;
@@ -3651,7 +3686,7 @@ var LinkPaths = class {
     }
     this.earlyBytes += plaintext.length;
     if (this.earlyBytes > MAX_EARLY_BYTES) {
-      this.fail("the relay never said the peer moved to the direct path");
+      this.fail(MARKER_LOST);
       return;
     }
     this.early.push(plaintext);
@@ -3945,7 +3980,7 @@ var ServerLink = class {
   }
   onRelayState(state) {
     if (state.kind !== "online") {
-      for (const [desktopId, link] of [...this.links]) if (!link.onDirect) this.dropLink(desktopId, "the relay connection dropped");
+      for (const [desktopId, link] of [...this.links]) if (!link.settled) this.dropLink(desktopId, "the relay connection dropped");
       return;
     }
     const code = this.code;
@@ -3963,7 +3998,7 @@ var ServerLink = class {
     if (message.state === "revoked") {
       if (this.desktops.remove(message.id)) this.options.log(`link desktop=${message.id} revoked the pairing`);
     }
-    if (message.state !== "revoked" && this.links.get(message.id)?.onDirect) return;
+    if (message.state !== "revoked" && this.links.get(message.id)?.settled) return;
     this.dropLink(message.id, message.state === "revoked" ? "the desktop revoked the pairing" : "the desktop went offline");
   }
   onRelayError(message) {
@@ -3973,7 +4008,7 @@ var ServerLink = class {
       return;
     }
     if (message.to && message.code === "offline") {
-      if (!this.links.get(message.to)?.onDirect) this.dropLink(message.to, "the desktop went offline");
+      if (!this.links.get(message.to)?.settled) this.dropLink(message.to, "the desktop went offline");
       return;
     }
     this.options.log(`link relayError code=${message.code}${message.to ? ` to=${message.to}` : ""}${message.message ? ` message=${message.message}` : ""}`);
@@ -4155,7 +4190,8 @@ var DesktopLink = class {
     this.paths = new LinkPaths(
       relayLinkTransport(port, desktopId, channel),
       (plaintext) => this.session.receive(plaintext),
-      (why) => this.direct?.lost(why)
+      (why) => this.direct?.lost(why),
+      options.timers
     );
     this.session = new LinkSession({
       transport: this.paths,
@@ -4194,12 +4230,17 @@ var DesktopLink = class {
   get onDirect() {
     return this.paths.onDirect;
   }
+  /** It moved both ways, so it lives on without the relay. */
+  get settled() {
+    return this.paths.settled;
+  }
   sendEvent(client, ch, args) {
     if (!this.closed) this.session.sendEvent(client, ch, args);
   }
   close(why) {
     if (this.closed) return;
     this.closed = true;
+    this.paths.close();
     this.session.close(new LinkError(LinkErrorCode.ServerOffline, `The link closed: ${why}`));
     this.answering?.close();
     this.answering = null;

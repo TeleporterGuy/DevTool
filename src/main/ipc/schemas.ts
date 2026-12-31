@@ -4,7 +4,7 @@ import type {
   SshConfig,
   TunnelConfig,
   WindowViewState,
-  WorkspaceCreateRequest,
+  WorkspaceCreateCancelRequest, WorkspaceCreateRequest,
   WorkspaceDeleteRequest,
   WorkspaceListBranchesRequest,
   WorkspaceRestoreRequest
@@ -111,7 +111,8 @@ export const projectsData = v.object({
   projects: v.array(projectShape),
   tags: v.optional(v.array(v.plainObject())),
   projectOrder: v.optional(stringList),
-  pinnedItems: v.optional(v.array(v.plainObject()))
+  pinnedItems: v.optional(v.array(v.plainObject())),
+  taskFolders: v.optional(v.array(v.plainObject()))
 }, 'passthrough') as unknown as Validator<ProjectsData>
 
 /** A server's slice as a desktop saves it: its projects only (shared/projects-sources.ts). */
@@ -143,8 +144,14 @@ export const workspaceListBranchesRequest = v.object(workspaceTarget) as Validat
 export const workspaceCreateRequest = v.object({
   ...workspaceTarget,
   name: v.string({ nonEmpty: true }),
-  baseBranch: v.string({ nonEmpty: true })
+  baseBranch: v.string({ nonEmpty: true }),
+  requestId: optSafeId
 }) as Validator<WorkspaceCreateRequest>
+
+export const workspaceCreateCancelRequest = v.object({
+  projectId: optSafeId,
+  requestId: safeId
+}) as Validator<WorkspaceCreateCancelRequest>
 
 export const workspaceDeleteRequest = v.object({
   ...workspaceTarget,
@@ -183,7 +190,7 @@ export const archivedStreamEntry = v.object({
 }, 'passthrough')
 
 export const chatTabConfig = v.object({
-  agent: v.optional(v.literal('claude', 'codex', 'pi', 'gemini')),
+  agent: v.optional(v.literal('claude', 'codex', 'pi', 'gemini', 'vibe')),
   cwd: v.string(),
   sessionId: v.string({ nonEmpty: true }),
   projectId: optSafeId,

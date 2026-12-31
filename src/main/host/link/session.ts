@@ -70,7 +70,7 @@ export interface LinkSessionOptions {
   timers?: LinkTimers
 }
 
-const realTimers: LinkTimers = {
+export const realTimers: LinkTimers = {
   setTimeout: (fn, ms) => setTimeout(fn, ms),
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>)
 }

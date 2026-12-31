@@ -12,7 +12,7 @@ export interface AgentClisDeps {
   /** The login env (its PATH is where agent tabs find their CLI). */
   env: NodeJS.ProcessEnv
   /** Settings → AI Tools overrides (`claudeCommand`, …). */
-  config: Pick<AppConfig, 'claudeCommand' | 'codexCommand' | 'piCommand' | 'geminiCommand'>
+  config: Pick<AppConfig, 'claudeCommand' | 'codexCommand' | 'piCommand' | 'geminiCommand' | 'vibeCommand'>
   platform?: NodeJS.Platform
   /** An executable regular file. */
   isExecutable?: (file: string) => boolean
@@ -69,7 +69,7 @@ export function findAgentCli(
 }
 
 /**
- * `claude`, `codex`, `pi` and `agy` on this host: found or not on the login PATH (or
+ * `claude`, `codex`, `pi`, `agy` and `vibe` on this host: found or not on the login PATH (or
  * at the path Settings names), and the version each reports. The version
  * calls run side by side, so one slow CLI costs at most a few seconds.
  */

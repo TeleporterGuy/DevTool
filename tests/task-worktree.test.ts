@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { execFileSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
@@ -111,6 +111,23 @@ describe('TaskWorktreeManager', () => {
     fs.rmSync(repo, { recursive: true, force: true })
   })
 
+  it('starts a subtask from its parent commit without copying dirty files', async () => {
+    setProjects([project([fixtureTask({ id: 'p', name: 'Parent' })])])
+    await manager.ensureTaskWorktree('p1', 'p')
+    const parent = taskOf('p')!
+    const { branchName, worktreePath } = parent.workspace!
+    git(worktreePath, 'commit', '-q', '--allow-empty', '-m', 'parent work')
+    fs.writeFileSync(path.join(worktreePath, 'dirty'), 'uncommitted')
+    const child = fixtureTask({ id: 'c', name: 'Child' })
+    child.delegatedFrom = { taskId: 'p', name: 'Parent', parentBranch: branchName }
+    setProjects([project([parent, child])])
+    expect((await manager.ensureTaskWorktree('p1', 'c')).status).toBe('ready')
+    const ws = taskOf('c')!.workspace!
+    expect(ws.baseBranch).toBe(branchName)
+    expect(git(ws.worktreePath, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', branchName))
+    expect(fs.existsSync(path.join(ws.worktreePath, 'dirty'))).toBe(false)
+  })
+
   it('makes <stream>--<slug> off the stream branch and records it on the task', async () => {
     setProjects([project([fixtureTask({ id: 't1', name: 'Fix the login bug', tabs: { left: [tab('a')] } })])])
 
@@ -128,6 +145,63 @@ describe('TaskWorktreeManager', () => {
     expect(git(workspace!.worktreePath, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'release'))
     expect(states.size).toBe(0)
   })
+
+  /** Resolves once the task's state is what `probe` wants. */
+  async function untilState(taskId: string, probe: (state: TaskWorktreeState | undefined) => boolean): Promise<void> {
+    await vi.waitFor(() => { if (!probe(states.get(taskId))) throw new Error(`state ${JSON.stringify(states.get(taskId))}`) }, { timeout: 30_000, interval: 20 })
+  }
+
+  function hangingHook(): string {
+    const started = path.join(repo, 'hook-started')
+    fs.writeFileSync(path.join(repo, '.git', 'hooks', 'post-checkout'), `#!/bin/sh\ntouch '${started}'\nsleep 60\n`, { mode: 0o755 })
+    return started
+  }
+
+  const isThere = (file: string) => vi.waitFor(() => { if (!fs.existsSync(file)) throw new Error(`no ${file}`) }, { timeout: 30_000, interval: 20 })
+
+  it.skipIf(process.platform === 'win32')('cancels the worktree being made, and makes it on a retry', async () => {
+    setProjects([project([fixtureTask({ id: 't1', name: 'Slow one', tabs: { left: [tab('a')] } })])])
+    const started = hangingHook()
+    const making = manager.ensureTaskWorktree('p1', 't1')
+    await isThere(started)
+    expect(manager.cancel('t1')).toBe(true)
+    expect(states.get('t1')).toMatchObject({ phase: 'creating', cancelling: true })
+
+    expect(await making).toEqual({ status: 'failed', error: 'Cancelled', cancelled: true })
+    expect(states.get('t1')).toEqual({ phase: 'failed', error: 'Cancelled', cancelled: true })
+    expect(taskOf('t1')?.workspace).toBeUndefined()
+    expect(branches(repo)).not.toContain('release--slow-one')
+    expect(manager.cancel('t1')).toBe(false)
+
+    fs.rmSync(path.join(repo, '.git', 'hooks', 'post-checkout'))
+    expect(await manager.ensureTaskWorktree('p1', 't1')).toMatchObject({ status: 'ready', workspace: { branchName: 'release--slow-one' } })
+  }, 60_000)
+
+  it.skipIf(process.platform === 'win32')('cancels when the task is closed meanwhile', async () => {
+    setProjects([project([fixtureTask({ id: 't1', name: 'Closed', tabs: { left: [tab('a')] } })])])
+    const started = hangingHook()
+    const making = manager.ensureTaskWorktree('p1', 't1')
+    await isThere(started)
+    store.commit({ ...store.peek(), projects: [project([])] })
+    expect(await making).toMatchObject({ status: 'failed' })
+    expect(states.has('t1')).toBe(false)
+    expect(branches(repo)).not.toContain('release--closed')
+  }, 60_000)
+
+  it.skipIf(process.platform === 'win32')('stops a running setup and keeps the worktree', async () => {
+    autoSetup = true
+    writeConfig(streamWorkspace.worktreePath, { setup: ['touch began; sleep 60', 'touch never'] })
+    setProjects([project([fixtureTask({ id: 't1', name: 'Long setup', tabs: { left: [tab('a')] } })])])
+    const making = manager.ensureTaskWorktree('p1', 't1')
+    const worktree = path.join(repo, '.worktrees', 'release--long-setup')
+    await isThere(path.join(worktree, 'began'))
+    await untilState('t1', state => state?.phase === 'setup')
+    manager.cancel('t1')
+    expect(await making).toMatchObject({ status: 'ready', setupError: 'The setup was stopped' })
+    expect(states.get('t1')).toMatchObject({ phase: 'setup-failed' })
+    expect(taskOf('t1')?.workspace?.branchName).toBe('release--long-setup')
+    expect(fs.existsSync(path.join(worktree, 'never'))).toBe(false)
+  }, 60_000)
 
   it('makes one worktree for concurrent requests', async () => {
     setProjects([project([fixtureTask({ id: 't1', name: 'Once', tabs: { left: [tab('a')] } })])])
@@ -642,6 +716,68 @@ describe('TaskWorktreeManager', () => {
 
       expect(result).toMatchObject({ status: 'blocked', message: 'The project folder is not on master' })
       expect(fs.existsSync(path.join(repo, 'work.txt'))).toBe(false)
+    })
+  })
+
+  describe('a task queued behind others', () => {
+    const queued = { prompt: 'go', at: 0 }
+    const waiting = (extra: Partial<Task> = {}) => fixtureTask({
+      id: 'e', name: 'Step E', tabs: { left: [tab('e')] }, queued, after: [{ taskId: 'd', name: 'Step D' }], ...extra
+    })
+
+    it('gets no worktree while what it waits for has not landed', async () => {
+      setProjects([project([fixtureTask({ id: 'd', name: 'Step D' }), waiting()])])
+
+      const result = await manager.ensureTaskWorktree('p1', 'e')
+
+      expect(result).toMatchObject({ status: 'failed' })
+      expect(taskOf('e')?.workspace).toBeUndefined()
+      expect(branches(repo)).not.toContain('release--step-e')
+    })
+
+    it('gets one once it has landed, from the stream\'s tip then', async () => {
+      setProjects([project([waiting({ after: [{ taskId: 'd', name: 'Step D', state: 'landed' }] })])])
+      expect((await manager.ensureTaskWorktree('p1', 'e')).status).toBe('ready')
+      expect(git(taskOf('e')!.workspace!.worktreePath, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'release'))
+    })
+
+    it('is cut again from the tip when it was made before that landed', async () => {
+      setProjects([project([fixtureTask({ id: 'e', name: 'Step E', tabs: { left: [tab('e')] } })])])
+      await manager.ensureTaskWorktree('p1', 'e')
+      const stale = taskOf('e')!.workspace!
+      // D lands into the stream after E's worktree was made.
+      git(streamWorkspace.worktreePath, 'commit', '-q', '--allow-empty', '-m', 'D landed')
+      const landed = git(repo, 'rev-parse', 'release').trim()
+
+      await manager.recutIfStale('p1', 'e', [landed])
+      expect(taskOf('e')?.workspace).toBeUndefined()
+      expect(fs.existsSync(stale.worktreePath)).toBe(false)
+
+      expect((await manager.ensureTaskWorktree('p1', 'e')).status).toBe('ready')
+      git(taskOf('e')!.workspace!.worktreePath, 'merge-base', '--is-ancestor', landed, 'HEAD')
+    })
+
+    it('keeps a stale one that holds work of its own', async () => {
+      setProjects([project([fixtureTask({ id: 'e', name: 'Step E', tabs: { left: [tab('e')] } })])])
+      await manager.ensureTaskWorktree('p1', 'e')
+      const made = taskOf('e')!.workspace!
+      git(made.worktreePath, 'commit', '-q', '--allow-empty', '-m', 'own work')
+      git(streamWorkspace.worktreePath, 'commit', '-q', '--allow-empty', '-m', 'D landed')
+
+      await manager.recutIfStale('p1', 'e', [git(repo, 'rev-parse', 'release').trim()])
+      expect(taskOf('e')?.workspace).toEqual(made)
+      expect(fs.existsSync(made.worktreePath)).toBe(true)
+    })
+
+    it('keeps one that already holds what landed', async () => {
+      git(streamWorkspace.worktreePath, 'commit', '-q', '--allow-empty', '-m', 'D landed')
+      const landed = git(repo, 'rev-parse', 'release').trim()
+      setProjects([project([fixtureTask({ id: 'e', name: 'Step E', tabs: { left: [tab('e')] } })])])
+      await manager.ensureTaskWorktree('p1', 'e')
+      const made = taskOf('e')!.workspace!
+
+      await manager.recutIfStale('p1', 'e', [landed])
+      expect(taskOf('e')?.workspace).toEqual(made)
     })
   })
 })

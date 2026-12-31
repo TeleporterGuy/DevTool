@@ -1,5 +1,6 @@
+import fs from 'fs'
 import os from 'os'
-import { claudeMcpArgs, codexMcpArgs, type DevtoolMcpEndpoint } from './devtool-mcp'
+import { claudeMcpArgs, codexMcpArgs, WAIT_MAX_S, type DevtoolMcpEndpoint } from './devtool-mcp'
 import { AI_TAB_META, AI_TAB_TYPES, type AppConfig, type SshConfig } from '../shared/types'
 import type { PtyManager } from './pty-manager'
 import type { ScrollbackStorage } from './scrollback-storage'
@@ -14,6 +15,8 @@ import { isLocalInteractiveTerminal, resolveLocalTerminalSpawn } from './resolve
 import { wrapInteractiveShellWithCondaActivate } from './conda-env'
 import type { CondaEnvInfo } from '../shared/conda'
 import { isInterruptKey } from './key-interrupts'
+import { getShellEnv } from './shell-env'
+import { VIBE_STATUS_ENV, vibeMcpEnv, vibeRemoteCommand, vibeSessionArgs, vibeSessionDir, VibeStatusReader, vibeTrustsAlone } from './vibe-terminal'
 import { buildRemotePiExtensionScript, piExtensionRemotePath } from './pi-extension-injector'
 
 export const MAX_SCROLLBACK_CHARS = 2_000_000
@@ -82,6 +85,8 @@ export interface PtySessionsDeps {
   broadcastAgentActivity: (tabId: string) => void
   sendToClient: (clientId: string, channel: string, ...args: unknown[]) => void
   log: (message: string) => void
+  /** A Vibe terminal reported its state in its output: the hook event it stands for. */
+  onAgentReport?: (tabId: string, endpoint: string, body: Record<string, unknown>) => void
   /** The pi status extension shipped with the app (`pi -e <path>`). */
   piExtensionPath: () => string
   /** The project's conda env, activated for local PTYs (remote ones use the host's). */
@@ -103,9 +108,9 @@ export interface PtySessionsDeps {
   }
 }
 
-/** Claude and pi tabs report their status through hooks; the rest only have their output. */
+/** Claude and pi tabs report their status through hooks, Vibe's in its output; the rest only have the output's heuristics. */
 function hasStatusHooks(shell: string, extraEnv?: Record<string, string>): boolean {
-  return (shell === 'claude' || shell === AI_TAB_META.pi.command) && !!extraEnv?.DEVTOOL_TAB_ID
+  return (shell === 'claude' || shell === AI_TAB_META.pi.command || shell === AI_TAB_META.vibe.command) && !!extraEnv?.DEVTOOL_TAB_ID
 }
 
 /**
@@ -387,6 +392,8 @@ export class PtySessions {
     // stale "Shared connection closed" output, etc.).
     const expectedRuntime = this.runtimes.get(id)
 
+    const vibeStatus = shell === AI_TAB_META.vibe.command && extraEnv?.DEVTOOL_TAB_ID ? new VibeStatusReader() : null
+
     const callbacks = {
       onData: (data: string) => {
         const runtime = this.runtimes.get(id)
@@ -394,6 +401,7 @@ export class PtySessions {
         runtime.scrollback = trimScrollback(runtime.scrollback + data)
         this.broadcastToAttached(id, 'pty-data', id, data)
         statusOutput?.(id, data)
+        for (const report of vibeStatus?.push(data) ?? []) deps.onAgentReport?.(id, report.endpoint, report.body)
         // Layer 3: a slave printing "Shared connection to <host> closed" means
         // the master's tunnel is dead — force an immediate reconnect instead
         // of waiting for the next health-check tick (up to 10s) and without
@@ -457,7 +465,14 @@ export class PtySessions {
       if (shell === AI_TAB_META.gemini.command && remoteArgs) {
         remoteArgs = geminiTerminalArgs(acpFlavor(shell), remoteArgs)
       }
-      const sshArgs = sshManager.buildSpawnArgs(projectId, sshConfig, shell, remoteArgs, remoteEnv, hookInjectPrefix, remoteCwd)
+      let remoteCommand = shell
+      if (shell === AI_TAB_META.vibe.command) {
+        const vibe = vibeRemoteCommand(remoteArgs ?? [])
+        remoteCommand = vibe.command
+        remoteArgs = vibe.args
+        remoteEnv = { ...VIBE_STATUS_ENV, ...remoteEnv }
+      }
+      const sshArgs = sshManager.buildSpawnArgs(projectId, sshConfig, remoteCommand, remoteArgs, remoteEnv, hookInjectPrefix, remoteCwd)
       // Same binary as ControlMaster. On Windows that is Git ssh.exe (native
       // OpenSSH cannot own the mux socket). ConPTY needs an absolute path.
       const sshFile = sshManager.getSshCommand()
@@ -503,6 +518,12 @@ export class PtySessions {
         const agent = AI_TAB_TYPES.find(type => AI_TAB_META[type].command === shell)
         const command = agent ? agentCommandFor(agent, config) : shell
         if (agent === 'gemini') spawnArgs = geminiTerminalArgs(acpFlavor(command), spawnArgs)
+        if (agent === 'vibe') {
+          const env = getShellEnv()
+          spawnArgs = vibeSessionArgs(spawnArgs, (sessionId) => fs.existsSync(vibeSessionDir(sessionId, env)))
+          if (config.vibeAutoTrust && !spawnArgs.includes('--trust') && vibeTrustsAlone(cwd, env)) spawnArgs = ['--trust', ...spawnArgs]
+          localEnv = { ...VIBE_STATUS_ENV, ...(mcp ? vibeMcpEnv(mcp, WAIT_MAX_S + 60, env.VIBE_MCP_SERVERS) : {}), ...localEnv }
+        }
         spawnFile = resolveAgentCommand(command)
         const wrapped = conptySpawnArgv(spawnFile, spawnArgs)
         spawnFile = wrapped.file

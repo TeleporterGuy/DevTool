@@ -24,9 +24,19 @@ describe('buildAgentContext', () => {
     expect(note).toContain('merges `0.7.0` into `main`')
     expect(note).toContain('Do not merge, rebase onto, cherry-pick, pull or switch branches yourself')
     // Port and token from the env, set on every spawn: a resumed Claude keeps its first system prompt.
-    expect(note).toContain(`"http://127.0.0.1:$DEVTOOL_HOOK_PORT/hook/land" -H 'X-Tab-Id: tab-1' -H "X-Devtool-Token: $DEVTOOL_TASK_TOKEN"`)
+    expect(note).toContain(`"http://127.0.0.1:$DEVTOOL_HOOK_PORT/hook/update" -H 'X-Tab-Id: tab-1' -H "X-Devtool-Token: $DEVTOOL_TASK_TOKEN"`)
     expect(note).toContain('/hook/update')
     expect(note).toContain('"Merge to main"')
+  })
+
+  it('only offers agent landing into a parent task', () => {
+    const note = buildAgentContext({
+      project, stream: { name: 'Release', workspace: streamWs }, hook, mcp: true,
+      task: { name: 'Child', workspace: ownWs, delegatedFrom: { taskId: 'p', name: 'Parent', parentBranch: ownWs.baseBranch } },
+      dir: ownWs.worktreePath
+    })
+    expect(note).toContain('/hook/land')
+    expect(note).toContain('land_task lands this subtask into its parent')
   })
 
   it('lands a main task into the project folder and offers no stream close', () => {
@@ -63,11 +73,12 @@ describe('buildAgentContext', () => {
 
   it('tells an Autopilot chat that nobody is watching and not to end on a question', () => {
     const base = { project, stream: { name: 'main', isMain: true as const }, task: { name: 'Fix', workspace: ownWs }, dir: ownWs.worktreePath }
-    const plain = buildAgentContext({ ...base, autopilot: { review: false } })
+    const plain = buildAgentContext({ ...base, autopilot: { reviewers: [] } })
     expect(plain).toContain('started on Autopilot: until the user writes to you, nobody is watching')
     expect(plain).toContain('not a question')
     expect(plain).not.toContain('Codex')
-    expect(buildAgentContext({ ...base, autopilot: { review: true } })).toContain('has Codex review the diff')
+    expect(buildAgentContext({ ...base, autopilot: { reviewers: ['codex'] } })).toContain('has Codex review the diff')
+    expect(buildAgentContext({ ...base, autopilot: { reviewers: ['claude', 'you'] } })).toContain('has Claude, then the user review the diff')
   })
 })
 
@@ -93,12 +104,12 @@ describe('sharedLinksIn', () => {
 describe('agentContextForTab', () => {
   const tab = { id: 'tab-1', type: 'claude' as const, title: 'Claude' }
 
-  it('finds the task owning the tab, and gives the land call only to an own worktree', () => {
+  it('finds the task owning the tab, and omits the land call for a stream target', () => {
     const stream: Stream = { id: 's1', name: '0.7.0', workspace: streamWs, taskWorktrees: true, tasks: [{ id: 't1', name: 'Fix', workspace: ownWs, panes: [{ tabs: [tab], activeTabId: 'tab-1', width: 1 }] }] }
     const p: Project = { ...fixtureProject({ id: 'p1', name: 'Stem', directory: '/repo' }), streams: [stream] }
     const note = agentContextForTab([p], 'tab-1', true)
     expect(note).toContain('task "Fix"')
-    expect(note).toContain('/hook/land')
+    expect(note).not.toContain('/hook/land')
     expect(agentContextForTab([p], 'nope', true)).toBeNull()
     expect(note).not.toContain('Autopilot')
     expect(agentContextForTab([{ ...p, ssh: { host: 'h', username: 'u', port: 22, remoteDir: '/r' } as Project['ssh'] }], 'tab-1')).toBeNull()

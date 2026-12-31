@@ -10,6 +10,8 @@ export interface ChipOption {
 
 interface Props {
   label: string
+  /** Shown instead in a narrow composer, where the full label would push the buttons out. */
+  shortLabel?: string
   title: string
   options: ChipOption[]
   value: string | undefined
@@ -20,7 +22,7 @@ interface Props {
 }
 
 /** A compact dropdown in the composer's footer (model, mode, effort). */
-export default function ChipMenu({ label, title, options, value, onChange, disabled, placement = 'up' }: Props): React.ReactElement {
+export default function ChipMenu({ label, shortLabel, title, options, value, onChange, disabled, placement = 'up' }: Props): React.ReactElement {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
 
@@ -44,15 +46,16 @@ export default function ChipMenu({ label, title, options, value, onChange, disab
   }, [open])
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className="relative min-w-0">
       <button
         type="button"
         disabled={disabled}
         title={title}
         onClick={() => setOpen(!open)}
-        className="inline-flex items-center gap-1 h-5 px-1.5 rounded-md border-0 bg-transparent text-xs text-text-muted cursor-pointer hover:bg-surface-3 hover:text-text disabled:opacity-50 disabled:cursor-default transition-colors duration-(--motion-fast)"
+        className="max-w-full inline-flex items-center gap-1 h-5 px-1.5 rounded-md border-0 bg-transparent text-xs text-text-muted cursor-pointer hover:bg-surface-3 hover:text-text disabled:opacity-50 disabled:cursor-default transition-colors duration-(--motion-fast)"
       >
-        <span className="truncate max-w-52">{label}</span>
+        <span className={`truncate max-w-52 ${shortLabel ? '@max-[620px]:hidden' : ''}`}>{label}</span>
+        {shortLabel && <span className="hidden truncate max-w-52 @max-[620px]:inline">{shortLabel}</span>}
         <ChevronDown size={11} className="shrink-0 opacity-70" />
       </button>
       {open && (

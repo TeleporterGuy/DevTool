@@ -76,7 +76,7 @@ describe('validateArgs', () => {
 
 describe('domain schemas', () => {
   it('accepts every chat agent when attaching a chat', () => {
-    for (const agent of ['claude', 'codex', 'pi', 'gemini']) {
+    for (const agent of ['claude', 'codex', 'pi', 'gemini', 'vibe']) {
       expect(chatTabConfig({ agent, cwd: '/tmp', sessionId: 's1' }, 'c').agent).toBe(agent)
     }
     expect(() => chatTabConfig({ agent: 'other', cwd: '/tmp', sessionId: 's1' }, 'c')).toThrow(IpcValidationError)

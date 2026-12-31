@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto'
+import { CodexSessionManager } from '../codex-session-manager'
 import {
   CHAT_AGENT_FEATURES,
   codexModePolicy,
@@ -222,7 +223,7 @@ export class CodexChatSession implements AgentChatSession {
   private effective: CodexEffectivePermissions | undefined
   private pluginManager: CodexPlugins | null = null
 
-  constructor(private readonly options: AgentSessionOptions & { onSessionId?: (id: string) => void }) {
+  constructor(private readonly options: AgentSessionOptions & { tabId?: string; onSessionId?: (id: string) => void }) {
     this.model = options.model
     this.effort = options.effort
     this.serviceTier = options.serviceTier
@@ -284,8 +285,18 @@ export class CodexChatSession implements AgentChatSession {
         result = await openThread('thread/resume', { threadId: o.sessionId, ...settings })
         resumed = true
       } catch (err) {
-        // A fresh tab's id names no thread yet: start one.
-        o.log(`codexChat resume failed thread=${o.sessionId} error=${err instanceof Error ? err.message : String(err)}`)
+        // Older phone-only tabs kept their random UUID even after Codex assigned
+        // a real thread. Only recover a missing placeholder, never a transient failure.
+        if (!/no rollout found|thread not found/i.test(String(err))) throw err
+        if (o.tabId && /^[a-f0-9]{8}-[a-f0-9]{4}-4/i.test(o.sessionId)) {
+          const recovered = await new CodexSessionManager(o.env.CODEX_HOME).findChatThread(o.cwd, o.tabId)
+          if (recovered) {
+            result = await openThread('thread/resume', { threadId: recovered, ...settings })
+            if (!result) throw err
+            resumed = true
+            o.log(`codexChat recovered tab=${o.tabId} thread=${recovered}`)
+          }
+        }
       }
     }
     if (!result) result = await openThread('thread/start', settings)

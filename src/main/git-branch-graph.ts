@@ -1,6 +1,6 @@
 import { execFile } from 'child_process'
 import { promisify } from 'util'
-import type { GitBranchGraph, GitGraphCommit } from '../shared/types'
+import type { GitBranchGraph, GitGraphCommit, GitRemoteTip } from '../shared/types'
 
 const execFileAsync = promisify(execFile)
 
@@ -34,9 +34,11 @@ export async function readBranchGraph(cwd: string, branches: readonly string[], 
     head = (await git(['symbolic-ref', '--short', '-q', 'HEAD'])).trim() || null
   } catch { /* detached */ }
   const local = new Map<string, string>()
-  for (const line of (await git(['for-each-ref', '--format=%(refname:short)%00%(objectname)', 'refs/heads'])).split('\n')) {
-    const [name, sha] = line.split('\0')
+  const upstreams = new Map<string, string>()
+  for (const line of (await git(['for-each-ref', '--format=%(refname:lstrip=2)%00%(objectname)%00%(upstream)', 'refs/heads'])).split('\n')) {
+    const [name, sha, upstream] = line.split('\0')
     if (name && sha) local.set(name, sha)
+    if (name && upstream) upstreams.set(name, upstream)
   }
   const tips: Record<string, string> = {}
   for (const name of head ? [head, ...branches] : branches) {
@@ -46,6 +48,49 @@ export async function readBranchGraph(cwd: string, branches: readonly string[], 
   const names = Object.keys(tips)
   if (names.length === 0) return { ...EMPTY_BRANCH_GRAPH, head }
   const log = await git(['log', '--topo-order', `-n${limit + 1}`, `--format=${GRAPH_LOG_FORMAT}`, ...names.map(name => `refs/heads/${name}`), '--'])
-  const commits = parseGraphLog(log)
-  return { commits: commits.slice(0, limit), tips, head, more: commits.length > limit }
+  const loaded = parseGraphLog(log)
+  const commits = loaded.slice(0, limit)
+  const graph: GitBranchGraph = { commits, tips, head, more: loaded.length > limit }
+  try {
+    return { ...graph, ...await readRemoteState(git, tips, upstreams, commits) }
+  } catch {
+    return graph
+  }
+}
+
+/** Which of the graph's commits no remote has, and where each branch's remote copy stands. Local refs only. */
+async function readRemoteState(
+  git: (args: string[]) => Promise<string>,
+  tips: Record<string, string>,
+  upstreams: ReadonlyMap<string, string>,
+  commits: readonly GitGraphCommit[]
+): Promise<Pick<GitBranchGraph, 'unpushed' | 'remotes'>> {
+  if (!(await git(['remote'])).trim()) return {}
+  const remoteTips = new Map<string, string>()
+  for (const line of (await git(['for-each-ref', '--format=%(refname)%00%(objectname)', 'refs/remotes'])).split('\n')) {
+    const [ref, sha] = line.split('\0')
+    if (ref && sha) remoteTips.set(ref, sha)
+  }
+  const loaded = new Set(commits.map(c => c.hash))
+  const names = Object.keys(tips)
+  const missing = await git(['rev-list', '--topo-order', `-n${Math.max(1, commits.length)}`, ...names.map(name => `refs/heads/${name}`), '--not', '--remotes', '--'])
+  const unpushed = missing.split('\n').filter(hash => loaded.has(hash))
+  const remotes: Record<string, GitRemoteTip> = {}
+  for (const name of names) {
+    // A branch may track another local one; only a remote's counts here.
+    const upstream = upstreams.get(name)
+    const ref = upstream?.startsWith('refs/remotes/') ? upstream : `refs/remotes/origin/${name}`
+    const tip = remoteTips.get(ref)
+    if (!tip) continue
+    let pushed: string | null = tip
+    if (tip !== tips[name]) {
+      try {
+        pushed = (await git(['merge-base', tips[name], tip])).trim() || null
+      } catch {
+        pushed = null
+      }
+    }
+    remotes[name] = { ref: ref.slice('refs/remotes/'.length), tip, pushed }
+  }
+  return { unpushed, remotes }
 }

@@ -5,7 +5,9 @@ import os from 'os'
 import path from 'path'
 import { AutopilotRunner, landingStopReason, type AutopilotDeps } from '../src/main/autopilot'
 import { LocalGitRunner } from '../src/main/git-runner'
-import { codexReviewPrompt, parseCodexVerdict, type CodexReview } from '../src/main/codex-review'
+import { parseVerdict } from '../src/main/codex-review'
+import { reviewPrompt, type AgentReview, type ReviewAsk } from '../src/main/agent-review'
+import { YOUR_REVIEW_REASON } from '../src/shared/review'
 import { canonicalFilePath } from '../src/main/workspace-manager'
 import type { AgentActivity } from '../src/shared/agent-activity'
 import { autopilotBusy, autopilotLanded, autopilotNeedsYou, autopilotSupported } from '../src/shared/autopilot'
@@ -47,8 +49,8 @@ describe('AutopilotRunner', () => {
   let data: ProjectsData
   let projectListeners: Set<() => void>
   let activity: ReturnType<typeof fakeActivity>
-  let reviews: CodexReview[]
-  let reviewCalls: { cwd: string; prompt: string }[]
+  let reviews: AgentReview[]
+  let reviewCalls: { agent: string; cwd: string; ask: ReviewAsk }[]
   let sent: string[]
   let landCalls: { summary?: string }[]
   let landResult: TaskLandingResult
@@ -94,8 +96,8 @@ describe('AutopilotRunner', () => {
       activityOf: activity.activityOf,
       subscribe: activity.subscribe,
       runner: new LocalGitRunner(),
-      review: async (cwd, prompt) => {
-        reviewCalls.push({ cwd, prompt })
+      review: async (agent, cwd, ask) => {
+        reviewCalls.push({ agent, cwd, ask })
         return reviews.shift() ?? { status: 'clean' }
       },
       sendToAgent: async (_project, _task, _tab, text) => { sent.push(text) },
@@ -242,7 +244,7 @@ describe('AutopilotRunner', () => {
     await turn()
     expect(reviewCalls).toHaveLength(1)
     expect(reviewCalls[0].cwd).toBe(own.worktreePath)
-    expect(reviewCalls[0].prompt).toContain('git diff ')
+    expect(reviewCalls[0]).toMatchObject({ agent: 'codex', ask: { taskName: 'Fix the login bug', summary: 'Fixed the login bug.' } })
     expect(sent).toHaveLength(1)
     expect(sent[0]).toContain('- a.txt:1 is wrong')
     expect(taskOf()?.autopilot).toMatchObject({ phase: 'fixing', reviews: 1 })
@@ -253,15 +255,69 @@ describe('AutopilotRunner', () => {
     expect(landCalls).toEqual([{ summary: undefined }])
   })
 
-  it('stops when Codex is still unhappy after the fix round', async () => {
+  it('stops with the findings when the last review still has some', async () => {
     reviews = [{ status: 'findings', text: 'one' }, { status: 'findings', text: 'still broken' }]
-    startWith({ phase: 'working', review: true })
+    startWith({ phase: 'working', reviewers: ['codex'], reviewRounds: 2 })
     fs.writeFileSync(path.join(own.worktreePath, 'a.txt'), 'two\n')
     await turn()
     await turn()
     expect(sent).toHaveLength(1)
     expect(landCalls).toHaveLength(0)
-    expect(taskOf()?.autopilot).toMatchObject({ phase: 'stopped', reason: 'Codex still has findings: still broken' })
+    expect(taskOf()?.autopilot).toMatchObject({ phase: 'stopped', reason: 'Codex still has findings: still broken', findings: 'still broken' })
+
+    // More reviews: the findings go back once more, and the count starts over.
+    expect(await runner.reviewAgain('t1')).toEqual({ ok: true })
+    expect(sent).toHaveLength(2)
+    expect(sent[1]).toContain('still broken')
+    expect(taskOf()?.autopilot).toMatchObject({ phase: 'fixing', reviews: 0 })
+    expect(taskOf()?.autopilot?.findings).toBeUndefined()
+    await turn('Fixed.')
+    expect(landCalls).toHaveLength(1)
+    expect((await runner.reviewAgain('t1')).ok).toBe(false)
+  })
+
+  it('goes back to the first reviewer after a fix, so all of them pass what lands', async () => {
+    reviews = [{ status: 'clean' }, { status: 'findings', text: 'no test' }, { status: 'clean' }, { status: 'clean' }]
+    startWith({ phase: 'working', reviewers: ['codex', 'claude'], reviewRounds: 3 })
+    fs.writeFileSync(path.join(own.worktreePath, 'a.txt'), 'two\n')
+    await turn()
+    await expect.poll(() => taskOf()?.autopilot?.phase).toBe('fixing')
+    expect(reviewCalls.map(c => c.agent)).toEqual(['codex', 'claude'])
+    expect(sent[0]).toContain('Claude reviewed your changes')
+    expect(landCalls).toHaveLength(0)
+    await turn('Added one.')
+    await expect.poll(() => landCalls.length).toBe(1)
+    expect(reviewCalls.map(c => c.agent)).toEqual(['codex', 'claude', 'codex', 'claude'])
+  })
+
+  it('waits for you when you are a reviewer, after the agents', async () => {
+    startWith({ phase: 'working', reviewers: ['codex', 'you'], reviewRounds: 3 })
+    fs.writeFileSync(path.join(own.worktreePath, 'a.txt'), 'two\n')
+    await turn()
+    await expect.poll(() => taskOf()?.autopilot).toMatchObject({ phase: 'stopped', reason: YOUR_REVIEW_REASON })
+    expect(reviewCalls).toHaveLength(1)
+    expect(landCalls).toHaveLength(0)
+  })
+
+  it('does not land work that changed under its review', async () => {
+    startWith({ phase: 'working', reviewers: ['pi'], reviewRounds: 3 }, {}, {
+      review: async () => {
+        // As many lines as before: only the content tells.
+        fs.writeFileSync(path.join(own.worktreePath, 'a.txt'), 'xyz\n')
+        return { status: 'clean' }
+      }
+    })
+    fs.writeFileSync(path.join(own.worktreePath, 'a.txt'), 'two\n')
+    await turn()
+    await expect.poll(() => taskOf()?.autopilot?.reason).toBe('Files changed while Pi was reviewing')
+    expect(landCalls).toHaveLength(0)
+  })
+
+  it('leaves a queued run alone at startup: it has not begun', () => {
+    setTask({ phase: 'working', reviewers: ['codex'] })
+    data = { ...data, projects: data.projects.map(p => ({ ...p, streams: p.streams.map(s => ({ ...s, tasks: s.tasks.map(t => ({ ...t, queued: { prompt: 'x', at: 1 } })) })) })) }
+    make().start()
+    expect(taskOf()?.autopilot).toEqual({ phase: 'working', reviewers: ['codex'] })
   })
 
   it('stops when Codex can\'t run', async () => {
@@ -366,16 +422,16 @@ describe('Autopilot in the inbox', () => {
 
 describe('Codex review', () => {
   it('reads the schema\'s verdict', () => {
-    expect(parseCodexVerdict('{"clean":true,"findings":""}')).toEqual({ status: 'clean' })
-    expect(parseCodexVerdict('{"clean":false,"findings":"- bug"}')).toEqual({ status: 'findings', text: '- bug' })
+    expect(parseVerdict('{"clean":true,"findings":""}')).toEqual({ status: 'clean' })
+    expect(parseVerdict('{"clean":false,"findings":"- bug"}')).toEqual({ status: 'findings', text: '- bug' })
     // Unhappy but nothing said: nothing to send back.
-    expect(parseCodexVerdict('{"clean":false,"findings":"  "}')).toEqual({ status: 'clean' })
-    expect(parseCodexVerdict('not json, a bug in a.ts')).toEqual({ status: 'findings', text: 'not json, a bug in a.ts' })
-    expect(parseCodexVerdict('')).toEqual({ status: 'failed', error: 'Codex gave no answer' })
+    expect(parseVerdict('{"clean":false,"findings":"  "}')).toEqual({ status: 'clean' })
+    expect(parseVerdict('not json, a bug in a.ts')).toEqual({ status: 'findings', text: 'not json, a bug in a.ts' })
+    expect(parseVerdict('')).toEqual({ status: 'failed', error: 'Codex gave no answer' })
   })
 
   it('the prompt names the base, the target and the task', () => {
-    const prompt = codexReviewPrompt({ base: 'abc123', target: 'the stream branch `0.7.0`', taskName: 'Fix login', summary: 'Done.' })
+    const prompt = reviewPrompt({ base: 'abc123', target: 'the stream branch `0.7.0`', taskName: 'Fix login', summary: 'Done.' })
     expect(prompt).toContain('git diff abc123')
     expect(prompt).toContain('the stream branch `0.7.0`')
     expect(prompt).toContain('"Fix login"')

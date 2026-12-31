@@ -1,4 +1,5 @@
-import type { Project, ProjectsData, Stream, StreamPushResult, StreamPushStatus } from '../shared/types'
+import type { Project, ProjectFetchResult, ProjectsData, Stream, StreamPushResult, StreamPushStatus, StreamUnpushed } from '../shared/types'
+import { GRAPH_LOG_FORMAT, parseGraphLog } from './git-branch-graph'
 import { gitErrorText, type GitRunner } from './git-runner'
 
 /**
@@ -14,8 +15,9 @@ import { gitErrorText, type GitRunner } from './git-runner'
  * (`auth`) instead of waiting on a terminal nobody sees.
  *
  * The status counts compare with the remote-tracking refs as last fetched, so
- * they cost no network; only the push itself talks to the remote. One push per
- * stream at a time.
+ * they cost no network; only the push itself and {@link fetchProjectRemotes},
+ * which brings those refs up to date, talk to the remote. One push per stream
+ * at a time.
  */
 
 export interface StreamPushDeps {
@@ -28,6 +30,13 @@ export interface StreamPushDeps {
 
 /** A push over a slow link, or one that runs a pre-push hook. */
 const PUSH_TIMEOUT_MS = 120_000
+
+/** The most unpushed commits listed; the count still covers all of them. */
+export const UNPUSHED_LIMIT = 100
+
+const FETCH_TIMEOUT_MS = 60_000
+/** How long a fetch's answer is good for before opening the project page asks again. */
+const FETCH_FRESH_MS = 5 * 60_000
 
 const pushing = new Set<string>()
 
@@ -116,6 +125,77 @@ export async function streamPushStatus(deps: StreamPushDeps, projectId: string, 
   } catch {
     return null
   }
+}
+
+/** {@link streamPushStatus} with the commits a push would send, newest first. */
+export async function streamUnpushed(deps: StreamPushDeps, projectId: string, streamId: string): Promise<StreamUnpushed | null> {
+  const status = await streamPushStatus(deps, projectId, streamId)
+  if (!status) return null
+  if (!status.remote || status.ahead === 0) return { ...status, commits: [] }
+  const at = await locateStreamBranch(deps, projectId, streamId)
+  // The branch changed under the count: the next read tells.
+  if (typeof at === 'string' || at.branch !== status.branch) return null
+  const has = status.upstream ? `refs/remotes/${status.upstream}` : `--remotes=${status.remote}`
+  const log = await deps.runner.run(
+    ['log', '--topo-order', `-n${UNPUSHED_LIMIT}`, `--format=${GRAPH_LOG_FORMAT}`, `refs/heads/${at.branch}`, '--not', has, '--'],
+    { cwd: at.cwd }
+  )
+  if (log.code !== 0) return null
+  return { ...status, commits: parseGraphLog(log.stdout).map(({ hash, subject, author, isoDate }) => ({ hash, subject, author, isoDate })) }
+}
+
+interface Fetched extends ProjectFetchResult {
+  triedAt: number
+}
+
+const fetched = new Map<string, Fetched>()
+const fetching = new Map<string, Promise<ProjectFetchResult>>()
+
+/**
+ * Fetches the remotes the project's streams push to, so their counts tell what
+ * the remote has now. Asked again within {@link FETCH_FRESH_MS} it answers from
+ * the last try unless `force`d, and a fetch under way is shared. It never
+ * prompts (like a push), touches no branch, and leaves FETCH_HEAD to the
+ * agents' own pulls.
+ */
+export function fetchProjectRemotes(deps: StreamPushDeps, projectId: string, force = false): Promise<ProjectFetchResult & { ran: boolean }> {
+  const running = fetching.get(projectId)
+  if (running) return running.then(result => ({ ...result, ran: false }))
+  const last = fetched.get(projectId)
+  if (!force && last && Date.now() - last.triedAt < FETCH_FRESH_MS) {
+    return Promise.resolve({ at: last.at, ...(last.error ? { error: last.error } : {}), ran: false })
+  }
+  const run = (async (): Promise<ProjectFetchResult> => {
+    let error: string | undefined
+    try {
+      const remotes = new Map<string, string>()
+      for (const stream of deps.projects.peek().projects.find(p => p.id === projectId)?.streams ?? []) {
+        const at = await locateStreamBranch(deps, projectId, stream.id)
+        if (typeof at === 'string') continue
+        const { remote } = await pushTarget(deps.runner, at.cwd, at.branch)
+        if (remote && !remotes.has(remote)) remotes.set(remote, at.cwd)
+      }
+      for (const [remote, cwd] of remotes) {
+        const result = await deps.runner.run(
+          ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', 'fetch', '--quiet', '--no-write-fetch-head', '--no-recurse-submodules', remote],
+          { cwd, env: await quietEnv(deps, cwd), timeoutMs: FETCH_TIMEOUT_MS }
+        )
+        if (result.code === 0) continue
+        error = result.failure === 'timeout' ? `${remote} didn't answer`
+          : AUTH_FAILURE.test(result.stderr) ? `git couldn't log in to ${remote}`
+            : `Couldn't reach ${remote}: ${lastLine(result.stderr) || 'git fetch failed'}`
+        deps.log?.(`remote fetch project=${projectId} remote=${remote} failed code=${result.code}`)
+      }
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err)
+    }
+    const now = Date.now()
+    const result: ProjectFetchResult = error ? { at: fetched.get(projectId)?.at ?? null, error } : { at: now }
+    fetched.set(projectId, { ...result, triedAt: now })
+    return result
+  })().finally(() => { fetching.delete(projectId) })
+  fetching.set(projectId, run)
+  return run.then(result => ({ ...result, ran: true }))
 }
 
 /**

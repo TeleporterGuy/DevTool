@@ -10,6 +10,20 @@ import { featureAvailable } from './project-features'
 
 // --- Tasks across a project's streams ---------------------------------------
 
+/** Only new same-stream delegations pin a parent. Existing tasks keep their original Git base. */
+export function parentWorkspace(stream: Stream, task: Task): WorkspaceConfig | undefined {
+  const from = task.delegatedFrom
+  if (!from?.parentBranch) return undefined
+  const parent = stream.tasks.find(t => t.id === from.taskId && t.id !== task.id)?.workspace
+  if (!parent || parent.branchName !== from.parentBranch || parent.branchName === stream.workspace?.branchName) return undefined
+  if (task.workspace && task.workspace.baseBranch !== parent.branchName) return undefined
+  return parent
+}
+
+export function landingTargetName(task: Task, streamName: string): string {
+  return task.delegatedFrom?.parentBranch ?? streamName
+}
+
 /** Every task of the project, stream by stream, in order. */
 export function projectTasks(project: Project | undefined | null): Task[] {
   return (project?.streams ?? []).flatMap(stream => stream.tasks)
@@ -132,7 +146,25 @@ export function setMainTaskWorktrees(project: Project, on: boolean): Project {
  * asked for one (`Task.ownWorktree`) with main's task worktrees off.
  */
 export function taskGetsOwnWorktree(stream: Stream | undefined, task: Task): boolean {
-  return streamGivesTaskWorktrees(stream) || (!!task.ownWorktree && !!stream?.isMain)
+  return streamGivesTaskWorktrees(stream) || (!!task.ownWorktree && !!stream?.isMain) || (!!task.delegatedFrom?.parentBranch && streamTakesLandings(stream))
+}
+
+/**
+ * Whether `task` is queued behind other tasks (`Task.after`) that have not all
+ * landed, and not asked to start anyway (`queued.now`). It gets its worktree
+ * only once they have, so it starts from their work: one cut earlier would
+ * start from the parent branch as it was then. See `task-plan.ts`.
+ */
+export function waitsForAfters(task: Pick<Task, 'queued' | 'after'>): boolean {
+  return !!task.queued && !task.queued.now && (task.after ?? []).some(after => after.state !== 'landed')
+}
+
+/**
+ * {@link needsTaskWorktree}, and due now: not queued behind tasks still to
+ * land ({@link waitsForAfters}). What asks for the worktree goes by this.
+ */
+export function taskWorktreeDue(project: Project, stream: Stream, task: Task): boolean {
+  return needsTaskWorktree(project, stream, task) && !waitsForAfters(task)
 }
 
 /**
@@ -396,7 +428,14 @@ export interface TaskMovePlan {
  * here it is held back only while a landing of it is under way.
  */
 export function taskMoveBlocker(task: Task, from: Stream, to: Stream): string | null {
-  if (from.id === to.id || !task.workspace || !task.landing) return null
+  if (from.id === to.id) return null
+  if (task.delegatedFrom?.parentBranch) return 'This subtask must stay with its parent branch.'
+  if (from.tasks.some(t => t.delegatedFrom?.parentBranch && t.delegatedFrom.taskId === task.id)) return 'Finish or close the subtasks before moving their parent.'
+  // The same as `planMoveBlocker` (task-plan.ts), which builds on this file.
+  if (task.queued && task.after?.length) return 'It waits for other tasks here to land. Start or cancel it first.'
+  const next = from.tasks.find(t => t.queued && t.after?.some(after => after.taskId === task.id && after.state !== 'landed'))
+  if (next) return `"${next.name}" starts after it, from its work here.`
+  if (!task.workspace || !task.landing) return null
   return `"${task.name}" is landing into ${from.name}, so it can't move to another stream until that is done.`
 }
 

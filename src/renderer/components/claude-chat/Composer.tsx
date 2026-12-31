@@ -8,6 +8,7 @@ import {
   CODEX_CHAT_MODES,
   DEFAULT_CODEX_MODE,
   DEFAULT_GEMINI_MODE,
+  VIBE_CHAT_MODES,
   LOGOUT_COMMAND,
   PI_THINKING_LEVELS,
   PERMISSIONS_COMMAND,
@@ -69,6 +70,8 @@ interface Props {
   onOpenInTerminal: () => void
   /** Focus the textarea when this flips true (tab shown). */
   focusSignal: boolean
+  /** Told when an unsent message (text or pictures) appears or goes. */
+  onDraftChange?: (hasDraft: boolean) => void
   /** Receive agent links (Ctrl+L from an editor/notebook) addressed to this tab. */
   tabId?: string
 }
@@ -78,9 +81,10 @@ const MODE_CYCLE: Record<ChatAgent, string[]> = {
   claude: ['default', 'acceptEdits', 'plan', 'auto'],
   codex: CODEX_CHAT_MODES.map((m) => m.value),
   pi: [],
-  gemini: ['default', 'autoEdit', 'auto', 'plan', 'yolo']
+  gemini: ['default', 'autoEdit', 'auto', 'plan', 'yolo'],
+  vibe: VIBE_CHAT_MODES.map((m) => m.value)
 }
-const DEFAULT_MODE: Record<ChatAgent, string> = { claude: 'default', codex: DEFAULT_CODEX_MODE, pi: '', gemini: DEFAULT_GEMINI_MODE }
+const DEFAULT_MODE: Record<ChatAgent, string> = { claude: 'default', codex: DEFAULT_CODEX_MODE, pi: '', gemini: DEFAULT_GEMINI_MODE, vibe: '' }
 
 const SEND_MODE_KEY = 'devtool.chat.busySendMode'
 
@@ -157,6 +161,9 @@ export default function Composer(props: Props): React.ReactElement {
   useEffect(() => {
     if (selections.length) textareaRef.current?.focus()
   }, [selections])
+  const { onDraftChange } = props
+  const hasDraft = text.trim().length > 0 || images.length > 0
+  useEffect(() => { onDraftChange?.(hasDraft) }, [hasDraft, onDraftChange])
   const [busyMode, setBusyMode] = useState<ChatSendMode>(readBusySendMode)
   const modKey = desktopPlatform() === 'darwin' ? '⌘' : 'Ctrl+'
 
@@ -388,12 +395,12 @@ export default function Composer(props: Props): React.ReactElement {
   ]
   const effortLevels = currentModel?.supportedEffortLevels?.length
     ? currentModel.supportedEffortLevels
-    : agent === 'pi' ? PI_THINKING_LEVELS : CHAT_EFFORT_LEVELS
-  const effortWord = agent === 'pi' ? 'Thinking' : 'Effort'
+    : agent === 'pi' ? PI_THINKING_LEVELS : agent === 'vibe' ? [] : CHAT_EFFORT_LEVELS
+  const effortWord = agent === 'pi' || agent === 'vibe' ? 'Thinking' : 'Effort'
   // `applied.effort` is null when no effort is sent (a model without effort levels).
   const defaultEffort = info.effort ? undefined : info.applied?.effort ?? undefined
   const modeValue = info.permissionMode ?? DEFAULT_MODE[agent]
-  const modeLabel = features.modes.find((m) => m.value === modeValue)?.label ?? 'Ask'
+  const modeLabel = features.modes.find((m) => m.value === modeValue)?.label ?? (agent === 'vibe' ? 'Default' : 'Ask')
   const modeHelp: Record<string, string | undefined> = isClaude ? MODE_HELP : agent === 'codex' ? CODEX_MODE_HELP : Object.fromEntries(features.modes.map((m) => [m.value, m.description]))
   const canSend = !disabled && (text.trim().length > 0 || images.length > 0 || selections.length > 0)
   const bashMode = text.trimStart().startsWith('!')
@@ -462,7 +469,7 @@ export default function Composer(props: Props): React.ReactElement {
         onPaste={attachments.onPaste}
         className="block w-full resize-none bg-transparent border-0 outline-none px-3 pt-2.5 pb-1 text-base text-text placeholder:text-text-subtle leading-[1.5] min-h-[38px] max-h-60"
       />
-      <div className="flex items-center gap-0.5 px-1.5 pb-1.5">
+      <div className="@container flex items-center gap-0.5 px-1.5 pb-1.5">
         {bashMode && (
           <span className="px-1.5 text-xs text-accent" title={`Runs in the project's shell. ${features.label} gets the command and its output with your next message.`}>
             Shell command
@@ -476,7 +483,8 @@ export default function Composer(props: Props): React.ReactElement {
         ))}
         <ChipMenu
           label={modelLabel}
-          title="Model"
+          shortLabel={info.modelPicked ? undefined : defaultModel ?? 'Model'}
+          title={modelLabel.startsWith('Model') ? modelLabel : `Model: ${modelLabel}`}
           options={modelOptions}
           value={info.modelPicked ? currentModel?.value ?? info.model ?? '' : ''}
           onChange={(value) => onSetModel(value || undefined)}
@@ -492,7 +500,8 @@ export default function Composer(props: Props): React.ReactElement {
         )}
         <ChipMenu
           label={info.effort ? `${effortWord}: ${info.effort}` : defaultEffort ? `${effortWord}: Default (${defaultEffort})` : `${effortWord}: Default`}
-          title="Thinking effort"
+          shortLabel={info.effort ?? defaultEffort ?? effortWord}
+          title={`Thinking effort: ${info.effort ?? (defaultEffort ? `default (${defaultEffort})` : 'default')}`}
           options={[{ value: '', label: defaultEffort ? `Default (${defaultEffort})` : 'Default' }, ...effortLevels.map((level) => ({ value: level, label: level }))]}
           value={info.effort ?? ''}
           onChange={(value) => onSetEffort(value || undefined)}
@@ -504,7 +513,7 @@ export default function Composer(props: Props): React.ReactElement {
           type="button"
           title="Continue this task in a terminal"
           onClick={onOpenInTerminal}
-          className="w-6 h-6 inline-flex items-center justify-center rounded-md border-0 bg-transparent text-text-subtle cursor-pointer hover:bg-surface-3 hover:text-text"
+          className="shrink-0 w-6 h-6 inline-flex items-center justify-center rounded-md border-0 bg-transparent text-text-subtle cursor-pointer hover:bg-surface-3 hover:text-text"
         >
           <SquareTerminal size={14} />
         </button>
@@ -513,7 +522,7 @@ export default function Composer(props: Props): React.ReactElement {
             type="button"
             title="Stop (Esc)"
             onClick={onStop}
-            className="w-6 h-6 inline-flex items-center justify-center rounded-md border-0 bg-surface-3 text-text cursor-pointer hover:brightness-110"
+            className="shrink-0 w-6 h-6 inline-flex items-center justify-center rounded-md border-0 bg-surface-3 text-text cursor-pointer hover:brightness-110"
           >
             <Square size={10} fill="currentColor" />
           </button>
@@ -524,7 +533,7 @@ export default function Composer(props: Props): React.ReactElement {
             title={`While ${features.label} works, Enter ${modeHelpText(busyMode)}. ${modKey}↵ ${modeHelpText(otherMode)}. Click to make Enter ${otherMode}.`}
             aria-label={`Enter ${busyMode === 'queue' ? 'queues' : 'steers'}; switch to ${otherMode}`}
             onClick={() => pickBusyMode(otherMode)}
-            className="h-6 px-1.5 inline-flex items-center gap-1 rounded-md border-0 bg-transparent text-xs text-text-muted cursor-pointer hover:bg-surface-3 hover:text-text"
+            className="shrink-0 h-6 px-1.5 inline-flex items-center gap-1 rounded-md border-0 bg-transparent text-xs text-text-muted cursor-pointer hover:bg-surface-3 hover:text-text"
           >
             {busyMode === 'queue' ? <ListPlus size={12} /> : <Navigation size={11} />}
             {busyMode === 'queue' ? 'Queue' : 'Steer'}
@@ -535,7 +544,7 @@ export default function Composer(props: Props): React.ReactElement {
           title={busy && !bashMode ? `${busyMode === 'queue' ? 'Queue' : 'Steer'} (Enter) · ${otherMode === 'queue' ? 'Queue' : 'Steer'} (${modKey}↵)` : 'Send (Enter)'}
           disabled={!canSend}
           onClick={(e) => submit(e.metaKey || e.ctrlKey ? otherMode : busyMode)}
-          className="w-6 h-6 inline-flex items-center justify-center rounded-md border-0 bg-accent text-accent-ink cursor-pointer hover:brightness-105 disabled:opacity-35 disabled:cursor-default"
+          className="shrink-0 w-6 h-6 inline-flex items-center justify-center rounded-md border-0 bg-accent text-accent-ink cursor-pointer hover:brightness-105 disabled:opacity-35 disabled:cursor-default"
         >
           {busy && !bashMode && busyMode === 'queue' ? <ListPlus size={14} strokeWidth={2.5} /> : <ArrowUp size={14} strokeWidth={2.5} />}
         </button>

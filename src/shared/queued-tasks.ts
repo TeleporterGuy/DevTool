@@ -2,13 +2,15 @@
  * Queued tasks: a task started from the same-folder warning's Queue waits,
  * listed as snoozed, until no other agent works in the folder it would start in
  * (the project folder, or a stream worktree its tasks share). Then main sends it
- * its first prompt (`main/queued-task-runner.ts`). The rules live here so they
- * can be tested without main.
+ * its first prompt (`main/queued-task-runner.ts`). One that starts after other
+ * tasks (`Task.after`) waits for them to land first (`task-plan.ts`). The rules
+ * live here so they can be tested without main.
  */
 import type { Project, TabStatusValue, Task, TaskQueuedStart } from './types'
 import { isAgentTabType, isChatTabType } from './types'
-import { mapProjectTasks, taskDirectory, taskTabs } from './streams'
+import { mapProjectTasks, needsTaskWorktree, taskDirectory, taskTabs } from './streams'
 import { statusTabs } from './inbox-state'
+import { afterLine, afterReady } from './task-plan'
 
 export type QueueStatusOf = (tabId: string) => TabStatusValue | undefined
 
@@ -25,7 +27,8 @@ function working(task: Task, statusOf: QueueStatusOf): boolean {
 /**
  * The queued tasks of `project` to start now, oldest first: one per folder once
  * nothing else works there, and every one asked to start now. A task that last
- * failed to start waits for Start now.
+ * failed to start waits for Start now, one whose earlier tasks have not all
+ * landed for them, and one that gets a worktree of its own for no folder.
  */
 export function queuedTasksToStart(project: Project, statusOf: QueueStatusOf): Task[] {
   const tasks = project.streams.flatMap(stream => stream.tasks)
@@ -33,8 +36,14 @@ export function queuedTasksToStart(project: Project, statusOf: QueueStatusOf): T
     .sort((a, b) => (a.queued?.at ?? 0) - (b.queued?.at ?? 0))
   if (queued.length === 0) return []
   const busy = new Set(tasks.filter(task => !task.queued && working(task, statusOf)).map(task => taskDirectory(project, task)))
+  const own = new Set(project.streams.flatMap(stream => stream.tasks.filter(task => needsTaskWorktree(project, stream, task))))
   const out: Task[] = []
   for (const task of queued) {
+    if (!task.queued?.now && !afterReady(task)) continue
+    if (own.has(task)) {
+      if (task.queued?.now || !task.queued?.error) out.push(task)
+      continue
+    }
     const dir = taskDirectory(project, task)
     if (task.queued?.now) {
       out.push(task)
@@ -92,6 +101,9 @@ export function requeueFailed(project: Project, taskId: string, queued: TaskQueu
 }
 
 /** The queued tasks' line in the inbox: what they wait for. */
-export function queuedLine(queued: TaskQueuedStart): string {
-  return queued.error ? `Couldn’t start: ${queued.error}` : 'Queued · starts when the other agents here finish'
+export function queuedLine(task: Pick<Task, 'queued' | 'after'>): string {
+  if (task.queued?.error) return `Couldn’t start: ${task.queued.error}`
+  const after = afterLine(task)
+  if (!after) return 'Queued · starts when the other agents here finish'
+  return after.startsWith('after ') ? `Queued · starts ${after}` : `On hold · ${after}`
 }

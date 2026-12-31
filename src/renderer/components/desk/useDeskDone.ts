@@ -4,15 +4,18 @@ import { useApp } from '../../context/AppContext'
 import { useTabStatusStore } from '../../context/TabStatusContext'
 import { isChatTabType, isEphemeralProject } from '../../../shared/types'
 import type { Project, Task, TaskLandingResult } from '../../../shared/types'
-import { findStreamOfTask, findTaskInProject, taskTabs } from '../../../shared/streams'
+import { landingTargetName, findStreamOfTask, findTaskInProject, taskTabs } from '../../../shared/streams'
 import { tabIdsOfTask } from '../../hooks/appState/projectsData'
 import { canLandTask, getLandingOp, markTaskClosing, runLandingOp, setLandingNotice } from '../../taskLanding'
 import { landingResultNotice } from '../useTaskLandingActions'
+import { pushStreamWithToast } from '../../streamPush'
+import { showToast } from '../../toasts'
 import { isTaskWorking } from '../sidebar/closeRules'
 import { useAllAgentActivity } from '../../agentActivity'
 import type { AgentActivity } from '../../../shared/agent-activity'
 import { taskBackground, type TaskBackground } from './deskInbox'
 import { settleChildTasks } from '../sidebar/childTasksClose'
+import { expectStamp } from './whimsy'
 
 const STOP_WAIT_MS = 15_000
 /** After stopping background work: how long to let the agent settle before landing anyway. */
@@ -44,12 +47,14 @@ export async function stopBackground(background: TaskBackground): Promise<void> 
  * `fallback` handles what this doesn't: the last task of an ad-hoc project,
  * which takes the project's worktrees with it (`useCloseTask`).
  *
- * `how` is Done's ▾: `keep` closes without landing and keeps the branch,
+ * `how` is Done's ▾: `land-push` also pushes the stream once the task has
+ * landed (a landing that stops, or is handed to the agent, pushes nothing and
+ * says so), `keep` closes without landing and keeps the branch,
  * `discard` throws the worktree and branch away (the caller asked). Both stop
  * the agent the same way first. Done of any kind takes the task off Autopilot
  * first, so main doesn't land it a second time when the stopped turn ends.
  */
-export type DeskDoneHow = 'land' | 'keep' | 'discard'
+export type DeskDoneHow = 'land' | 'land-push' | 'keep' | 'discard'
 
 export function useDeskDone(fallback: (projectId: string, taskId: string) => Promise<void>): (projectId: string, taskId: string, how?: DeskDoneHow) => Promise<void> {
   const { projects, archiveTask, confirmDiscardDirty, endAutopilot } = useApp()
@@ -104,7 +109,8 @@ export function useDeskDone(fallback: (projectId: string, taskId: string) => Pro
     if (task.landing?.state === 'landing' || task.landing?.state === 'fixing' || getLandingOp(task.id)) return
     // Tasks it started that still work: stop them too, or let them run on.
     if (!await settleChildTasks(projects, projectId, taskId, (tabId) => tabStatusStore.getStatus(tabId))) return
-    const verb = how === 'land' ? 'land' : how === 'keep' ? 'close' : 'discard'
+    const lands = how === 'land' || how === 'land-push'
+    const verb = lands ? 'land' : how === 'keep' ? 'close' : 'discard'
     if (isTaskWorking(task, (tabId) => tabStatusStore.getStatus(tabId))) {
       const background = taskBackground(task, activitiesRef.current)
       if (background) {
@@ -128,7 +134,7 @@ export function useDeskDone(fallback: (projectId: string, taskId: string) => Pro
 
     const release = markTaskClosing(task.id)
     try {
-      if (how !== 'land') {
+      if (!lands) {
         const mode = how === 'keep' ? 'keep' : 'discard'
         const closed = await runLandingOp(task.id, mode, () => window.api.taskWorktreeClose(project.id, task.id, mode))
         if (closed.status === 'removed') return
@@ -143,8 +149,12 @@ export function useDeskDone(fallback: (projectId: string, taskId: string) => Pro
       if (result.status === 'conflict') {
         result = await runLandingOp(task.id, 'fix', () => window.api.taskLandingFix(project.id, task.id))
       }
+      if (how === 'land-push') {
+        if (result.status === 'landed' || result.status === 'nothing') void pushStreamWithToast(project.id, stream.id)
+        else showToast(`Not pushed: "${task.name}" hasn't landed yet`)
+      }
       if (result.status === 'landed' || result.status === 'nothing' || result.status === 'removed' || result.status === 'fixing') return
-      const notice = landingResultNotice(result, 'close', stream.name)
+      const notice = landingResultNotice(result, 'close', landingTargetName(task, stream.name))
       if (notice) setLandingNotice(task.id, notice)
     } finally {
       release()
@@ -154,9 +164,11 @@ export function useDeskDone(fallback: (projectId: string, taskId: string) => Pro
   return useCallback(async (projectId: string, taskId: string, how: DeskDoneHow = 'land') => {
     if (inFlight.has(taskId)) return
     inFlight.add(taskId)
+    const stamped = how === 'land' || how === 'land-push' ? expectStamp(taskId) : null
     try {
       await finish(projectId, taskId, how)
     } finally {
+      stamped?.()
       inFlight.delete(taskId)
     }
   }, [finish])

@@ -2,9 +2,11 @@ import React, { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, MoreHorizontal, Play } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { agentOfTab, AI_TAB_META, chatTabTypeFor, isChatTabType, pinnedItemKey } from '../../shared/types'
+import { openTaskTitles } from '../taskTitles'
 import type { PinnedItem, Project, Stream, Task } from '../../shared/types'
 import { ContextMenu, type ContextMenuItem } from './ui'
 import type { MenuAnchor } from '../hooks/useMenuPosition'
+import ProjectSwitcher from './ProjectSwitcher'
 import ProjectTileBadge from './ProjectTileBadge'
 import { isSnoozed, snoozePresets } from './inbox'
 import { taskAgentTab } from './taskHeaderState'
@@ -20,6 +22,8 @@ import { EntityMenuPopup, type EntityMenuTarget } from './menus/EntityMenus'
 import { SidebarStreamRunBadge, taskHeaderRunMenu, taskRunMenuEntry } from './StreamRunControls'
 import { useStreamRuns } from '../streamRuns'
 import { useMoveTask } from '../hooks/useTaskMenuActions'
+import { taskMoveTargets } from '../../shared/task-project-move'
+import { openEntityDialog } from '../entityActions'
 
 const iconBtnCls = 'bg-transparent border-0 cursor-pointer size-[26px] rounded-[7px] leading-none inline-flex items-center justify-center text-text-muted hover:text-text hover:bg-sel [-webkit-app-region:no-drag] transition-colors duration-(--motion-fast)'
 
@@ -36,10 +40,12 @@ function belowAnchor(e: React.MouseEvent): MenuAnchor {
  * left out when it is `main`). Right side: the caller's tools (new terminal /
  * browser, Files / Git / Notes, IDE) and the task menu, which also closes the
  * task. Status and lines changed stay off this bar: the sidebar row shows them. The project name opens the project's
- * Home; its chevron (or a right-click) opens the project menu, which for a task
- * in `main` also leads to main's stream menu. The stream name opens the stream
+ * Home; its chevron switches to another project, and its ⋯ (or a right-click)
+ * opens the project menu, which for a task in `main` also leads to main's stream
+ * menu. The stream name opens the stream
  * menu, and its app's ▶ badge shows beside it while the app runs or after it
- * failed. On a project's Home it is just the project, with its menu.
+ * failed. On a project's Home it is just the project, whose
+ * name switches projects too.
  */
 export default function TaskHeader({
   project,
@@ -59,7 +65,7 @@ export default function TaskHeader({
   trailing?: React.ReactNode
 }): React.ReactElement {
   const {
-    config, effectiveTheme, renameTask, convertClaudeTab, pinnedItems, togglePinnedItem,
+    projects, config, effectiveTheme, renameTask, convertClaudeTab, pinnedItems, togglePinnedItem,
     snoozeTask, unsnoozeTask, setSelectedTaskId
   } = useApp()
   const closeTaskFlow = useCloseTask()
@@ -74,6 +80,8 @@ export default function TaskHeader({
   const [menu, setMenu] = useState<(MenuAnchor & { page: 'main' | 'snooze' | 'move' }) | null>(null)
   const [entityMenu, setEntityMenu] = useState<EntityMenuTarget | null>(null)
   const closeEntityMenu = React.useCallback(() => setEntityMenu(null), [])
+  const [switcher, setSwitcher] = useState<MenuAnchor | null>(null)
+  const closeSwitcher = React.useCallback(() => setSwitcher(null), [])
   const moveTask = useMoveTask()
   const [renaming, setRenaming] = useState<string | null>(null)
   const renameRef = useRef<HTMLInputElement>(null)
@@ -159,11 +167,15 @@ export default function TaskHeader({
     const runEntry = taskRunMenuEntry(project, stream, task, streamRuns, { x: menu.x, y: menu.y })
     if (runEntry) items.push({ label: runEntry.label, hint: runEntry.hint, dividerBefore: items.length > 0, onSelect: runEntry.onSelect })
     items.push({ label: 'Rename', dividerBefore: items.length > 0, onSelect: () => setRenaming(task.name) })
+    if (agentTab) items.push({ label: 'New title…', onSelect: () => openTaskTitles({ x: menu.x, y: menu.y, projectId: project.id, taskId: task.id }) })
     const pin: PinnedItem = { type: 'task', projectId: project.id, streamId: stream?.id ?? '', taskId: task.id }
     const pinned = (pinnedItems ?? []).some(item => pinnedItemKey(item) === pinnedItemKey(pin))
     items.push({ label: pinned ? 'Unpin' : 'Pin', onSelect: () => togglePinnedItem(pin) })
     if (project.streams.length > 1 && !isEphemeralProject(project)) {
       items.push({ label: 'Move to stream…', onSelect: () => setMenu({ ...menu, page: 'move' }) })
+    }
+    if (taskMoveTargets(project, projects).length > 0) {
+      items.push({ label: 'Move to project…', onSelect: () => openEntityDialog({ kind: 'move-task', projectId: project.id, taskId: task.id }) })
     }
     if (isSnoozed(task, Date.now())) {
       items.push({ label: 'Wake now', dividerBefore: true, onSelect: () => unsnoozeTask(project.id, task.id) })
@@ -196,23 +208,50 @@ export default function TaskHeader({
               {project.name}
             </button>
           ) : (
-            <span
-              className="font-semibold text-text truncate shrink-0 max-w-[40%]"
+            <button
+              type="button"
+              className="flex items-center gap-1.5 min-w-0 max-w-[40%] h-[26px] px-1.5 -ml-1.5 rounded-md bg-transparent border-0 text-sm font-semibold text-text cursor-pointer hover:bg-sel transition-colors duration-(--motion-fast) [-webkit-app-region:no-drag]"
+              aria-haspopup="listbox"
+              aria-expanded={switcher !== null}
+              title="Switch project"
+              onClick={(e) => setSwitcher(belowAnchor(e))}
               onContextMenu={menusOn ? (e) => { e.preventDefault(); openProjectMenu({ x: e.clientX, y: e.clientY }) } : undefined}
-            >{project.name}</span>
+              data-testid="task-header-switch-project"
+            >
+              <span className="truncate">{project.name}</span>
+              <ChevronDown size={12} className="shrink-0 text-text-subtle" />
+            </button>
           )}
-          {menusOn && (
+          {task && (
             <button
               type="button"
               className={crumbMenuBtnCls}
-              aria-haspopup="menu"
-              aria-expanded={entityMenu?.kind === 'project'}
-              title={`${project.name} actions`}
-              onClick={(e) => openProjectMenu(belowAnchor(e))}
-              data-testid="task-header-project-menu"
+              aria-haspopup="listbox"
+              aria-expanded={switcher !== null}
+              aria-label="Switch project"
+              title="Switch project"
+              onClick={(e) => setSwitcher(belowAnchor(e))}
+              data-testid="task-header-switch-project"
             >
               <ChevronDown size={12} />
             </button>
+          )}
+          {menusOn && (
+            // In a narrow task header the task name wins; a right-click on the project's name still opens it.
+            <span className={task ? 'hidden @[560px]/hdr:contents' : 'contents'}>
+              <button
+                type="button"
+                className={crumbMenuBtnCls}
+                aria-haspopup="menu"
+                aria-expanded={entityMenu?.kind === 'project'}
+                aria-label={`${project.name} actions`}
+                title={`${project.name} actions`}
+                onClick={(e) => openProjectMenu(belowAnchor(e))}
+                data-testid="task-header-project-menu"
+              >
+                <MoreHorizontal size={13} />
+              </button>
+            </span>
           )}
           {task && stream?.isMain && (
             <SidebarStreamRunBadge projectId={project.id} streamId={stream.id} />
@@ -307,6 +346,7 @@ export default function TaskHeader({
         onClose={() => setRunMenu(null)}
       />
       <EntityMenuPopup menu={entityMenu} onClose={closeEntityMenu} />
+      <ProjectSwitcher anchor={switcher} currentId={project.id} onClose={closeSwitcher} />
       {closeTaskFlow.dialog}
     </>
   )

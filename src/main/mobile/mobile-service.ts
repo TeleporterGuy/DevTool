@@ -10,9 +10,10 @@ import {
   type MobilePendingRequest,
   type MobileState
 } from '../../shared/mobile'
-import type { GitDiffSummary, ProjectsData, TabStatusValue } from '../../shared/types'
+import type { GitDiffSummary, ProjectsData, TabStatusValue, TaskWorktreeState } from '../../shared/types'
+import { findTaskInProject } from '../../shared/streams'
 import type { PlanAccount } from '../../shared/plan-limits'
-import { buildInbox, inboxContentKey } from './inbox'
+import { buildInbox, inboxContentKey, isVisibleOnMobile } from './inbox'
 import type { MobileProjectSecrets, MobileSecretRequests } from './project-secrets'
 import { MOVE_FROZEN_REASON } from '../host-move/quiesce'
 import type { ChatBridge, ChatPhone } from './chat-bridge'
@@ -68,8 +69,18 @@ import {
   parseTabCloseParams,
   parsePinSetParams,
   type PinSetParams,
+  parseFolderUpdateParams,
+  type FolderUpdateParams,
+  type FolderUpdateResult,
+  type InboxFolder,
+  parseTaskTitlesParams,
+  type TaskTitlesParams,
+  type TaskTitlesResult,
+  parseTaskRenameParams,
+  type TaskRenameParams,
   parseTaskTriageParams,
   parseTaskDraftStartParams,
+  parseTaskWorktreeCancelParams,
   type TaskDraftStartParams,
   type TaskTriageParams,
   parseQueueUpdateParams,
@@ -285,6 +296,16 @@ export interface MobileServiceDeps {
   closeTab?(tabId: string): Promise<{ ok: true } | { ok: false; code: string; message: string }>
   /** `pin.set` (SPEC.md §8.10). Without it the op answers `unsupported`. */
   setPin?(params: PinSetParams): { ok: true } | { ok: false; code: string; message: string }
+  /** The Inbox's folders for the phone (SPEC.md §8.35) and `folder.update`. Without it the op answers `unsupported`. */
+  folders?: {
+    list(): InboxFolder[]
+    update(params: FolderUpdateParams): { ok: true; result: FolderUpdateResult } | { ok: false; code: string; message: string }
+  }
+  /** `task.titles` and `task.rename` (SPEC.md §8.36). Without it the ops answer `unsupported`. */
+  taskTitles?: {
+    choices(params: TaskTitlesParams): Promise<{ ok: true; result: TaskTitlesResult } | { ok: false; code: string; message: string }>
+    rename(params: TaskRenameParams): { ok: true } | { ok: false; code: string; message: string }
+  }
   /** `task.triage` (SPEC.md §8.11). Without it the op answers `unsupported`. */
   triageTask?(params: TaskTriageParams): { ok: true } | { ok: false; code: string; message: string }
   /** `stream.new` (SPEC.md §8.12). Without it the op answers `unsupported`. */
@@ -302,6 +323,8 @@ export interface MobileServiceDeps {
   planLimits?: { peek(): PlanAccount[]; subscribe(listener: () => void): () => void }
   /** The agents `task.new` can start (§4.4 `agents`, `task.agent`); a change sends a fresh inbox. */
   agents?: { peek(): InboxAgent[]; subscribe(listener: () => void): () => void }
+  /** Tasks' worktrees being made (§8.37) and `task.worktree.cancel`; a change sends a fresh inbox. */
+  taskWorktrees?: { stateOf(taskId: string): TaskWorktreeState | undefined; cancel(taskId: string): boolean; subscribe(listener: () => void): () => void }
   /** Tasks' lines added and removed (§4.4 `diff`); a change sends a fresh inbox. */
   taskDiffs?: { peek(): ReadonlyMap<string, GitDiffSummary>; subscribe(listener: () => void): () => void }
   /** Streams' app runs (§8.19): the inbox's `run` fields, `stream.run` and `stream.logs`. A change sends a fresh inbox. */
@@ -465,6 +488,7 @@ export class MobileService {
       ...(this.deps.missingFolders ? [this.deps.missingFolders.subscribe(() => this.scheduleInbox())] : []),
       ...(this.deps.streamRuns ? [this.deps.streamRuns.subscribe(() => this.scheduleInbox())] : []),
       ...(this.deps.taskDiffs ? [this.deps.taskDiffs.subscribe(() => this.scheduleInbox())] : []),
+      ...(this.deps.taskWorktrees ? [this.deps.taskWorktrees.subscribe(() => this.scheduleInbox())] : []),
       ...(this.deps.planLimits ? [this.deps.planLimits.subscribe(() => this.scheduleInbox())] : []),
       ...(this.deps.agents ? [this.deps.agents.subscribe(() => this.scheduleInbox())] : []),
       ...(this.deps.projectMoves ? [this.deps.projectMoves.subscribe(() => this.scheduleInbox())] : []),
@@ -1076,6 +1100,15 @@ export class MobileService {
       })
       return
     }
+    if (message.op === AppOp.TaskWorktreeCancel && this.deps.taskWorktrees) {
+      const worktrees = this.deps.taskWorktrees
+      this.answerLater(session, id, message.op, () => parseTaskWorktreeCancelParams(message.params), async ({ taskId }) => {
+        const visible = this.deps.projects.peek().projects.some(p => isVisibleOnMobile(p) && findTaskInProject(p, taskId))
+        if (!visible || !worktrees.cancel(taskId)) return { ok: false, code: AppErrorCode.NotFound, message: 'This task\'s worktree isn\'t being made any more.' }
+        return { ok: true, result: {}, log: `task=${taskId}` }
+      })
+      return
+    }
     if (message.op === AppOp.ChatFork && this.deps.forkChat) {
       const forkChat = this.deps.forkChat
       this.answerLater(session, id, message.op, () => parseChatForkParams(message.params), async (params) => {
@@ -1254,6 +1287,32 @@ export class MobileService {
         : { t: 'res', id, ok: false, error: { code: outcome.code, message: outcome.message } })
       return
     }
+    if (message.op === AppOp.FolderUpdate && this.deps.folders) {
+      const folders = this.deps.folders
+      this.answerLater(session, id, message.op, () => parseFolderUpdateParams(message.params), async (params) => {
+        const outcome = folders.update(params)
+        return outcome.ok ? { ok: true, result: outcome.result, log: `action=${params.action} folder=${outcome.result.folderId ?? 'none'}` } : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.TaskTitles && this.deps.taskTitles) {
+      const taskTitles = this.deps.taskTitles
+      this.answerLater(session, id, message.op, () => parseTaskTitlesParams(message.params), async (params) => {
+        const outcome = await taskTitles.choices(params)
+        return outcome.ok ? { ok: true, result: outcome.result, log: `task=${params.taskId} titles=${outcome.result.titles.length}` } : outcome
+      })
+      return
+    }
+    if (message.op === AppOp.TaskRename && this.deps.taskTitles) {
+      const taskTitles = this.deps.taskTitles
+      this.answerLater(session, id, message.op, () => parseTaskRenameParams(message.params), async (params) => {
+        const moving = this.movingRefusal(this.projectOfTask(params.taskId))
+        if (moving) return moving
+        const outcome = taskTitles.rename(params)
+        return outcome.ok ? { ok: true, result: {}, log: `task=${params.taskId}` } : outcome
+      })
+      return
+    }
     if (message.op === AppOp.TaskTriage && this.deps.triageTask) {
       let params: TaskTriageParams
       try {
@@ -1379,7 +1438,9 @@ export class MobileService {
       this.deps.planLimits?.peek(),
       this.deps.projectMoves ? { moving: this.deps.projectMoves.moving(), list: this.deps.projectMoves.list() } : undefined,
       this.deps.secretRequests?.list(),
-      this.deps.agents?.peek()
+      this.deps.agents?.peek(),
+      this.deps.folders?.list(),
+      (taskId) => this.deps.taskWorktrees?.stateOf(taskId)
     )
   }
 

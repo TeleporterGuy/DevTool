@@ -31,6 +31,7 @@ let pinnedItems: ProjectsData['pinnedItems']
 let projectsFixture: () => Project[]
 
 beforeEach(() => {
+  Element.prototype.scrollIntoView = vi.fn()
   saved = []
   pinnedItems = []
   projectsFixture = buildProjects
@@ -482,5 +483,68 @@ describe('Streams from the column and their menus', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Pin task' }))
     await waitFor(() => expect(saved[saved.length - 1]?.pinnedItems).toEqual([{ type: 'task', projectId: 'p1', streamId: mainStreamId('p1'), taskId: 'quiet' }]))
     expect(await within(await row('Quiet task')).findByLabelText('pinned')).toBeTruthy()
+  })
+})
+
+describe('Sidebar › folders and titles', () => {
+  const agentTask = (id: string, name: string): Task => ({
+    id, name, mainTabId: `${id}-tab`,
+    panes: [{ id: `${id}-pane`, tabs: [{ id: `${id}-tab`, type: 'codex-chat', title: 'Codex' }], activeTabId: `${id}-tab` }] as unknown as Task['panes']
+  })
+  beforeEach(() => {
+    projectsFixture = () => [
+      fixtureProject({ id: 'p1', name: 'Alpha', directory: '/tmp/a', tasks: [agentTask('t1', 'First'), agentTask('t2', 'Second')] }),
+      fixtureProject({ id: 'p2', name: 'Beta', directory: '/tmp/b', tasks: [agentTask('t3', 'Third')] })
+    ]
+  })
+  const start = async (): Promise<void> => {
+    render(<AppProvider><TabStatusProvider><Sidebar /></TabStatusProvider></AppProvider>)
+    await screen.findByText('First')
+  }
+  const rowOf = (name: string): HTMLElement => screen.getByText(name).closest<HTMLElement>('[data-testid="desk-row"]')!
+  const last = (): ProjectsData => saved[saved.length - 1]
+
+  it('names a new folder in place, and leaves filing to dragging', async () => {
+    await start()
+    fireEvent.contextMenu(rowOf('First'))
+    await screen.findByRole('button', { name: 'Pin task' })
+    expect(screen.queryByText('Move to folder')).toBeNull()
+    fireEvent.click(screen.getByTestId('desk-new-folder'))
+    const field = await screen.findByLabelText('Folder name')
+    fireEvent.change(field, { target: { value: 'Release' } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+    await waitFor(() => expect(last()?.taskFolders).toMatchObject([{ name: 'Release', taskIds: [] }]))
+  })
+
+  it('drags tasks of two projects into a folder and back out, and folds it', async () => {
+    await start()
+    fireEvent.click(screen.getByTestId('desk-new-folder'))
+    fireEvent.keyDown(await screen.findByLabelText('Folder name'), { key: 'Enter' })
+    const dataTransfer = { setData: () => {}, effectAllowed: '', dropEffect: '' }
+    const drag = async (name: string, to: () => HTMLElement): Promise<void> => {
+      fireEvent.dragStart(rowOf(name), { dataTransfer })
+      await waitFor(() => expect(rowOf(name).className).toContain('opacity-40'))
+      fireEvent.dragOver(to(), { dataTransfer })
+      fireEvent.drop(to(), { dataTransfer })
+    }
+    await drag('First', () => screen.getByTestId('desk-folder'))
+    await drag('Third', () => screen.getByTestId('desk-folder'))
+    await waitFor(() => expect(last().taskFolders?.[0].taskIds).toEqual(['t1', 't3']))
+    await drag('First', () => screen.getByTestId('desk-list'))
+    await waitFor(() => expect(last().taskFolders?.[0].taskIds).toEqual(['t3']))
+    fireEvent.click(screen.getByTestId('desk-folder'))
+    await waitFor(() => expect(screen.queryByText('Third')).toBeNull())
+    expect(screen.getByText('First')).toBeTruthy()
+  })
+
+  it('shows the agent, and renames to a picked title', async () => {
+    ;(window as any).api.taskTitleChoices = vi.fn().mockResolvedValue({ ok: true, titles: ['Better', 'Other', 'Third one'] })
+    await start()
+    expect(within(rowOf('First')).getByLabelText('Codex')).toBeTruthy()
+    fireEvent.contextMenu(rowOf('First'))
+    fireEvent.click(await screen.findByText('New title…'))
+    fireEvent.click(await screen.findByText('Better'))
+    await waitFor(() => expect(projectTasks(last().projects[0])[0].name).toBe('Better'))
+    expect(window.api.taskTitleChoices).toHaveBeenCalledWith('p1', 't1')
   })
 })

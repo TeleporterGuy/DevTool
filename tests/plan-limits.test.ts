@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { PlanLimits } from '../src/main/plan-limits'
-import { accountLabel, busiestAccount, currentWindow, mergePlanAccounts, planAccountKey, planAccountsOf, type PlanAccount } from '../src/shared/plan-limits'
+import { accountLabel, busiestAccount, leadWindow, currentWindow, mergePlanAccounts, planAccountKey, planAccountsOf, type PlanAccount } from '../src/shared/plan-limits'
 import { emptyChatState, reduceChat, type ChatEvent, type ChatState } from '../src/shared/claude-chat'
 
 function tracker(now = 1000, ssh: Record<string, string> = {}): PlanLimits {
@@ -198,6 +198,25 @@ describe('Antigravity desktop quota', () => {
       expect(planAccountsOf(limits.accounts(), agent)).toHaveLength(2)
     }
   })
+})
+
+it('takes Vibe\'s month from a chat or a probe on this desktop, and forgets it when Vibe is off', () => {
+  const limits = tracker()
+  const month = { utilization: 12, resetsAt: '2999-01-13T00:00:00Z' }
+  limits.report('vibe', { email: 'me@example.com', plan: 'Free' }, { month })
+  expect(limits.accounts()).toMatchObject([{ agent: 'vibe', email: 'me@example.com', plan: 'Free', month, hosts: ['This Mac'] }])
+  expect(limits.lastRead('vibe')).toBeGreaterThan(0)
+  limits.report('vibe', { email: 'me@example.com' }, { month }, 'SSH')
+  expect(limits.accounts()[0].hosts).toEqual(['This Mac'])
+  limits.clearLogin('vibe')
+  expect(limits.accounts()).toEqual([])
+})
+
+it('leads with the fuller of Vibe\'s week and month', () => {
+  const account = (week: number | undefined, month: number) => ({ agent: 'vibe' as const, email: 'a', readAt: 0, hosts: [], ...(week === undefined ? {} : { sevenDay: { utilization: week } }), month: { utilization: month } })
+  expect(leadWindow(account(80, 20), 0)?.utilization).toBe(80)
+  expect(leadWindow(account(10, 95), 0)?.utilization).toBe(95)
+  expect(leadWindow(account(undefined, 5), 0)?.utilization).toBe(5)
 })
 
 it('rejects Antigravity from SSH hosts and servers and hides stale usage on a login-only switch', () => {

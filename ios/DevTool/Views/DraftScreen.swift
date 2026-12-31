@@ -62,7 +62,7 @@ struct DraftScreen: View {
                     .tint(.primary)
                 }
             }
-            if let error {
+            if let error = error ?? worktreeError {
                 Section {
                     Text(error)
                         .foregroundStyle(.red)
@@ -99,6 +99,12 @@ struct DraftScreen: View {
         .onChange(of: draft.prompt) { old, new in
             if text == old { text = new }
         }
+    }
+
+    /// Why the last start came back as a draft (§8.37).
+    private var worktreeError: String? {
+        guard !starting, let worktree = task.worktree, worktree.state == .failed else { return nil }
+        return "Couldn’t create the task’s worktree: \(worktree.error ?? "git gave no reason")"
     }
 
     private func start(_ prompt: String) {

@@ -23,6 +23,7 @@ export function conversationSegments(items: ChatItem[], busy: boolean, backgroun
     }
     const { turn } = block
     if (turn.user) segments.push(...itemSegments(turn.user, markdown))
+    if (turn.event) segments.push(...itemSegments(turn.event, markdown))
     if (turn.live) {
       for (const item of turn.work) segments.push(...itemSegments(item, markdown, `card:${block.key}`))
     } else if (turn.work.length > 0) {

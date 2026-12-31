@@ -3,7 +3,7 @@ import { describeActivity, isShellTask } from '../shared/agent-activity'
 import type { ArchivedTask, ProjectArchive } from '../shared/archive'
 import { autopilotActive, autopilotBusy, autopilotLine, autopilotNeedsYou, autopilotTab } from '../shared/autopilot'
 import { landingNeedsYou, statusTabs, taskStatus } from '../shared/inbox-state'
-import { mapTaskInProject, streamWorktreeSupported, taskDirectory, taskTabs } from '../shared/streams'
+import { parentWorkspace, mapTaskInProject, streamWorktreeSupported, taskDirectory, taskTabs } from '../shared/streams'
 import { AI_TAB_META, AI_TAB_TYPES, isShellCommandProject, type AiTabType, type RunCommand, type Project, type ProjectsData, type Schedule, type ScheduleUnit, type Stream, type Tab, type TabStatusValue, type Task, type LoopEvidence, type LoopShot } from '../shared/types'
 import {
   applyScheduleOp,
@@ -20,6 +20,8 @@ import { hasMcpTools } from './agent-context'
 import { resolveModel, type AgentModel } from './agent-models'
 import { DEFAULT_SECRET_FILE, SECRET_REASON_MAX, isDotenvFile, safeSecretFile, validSecretName } from '../shared/secrets'
 import type { SecretOutcome } from './secrets/secret-requests'
+import { afterBroken, afterLine } from '../shared/task-plan'
+import { isReviewer, normalizeReview, REVIEW_DEFAULT_ROUNDS, REVIEW_MAX_ROUNDS, reviewersText, reviewOf, type ReviewSettings } from '../shared/review'
 import { childProgress, childProgressLine, delegationTree, waitingOnChildren } from '../shared/delegation'
 import { parseMetrics, parseShotArgs, validScore, withEvidence } from '../shared/loop'
 import { newRunCommandId, projectRunCommands, streamOwnRunCommands, streamRunCommands, withProjectRunCommands, withStreamRunCommands } from '../shared/stream-run'
@@ -50,7 +52,7 @@ export interface DevtoolMcpEndpoint {
  * messaging one go through the tab's own permission mode (in auto mode Claude's
  * classifier decides, so an Autopilot run isn't stopped by them).
  */
-export const MCP_ALLOWED_TOOLS = ['list_tasks', 'get_task', 'wait_for_tasks', 'request_secret', 'list_schedules', 'nothing_new', 'submit_score', 'loop_evidence', 'list_commands', 'create_artifact'] as const
+export const MCP_ALLOWED_TOOLS = ['list_tasks', 'get_task', 'wait_for_tasks', 'request_secret', 'list_schedules', 'nothing_new', 'mark_done', 'submit_score', 'loop_evidence', 'list_commands', 'create_artifact'] as const
 export const MCP_ALLOW_RULES = MCP_ALLOWED_TOOLS.map(tool => `mcp__${MCP_SERVER_NAME}__${tool}`)
 
 /** The server as Claude's MCP config (`--mcp-config`, the Agent SDK's `mcpServers`) names it. */
@@ -87,6 +89,8 @@ const DEFAULT_PROTOCOL = '2025-06-18'
 /** How much of a task's last reply a tool result carries; the end is kept (the summary is there). */
 export const REPLY_LIMIT = 8000
 export const PROMPT_LIMIT = 100_000
+/** `mark_done`'s line, cut to what an Inbox row shows. */
+export const FINISHED_SUMMARY_LIMIT = 200
 export const WAIT_DEFAULT_S = 600
 export const WAIT_MAX_S = 3600
 /** A task that has shown no activity yet, this soon after it was made, is still starting. */
@@ -102,7 +106,10 @@ export interface StartTaskInput {
   /** The model it starts on; unset keeps the agent's default. */
   model?: string
   autopilot: boolean
-  review: boolean
+  /** Who reviews it before it lands; absent: the project's reviewers. */
+  review?: ReviewSettings
+  /** Task ids it starts after (`Task.after`). */
+  after?: string[]
   /** The tab asking: the new task gets no looser a permission mode than it has. */
   callerTabId: string
   /** The task asking; the new task names it as where it came from. */
@@ -194,12 +201,7 @@ export interface RequestSecretInput {
   file: string
 }
 
-/**
- * The permission mode a task an agent starts runs in: the caller's, never
- * looser. Auto and bypass give auto (no task is started bypassing); plan mode
- * would leave it unable to work, so it asks instead; a mode main can't see (a
- * terminal tab's) asks too.
- */
+/** Claude mode for scheduled runs and loop judges, which never inherit bypass or plan. */
 export function delegatedMode(callerMode: string | null): string {
   switch (callerMode) {
     case 'auto':
@@ -213,45 +215,63 @@ export function delegatedMode(callerMode: string | null): string {
   }
 }
 
-/**
- * The caller's rights in Claude's terms, read from its own agent's mode: a
- * Claude chat's through `delegatedMode`; a Codex chat's presets by what they
- * let it do without asking (full access acts freely; auto and ask edit the
- * folder; read-only edits nothing); a Gemini chat's likewise (YOLO and Auto act
- * on their own, Auto edit edits); anything else (a terminal tab, whose mode
- * main can't see) asks.
- */
-export function callerClaudeMode(callerTabType: string | undefined, callerMode: string | null): string {
-  if (callerTabType === 'claude-chat') return delegatedMode(callerMode)
-  if (callerTabType === 'codex-chat') {
-    if (callerMode === 'full-access') return 'auto'
-    if (callerMode === 'auto' || callerMode === 'ask' || callerMode === 'ask-review') return 'acceptEdits'
+// Each row gives the equivalent child mode for each agent with a permission picker.
+// Codex Ask already permits workspace edits. Only Codex can send extra requests
+// to its reviewer, so other agents ask the user beyond their edit permissions.
+const ask = { claude: 'default', codex: 'read-only', gemini: 'default', vibe: 'ask' }
+const edit = { claude: 'acceptEdits', codex: 'ask', gemini: 'autoEdit', vibe: 'accept-edits' }
+// Vibe has no plan mode: it asks before any edit.
+const plan = { claude: 'plan', codex: 'read-only', gemini: 'plan', vibe: 'ask' }
+const auto = { claude: 'auto', codex: 'auto', gemini: 'auto', vibe: 'smart-approve' }
+const unrestricted = { claude: 'bypassPermissions', codex: 'full-access', gemini: 'yolo', vibe: 'auto-approve' }
+
+function callerPermissions(tabType: string | undefined, mode: string | null) {
+  switch (tabType) {
+    case 'claude-chat':
+      if (mode === 'bypassPermissions') return unrestricted
+      if (mode === 'auto') return auto
+      if (mode === 'plan') return plan
+      if (mode === 'acceptEdits') return edit
+      if (mode === 'dontAsk') return { ...ask, claude: mode }
+      break
+    case 'codex-chat':
+      if (mode === 'full-access') return unrestricted
+      if (mode === 'auto') return auto
+      if (mode === 'ask-review') return { ...edit, codex: mode }
+      if (mode === 'ask') return edit
+      break
+    case 'gemini-chat':
+      if (mode === 'yolo') return unrestricted
+      if (mode === 'auto') return auto
+      if (mode === 'plan') return plan
+      if (mode === 'autoEdit') return edit
+      break
+    case 'vibe-chat':
+      if (mode === 'auto-approve') return unrestricted
+      if (mode === 'smart-approve') return auto
+      if (mode === 'accept-edits') return edit
+      break
   }
-  if (callerTabType === 'gemini-chat') {
-    if (callerMode === 'yolo' || callerMode === 'auto') return 'auto'
-    if (callerMode === 'autoEdit') return 'acceptEdits'
-  }
-  return 'default'
+  // Includes terminal tabs, where DevTool cannot see the caller's mode.
+  return ask
 }
 
-/** A caller that already acts with no permission checks at all, so starting Pi (which has none) gives it nothing new. */
-export function unrestrictedCaller(callerTabType: string | undefined, callerMode: string | null): boolean {
-  return (callerTabType === 'claude-chat' && callerMode === 'bypassPermissions')
-    || (callerTabType === 'codex-chat' && callerMode === 'full-access')
-    || (callerTabType === 'gemini-chat' && callerMode === 'yolo')
+/** Pi has no permission checks. Only an unrestricted caller can start it. */
+export function delegatedPermissions(tabType: string | undefined, mode: string | null, agent: AiTabType) {
+  const permissions = callerPermissions(tabType, mode)
+  if (agent === 'pi' && permissions !== unrestricted) return null
+  return {
+    mode: agent === 'pi' ? undefined : permissions[agent],
+    allowsAutopilot: permissions === auto || permissions === unrestricted
+  }
 }
 
-/**
- * The started agent's mode, from the caller's rights in Claude's terms
- * (`callerClaudeMode`): Claude's as is; Codex's strictest preset that still
- * allows as much (auto works without asking, acceptEdits edits the folder and
- * asks for the rest, anything else reads only); Gemini's Auto, Auto edit or Ask
- * (Auto is Antigravity's; Gemini CLI asks instead); nothing for Pi, which has no modes.
- */
+/** External MCP uses the desktop's configured Claude permission ceiling. */
 export function agentModeFor(agent: AiTabType, claudeMode: string): string | undefined {
   if (agent === 'claude') return claudeMode
   if (agent === 'codex') return claudeMode === 'auto' ? 'auto' : claudeMode === 'acceptEdits' ? 'ask' : 'read-only'
   if (agent === 'gemini') return claudeMode === 'auto' ? 'auto' : claudeMode === 'acceptEdits' ? 'autoEdit' : 'default'
+  if (agent === 'vibe') return claudeMode === 'auto' ? 'smart-approve' : claudeMode === 'acceptEdits' ? 'accept-edits' : 'ask'
   return undefined
 }
 
@@ -346,7 +366,10 @@ export function settled(state: McpTaskState): boolean {
 export function liveTaskState(task: Task, deps: Pick<DevtoolMcpDeps, 'statusOf' | 'activityOf'>, now: number, waitingOn = 0): { state: McpTaskState; detail?: string } {
   if (task.draft) return { state: 'draft', detail: 'A draft: it waits for the user to review its prompt and start it' }
   if (task.queued) {
-    return { state: 'queued', detail: task.queued.error ? `Its start failed: ${task.queued.error}` : 'Waits until no other agent works in its folder' }
+    const line = afterLine(task)
+    // What it waits for will never land by itself: waiting on it would never end.
+    if (!task.queued.error && afterBroken(task).length > 0) return { state: 'needs_you', detail: `It can't start: ${line}. The user can start it anyway or cancel it` }
+    return { state: 'queued', detail: task.queued.error ? `Its start failed: ${task.queued.error}` : line ? `Starts ${line}, once that has landed` : 'Waits until no other agent works in its folder' }
   }
   const tabs = statusTabs(task)
   const statuses: Record<string, TabStatusValue> = {}
@@ -356,7 +379,7 @@ export function liveTaskState(task: Task, deps: Pick<DevtoolMcpDeps, 'statusOf' 
   const activity = activityTab ? deps.activityOf(activityTab.id) : null
   const said = describeActivity(activity ?? undefined, status)
 
-  if (landingNeedsYou(task)) return { state: 'needs_you', detail: `Its landing stopped (${task.landing?.state})` }
+  if (landingNeedsYou(task)) return { state: 'needs_you', detail: `Its ${task.landing?.intent === 'update' ? 'update' : 'landing'} stopped (${task.landing?.state})` }
   if (status === 'attention') return { state: 'needs_you', detail: said ?? 'Its agent waits on an answer' }
   if (status === 'working') return { state: 'working', ...(autopilotLine(task.autopilot) ?? said ? { detail: autopilotLine(task.autopilot) ?? said } : {}) }
   if (waitingOn > 0) return { state: 'working', detail: `Waiting for ${waitingOn} ${waitingOn === 1 ? 'task' : 'tasks'} it started` }
@@ -380,9 +403,9 @@ function shellLine(activities: ReadonlyArray<AgentActivity | null>): string | nu
 }
 
 function closedDetail(entry: ArchivedTask): string {
-  if (entry.task.autopilot?.phase === 'landing') return `Autopilot landed its work into ${entry.streamName || 'its stream'} and closed it`
+  if (entry.task.autopilot?.phase === 'landing') return `Autopilot landed its work into ${entry.task.delegatedFrom?.parentBranch || entry.streamName || 'its stream'} and closed it`
   if (entry.task.landing) return `Closed (landing ${entry.task.landing.state})`
-  return `Closed${entry.task.workspace ? ', its branch landed into ' + (entry.streamName || 'its stream') : ''}`
+  return `Closed${entry.task.workspace ? ', its branch landed into ' + (entry.task.delegatedFrom?.parentBranch || entry.streamName || 'its stream') : ''}`
 }
 
 export interface TaskSummary {
@@ -522,7 +545,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'create_artifact',
     title: 'Preview an artifact',
-    description: 'Open an interactive design beside the chat. Supply a self-contained HTML page with inline CSS and JS (no network), or a running project URL on localhost with a port. Reuse the title to update a page. For explicit choice buttons use window.devtool.select("Design A", "Layout") on click. Each group adds one removable composer chip. Never send automatically.',
+    description: 'Open an interactive design over the chat, which folds to a small prompt; the user can also put it beside the chat. Expect a page about 900px wide (500px beside the chat): lay it out responsively, with alternatives side by side when they fit. Supply a self-contained HTML page with inline CSS and JS (no network), or a running project URL on localhost with a port. Reuse the title to update a page. For explicit choice buttons use window.devtool.select("Design A", "Layout") on click. Each group adds one removable composer chip. Never send automatically.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -545,23 +568,27 @@ export const TOOLS: ToolDef[] = [
     name: 'start_task',
     title: 'Start a DevTool task',
     description:
-      'Start a new DevTool task in your project: a fresh agent (Claude by default, or Codex or Pi) working on `prompt` by itself, in the user\'s DevTool, alongside you. Use it to hand off a self-contained piece of work (a feature, a fix, an investigation) instead of doing it yourself, or to work on several things in parallel. ' +
+      'Start a new DevTool task in your project: a fresh agent (Claude by default, or Codex, Pi, Antigravity or Vibe) working on `prompt` by itself, in the user\'s DevTool, alongside you. Use it to hand off a self-contained piece of work (a feature, a fix, an investigation) instead of doing it yourself, or to work on several things in parallel. ' +
       'The new agent sees nothing of this conversation: write the prompt as a complete brief (goal, where to look, what done means). ' +
-      'It starts in your permission mode, or a stricter one. By default it runs on Autopilot when your mode allows (auto or bypass): it works without asking, and when it finishes DevTool checks files changed and lands its work into its stream as one commit, then closes the task (state `done`). ' +
+      'It inherits your permission mode, mapped to the closest equivalent for a different agent. Same-stream subtasks branch from your last commit when you have a task worktree. Autopilot (default in auto or bypass mode) lands them into your branch and closes them. Without a parent branch, delegated runs stay open for review. ' +
       'It gets a git worktree of its own when the stream or project allows; if it would share a folder with an agent already working there, it gets its own worktree or waits its turn (state `queued`). ' +
-      'Pi asks no permissions, so only an agent that runs with none either (Claude bypassing permissions, Codex full access) can start one. ' +
+      'Pi asks no permissions, so only an agent that runs with none either (Claude bypassing permissions, Codex full access, Antigravity YOLO, Vibe auto-approve) can start one. ' +
       'When it finishes (lands, goes idle, stops on a question, or fails) DevTool sends you a short message saying so, which starts your next turn: you can end your turn instead of waiting. wait_for_tasks and get_task still work. ' +
       'The user sees it under your task. Returns its taskId. Each task costs the user agent usage, so start one only for work worth a separate agent. ' +
+      'To run tasks one after another, start them all at once and give each the ones before it in `after`: it stays `queued` until they have landed, then starts from their work. Use that for steps that build on each other, and leave independent work parallel. They must land where it does: tasks you started yourself, in the same stream. A step that stops (findings nobody fixed, a conflict, a question) holds those after it until the user steps in. ' +
+      'Before it lands, Autopilot has another agent review the diff: findings go back to the task\'s agent to fix and the review runs again. The project says who reviews; name `reviewers` only when the user asks for it. ' +
       'With `draft: true` nothing starts: the task is proposed as a draft (state `draft`), its prompt written but not sent, and waits in the user\'s Inbox until they review it, edit it if they like, and start it themselves. Use drafts for follow-up work your task turned up (next steps, related fixes, ideas worth doing later) that the user should look at before it runs, rather than for work you split off to do in parallel and wait on. A draft is the user\'s: you are not told when it finishes, and wait_for_tasks returns at once for it.',
     inputSchema: {
       type: 'object',
       properties: {
-        prompt: { type: 'string', description: 'The new agent\'s first message: a complete, self-contained brief.' },
+        prompt: { type: 'string', description: 'The new agent\'s first message: a complete, self-contained brief. Use a short title on the first line, which becomes the task name.' },
         streamId: { type: 'string', description: 'A stream from list_tasks. Default: your stream.' },
-        agent: { type: 'string', enum: [...AI_TAB_TYPES], description: 'The agent that does the task. Default `claude`. `codex`, `pi` and `gemini` (Antigravity) need turning on in DevTool\'s Settings.' },
-        model: { type: 'string', description: 'The model it starts on, as that agent names it (Claude: an alias like `opus` or `sonnet`, or a full model id; Codex: a model id from its list, e.g. `gpt-6-luna`, or a short name like `luna` that DevTool turns into the best fitting id, and an unknown name is refused with the list; Pi: `provider/model` from its config; Antigravity: a model id from its list, e.g. `gemini-4-neon-high`). Default: the agent\'s own default.' },
+        agent: { type: 'string', enum: [...AI_TAB_TYPES], description: 'The agent that does the task. Default `claude`. `codex`, `pi`, `gemini` (Antigravity) and `vibe` (Mistral Vibe) need turning on in DevTool\'s Settings.' },
+        model: { type: 'string', description: 'The model it starts on, as that agent names it (Claude: an alias like `opus` or `sonnet`, or a full model id; Codex: a model id from its list, e.g. `gpt-6-luna`, or a short name like `luna` that DevTool turns into the best fitting id, and an unknown name is refused with the list; Pi: `provider/model` from its config; Antigravity: a model id from its list, e.g. `gemini-4-neon-high`; Vibe: a model alias from its list). Default: the agent\'s own default.' },
         autopilot: { type: 'boolean', description: 'Default true. False leaves the finished task open for the user (state `idle`) instead of landing it.' },
-        codexReview: { type: 'boolean', description: 'Autopilot only, default false: a Codex review of its diff before landing, its findings sent back to the agent once.' },
+        after: { type: 'array', items: { type: 'string' }, description: 'Task ids (from start_task or list_tasks) it starts after: it waits until every one has landed. Default: it starts now.' },
+        reviewers: { type: 'array', items: { type: 'string', enum: ['codex', 'claude', 'antigravity', 'vibe', 'pi', 'user'] }, description: 'Autopilot only: who reviews its diff before it lands, in order. `user` leaves it open for the user to review and land. An empty list lands it unreviewed. Default: the project\'s setting, else an agent that didn\'t write the code.' },
+        reviewRounds: { type: 'integer', minimum: 1, maximum: REVIEW_MAX_ROUNDS, description: `Reviews it gets, with \`reviewers\`, before it is handed to the user with findings left. Default ${REVIEW_DEFAULT_ROUNDS}.` },
         draft: { type: 'boolean', description: 'Default false. True proposes the task as a draft the user reviews and starts, instead of starting it now.' }
       },
       required: ['prompt'],
@@ -732,7 +759,7 @@ export const TOOLS: ToolDef[] = [
     name: 'land_task',
     title: 'Land this DevTool task',
     description:
-      'Land your own task into its stream when the user asks to merge or land it: DevTool commits anything uncommitted, squashes your branch into one commit, rebases it onto the stream and fast-forwards the stream. ' +
+      'Land this subtask into its parent task when asked. DevTool squashes the work into one commit and fast-forwards the parent branch. ' +
       'Your task and worktree stay open, on the new tip. Same as the `/hook/land` call in DevTool\'s context, and works when that call is refused (DevTool restarted since your session began). ' +
       'If it reports conflicts, resolve them in your worktree (edit, `git add`, `GIT_EDITOR=true git rebase --continue`) and call it again; never abort the rebase.',
     inputSchema: {
@@ -743,9 +770,9 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'update_task',
-    title: 'Update this DevTool task from its stream',
+    title: 'Update this DevTool task from its base',
     description:
-      'Rebase your own task\'s branch onto the tip of its stream, to take in what landed there since the task started (instead of git pull or merge). Same as the `/hook/update` call in DevTool\'s context. ' +
+      'Rebase your own task\'s branch onto the tip of its parent task or stream, to take in what landed there since the task started (instead of git pull or merge). Same as the `/hook/update` call in DevTool\'s context. ' +
       'If it reports conflicts, resolve them in your worktree and call it again; never abort the rebase.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false }
   },
@@ -832,6 +859,19 @@ export const TOOLS: ToolDef[] = [
           }
         }
       },
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'mark_done',
+    title: 'Mark your task finished',
+    description:
+      'Put a green "Finished" check on your own task in the user\'s Inbox. Call it as the last thing before your closing reply, and only when everything the user asked for in this task is complete and you checked that it works. ' +
+      'Not when you end with a question or an offer that waits on them, when a step was skipped, failed or is still running, or when you only answered a question or proposed a plan. ' +
+      'It is only a mark: it lands, closes and sends nothing, so still write your reply. The next prompt clears it; call it again once that work is finished too.',
+    inputSchema: {
+      type: 'object',
+      properties: { summary: { type: 'string', description: 'One short line for the Inbox row: what is finished, e.g. "Login redirect fixed, tests pass".' } },
       additionalProperties: false
     }
   },
@@ -926,6 +966,41 @@ function mapProjectIn(data: ProjectsData, projectId: string, fn: (project: Proje
 
 export class ToolError extends Error {}
 
+/** A list of task ids; absent is empty. */
+function idList(args: Record<string, unknown>, key: string): string[] {
+  const raw = args[key]
+  if (raw === undefined || raw === null) return []
+  if (!Array.isArray(raw) || !raw.every((id): id is string => typeof id === 'string' && id !== '')) throw new ToolError(`\`${key}\` must be a list of task ids.`)
+  return [...new Set(raw)]
+}
+
+/** start_task's `reviewers` and `reviewRounds`; undefined when neither names a reviewer: the project says. */
+function reviewArgs(args: Record<string, unknown>): ReviewSettings | undefined {
+  const rounds = args.reviewRounds
+  if (rounds !== undefined && (typeof rounds !== 'number' || !Number.isInteger(rounds) || rounds < 1 || rounds > REVIEW_MAX_ROUNDS)) {
+    throw new ToolError(`\`reviewRounds\` must be a whole number from 1 to ${REVIEW_MAX_ROUNDS}.`)
+  }
+  const raw = args.reviewers
+  if (raw === undefined || raw === null) {
+    // What the tool took before `reviewers`.
+    if (typeof args.codexReview === 'boolean') return normalizeReview({ reviewers: args.codexReview ? ['codex'] : [], rounds })
+    if (rounds !== undefined) throw new ToolError('`reviewRounds` goes with `reviewers`: name them too.')
+    return undefined
+  }
+  if (!Array.isArray(raw)) throw new ToolError('`reviewers` must be a list.')
+  const reviewers = raw.map(name => (name === 'antigravity' ? 'gemini' : name === 'user' ? 'you' : name))
+  if (!reviewers.every(isReviewer)) throw new ToolError('`reviewers` are codex, claude, antigravity, vibe, pi or user.')
+  return normalizeReview({ reviewers, rounds })
+}
+
+/** The open tasks `task` was started under: its parent, that one's parent, and so on. */
+function ancestorIds(project: Project, task: Task): string[] {
+  const { parentOf } = delegationTree([project])
+  const ids: string[] = []
+  for (let at = parentOf.get(task.id); at !== undefined; at = parentOf.get(at)) ids.push(at)
+  return ids
+}
+
 export function str(args: Record<string, unknown>, key: string, required: true): string
 export function str(args: Record<string, unknown>, key: string, required?: false): string | undefined
 export function str(args: Record<string, unknown>, key: string, required = false): string | undefined {
@@ -991,7 +1066,14 @@ async function callTool(name: string, args: Record<string, unknown>, caller: Cal
       const prompt = str(args, 'prompt', true).trim()
       if (!prompt) throw new ToolError('`prompt` is empty.')
       if (prompt.length > PROMPT_LIMIT) throw new ToolError(`\`prompt\` is longer than ${PROMPT_LIMIT} characters.`)
-      const streamId = str(args, 'streamId') ?? me.stream.id
+      const after = idList(args, 'after')
+      const review = reviewArgs(args)
+      // Never itself or a task it works for: they wait for the tasks they started.
+      const above = new Set([me.task.id, ...ancestorIds(project, me.task)])
+      if (after.some(id => above.has(id))) throw new ToolError('A task you start can\'t wait for your own task (or the one that started it): yours waits for the tasks it starts.')
+      const afterStreams = after.flatMap(id => project.streams.filter(s => s.tasks.some(t => t.id === id)).map(s => s.id))
+      // Where the work it builds on lands.
+      const streamId = str(args, 'streamId') ?? afterStreams[0] ?? me.stream.id
       if (!project.streams.some(s => s.id === streamId)) throw new ToolError('No such stream in your project. list_tasks names them.')
       const agentArg = str(args, 'agent') ?? 'claude'
       if (!(AI_TAB_TYPES as readonly string[]).includes(agentArg)) throw new ToolError(`\`agent\` must be one of: ${AI_TAB_TYPES.join(', ')}.`)
@@ -1010,7 +1092,8 @@ async function callTool(name: string, args: Record<string, unknown>, caller: Cal
         agent,
         ...(model ? { model } : {}),
         autopilot: bool(args, 'autopilot', true),
-        review: bool(args, 'codexReview', false),
+        ...(review ? { review } : {}),
+        ...(after.length > 0 ? { after } : {}),
         callerTabId: caller.tabId,
         from: { taskId: me.task.id, name: me.task.name },
         ...(bool(args, 'draft', false) ? { draft: true } : {})
@@ -1020,10 +1103,12 @@ async function callTool(name: string, args: Record<string, unknown>, caller: Cal
       const notes = [
         resolved?.ok && resolved.note ? resolved.note : '',
         result.ownWorktree ? 'It works in a git worktree of its own.' : '',
-        result.queued ? 'Another agent works in its folder, so it waits its turn (state `queued`).' : '',
+        result.queued
+          ? after.length > 0 ? 'It is queued until the tasks it starts after have landed.' : 'Another agent works in its folder, so it waits its turn (state `queued`).'
+          : '',
         result.draft ? 'It is a draft: nothing runs until the user reviews its prompt and starts it, and you are not told when it does.' : '',
         !result.draft && !result.autopilot && bool(args, 'autopilot', true)
-          ? 'Autopilot is off: it needs auto or bypass permissions, and your mode is stricter. The finished task stays open for the user.'
+          ? 'Autopilot is off: it needs auto or bypass permissions and a parent worktree in the same stream. The finished task stays open for the user.'
           : ''
       ].filter(Boolean)
       return {
@@ -1031,6 +1116,7 @@ async function callTool(name: string, args: Record<string, unknown>, caller: Cal
         agent,
         ...(model ? { model } : {}),
         autopilot: result.autopilot,
+        ...(result.autopilot && found?.kind === 'live' ? { review: reviewersText(reviewOf(found.task.autopilot ?? found.task.draft).reviewers) || 'none' } : {}),
         ...(result.mode ? { permissionMode: result.mode } : {}),
         ...(notes.length > 0 ? { note: notes.join(' ') } : {})
       }
@@ -1301,6 +1387,16 @@ async function callTool(name: string, args: Record<string, unknown>, caller: Cal
       return { result: await deps.landTask(caller.tabId, name === 'land_task' ? 'land' : 'update', summary) }
     }
 
+    case 'mark_done': {
+      if (me.task.judgeOf) throw new ToolError('A judge reports with submit_score instead.')
+      // Redact before reshaping: a secret cut short or joined to one line no longer matches.
+      const raw = str(args, 'summary') ?? ''
+      const summary = (deps.redact?.(raw) ?? raw).replace(/\s+/g, ' ').trim().slice(0, FINISHED_SUMMARY_LIMIT)
+      const finished = { at: now, ...(summary ? { summary } : {}) }
+      deps.commit(mapProjectIn(deps.peek(), project.id, p => mapTaskInProject(p, me.task.id, task => ({ ...task, finished }))))
+      return { ok: true, note: 'The user sees the check once your turn ends. Nothing was landed or closed.' }
+    }
+
     case 'nothing_new': {
       if (!me.task.scheduledFrom) throw new ToolError('This task is not a scheduled run: report to the user instead.')
       const note = (str(args, 'note') ?? '').trim().slice(0, 300)
@@ -1484,8 +1580,10 @@ const AGENT_INSTRUCTIONS =
 
 /** One POST to the hook server's `/mcp`, from the agent in `caller.tabId`. */
 export function handleMcpMessage(body: unknown, caller: Caller, deps: DevtoolMcpDeps, signal?: AbortSignal): Promise<unknown> {
+  const owner = findTabOwner(deps.peek(), caller.tabId)
+  const canLand = owner?.task.workspace && parentWorkspace(owner.stream, owner.task)
   return handleMcpRpc(body, {
-    tools: TOOLS,
+    tools: canLand ? TOOLS : TOOLS.filter(tool => tool.name !== 'land_task'),
     instructions: AGENT_INSTRUCTIONS,
     call: (name, args, callSignal) => callTool(name, args, caller, deps, callSignal)
   }, signal)

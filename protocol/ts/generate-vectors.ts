@@ -13,7 +13,7 @@ import type { PairingPayload } from './pairing-uri.ts'
 import { encodeJson, negotiateVersion, parseAppMessage, parseDesktopHello, parsePhoneHello } from './app-messages.ts'
 import type { DesktopHello, PhoneHello } from './app-messages.ts'
 import { FRAGMENT_CHUNK, Reassembler, fragmentMessage } from './fragments.ts'
-import { parseBranchesListParams, parseChatForkParams, parseChatForkResult, parseBranchesListResult, parseStreamNewParams, parseStreamNewResult, parseProjectNewParams, parseProjectNewResult, parseStreamRunParams, parseStreamLogsParams, parseStreamLogsResult, parseStreamPushParams, parseStreamPushStatusResult, parseStreamPushResult, parseStreamCommandsParams, parseStreamCommandsResult, parseStreamCommandsSetParams, parseStreamCommandsSuggestResult, parseChatParams, parseChatResult, parseChatSettingsParams, parseChatImageParams, parseChatImageResult, parseChatCommandsParams, parseChatCommandsResult, parseChatBtwParams, parseChatBtwResult, parseChatBashParams, parseChatQueueParams, parseChatSearchParams, parseChatSearchResult, parseChatTaskStopParams, parseChatPermissionsParams, parseChatPermissionsResult, parseChatPermissionsUpdateParams, parseChatPluginsParams, parseChatPluginsResult, parseChatPluginsChangeParams, parseChatPluginsChangeResult, parseTaskNewParams, parseTaskNewResult, parseTaskCloseParams, parseTaskCloseResult, parseTaskLandParams, parseTaskDraftStartParams, parseTaskLandResult, parseTabCloseParams, parsePinSetParams, parseTaskTriageParams, parseQueueUpdateParams, parseQueueUpdateResult, parseQueueRunParams, parseQueueRunResult, parseTokensUsageParams, parseTokensUsageResult, parseScheduleUpdateParams, parseScheduleUpdateResult, parseScheduleRunParams, parseScheduleRunResult } from './chat-messages.ts'
+import { parseBranchesListParams, parseChatForkParams, parseChatForkResult, parseBranchesListResult, parseStreamNewParams, parseStreamNewResult, parseProjectNewParams, parseProjectNewResult, parseStreamRunParams, parseStreamLogsParams, parseStreamLogsResult, parseStreamPushParams, parseStreamPushStatusResult, parseStreamPushResult, parseStreamCommandsParams, parseStreamCommandsResult, parseStreamCommandsSetParams, parseStreamCommandsSuggestResult, parseChatParams, parseChatResult, parseChatSettingsParams, parseChatImageParams, parseChatImageResult, parseChatCommandsParams, parseChatCommandsResult, parseChatBtwParams, parseChatBtwResult, parseChatBashParams, parseChatQueueParams, parseChatSearchParams, parseChatSearchResult, parseChatTaskStopParams, parseChatPermissionsParams, parseChatPermissionsResult, parseChatPermissionsUpdateParams, parseChatPluginsParams, parseChatPluginsResult, parseChatPluginsChangeParams, parseChatPluginsChangeResult, parseTaskNewParams, parseTaskNewResult, parseTaskCloseParams, parseTaskCloseResult, parseTaskLandParams, parseTaskDraftStartParams, parseTaskWorktreeCancelParams, parseTaskLandResult, parseTabCloseParams, parsePinSetParams, parseFolderUpdateParams, parseFolderUpdateResult, parseTaskTitlesParams, parseTaskTitlesResult, parseTaskRenameParams, parseTaskTriageParams, parseQueueUpdateParams, parseQueueUpdateResult, parseQueueRunParams, parseQueueRunResult, parseTokensUsageParams, parseTokensUsageResult, parseScheduleUpdateParams, parseScheduleUpdateResult, parseScheduleRunParams, parseScheduleRunResult } from './chat-messages.ts'
 import { openPushCap, openPushPayload, parsePushParams, pushRegisterMessage, sealPushCap, sealPushPayload, signPushRegister } from './push.ts'
 import type { PushPayload } from './push.ts'
 import { PROJECT_TILE_PALETTE, fnv1a32, projectTile, taskPlace } from './project-tile.ts'
@@ -265,6 +265,16 @@ function appMessages(): unknown {
           id: 't5', name: 'Flaky login test', streamId: 's-main', streamName: 'main', status: 'idle',
           draft: { prompt: 'Make the login test stop flaking:\nit races the redirect.', agent: 'codex', model: 'gpt-6-luna', autopilot: true, proposedBy: 'Fix the login redirect', at: 1789999000000 },
           tabs: [{ id: 'tab6', type: 'codex', title: 'Codex', status: 'idle', chat: true }]
+        }, {
+          // §4.4: its agent marked it finished.
+          id: 't6', name: 'Rate limit the login route', streamId: 's-main', streamName: 'main', status: 'idle', unread: true,
+          finished: { at: 1789999500000, summary: 'Login route limited to 5 tries a minute, tests pass' },
+          tabs: [{ id: 'tab7', type: 'claude-chat', title: 'Claude', status: 'idle' }]
+        }, {
+          // §8.37: git is still writing its worktree's files.
+          id: 't7', name: 'Sort the inbox', streamId: 's-050', streamName: '0.5.0', status: 'idle',
+          worktree: { state: 'creating', percent: 35, cancelling: true },
+          tabs: [{ id: 'tab8', type: 'claude-chat', title: 'Claude', status: 'idle' }]
         }],
         queue: [
           { id: 'q1', text: 'Add rate limiting to the login route', streamId: 's-main' },
@@ -289,6 +299,11 @@ function appMessages(): unknown {
       { projectId: 'p1', streamId: 's-050', taskId: 't2' },
       { projectId: 'p1', streamId: 's-bugs' },
       { projectId: 'p2' }
+    ],
+    // §8.35: folders of the Inbox; `x9` is a server's task, not in this inbox.
+    folders: [
+      { id: 'f1', name: 'Release', taskIds: ['t2', 'x9'] },
+      { id: 'f2', name: 'Later', taskIds: [], collapsed: true }
     ],
     // §8.30: the moves this desktop drives.
     moves: [
@@ -331,6 +346,8 @@ function appMessages(): unknown {
       }]
     }],
     pinned: [{ projectId: 'p1', streamId: null, taskId: null, color: 'red' }],
+    // `collapsed` counts only as `true`.
+    folders: [{ id: 'f1', name: 'Release', taskIds: ['t1'], collapsed: 'yes', color: 'red' }],
     // §8.30: a newer desktop's state is kept, percent is capped at 100, a zero `working` and null fields are absent.
     moves: [
       { id: 'mv-1', projectId: 'p1', projectName: 'api-server', from: 'This Mac', to: 'Lab', state: 'verifying', percent: 140, working: 0, message: null, eta: 5, updatedAt: 5 }
@@ -360,6 +377,7 @@ function appMessages(): unknown {
       }]
     }],
     pinned: [{ projectId: 'p1' }],
+    folders: [{ id: 'f1', name: 'Release', taskIds: ['t1'] }],
     moves: [{ id: 'mv-1', projectId: 'p1', projectName: 'api-server', from: 'This Mac', to: 'Lab', state: 'verifying', percent: 100, updatedAt: 5 }]
   }
   const phonePair = { v: 2, min: 2, app: 'ios/0.2.0', features: [], kind: 'pair', proof, deviceName: "Vladimir's iPhone", ed: phoneEd }
@@ -774,7 +792,10 @@ function chatMessages(): unknown {
         // `streamFolder` (feature `task.folder`): no worktree of its own; `false` counts as absent.
         text({ projectId: 'p1', streamId: 's-050', prompt: 'Deploy', streamFolder: true }),
         text({ projectId: 'p1', prompt: 'Deploy', streamFolder: true, start: 'queue' }),
-        text({ projectId: 'p1', prompt: 'Go', streamFolder: false })
+        text({ projectId: 'p1', prompt: 'Go', streamFolder: false }),
+        // `model` (feature `task.model`): what the agent starts on.
+        text({ projectId: 'p1', prompt: 'Go', agent: 'codex', mode: 'ask', model: 'gpt-6.3-astra' }),
+        text({ projectId: 'p1', prompt: 'Go', model: null })
       ].map((json) => ({ json, expected: parseTaskNewParams(JSON.parse(json)) })),
       results: [text({ taskId: 'task-new', tabId: 'tab-new' }), text({ taskId: 'task-new', tabId: 'tab-new', seq: 0 })].map((json) => ({ json, expected: parseTaskNewResult(JSON.parse(json)) })),
       invalid: {
@@ -790,6 +811,8 @@ function chatMessages(): unknown {
           text({ projectId: 'p1', prompt: 'Go', start: 'queue', images: [{ mediaType: 'image/png', data: 'iVBORw0K' }] }),
           text({ projectId: 'p1', prompt: 'Go', images: 'photo' }),
           text({ projectId: 'p1', prompt: 'Go', streamFolder: true, start: 'worktree' }),
+          text({ projectId: 'p1', prompt: 'Go', model: ' ' }),
+          text({ projectId: 'p1', prompt: 'Go', model: 5 }),
           'null'
         ],
         results: [text({ tabId: 'tab-new' }), text({ taskId: 'task-new' }), '[]']
@@ -865,6 +888,11 @@ function chatMessages(): unknown {
       ].map((json) => ({ json, expected: parseTaskDraftStartParams(JSON.parse(json)) })),
       invalid: { params: [text({ taskId: 't5' }), text({ prompt: 'x' }), text({ taskId: 't5', prompt: '  ' }), text({ taskId: 't5', prompt: 'x'.repeat(20001) }), 'null'] }
     },
+    // §8.37: `task.worktree.cancel` names a task; its result is `{}`.
+    taskWorktreeCancel: {
+      params: [text({ taskId: 't6' }), text({ taskId: 't6', extra: true })].map((json) => ({ json, expected: parseTaskWorktreeCancelParams(JSON.parse(json)) })),
+      invalid: { params: [text({}), text({ taskId: 6 }), 'null'] }
+    },
     // §8.8: `tab.close` names a tab; its result is `{}`.
     tabClose: {
       params: [text({ tabId: 'tab2' }), text({ tabId: 'tab2', extra: true })].map((json) => ({ json, expected: parseTabCloseParams(JSON.parse(json)) })),
@@ -879,6 +907,47 @@ function chatMessages(): unknown {
         text({ projectId: 'p1', streamId: null, taskId: null, pinned: true, extra: 1 })
       ].map((json) => ({ json, expected: parsePinSetParams(JSON.parse(json)) })),
       invalid: { params: [text({ pinned: true }), text({ projectId: 'p1' }), text({ projectId: 'p1', pinned: 'yes' }), text({ projectId: 'p1', taskId: 7, pinned: true }), text({ projectId: 'p1', streamId: 7, pinned: true }), 'null'] }
+    },
+    // §8.35: `folder.update` makes, renames or removes an Inbox folder, or files a task in one.
+    folderUpdate: {
+      params: [
+        text({ action: 'add', name: '  Release   1.0 ' }),
+        text({ action: 'add', name: 'Release', taskIds: ['t1', 't2', 't1'], folderId: 'f1' }),
+        text({ action: 'add', name: 'Release', taskIds: null }),
+        text({ action: 'rename', folderId: 'f1', name: 'Later', extra: 1 }),
+        text({ action: 'remove', folderId: 'f1', name: 'x' }),
+        text({ action: 'file', taskId: 't1', folderId: 'f1' }),
+        text({ action: 'file', taskId: 't1', folderId: null })
+      ].map((json) => ({ json, expected: parseFolderUpdateParams(JSON.parse(json)) })),
+      results: [text({ folderId: 'f1', extra: 1 }), text({})].map((json) => ({ json, expected: parseFolderUpdateResult(JSON.parse(json)) })),
+      invalid: {
+        params: [
+          text({ name: 'Release' }),
+          text({ action: 'collapse', folderId: 'f1' }),
+          text({ action: 'add' }),
+          text({ action: 'add', name: '  ' }),
+          text({ action: 'add', name: 'x'.repeat(61) }),
+          text({ action: 'add', name: 'Release', taskIds: [7] }),
+          text({ action: 'rename', folderId: 'f1' }),
+          text({ action: 'rename', name: 'Later' }),
+          text({ action: 'remove', folderId: '' }),
+          text({ action: 'file', folderId: 'f1' }),
+          text({ action: 'file', taskId: 't1', folderId: 7 }),
+          'null'
+        ],
+        results: [text({ folderId: 7 }), '[]']
+      }
+    },
+    // §8.36: `task.titles` answers titles to pick from; `task.rename` gives the task a name, its result is `{}`.
+    taskTitles: {
+      params: [text({ taskId: 't1', extra: 1 })].map((json) => ({ json, expected: parseTaskTitlesParams(JSON.parse(json)) })),
+      results: [text({ titles: ['Fix login redirect', 'Stop the flaky test'], extra: 1 })].map((json) => ({ json, expected: parseTaskTitlesResult(JSON.parse(json)) })),
+      renameParams: [text({ taskId: 't1', name: ' Fix  login\nredirect ', extra: 1 })].map((json) => ({ json, expected: parseTaskRenameParams(JSON.parse(json)) })),
+      invalid: {
+        params: [text({}), text({ taskId: 7 }), 'null'],
+        results: [text({}), text({ titles: [] }), text({ titles: [7] })],
+        renameParams: [text({ taskId: 't1' }), text({ name: 'x' }), text({ taskId: 't1', name: '  ' }), text({ taskId: 't1', name: 'x'.repeat(201) })]
+      }
     },
     // §8.11: `task.triage` marks a task read or unread, snoozes or unsnoozes it; its result is `{}`.
     taskTriage: {

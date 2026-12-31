@@ -1,7 +1,7 @@
 import { b64uDecode, utf8Decode, utf8Encode } from './encoding.ts'
 import { ProtocolError } from './errors.ts'
-import { BRANCHES_LIST_OP, PROJECT_SECRETS_DELETE_OP, PROJECT_SECRETS_IMPORT_CANDIDATES_OP, PROJECT_SECRETS_IMPORT_OP, PROJECT_SECRETS_LIST_OP, PROJECT_SECRETS_SET_CONFIRM_OP, PROJECT_SECRETS_SET_FILE_OP, PROJECT_SECRETS_SET_VALUE_OP, SECRET_ANSWER_OP, CHAT_BASH_OP, CHAT_FORK_OP, CHAT_SEARCH_OP, CHAT_QUEUE_OP, CHAT_BTW_OP, CHAT_COMMANDS_OP, CHAT_ARTIFACT_OP, CHAT_IMAGE_OP, CHAT_PERMISSIONS_OP, CHAT_PERMISSIONS_UPDATE_OP, CHAT_PLUGINS_OP, CHAT_PLUGINS_CHANGE_OP, CHAT_CODEX_PERMISSIONS_OP, CHAT_CODEX_PERMISSIONS_UPDATE_OP, CHAT_SETTINGS_OP, CHAT_TASK_STOP_OP, ChatOp, PIN_SET_OP, QUEUE_RUN_OP, QUEUE_UPDATE_OP, PROJECT_NEW_OP, STREAM_COMMANDS_GET_OP, STREAM_COMMANDS_SET_OP, STREAM_COMMANDS_SUGGEST_OP, STREAM_LOGS_OP, STREAM_NEW_OP, STREAM_PUSH_OP, STREAM_PUSH_STATUS_OP, STREAM_RUN_OP, TAB_CLOSE_OP, TASK_CLOSE_OP, TASK_LAND_OP, TASK_DRAFT_START_OP, TASK_NEW_OP, TASK_TRIAGE_OP, TOKENS_USAGE_OP, parseChatViewEvent, parseLimitWindow, parseModelLimitWindows, parseTaskLanding, SCHEDULE_RUN_OP, SCHEDULE_UPDATE_OP } from './chat-messages.ts'
-import type { ChatViewEvent, ChatViewLimitWindow, ChatViewModelLimitWindow, TaskLanding } from './chat-messages.ts'
+import { BRANCHES_LIST_OP, PROJECT_SECRETS_DELETE_OP, PROJECT_SECRETS_IMPORT_CANDIDATES_OP, PROJECT_SECRETS_IMPORT_OP, PROJECT_SECRETS_LIST_OP, PROJECT_SECRETS_SET_CONFIRM_OP, PROJECT_SECRETS_SET_FILE_OP, PROJECT_SECRETS_SET_VALUE_OP, SECRET_ANSWER_OP, CHAT_BASH_OP, CHAT_FORK_OP, CHAT_SEARCH_OP, CHAT_QUEUE_OP, CHAT_BTW_OP, CHAT_COMMANDS_OP, CHAT_ARTIFACT_OP, CHAT_IMAGE_OP, CHAT_PERMISSIONS_OP, CHAT_PERMISSIONS_UPDATE_OP, CHAT_PLUGINS_OP, CHAT_PLUGINS_CHANGE_OP, CHAT_CODEX_PERMISSIONS_OP, CHAT_CODEX_PERMISSIONS_UPDATE_OP, CHAT_SETTINGS_OP, CHAT_TASK_STOP_OP, ChatOp, PIN_SET_OP, FOLDER_UPDATE_OP, TASK_TITLES_OP, TASK_RENAME_OP, QUEUE_RUN_OP, QUEUE_UPDATE_OP, PROJECT_NEW_OP, STREAM_COMMANDS_GET_OP, STREAM_COMMANDS_SET_OP, STREAM_COMMANDS_SUGGEST_OP, STREAM_LOGS_OP, STREAM_NEW_OP, STREAM_PUSH_OP, STREAM_PUSH_STATUS_OP, STREAM_RUN_OP, TAB_CLOSE_OP, TASK_CLOSE_OP, TASK_LAND_OP, TASK_DRAFT_START_OP, TASK_WORKTREE_CANCEL_OP, TASK_NEW_OP, TASK_TRIAGE_OP, TOKENS_USAGE_OP, parseChatViewEvent, parseLimitWindow, parseModelLimitWindows, parseTaskLanding, SCHEDULE_RUN_OP, SCHEDULE_UPDATE_OP } from './chat-messages.ts'
+import type { ChatViewEvent, ChatViewLimitWindow, ChatViewModelLimitWindow, ChatViewModelOption, TaskLanding } from './chat-messages.ts'
 import { PushOp } from './push.ts'
 
 /**
@@ -60,7 +60,7 @@ export function isServerApp(app: string): boolean {
 export type InboxTabStatus = 'working' | 'attention' | 'exited' | 'idle'
 
 /** The tab types a desktop sends; kept open (`string`) on the type so newer ones parse. */
-export const INBOX_TAB_TYPES = ['claude-chat', 'claude', 'codex', 'pi', 'gemini', 'terminal'] as const
+export const INBOX_TAB_TYPES = ['claude-chat', 'claude', 'codex', 'pi', 'gemini', 'vibe', 'terminal'] as const
 
 export interface InboxTab {
   id: string
@@ -108,6 +108,8 @@ export interface InboxTask {
   diff?: InboxTaskDiff
   /** A run of one of the project's schedules (§4.4 `schedules`): that schedule's name. */
   scheduled?: string
+  /** Its agent marked everything asked of it finished (§4.4), and nothing runs or waits on the user. */
+  finished?: InboxTaskFinished
   /** A desktop that lists `task.children` (§8.26): the open task of this project that started this one. */
   parentTaskId?: string
   /** `task.children`: the tasks this one started, closed ones included. */
@@ -116,7 +118,27 @@ export interface InboxTask {
   waiting?: true
   /** `task.draft` (§8.31): a draft an agent proposed, its prompt not sent yet. */
   draft?: InboxTaskDraft
+  /** `task.worktree` (§8.37): its worktree is being made, or couldn't be. */
+  worktree?: InboxTaskWorktree
   tabs: InboxTab[]
+}
+
+/** Where making a task's worktree is (§8.37). */
+export interface InboxTaskWorktree {
+  /** `creating` (git writes the files), `setup` (the repo's setup runs) or `failed`; a newer desktop's kept as a string. */
+  state: string
+  /** `creating`: how much of the files is written, once git says. */
+  percent?: number
+  /** A cancel is on its way. */
+  cancelling?: true
+  /** `failed`: git's reason. */
+  error?: string
+}
+
+/** The agent's Finished mark (§4.4): when, and its one line on what is finished. */
+export interface InboxTaskFinished {
+  at: number
+  summary?: string
 }
 
 /** A draft task's first prompt and how it will start (§8.31). */
@@ -291,6 +313,20 @@ export interface InboxPin {
 }
 
 /**
+ * A folder of the desktop's Inbox (§8.35), holding tasks of any project. A task
+ * is in one folder at most. `taskIds` may name tasks of a DevTool server's
+ * projects, which are in that server's inbox and not in this one.
+ */
+export interface InboxFolder {
+  id: string
+  name: string
+  /** In the order they were filed; empty for a folder with nothing in it. */
+  taskIds: string[]
+  /** Folded in the desktop's column: what a phone starts from until it is opened or closed there. */
+  collapsed?: true
+}
+
+/**
  * An agent the desktop's `task.new` can start (§4.4 `agents`, §8.4 `agent`):
  * `claude`, `codex`, `pi`, `agy`, or a newer one a phone keeps as a string,
  * with the modes it can start in, in the desktop picker's order ([] for none).
@@ -298,6 +334,10 @@ export interface InboxPin {
 export interface InboxAgent {
   agent: string
   modes: { value: string; label: string }[]
+  /** `task.model`: the models it can start on, without a "Default" row; absent when the desktop knows none. */
+  models?: ChatViewModelOption[]
+  /** The label of the model it starts on when none is picked; absent when the desktop can't tell. */
+  defaultModel?: string
 }
 
 export interface Inbox {
@@ -306,6 +346,8 @@ export interface Inbox {
   projects: InboxProject[]
   /** The desktop sidebar's Pinned list, in its order; absent when nothing is pinned (§4.4). */
   pinned?: InboxPin[]
+  /** The Inbox's folders, in their order; absent when there are none (§8.35). */
+  folders?: InboxFolder[]
   /** Claude plan windows per claude.ai login, sorted by `account`; absent when none is known (§4.4). */
   limits?: InboxPlanLimit[]
   /** Codex's ChatGPT plan windows per ChatGPT login, in `limits`' shape, sorted by `account`; absent when none is known (§4.4). */
@@ -412,6 +454,9 @@ export const AppOp = {
   TaskClose: TASK_CLOSE_OP,
   TabClose: TAB_CLOSE_OP,
   PinSet: PIN_SET_OP,
+  FolderUpdate: FOLDER_UPDATE_OP,
+  TaskTitles: TASK_TITLES_OP,
+  TaskRename: TASK_RENAME_OP,
   QueueUpdate: QUEUE_UPDATE_OP,
   QueueRun: QUEUE_RUN_OP,
   ScheduleUpdate: SCHEDULE_UPDATE_OP,
@@ -419,6 +464,7 @@ export const AppOp = {
   TaskTriage: TASK_TRIAGE_OP,
   TaskLand: TASK_LAND_OP,
   TaskDraftStart: TASK_DRAFT_START_OP,
+  TaskWorktreeCancel: TASK_WORKTREE_CANCEL_OP,
   ProjectSecretsList: PROJECT_SECRETS_LIST_OP,
   ProjectSecretsSetValue: PROJECT_SECRETS_SET_VALUE_OP,
   ProjectSecretsSetFile: PROJECT_SECRETS_SET_FILE_OP,
@@ -642,6 +688,11 @@ function parseTask(value: unknown): InboxTask {
   if (o.landing !== undefined && o.landing !== null) task.landing = parseTaskLanding(o.landing)
   const scheduled = optStr(o, 'scheduled')
   if (scheduled !== undefined) task.scheduled = scheduled
+  if (o.finished !== undefined && o.finished !== null) {
+    const f = obj(o.finished, 'finished')
+    const summary = optStr(f, 'summary')
+    task.finished = { at: int(f, 'at'), ...(summary !== undefined ? { summary } : {}) }
+  }
   const parentTaskId = optStr(o, 'parentTaskId')
   if (parentTaskId !== undefined) task.parentTaskId = parentTaskId
   if (o.children !== undefined && o.children !== null) {
@@ -658,6 +709,16 @@ function parseTask(value: unknown): InboxTask {
     const proposedBy = optStr(d, 'proposedBy')
     if (proposedBy !== undefined) draft.proposedBy = proposedBy
     task.draft = draft
+  }
+  if (o.worktree !== undefined && o.worktree !== null) {
+    const w = obj(o.worktree, 'worktree')
+    const worktree: InboxTaskWorktree = { state: str(w, 'state') }
+    const percent = optInt(w, 'percent')
+    if (percent !== undefined) worktree.percent = percent
+    if (w.cancelling === true) worktree.cancelling = true
+    const error = optStr(w, 'error')
+    if (error !== undefined) worktree.error = error
+    task.worktree = worktree
   }
   return task
 }
@@ -831,6 +892,17 @@ function parsePin(value: unknown): InboxPin {
   return pin
 }
 
+function parseFolder(value: unknown): InboxFolder {
+  const o = obj(value, 'folder')
+  const folder: InboxFolder = {
+    id: str(o, 'id'),
+    name: str(o, 'name'),
+    taskIds: arr(o, 'taskIds').map((id) => (typeof id === 'string' ? id : fail('folder.taskIds must be strings')))
+  }
+  if (o.collapsed === true) folder.collapsed = true
+  return folder
+}
+
 function parsePlanLimit(value: unknown): InboxPlanLimit {
   const o = obj(value, 'limit')
   const account = str(o, 'account')
@@ -852,7 +924,18 @@ function parseAgent(value: unknown): InboxAgent {
     const m = obj(mode, 'mode')
     return { value: str(m, 'value'), label: str(m, 'label') }
   })
-  return { agent, modes }
+  const out: InboxAgent = { agent, modes }
+  if (o.models !== undefined && o.models !== null) {
+    const models = arr(o, 'models').map((model) => {
+      const m = obj(model, 'model')
+      const description = optStr(m, 'description')
+      return { value: str(m, 'value'), label: str(m, 'label'), ...(description !== undefined ? { description } : {}) }
+    })
+    if (models.length > 0) out.models = models
+  }
+  const defaultModel = optStr(o, 'defaultModel')
+  if (defaultModel) out.defaultModel = defaultModel
+  return out
 }
 
 /** Validates an `Inbox` value (already-parsed JSON, e.g. `res.result` or `evt.inbox`). */
@@ -867,6 +950,10 @@ export function parseInbox(value: unknown): Inbox {
   if (o.pinned !== undefined && o.pinned !== null) {
     const pinned = arr(o, 'pinned').map(parsePin)
     if (pinned.length > 0) inbox.pinned = pinned
+  }
+  if (o.folders !== undefined && o.folders !== null) {
+    const folders = arr(o, 'folders').map(parseFolder)
+    if (folders.length > 0) inbox.folders = folders
   }
   if (o.limits !== undefined && o.limits !== null) {
     const limits = arr(o, 'limits').map(parsePlanLimit)

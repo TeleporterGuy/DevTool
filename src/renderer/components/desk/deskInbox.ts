@@ -13,7 +13,7 @@
  *  - Snoozed: put away until they wake; a live agent still wins over snooze.
  *  - Done: archived tasks, read separately (see `doneEntries`).
  */
-import type { DeskScope, DeskTab, Project, Stream, Task } from '../../../shared/types'
+import type { DeskScope, DeskTab, Project, Stream, Task, TaskFolder } from '../../../shared/types'
 import { backgroundWork, type AgentActivity, type BackgroundWork } from '../../../shared/agent-activity'
 import { statusTabs } from '../../../shared/inbox-state'
 import type { ArchivedTask, ProjectArchive } from '../../../shared/archive'
@@ -229,6 +229,55 @@ export function pinnedWorking(lists: DeskLists, pinnedTaskIds: ReadonlySet<strin
  */
 export function shownRows(entries: readonly InboxEntry[], grouped: boolean, pinnedProjectIds: readonly string[]): InboxEntry[] {
   return grouped ? groupInboxByProject(entries, pinnedProjectIds).flatMap(group => group.entries) : [...entries]
+}
+
+/** A folder as the Inbox tab draws it: its tasks in the order they were filed, whatever state they are in. */
+export interface FolderRows {
+  folder: TaskFolder
+  rows: InboxEntry[]
+}
+
+/**
+ * The Inbox tab's rows split between the folders and the groups. A filed task
+ * stays in its folder while its agent works, answers or needs you, so its row
+ * never moves; only a snoozed one is away until it wakes. `loose` is what the
+ * status groups keep.
+ */
+export function splitFolders(lists: DeskLists, folders: readonly TaskFolder[]): { loose: DeskLists; folders: FolderRows[] } {
+  if (folders.length === 0) return { loose: lists, folders: [] }
+  const byId = new Map<string, InboxEntry>()
+  for (const list of ['needsYou', 'answered', 'waiting', 'working', 'drafts'] as const) {
+    for (const entry of lists[list]) byId.set(entry.task.id, entry)
+  }
+  const filed = new Set<string>()
+  const rows = folders.map(folder => ({
+    folder,
+    rows: folder.taskIds.flatMap(id => {
+      const entry = byId.get(id)
+      if (!entry || filed.has(id)) return []
+      filed.add(id)
+      return [entry]
+    })
+  }))
+  const loose = (list: readonly InboxEntry[]): InboxEntry[] => list.filter(entry => !filed.has(entry.task.id))
+  return {
+    loose: {
+      needsYou: loose(lists.needsYou),
+      answered: loose(lists.answered),
+      waiting: loose(lists.waiting),
+      working: loose(lists.working),
+      snoozed: lists.snoozed,
+      drafts: loose(lists.drafts)
+    },
+    folders: rows
+  }
+}
+
+/** What a folder's header shows for the tasks in it: the most urgent state among them. */
+export function folderState(rows: readonly InboxEntry[], lists: Pick<DeskLists, 'needsYou' | 'working'>): 'needsYou' | 'unread' | 'working' | null {
+  if (rows.some(entry => lists.needsYou.includes(entry))) return 'needsYou'
+  if (rows.some(entry => entry.unread && !lists.working.includes(entry))) return 'unread'
+  return rows.some(entry => lists.working.includes(entry)) ? 'working' : null
 }
 
 /** ⌥↓ / ⌥↑: the row after (or before) the selected one, else the first (or last) row. */

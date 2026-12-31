@@ -1,6 +1,7 @@
 import React, { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronRight, CircleSlash, ExternalLink, GitFork, X } from 'lucide-react'
-import type { ChatBashItem, ChatImage, ChatItem, ChatTask, ChatToolItem } from '../../../shared/claude-chat'
+import { isTaskEvent, type ChatBashItem, type ChatImage, type ChatItem, type ChatTask, type ChatTaskEvent, type ChatToolItem } from '../../../shared/claude-chat'
+import { taskStateLabel } from '../../../shared/tasks-finished'
 import { firstLine } from '../../../shared/agent-activity'
 import { buildTimeline, summarizeGroup, type TimelineRow } from './timelineRows'
 import { buildConversation, foldedLine, followUpLine, latestTodos, progressSteps, type FollowUp, type Segment, type Turn } from './turns'
@@ -35,6 +36,8 @@ interface Props {
   forking?: string | null
   /** The agent's name, for lines such as "Codex picks it up when it finishes". */
   agentLabel?: string
+  /** Opens a task a "tasks you started have finished" row names; undefined when it is not open. */
+  openTask?: (taskId: string) => (() => void) | undefined
 }
 
 export interface TimelineFocus {
@@ -51,6 +54,7 @@ interface TimelineContextValue {
   onFork?: (uuid: string) => void
   forking?: string | null
   agentLabel?: string
+  openTask?: (taskId: string) => (() => void) | undefined
 }
 
 const NO_TOOLS: ReadonlySet<string> = new Set()
@@ -61,7 +65,7 @@ const FLASH_MS = 1400
 
 export default function Timeline({
   items, busy, compacting, waiting, turnStartedAt, onOpenLink, taskTools = NO_TOOLS, focus = null, folded = false,
-  backgroundTasks = NO_TASKS, onStopTask, reveal = null, onFork, forking = null, agentLabel = 'Claude'
+  backgroundTasks = NO_TASKS, onStopTask, reveal = null, onFork, forking = null, agentLabel = 'Claude', openTask
 }: Props): React.ReactElement {
   const rows = useMemo(() => folded ? [] : buildTimeline(items, busy), [items, busy, folded])
   const inBackground = backgroundTasks.length > 0
@@ -78,8 +82,9 @@ export default function Timeline({
     reveal,
     onFork,
     forking,
-    agentLabel
-  }), [taskTools, focus, reveal, onFork, forking, agentLabel])
+    agentLabel,
+    openTask
+  }), [taskTools, focus, reveal, onFork, forking, agentLabel, openTask])
   const activeTool = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i--) {
       const item = items[i]
@@ -119,7 +124,7 @@ const Row = memo(function Row({ row }: { row: TimelineRow }): React.ReactElement
     case 'tool':
       return <ToolRow tool={item} />
     case 'notice':
-      return <Notice id={item.id} text={item.text} tone={item.tone} />
+      return isTaskEvent(item) ? <TaskEventRow item={item} /> : <Notice id={item.id} text={item.text} tone={item.tone} />
     case 'bash':
       return <BashRow item={item} />
   }
@@ -171,10 +176,11 @@ function BashRow({ item }: { item: ChatBashItem }): React.ReactElement {
   )
 }
 
+/** Tinted, with a solid edge, so your own messages stand out when scrolling a long chat. */
 function UserMessage({ item }: { item: Extract<ChatItem, { kind: 'user' }> }): React.ReactElement {
   return (
     <div className={`mt-3 first:mt-0 flex gap-2 ${item.queued ? 'opacity-60' : ''}`} data-chat-item={item.id}>
-      <div className="flex-1 min-w-0 rounded-lg bg-surface-2 border-[0.5px] border-border px-3 py-2 text-base text-text whitespace-pre-wrap break-words">
+      <div className="flex-1 min-w-0 rounded-lg bg-user-msg border border-user-msg-line border-l-4 border-l-info px-3 py-2 text-base text-text whitespace-pre-wrap break-words">
         {item.text || (item.images > 0 ? '' : ' ')}
         {item.pictures && item.pictures.length > 0 && (
           <ToolImages images={item.pictures} className={item.text ? 'mt-2' : ''} />
@@ -192,6 +198,42 @@ function UserMessage({ item }: { item: Extract<ChatItem, { kind: 'user' }> }): R
           </div>
         )}
       </div>
+    </div>
+  )
+}
+
+/**
+ * DevTool told the agent that tasks it started have finished: one line per task
+ * ("↳ Step E · needs you · No files changed"), its name opening the task while it
+ * is open, and the message as the agent got it folded underneath.
+ */
+function TaskEventRow({ item }: { item: ChatTaskEvent }): React.ReactElement {
+  const [open, setOpen] = useState(false)
+  const { openTask, agentLabel } = useContext(TimelineContext)
+  return (
+    <div className="mt-3 first:mt-0 text-sm text-text-muted" data-chat-item={item.id} data-testid="chat-task-event">
+      {item.tasks.map((task) => {
+        const onOpen = openTask?.(task.taskId)
+        return (
+          <div key={task.taskId} className="group flex items-baseline gap-1.5 min-w-0">
+            <span className="shrink-0 text-text-subtle" data-find-skip>↳</span>
+            <span className="truncate min-w-0">
+              {onOpen
+                ? <button type="button" className="text-text hover:underline" title="Open this task" onClick={onOpen}>{task.name}</button>
+                : <span className="text-text">{task.name}</span>}
+              {` · ${taskStateLabel(task.state)}`}
+              {task.detail ? ` · ${task.detail}` : ''}
+            </span>
+          </div>
+        )
+      })}
+      {item.raw && (
+        <button type="button" className="chat-row-btn mt-0.5 text-xs text-text-subtle" onClick={() => setOpen(!open)} aria-expanded={open} data-find-skip>
+          <ChevronRight size={11} className={`shrink-0 transition-transform duration-(--motion-fast) ${open ? 'rotate-90' : ''}`} />
+          <span>Message sent to {agentLabel ?? 'the agent'}</span>
+        </button>
+      )}
+      {open && item.raw && <div data-find-skip><Pre>{item.raw}</Pre></div>}
     </div>
   )
 }
@@ -540,6 +582,7 @@ const TurnBlock = memo(function TurnBlock({ turnKey, turn, compacting, waiting, 
   return (
     <>
       {turn.user && <UserMessage item={turn.user} />}
+      {turn.event && <TaskEventRow item={turn.event} />}
       {turn.live ? card(turnKey, turn) : turn.work.length > 0 && <FoldedWork turnKey={turnKey} turn={turn} />}
       {turn.answer.map((item) => <AssistantText key={item.id} id={item.id} text={item.text} streaming={item.streaming} uuid={item.uuid} />)}
       {turn.tail.map((item) => <Notice key={item.id} id={item.id} text={item.text} tone={item.tone} />)}
@@ -651,7 +694,7 @@ function ProgressCard({ turnKey, turn, compacting, waiting, since, backgroundTas
     : onlyHooks ? `${agent} picks up anything they find`
     : background ? `${agent} picks it up when it finishes` : "Folds into the answer when it's done · esc to stop"
   return (
-    <div className="rounded-lg border-[0.5px] border-border bg-surface-2 px-3 py-2.5 text-sm" data-testid="progress-card" data-background={background || undefined} data-chat-item={`card:${turnKey}`}>
+    <div className="mt-1.5 rounded-lg border-[0.5px] border-border bg-surface-2 px-3 py-2.5 text-sm" data-testid="progress-card" data-background={background || undefined} data-chat-item={`card:${turnKey}`}>
       <div className="flex items-center gap-2" data-find-skip>
         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${waiting ? 'bg-status-attention' : background ? 'bg-text-muted' : 'bg-text-muted desk-pulse'}`} />
         <span className="text-text">{label}</span>

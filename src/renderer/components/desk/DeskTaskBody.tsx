@@ -71,7 +71,7 @@ export default function DeskTaskBody({ project, task, visible, projectDir }: {
   const side = browserSideLayout(task, chatTabId, sideState)
 
   // A file, diff or note opened from a Bench panel shows in its pane right away.
-  // A browser tab that opens shows in the Side; a published Claude artifact takes the whole task (Focus).
+  // A browser tab that opens shows in the Side; an artifact takes the whole task (Focus).
   const tabIdsKey = taskTabIds(task).join('|')
   const knownTabs = useRef<string>(tabIdsKey)
   const taskRef = useRef(task)
@@ -85,7 +85,7 @@ export default function DeskTaskBody({ project, task, visible, projectDir }: {
     const tabs = current.panes.flatMap(pane => pane.tabs).filter(tab => added.includes(tab.id))
     const browser = conversationTabId(current) ? tabs.filter(tab => tab.type === 'browser').pop() : undefined
     if (browser) {
-      if (browser.artifact?.url.startsWith('https://claude.ai/')) focusBrowser(task.id, browser.id)
+      if (browser.artifact) focusBrowser(task.id, browser.id)
       else showInSide(task.id, browser.id)
     }
     if (tabs.some(tab => tab !== browser)) {
@@ -94,12 +94,13 @@ export default function DeskTaskBody({ project, task, visible, projectDir }: {
     }
   }, [tabIdsKey, task.id])
 
-  // Esc leaves Focus, unless you're typing (the prompt keeps its own Esc).
+  // Esc leaves Focus, unless you're typing (the prompt keeps its own Esc) or it closes a menu or dialog.
   const focused = !!side.focusTabId
   useEffect(() => {
     if (!visible || !focused) return
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (document.querySelector('[role="menu"], [role="dialog"]')) return
       const target = e.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
       exitBrowserFocus(task.id)
@@ -257,7 +258,7 @@ function BenchStrip({ taskId, collapsible, open, items, current, panes, browserC
 
   return (
     <div
-      className={`relative flex items-center gap-0.5 h-[34px] px-2 bg-surface border-b-[0.5px] border-border text-sm select-none ${collapsible ? 'border-t-[0.5px]' : ''}`}
+      className={`@container relative flex items-center gap-0.5 h-[34px] px-2 bg-surface border-b-[0.5px] border-border text-sm select-none ${collapsible ? 'border-t-[0.5px]' : ''}`}
       data-testid="desk-bench-strip"
     >
       {collapsible && open && (
@@ -291,7 +292,7 @@ function BenchStrip({ taskId, collapsible, open, items, current, panes, browserC
             title={title}
             onClick={() => onPick(item)}
           >
-            {React.createElement(ITEM_ICON[item], { size: 13, 'aria-hidden': true, className: 'opacity-80' })}
+            {React.createElement(ITEM_ICON[item], { size: 13, 'aria-hidden': true, className: 'opacity-80 @max-[520px]:hidden' })}
             {ITEM_LABEL[item]}
             {count > 1 && <span className="ml-1 font-mono text-xs text-text-subtle">{count}</span>}
           </button>
@@ -299,7 +300,7 @@ function BenchStrip({ taskId, collapsible, open, items, current, panes, browserC
       })}
       {run && <BenchRunItem run={run} shown={runShown} onShow={onRun} onClose={onCloseRun} />}
       <span className="flex-1" />
-      {collapsible && <span className="font-mono text-xs text-text-subtle px-1">{shortcut}</span>}
+      {collapsible && <span className="font-mono text-xs text-text-subtle px-1 @max-[520px]:hidden">{shortcut}</span>}
       {trailing}
     </div>
   )

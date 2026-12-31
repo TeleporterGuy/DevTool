@@ -16,6 +16,9 @@ struct TaskScreen: View {
     var onOpenProject: ((ProjectRef) -> Void)?
 
     @State private var showInfo: Bool
+    /// The New title sheet, from the header's long-press menu.
+    @State private var titling: TaskRef?
+    @State private var closing: CloseTaskRequest?
     /// A chat picked in the info sheet (a task from before one agent per task).
     @State private var chosenTab: String?
 
@@ -36,14 +39,28 @@ struct TaskScreen: View {
                 if let draft = task.draft, model.supports(DesktopFeature.taskDraft, on: ref.desktopId) {
                     DraftScreen(ref: ref, project: found.project, task: task, draft: draft, onProject: openProject)
                         .id(task.id)
+                } else if let worktree = task.worktree, worktree.isPreparing {
+                    WorktreePreparingView(ref: ref, project: found.project, task: task, worktree: worktree,
+                                          onInfo: { showInfo = true }, onProject: openProject)
                 } else if let chat = chatTab(task) {
-                    ChatScreen(route: ChatRoute(desktopId: ref.desktopId, tabId: chat.id), app: model, onInfo: { showInfo = true }, onProject: openProject)
+                    ChatScreen(route: ChatRoute(desktopId: ref.desktopId, tabId: chat.id), app: model, onInfo: { showInfo = true }, onProject: openProject, onTitle: { titling = ref })
                         .id(chat.id)
+                        .toolbar {
+                            if model.supports(DesktopFeature.taskClose, on: ref.desktopId) {
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    Button("Mark task as done", systemImage: "checkmark.circle") {
+                                        closing = CloseTaskRequest(desktopId: ref.desktopId, task: task)
+                                    }
+                                    .disabled(model.isOffline(ref.desktopId) || task.landing?.state == .landing || task.landing?.state == .fixing)
+                                }
+                            }
+                        }
+                        .closeTaskFlow($closing, onClosed: { _ in onClosed() }, onLanding: { _, _ in })
                         // Above the transcript, as on the desktop: a landing that stopped waits for you.
                         .safeAreaInset(edge: .top, spacing: 0) {
                             if task.landing != nil {
                                 TaskLandingBanner(ref: ref, task: task, onClosed: onClosed)
-                                    .padding(.horizontal, 12)
+                                    .padding(.horizontal, 16)
                                     .padding(.vertical, 8)
                                     .frame(maxWidth: 780)
                                     .frame(maxWidth: .infinity)
@@ -52,9 +69,10 @@ struct TaskScreen: View {
                         }
                 } else {
                     TaskStatusView(ref: ref, project: found.project, task: task, onInfo: { showInfo = true },
-                                   onProject: openProject, onClosed: onClosed)
+                                   onProject: openProject, onTitle: { titling = ref }, onClosed: onClosed)
                 }
             }
+            .sheet(item: $titling) { TaskTitleSheet(ref: $0) }
             .sheet(isPresented: $showInfo) {
                 TaskInfoSheet(ref: ref, onOpenChat: { tabId in
                     chosenTab = tabId
@@ -104,20 +122,28 @@ struct TaskNavigationHeader: ToolbarContent {
     var detail: String?
     let onInfo: () -> Void
     var onProject: (() -> Void)?
+    /// New title… in the header's long-press menu; nil where the host can't.
+    var onTitle: (() -> Void)?
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .principal) {
-            if let onProject {
-                TaskTitleHeader(project: project, task: task, detail: detail, onProject: onProject, onTask: onInfo)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                Button(action: onInfo) {
-                    TaskTitleHeader(project: project, task: task, detail: detail)
+            Group {
+                if let onProject {
+                    TaskTitleHeader(project: project, task: task, detail: detail, onProject: onProject, onTask: onInfo)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
+                } else {
+                    Button(action: onInfo) {
+                        TaskTitleHeader(project: project, task: task, detail: detail)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Shows the task's details")
                 }
-                .buttonStyle(.plain)
-                .accessibilityHint("Shows the task's details")
+            }
+            .contextMenu {
+                if let onTitle { Button("New title…", systemImage: "character.cursor.ibeam", action: onTitle) }
+                Button("Task info", systemImage: "info.circle", action: onInfo)
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
@@ -135,6 +161,7 @@ struct TaskStatusView: View {
     let task: InboxTask
     let onInfo: () -> Void
     var onProject: (() -> Void)?
+    var onTitle: () -> Void = {}
     let onClosed: () -> Void
     @State private var closing: CloseTaskRequest?
 
@@ -208,7 +235,10 @@ struct TaskStatusView: View {
         .listStyle(.insetGrouped)
         .navigationTitle(task.name)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { TaskNavigationHeader(project: project, task: task, onInfo: onInfo, onProject: onProject) }
+        .toolbar {
+            TaskNavigationHeader(project: project, task: task, onInfo: onInfo, onProject: onProject,
+                                 onTitle: model.supports(DesktopFeature.taskTitles, on: ref.desktopId) && !offline ? onTitle : nil)
+        }
         // A landing that stops shows its banner above.
         .closeTaskFlow($closing, onClosed: { _ in onClosed() }, onLanding: { _, _ in })
         .refreshable { await model.refresh([ref.desktopId]) }
@@ -243,6 +273,8 @@ struct TaskInfoSheet: View {
     var onLanding: () -> Void = {}
     @State private var closing: CloseTaskRequest?
     @State private var logs: StreamLogsTarget?
+    @State private var titling: TaskRef?
+    @State private var naming: FolderNaming?
     /// The Commands sheet from Run here…'s Commands… (§8.21).
     @State private var commands: CommandsTarget?
 
@@ -316,6 +348,8 @@ struct TaskInfoSheet: View {
             actions(project: project, task: task, streamName: streamName, offline: offline)
         }
         .sheet(item: $logs) { StreamLogsView(target: $0) }
+        .sheet(item: $titling) { TaskTitleSheet(ref: $0) }
+        .folderNaming($naming)
         .sheet(item: $commands) { CommandsSheet(target: $0) }
         .listStyle(.insetGrouped)
         .navigationTitle("")
@@ -354,8 +388,17 @@ struct TaskInfoSheet: View {
         let canPin = model.supports(DesktopFeature.pin, on: ref.desktopId)
         let canTriage = model.supports(DesktopFeature.taskTriage, on: ref.desktopId)
         let canClose = model.supports(DesktopFeature.taskClose, on: ref.desktopId)
-        if canPin || canTriage || canClose {
+        let canTitle = model.supports(DesktopFeature.taskTitles, on: ref.desktopId)
+        let canFile = model.canFile(ref)
+        if canPin || canTriage || canClose || canTitle || canFile {
             Section {
+                if canTitle {
+                    Button("New title…", systemImage: "character.cursor.ibeam") { titling = ref }
+                        .disabled(offline)
+                }
+                if canFile {
+                    FolderMenu(ref: ref) { naming = .new(ref) }
+                }
                 if canPin {
                     let pin = InboxPin.task(task, in: project)
                     let pinned = model.inboxes[ref.desktopId]?.isPinned(pin) ?? false
@@ -374,7 +417,7 @@ struct TaskInfoSheet: View {
                             Button(preset.menuTitle) { triage(preset.action) }
                         }
                     } label: {
-                        Label("Snooze", systemImage: "moon.zzz")
+                        Label("Snooze", systemImage: "clock")
                     }
                     .disabled(offline)
                 }

@@ -96,6 +96,8 @@ actor FakeRelay: WebSocketConnector {
         var taskLandParams: [TaskLandParams] = []
         var closedTabs: [String] = []
         var pinSetParams: [PinSetParams] = []
+        var folderUpdateParams: [FolderUpdateParams] = []
+        var taskRenameParams: [TaskRenameParams] = []
         var taskTriageParams: [TaskTriageParams] = []
         var queueUpdateParams: [QueueUpdateParams] = []
         var queueRunParams: [QueueRunParams] = []
@@ -289,6 +291,27 @@ actor FakeRelay: WebSocketConnector {
                     }
                     pinSetParams.append(parsed)
                     return app(.resOk(id: id, result: .object([:])), to: from)
+                }
+                if [TaskOp.updateFolder, TaskOp.titles, TaskOp.rename].contains(op) {
+                    guard features.contains(op == TaskOp.updateFolder ? DesktopFeature.folders : DesktopFeature.taskTitles) else {
+                        return app(.resError(id: id, code: AppErrorCode.unsupported, message: "Unknown op \(op)"), to: from)
+                    }
+                    do {
+                        switch op {
+                        case TaskOp.updateFolder:
+                            let parsed = try FolderUpdateParams.parse(params)
+                            folderUpdateParams.append(parsed)
+                            if case .add = parsed.action { return app(.resOk(id: id, result: .object(["folderId": "f-new"])), to: from) }
+                            return app(.resOk(id: id, result: .object([:])), to: from)
+                        case TaskOp.titles:
+                            return app(.resOk(id: id, result: .object(["titles": .array(["One", "Two"])])), to: from)
+                        default:
+                            taskRenameParams.append(try TaskRenameParams.parse(params))
+                            return app(.resOk(id: id, result: .object([:])), to: from)
+                        }
+                    } catch {
+                        return app(.resError(id: id, code: AppErrorCode.badRequest, message: error.message), to: from)
+                    }
                 }
                 if op == TaskOp.triage {
                     guard features.contains(DesktopFeature.taskTriage) else {

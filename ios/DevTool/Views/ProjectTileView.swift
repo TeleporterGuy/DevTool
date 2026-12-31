@@ -168,14 +168,22 @@ extension TabStatus {
 /// What a task row says under its name: its agent when that isn't the Claude
 /// chat, then what it needs or is doing.
 enum TaskText {
-    static func line(_ task: InboxTask, now: Date) -> String {
+    /// `naming`: starts with the agent when it isn't the Claude chat (a row without its logo).
+    static func line(_ task: InboxTask, now: Date, naming: Bool = true) -> String {
         var parts: [String] = []
-        if let agent = task.agentTab, agent.type != .claudeChat { parts.append(agent.type.displayName) }
+        if naming, let agent = task.agentTab, agent.type != .claudeChat { parts.append(agent.type.displayName) }
         // A landing says where it is, as the desktop's row does (§4.4).
         if let landing = task.landing, task.status != .attention {
             parts.append(landing.label(streamName: task.streamName))
             return parts.joined(separator: " · ")
         }
+        // Its worktree is still being made (§8.37).
+        if task.draft == nil, let line = task.worktree?.progressLine {
+            parts.append(line)
+            return parts.joined(separator: " · ")
+        }
+        // The check beside the line says Finished; the line is what it finished.
+        if task.finishedMark(now: now) != nil, let summary = task.finished?.summary, !summary.isEmpty { return summary }
         switch task.inboxGroup(now: now) {
         case .snoozed:
             parts.append("Snoozed")
@@ -193,7 +201,7 @@ enum TaskText {
                 parts.append(task.status.label)
             } else if let topic = task.agentTab?.topic, !topic.isEmpty {
                 parts.append(topic)
-            } else if parts.isEmpty {
+            } else if parts.isEmpty, task.finishedMark(now: now) == nil {
                 parts.append("Idle")
             }
         }
@@ -209,6 +217,28 @@ enum TaskText {
         case .needsYou: .orange
         case .working: .blue
         default: .secondary
+        }
+    }
+}
+
+/// The agent marked its task finished (§4.4 `finished`): a green check and the
+/// word, before the row's line. Not "Done", which closes a task.
+struct FinishedMark: View {
+    let task: InboxTask
+    let now: Date
+
+    var body: some View {
+        if task.finishedMark(now: now) != nil {
+            HStack(spacing: 3) {
+                Image(systemName: "checkmark")
+                    .imageScale(.small)
+                    .fontWeight(.bold)
+                    .accessibilityHidden(true)
+                Text("Finished")
+                    .fontWeight(.medium)
+            }
+            .foregroundStyle(.green)
+            .fixedSize()
         }
     }
 }

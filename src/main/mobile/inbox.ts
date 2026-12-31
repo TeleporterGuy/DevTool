@@ -1,6 +1,6 @@
 import { streamRunCommands, type StreamRunState } from '../../shared/stream-run'
 import { describeActivity, type AgentActivity } from '../../shared/agent-activity'
-import { isSnoozed, isUnread, statusTabs, taskStatus } from '../../shared/inbox-state'
+import { finishedMark, isSnoozed, isUnread, statusTabs, taskStatus } from '../../shared/inbox-state'
 import {
   chatTabAgent,
   isChatTabType,
@@ -12,7 +12,8 @@ import {
   type Tab,
   type TabStatusValue,
   type Task,
-  type TaskLanding
+  type TaskLanding,
+  type TaskWorktreeState
 } from '../../shared/types'
 import { findStreamOfTask, taskTabs } from '../../shared/streams'
 import { childProgress, delegationTree, waitingOnChildren, type DelegationTree } from '../../shared/delegation'
@@ -25,6 +26,7 @@ import type {
   TaskLanding as WireLanding,
   Inbox as MobileInbox,
   InboxPin as MobileInboxPin,
+  InboxFolder as MobileInboxFolder,
   InboxPlanLimit as MobileInboxPlanLimit,
   InboxQueuedPrompt as MobileQueuedPrompt,
   InboxSchedule as MobileSchedule,
@@ -33,6 +35,7 @@ import type {
   InboxStreamRun as MobileInboxStreamRun,
   InboxTab as MobileInboxTab,
   InboxTask as MobileInboxTask,
+  InboxTaskWorktree as WireWorktree,
   InboxMove as MobileMove,
   InboxSecretRequest as MobileSecretRequest,
   InboxAgent as MobileInboxAgent
@@ -53,11 +56,11 @@ export interface InboxTabLookup {
 }
 
 /**
- * Codex, Pi and Gemini chat tabs reach the phone as their terminal kind with `chat: true`:
+ * Codex, Pi, Gemini and Vibe chat tabs reach the phone as their terminal kind with `chat: true`:
  * a phone that knows the flag opens them in its chat view, an older one shows
  * their status and says they run on the desktop.
  */
-const PHONE_TYPE: Partial<Record<Tab['type'], MobileTabType>> = { 'codex-chat': 'codex', 'pi-chat': 'pi', 'gemini-chat': 'gemini' }
+const PHONE_TYPE: Partial<Record<Tab['type'], MobileTabType>> = { 'codex-chat': 'codex', 'pi-chat': 'pi', 'gemini-chat': 'gemini', 'vibe-chat': 'vibe' }
 
 function isMobileTab(tab: Tab): boolean {
   return MOBILE_TAB_TYPES.has(tab.type) || PHONE_TYPE[tab.type] !== undefined
@@ -155,10 +158,29 @@ export function wireLanding(landing: TaskLanding): WireLanding {
   return out
 }
 
+/** Coarse on purpose: every change is an inbox sent to every phone. */
+const WORKTREE_PERCENT_STEP = 5
+const WORKTREE_ERROR_LIMIT = 1000
+
+/** Where making a task's worktree is, as the phone gets it (SPEC.md §8.37); nothing once it can start or was cancelled. */
+export function wireWorktree(state: TaskWorktreeState | undefined): WireWorktree | undefined {
+  if (state?.phase === 'creating' || state?.phase === 'setup') {
+    const out: WireWorktree = { state: state.phase }
+    if (state.phase === 'creating' && state.percent !== undefined) out.percent = Math.floor(state.percent / WORKTREE_PERCENT_STEP) * WORKTREE_PERCENT_STEP
+    if (state.cancelling) out.cancelling = true
+    return out
+  }
+  if (state?.phase === 'failed' && !state.cancelled) return { state: 'failed', error: state.error.slice(0, WORKTREE_ERROR_LIMIT) }
+  return undefined
+}
+
+/** What making each task's worktree is at (§8.37), by task id. */
+export type TaskWorktreeLookup = (taskId: string) => TaskWorktreeState | undefined
+
 /** Each task's lines added and removed (§4.4 `diff`), by task id. */
 export type TaskDiffLookup = (taskId: string) => GitDiffSummary | undefined
 
-function buildTask(stream: Stream, task: Task, lookup: InboxTabLookup, now: number, diffs: TaskDiffLookup, tree: DelegationTree): MobileInboxTask {
+function buildTask(stream: Stream, task: Task, lookup: InboxTabLookup, now: number, diffs: TaskDiffLookup, worktrees: TaskWorktreeLookup, tree: DelegationTree): MobileInboxTask {
   const out: Omit<MobileInboxTask, 'tabs'> = {
     id: task.id,
     name: task.name,
@@ -175,6 +197,9 @@ function buildTask(stream: Stream, task: Task, lookup: InboxTabLookup, now: numb
   const diff = diffs(task.id)
   if (diff && (diff.added > 0 || diff.deleted > 0)) out.diff = { added: diff.added, deleted: diff.deleted }
   if (task.scheduledFrom) out.scheduled = task.scheduledFrom.name
+  // Only while it shows on the desktop, so a phone needs no rules of its own.
+  const finished = finishedMark(task, out.status === 'idle' ? null : out.status)
+  if (finished) out.finished = { at: finished.at, ...(finished.summary ? { summary: finished.summary } : {}) }
   // Tasks started by another task (§8.26): nested under it while it is open.
   const parentTaskId = tree.parentOf.get(task.id)
   if (parentTaskId) out.parentTaskId = parentTaskId
@@ -193,6 +218,8 @@ function buildTask(stream: Stream, task: Task, lookup: InboxTabLookup, now: numb
     if (task.draft.autopilot) out.draft.autopilot = true
     if (task.proposedBy) out.draft.proposedBy = task.proposedBy.name
   }
+  const worktree = wireWorktree(worktrees(task.id))
+  if (worktree) out.worktree = worktree
   const tabs = taskTabs(task)
     .filter(isMobileTab)
     .map((tab) => buildTab(tab, lookup))
@@ -279,7 +306,7 @@ export function isVisibleOnMobile(project: Project): boolean {
  * Archived streams and tasks live outside `project.streams` (`archive/<id>.json`),
  * so only open ones are ever sent.
  */
-function buildProject(project: Project, lookup: InboxTabLookup, now: number, missingFolder: boolean, runs: StreamRunLookup, diffs: TaskDiffLookup, moving: boolean): MobileInboxProject {
+function buildProject(project: Project, lookup: InboxTabLookup, now: number, missingFolder: boolean, runs: StreamRunLookup, diffs: TaskDiffLookup, worktrees: TaskWorktreeLookup, moving: boolean): MobileInboxProject {
   const lastStream = project.streams.find((stream) => stream.id === project.lastStreamId)
   const queue = buildQueue(project)
   const schedules = buildSchedules(project)
@@ -292,7 +319,7 @@ function buildProject(project: Project, lookup: InboxTabLookup, now: number, mis
     streams: project.streams.map((stream) => buildStream(project, stream, runs)),
     ...(project.lastUsedAt !== undefined ? { lastUsedAt: project.lastUsedAt } : {}),
     ...(lastStream ? { lastStreamId: lastStream.id } : {}),
-    tasks: project.streams.flatMap((stream) => stream.tasks.map((task) => buildTask(stream, task, lookup, now, diffs, tree))),
+    tasks: project.streams.flatMap((stream) => stream.tasks.map((task) => buildTask(stream, task, lookup, now, diffs, worktrees, tree))),
     ...(queue.length > 0 ? { queue } : {}),
     ...(schedules.length > 0 ? { schedules } : {}),
     ...(missingFolder ? { missingFolder: true as const } : {}),
@@ -374,22 +401,32 @@ export function buildInbox(
   /** Open secret prompts of this host's tasks (§8.32 `secrets`). */
   secretRequests: readonly SecretRequest[] = [],
   /** The agents `task.new` can start (§4.4 `agents`). */
-  agents: readonly MobileInboxAgent[] = []
+  agents: readonly MobileInboxAgent[] = [],
+  /** The Inbox's folders (§8.35), already cut to what the phone may see (`mobileFolders`). */
+  folders: readonly MobileInboxFolder[] = [],
+  /** Tasks' worktrees being made (§8.37 `worktree`). */
+  worktrees: TaskWorktreeLookup = () => undefined
 ): MobileInbox {
   const visible = orderedProjects(data).filter(isVisibleOnMobile)
   const inbox: MobileInbox = {
     desktop: { id: desktop.id, name: desktop.name },
     generatedAt: now,
-    projects: visible.map((project) => buildProject(project, lookup, now, missingFolders.has(project.id), runs, diffs, moves.moving.has(project.id)))
+    projects: visible.map((project) => buildProject(project, lookup, now, missingFolders.has(project.id), runs, diffs, worktrees, moves.moving.has(project.id)))
   }
   const pinned = buildPinned(data, visible)
   if (pinned.length > 0) inbox.pinned = pinned
+  if (folders.length > 0) inbox.folders = [...folders]
   // ChatGPT logins (Codex) go in a field of their own: an older phone would take them for claude.ai ones.
   const limits = planAccounts.filter((account) => !account.agent).map(wirePlanLimit)
   if (limits.length > 0) inbox.limits = limits
   const codexLimits = planAccounts.filter((account) => account.agent === 'codex').map(wirePlanLimit)
   if (codexLimits.length > 0) inbox.codexLimits = codexLimits
-  if (agents.length > 0) inbox.agents = agents.map((agent) => ({ agent: agent.agent, modes: agent.modes.map(({ value, label }) => ({ value, label })) }))
+  if (agents.length > 0) inbox.agents = agents.map((agent) => ({
+    agent: agent.agent,
+    modes: agent.modes.map(({ value, label }) => ({ value, label })),
+    ...(agent.models?.length ? { models: agent.models } : {}),
+    ...(agent.defaultModel ? { defaultModel: agent.defaultModel } : {})
+  }))
   if (moves.list.length > 0) inbox.moves = [...moves.list]
   const visibleIds = new Set(visible.map((project) => project.id))
   const secrets = secretRequests.filter((request) => visibleIds.has(request.projectId)).map(wireSecretRequest)
@@ -433,5 +470,5 @@ export function wirePlanLimit(account: PlanAccount): MobileInboxPlanLimit {
 
 /** Everything but `generatedAt`: equal keys mean the phone would see nothing new. */
 export function inboxContentKey(inbox: MobileInbox): string {
-  return JSON.stringify({ desktop: inbox.desktop, projects: inbox.projects, pinned: inbox.pinned, limits: inbox.limits, codexLimits: inbox.codexLimits, agents: inbox.agents, secrets: inbox.secrets })
+  return JSON.stringify({ desktop: inbox.desktop, projects: inbox.projects, pinned: inbox.pinned, folders: inbox.folders, limits: inbox.limits, codexLimits: inbox.codexLimits, agents: inbox.agents, secrets: inbox.secrets })
 }

@@ -13,7 +13,8 @@ import { currentStreamId } from '../../shared/streams'
 import { AgentMenu, CodexChips, EFFORT_OPTIONS, useCodexPicks, modeFamily, modeLabel, modeOptions, nextMode, rememberedMode, useModelOptions, type ModeFamily } from './promptChips'
 import AutopilotChips from './desk/AutopilotChips'
 import { normalizeLoopSettings } from '../../shared/loop'
-import { AUTOPILOT_OFF, autopilotAvailable, loopAvailable, startsInOwnWorktree, busyChoices, busyInSameFolder, canQueueStart, effectiveBusyChoice, type BusyChoice, type DeskAutopilot } from './desk/deskStart'
+import { enabledAgents } from '../../shared/review'
+import { AUTOPILOT_OFF, autopilotAvailable, defaultReview, withReview, loopAvailable, startsInOwnWorktree, busyChoices, busyInSameFolder, canQueueStart, effectiveBusyChoice, type BusyChoice, type DeskAutopilot } from './desk/deskStart'
 import SameFolderWarning from './desk/SameFolderWarning'
 import { useAllTabStatuses } from '../context/TabStatusContext'
 import { useDialog } from '../hooks/useDialog'
@@ -38,7 +39,7 @@ interface Props {
   initialImages?: Attachment[]
   getProjectDir: (project: Project) => string
   /** Which agents are switched on, and the last agent and mode a prompt went to. */
-  config: Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini' | 'promptBoxAgent' | 'promptBoxMode'> & Partial<Pick<AppConfig, 'autopilotReview' | 'promptBoxGeminiMode' | 'promptBoxCodexMode' | 'promptBoxCodexModel' | 'promptBoxCodexEffort' | 'promptBoxCodexFast'>>
+  config: Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini' | 'enableVibe' | 'promptBoxAgent' | 'promptBoxMode'> & Partial<Pick<AppConfig, 'autopilotReview' | 'promptBoxGeminiMode' | 'promptBoxVibeMode' | 'promptBoxCodexMode' | 'promptBoxCodexModel' | 'promptBoxCodexEffort' | 'promptBoxCodexFast'>>
   allTags: readonly Tag[]
   onEnsureTag: (name: string) => string
   onAddProject: (name: string, directory: string, tagIds?: string[]) => Project
@@ -137,15 +138,15 @@ export default function NewTaskModal({
   const [prompt, setPrompt] = useState(() => initialPrompt || kept?.prompt || '')
   const [restored, setRestored] = useState(() => kept !== null)
   const [picked, setPicked] = useState<PromptBoxAgent | null>(kept?.picked ?? null)
-  const [modes, setModes] = useState<Record<ModeFamily, string>>(() => kept?.modes ?? { claude: rememberedMode(config, 'claude'), gemini: rememberedMode(config, 'gemini'), codex: rememberedMode(config, 'codex') })
-  const [models, setModels] = useState<Record<ModeFamily, string>>(() => kept?.models ?? { claude: '', gemini: '', codex: '' })
+  const [modes, setModes] = useState<Record<ModeFamily, string>>(() => kept?.modes ?? { claude: rememberedMode(config, 'claude'), gemini: rememberedMode(config, 'gemini'), vibe: rememberedMode(config, 'vibe'), codex: rememberedMode(config, 'codex') })
+  const [models, setModels] = useState<Record<ModeFamily, string>>(() => kept?.models ?? { claude: '', gemini: '', vibe: '', codex: '' })
   const codex = useCodexPicks(config, kept?.codex)
   const [effort, setEffort] = useState(kept?.effort ?? '')
   const [kind, setKind] = useState<NewTaskKind>(kept?.kind ?? 'agent')
   // Skip the worktree the stream gives: work in its folder (deploys and the like).
   const [inStreamFolder, setInStreamFolder] = useState(kept?.inStreamFolder ?? false)
   // Off every time; "+ Codex review" starts the way Settings has it.
-  const [autopilot, setAutopilot] = useState<DeskAutopilot>({ ...AUTOPILOT_OFF, review: config.enableCodex && !!config.autopilotReview })
+  const [autopilot, setAutopilot] = useState<DeskAutopilot>({ ...AUTOPILOT_OFF, review: !!config.autopilotReview })
   // Null: the target project's current stream.
   const [pickedStreamId, setPickedStreamId] = useState<string | null>(defaultStreamId ?? null)
   // With one project there is no filter to type into, so the prompt keeps focus.
@@ -344,7 +345,7 @@ export default function NewTaskModal({
   const handleCreate = (forceAutopilot = false): void => {
     if (!valid || !target) return
     forgetDraft()
-    const run = canAutopilot && promptText && (forceAutopilot || autopilot.on) ? autopilot : null
+    const run = canAutopilot && promptText && (forceAutopilot || autopilot.on) ? withReview(autopilot, config, project ?? undefined, agent ?? null) : null
     if (choice === 'queue' && !run) { handleQueue(); return }
     const where = {
       ...(target.kind === 'project' && streamId ? { streamId } : {}),
@@ -373,7 +374,7 @@ export default function NewTaskModal({
     const loopSettings = run && start && run.loop && canLoop ? normalizeLoopSettings(run.loop) : null
     onCreate({
       target, ...where, start,
-      ...(run && start ? { autopilot: { review: !loopSettings && run.review, ...(loopSettings ? { loop: loopSettings } : {}) } } : {}),
+      ...(run && start ? { autopilot: { review: !loopSettings && run.review, ...(!loopSettings && run.review && run.reviewWith ? { reviewWith: run.reviewWith } : {}), ...(loopSettings ? { loop: loopSettings } : {}) } } : {}),
       // A loop's checkpoints and resets need a worktree of its own.
       ...(choice === 'worktree' || (loopSettings && project && !startsInOwnWorktree(project, stream)) ? { ownWorktree: true } : {})
     })
@@ -638,7 +639,7 @@ export default function NewTaskModal({
                 )}
                 {canAutopilot && (
                   <span className="ml-1 flex items-center gap-1">
-                    <AutopilotChips value={autopilot} onChange={(next) => { setAutopilot(next); focusPrompt() }} loop={canLoop} codex={config.enableCodex} />
+                    <AutopilotChips value={autopilot} onChange={(next) => { setAutopilot(next); focusPrompt() }} loop={canLoop} codex={config.enableCodex} reviewAgents={enabledAgents(config)} defaultReview={defaultReview(config, project ?? undefined, agent ?? null)} />
                   </span>
                 )}
               </div>

@@ -96,6 +96,8 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   'chat-send': { by: [{ tab: 0 }], remote: 'custom' },
   'chat-queue': tab0,
   'chat-bash': tab0,
+  'chat-review-masked': tab0,
+  'chat-run-reviewed': tab0,
   'chat-login': tab0,
   'chat-login-code': tab0,
   'chat-login-dismiss': tab0,
@@ -147,6 +149,7 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   // workspaces (ipc/workspaces.ts)
   'workspace-list-branches': workspaceRequest,
   'workspace-create': workspaceRequest,
+  'workspace-create-cancel': workspaceRequest,
   'workspace-delete': workspaceRequest,
   'workspace-restore': workspaceRequest,
 
@@ -216,6 +219,7 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   // task worktrees and landing (ipc/task-worktrees.ts, ipc/task-landing.ts)
   'task-worktree-ensure': project0,
   'task-worktree-decide': task0,
+  'task-worktree-cancel': task0,
   'task-worktree-dismiss': task0,
   'task-worktree-setup-offer': task0,
   'task-worktree-states': { merge: 'tasks' },
@@ -223,6 +227,10 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   'task-land': project0,
   'task-fork': project0,
   'task-draft-start': project0,
+  // the Plan card (ipc/task-plan.ts)
+  'plan-step-add': project0,
+  'plan-step-edit': project0,
+  'task-review-again': project0,
   'task-landing-retry': project0,
   'task-landing-set-aside': project0,
   'task-landing-abort': project0,
@@ -235,6 +243,8 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   'stream-merge-unblock': project0,
   'stream-push': project0,
   'stream-push-status': project0,
+  'stream-unpushed': project0,
+  'project-fetch-remotes': project0,
   // streams' PRs and CI (ipc/stream-prs.ts): a server asks GitHub with its own gh login
   'stream-prs-get': project0,
   'stream-prs-refresh': project0,
@@ -255,14 +265,17 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   // the models Claude Code last offered here (ipc/claude-models.ts): the New task box's list
   'claude-models-get': 'local',
   'gemini-models-get': 'local',
+  'vibe-models-get': 'local',
   'codex-models-get': 'local',
   // CPU and memory per tab (ipc/task-usage.ts): this desktop's usage already holds its servers'.
   'task-usage-get': 'local',
   'loop-shot-read': task0,
   // the response style (ipc/output-style.ts): a desktop sets it on its servers itself, never routed
   'output-style-set': 'local',
-  // a task's title from its first prompt (ipc/task-names.ts): this desktop's claude names it
+  // a task's title from its first prompt (ipc/task-names.ts): use the desktop's selected agent
   'task-name-suggest': 'local',
+  // titles from its conversation: the host that has the agent's session
+  'task-title-choices': project0,
   // an agent's request_secret prompts (ipc/secrets.ts): this desktop's list already holds its servers'
   // (DesktopRouting folds them in); an answer goes to the host of the request's tab (the third argument).
   'secret-requests-get': 'local',
@@ -274,6 +287,7 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   'project-secrets-set-file': project0,
   'project-secrets-delete': project0,
   'project-secrets-set-confirm': project0,
+  'project-secrets-sensitivity': project0,
   'project-secrets-import-candidates': project0,
   'project-secrets-import': project0,
   'project-secrets-settings-get': { by: [{ host: 0 }] },
@@ -378,6 +392,7 @@ export const SERVER_EVENTS: Readonly<Record<string, ServerEventScope>> = {
   'tabs-removed': 'removal',
   'tabs-restart': 'tab-list',
   'server-clone-progress': 'own-window',
+  'workspace-create-progress': 'own-window',
   'server-mobile-state-changed': 'server-self'
 }
 
@@ -398,6 +413,7 @@ export const SERVER_PRIVATE_EVENTS: readonly string[] = [
   // A desktop lists the models its own Claude offers.
   'claude-models-changed',
   'gemini-models-changed',
+  'vibe-models-changed',
   'codex-models-changed',
   // A desktop's own windows' view; a server sends its machine as server-task-usage-changed.
   'task-usage-changed',

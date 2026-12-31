@@ -10,11 +10,18 @@ import { acquireInstanceLock } from './instance-lock'
 import type { WindowGeometry, WindowViewState } from '../shared/types'
 import { isMenuZoomInKey } from '../shared/shortcut-label'
 import { installArtifactSession, registerArtifactScheme } from './artifact-preview'
+import { logDebug } from './desktop-host-env'
+import { createRendererRecovery } from './renderer-recovery'
+import { clearInheritedTabEnv, setOwnHelperPids } from './tab-processes'
 
 // Closed-pipe EIO/EPIPE after helper teardown must not show Electron's
 // "Uncaught Exception" modal. Other errors still go to Electron's handler
 // (do not rethrow — that aborts instead of the recoverable dialog).
 installBrokenPipeUncaughtHandler()
+
+// Before Electron starts its helpers, which inherit this environment.
+clearInheritedTabEnv()
+setOwnHelperPids(() => app.getAppMetrics().map(metric => metric.pid))
 
 if (process.platform === 'win32') {
   // Matches build.appId, which NSIS stamps on the Start Menu shortcut, so the
@@ -351,8 +358,17 @@ function createWindow(initialViewState?: WindowViewState | null, geometry?: Wind
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     console.error(`[renderer-load-failed] code=${errorCode} mainFrame=${isMainFrame} url=${validatedURL} error=${errorDescription}`)
   })
+  const shouldReload = createRendererRecovery()
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
-    console.error(`[renderer-process-gone] reason=${details.reason} exitCode=${details.exitCode}`)
+    const reload = shouldReload(details.reason)
+    const message = `rendererGone reason=${details.reason} exitCode=${details.exitCode} reload=${reload}`
+    console.error(message)
+    logDebug(message)
+    if (!reload) return
+    // Not from inside the event: Chromium is still tearing the old process down.
+    setTimeout(() => {
+      if (!mainWindow.isDestroyed()) mainWindow.webContents.reload()
+    }, 100)
   })
   mainWindow.webContents.on('preload-error', (_event, preloadPath, error) => {
     console.error(`[preload-error] path=${preloadPath}`, error)

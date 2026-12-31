@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aheadBehindLine, FOCUS_CONTEXT, FOCUS_MIN, FOLD_MIN, projectGraph, projectHostLabel, quietFor, recentWeeks, streamAheadBehind, type GraphRow } from '../src/renderer/components/desk/projectMap'
+import { aheadBehindLine, FOCUS_CONTEXT, FOCUS_MIN, FOLD_MIN, landedTasks, projectGraph, projectHostLabel, quietFor, recentWeeks, streamAheadBehind, type GraphRow } from '../src/renderer/components/desk/projectMap'
 import { emptyArchive, pruneArchive, withoutArchived, type ArchivedTask, type ProjectArchive } from '../src/shared/archive'
 import type { GitBranchGraph, GitGraphCommit, Project, Stream, Task, WorkspaceConfig } from '../src/shared/types'
 
@@ -64,6 +64,29 @@ describe('project graph', () => {
     const extra = { ...g, tips: { ...g.tips, develop: 'b' } }
     const row = projectGraph(project, extra, null, opts).rows.find(r => r.item.key === 'b')!
     expect(row.item).toMatchObject({ branches: ['develop'] })
+  })
+
+  it('marks how far a branch is pushed, and folds pushed and unpushed commits apart', () => {
+    const chain = Array.from({ length: 12 }, (_, i) => commit(`c${11 - i}`, i === 11 ? [] : [`c${10 - i}`], 20 - i))
+    const solo = { id: 'p', streams: [stream('main', { isMain: true })] } as unknown as Project
+    const linear: GitBranchGraph = {
+      ...graph(chain, { master: 'c11' }),
+      unpushed: ['c11', 'c10', 'c9', 'c8', 'c7'],
+      remotes: { master: { ref: 'origin/master', tip: 'c6', pushed: 'c6' } }
+    }
+    const { rows } = projectGraph(solo, linear, null, opts)
+    expect(keys(rows)).toEqual(['c11', 'fold:4', 'c6', 'fold:5', 'c0'])
+    expect(rows.map(r => r.item.kind === 'commit' || r.item.kind === 'fold' ? r.item.unpushed : null)).toEqual([true, true, false, false, false])
+    expect(rows[2].item).toMatchObject({ remotes: ['origin/master'] })
+  })
+
+  it('knows the tasks behind landed commits, open and done', () => {
+    const open = task('open', undefined, { landedCommits: ['x'] })
+    const closed = task('closed', undefined, { landedCommits: ['y'] })
+    const p = { id: 'p', streams: [stream('main', { isMain: true, tasks: [open] })] } as unknown as Project
+    const landed = landedTasks(p, { ...emptyArchive(), tasks: [done(closed, 3)] })
+    expect(landed.get('x')).toEqual({ task: open, done: false })
+    expect(landed.get('y')).toEqual({ task: closed, done: true })
   })
 
   it('folds runs of plain commits, and opens one asked for', () => {

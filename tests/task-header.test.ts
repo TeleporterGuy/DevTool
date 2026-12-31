@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { taskAgentLabel, taskAgentTab, taskStatusChip } from '../src/renderer/components/taskHeaderState'
+import { finishedMark } from '../src/shared/inbox-state'
 import { singlePane } from '../src/shared/streams'
 import type { Tab, TabStatusValue, Task, TaskInboxState } from '../src/shared/types'
 
@@ -51,6 +52,16 @@ describe('taskStatusChip', () => {
   it('shows Snoozed over Your turn', () => {
     const snoozed = makeTask([code], { eventAt: NOW - 1000, snoozedUntil: NOW + 60_000 })
     expect(taskStatusChip(snoozed, {}, {}, NOW)?.label).toBe('Snoozed')
+  })
+
+  it('shows Finished once the agent marked it and stopped', () => {
+    const task = makeTask([code], { eventAt: NOW - 1000 }, { finished: { at: NOW - 2000 } })
+    expect(taskStatusChip(task, {}, {}, NOW)).toEqual({ label: 'Finished', tone: 'finished' })
+    expect(taskStatusChip(task, statuses('working'), {}, NOW)?.label).toBe('Working')
+    expect(taskStatusChip(task, statuses('attention'), {}, NOW)?.tone).toBe('attention')
+    expect(taskStatusChip({ ...task, landing: { state: 'conflict' } }, {}, {}, NOW)?.label).toBe('Conflicts')
+    expect(finishedMark({ ...task, autopilot: { phase: 'stopped', reason: 'x', stoppedAt: NOW } }, null)).toBeNull()
+    expect(finishedMark({ ...task, lastInteractedAt: NOW + 1, autopilot: { phase: 'stopped', reason: 'x', stoppedAt: NOW } }, null)).not.toBeNull()
   })
 
   it('is empty for a quiet task', () => {

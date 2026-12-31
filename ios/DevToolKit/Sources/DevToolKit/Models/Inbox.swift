@@ -12,6 +12,8 @@ public struct Inbox: Codable, Sendable, Equatable {
     public var projects: [InboxProject]
     /// The desktop sidebar's Pinned list, in its order (§4.4).
     public var pinned: [InboxPin]
+    /// The Inbox's folders, in the desktop's order (§8.35).
+    public var folders: [InboxFolder]
     /// Claude plan limits per account, in the desktop's order (§4.4 `limits`);
     /// nil when the desktop knows no account or doesn't send them.
     public var limits: [InboxPlanLimit]?
@@ -26,12 +28,13 @@ public struct Inbox: Codable, Sendable, Equatable {
     /// The host's open secret prompts, oldest first (§8.32 `secrets`).
     public var secrets: [InboxSecretRequest]
 
-    public init(desktop: InboxDesktop, generatedAt: Int64, projects: [InboxProject], pinned: [InboxPin] = [],
+    public init(desktop: InboxDesktop, generatedAt: Int64, projects: [InboxProject], pinned: [InboxPin] = [], folders: [InboxFolder] = [],
                 limits: [InboxPlanLimit]? = nil, codexLimits: [InboxPlanLimit]? = nil, agents: [InboxAgent] = [], moves: [InboxMove] = [], secrets: [InboxSecretRequest] = []) {
         self.desktop = desktop
         self.generatedAt = generatedAt
         self.projects = projects
         self.pinned = pinned
+        self.folders = folders
         self.limits = limits
         self.codexLimits = codexLimits?.map { $0.asCodex() }
         self.agents = agents
@@ -45,6 +48,7 @@ public struct Inbox: Codable, Sendable, Equatable {
         generatedAt = try c.decodeIfPresent(Int64.self, forKey: .generatedAt) ?? 0
         projects = try c.decodeIfPresent([InboxProject].self, forKey: .projects) ?? []
         pinned = try c.decodeIfPresent([InboxPin].self, forKey: .pinned) ?? []
+        folders = (try? c.decodeIfPresent([InboxFolder].self, forKey: .folders)) ?? []
         // A malformed account drops only itself.
         limits = (try? c.decodeIfPresent([LossyPlanLimit].self, forKey: .limits))?.compactMap(\.value)
         codexLimits = (try? c.decodeIfPresent([LossyPlanLimit].self, forKey: .codexLimits))?.compactMap { $0.value?.asCodex() }
@@ -93,14 +97,21 @@ public struct InboxAgent: Codable, Sendable, Equatable, Identifiable, Hashable {
         }
     }
 
-    /// `claude`, `codex`, `pi` or `gemini`.
+    /// `claude`, `codex`, `pi`, `gemini` or `vibe`.
     public var agent: String
     public var modes: [Mode]
+    /// The models it can start on (`task.model`), without a "Default" row: the
+    /// phone adds that. Empty when the desktop knows none.
+    public var models: [ChatModelOption]
+    /// The label of the model it starts on when none is picked, where the desktop can tell.
+    public var defaultModel: String?
     public var id: String { agent }
 
-    public init(agent: String, modes: [Mode] = []) {
+    public init(agent: String, modes: [Mode] = [], models: [ChatModelOption] = [], defaultModel: String? = nil) {
         self.agent = agent
         self.modes = modes
+        self.models = models
+        self.defaultModel = defaultModel
     }
 
     public init(from decoder: any Decoder) throws {
@@ -109,15 +120,24 @@ public struct InboxAgent: Codable, Sendable, Equatable, Identifiable, Hashable {
         // Only the modes the phone may send for this agent.
         let known = TaskOp.agentModes[agent] ?? []
         modes = ((try? c.decodeIfPresent([Mode].self, forKey: .modes)) ?? []).filter { known.contains($0.value) }
+        models = (try? c.decodeIfPresent([ChatModelOption].self, forKey: .models)) ?? []
+        defaultModel = (try? c.decodeIfPresent(String.self, forKey: .defaultModel)) ?? nil
     }
 
-    /// "Claude", "Codex", "Pi", "Antigravity".
+    /// Match desktop Quick Task when supported. Otherwise let the desktop choose.
+    public var initialTaskMode: String? {
+        guard agent == "codex", modes.contains(where: { $0.value == "ask-review" }) else { return nil }
+        return "ask-review"
+    }
+
+    /// "Claude", "Codex", "Pi", "Antigravity", "Vibe".
     public var name: String {
         switch agent {
         case "claude": "Claude"
         case "codex": "Codex"
         case "pi": "Pi"
         case "gemini": "Antigravity"
+        case "vibe": "Vibe"
         default: agent.capitalized
         }
     }
@@ -643,6 +663,60 @@ public struct InboxTaskDiff: Codable, Sendable, Equatable, Hashable {
     }
 }
 
+/// Where making a task's worktree is (§8.37).
+public struct InboxTaskWorktree: Codable, Sendable, Equatable {
+    public enum State: Sendable, Equatable {
+        case creating, setup, failed
+        case unknown(String)
+    }
+
+    /// The wire's `state`; a newer desktop's is kept.
+    public var rawState: String
+    /// How much of the files git has written, once it says.
+    public var percent: Int?
+    /// A cancel is on its way.
+    public var cancelling: Bool
+    /// Git's reason, when it couldn't.
+    public var error: String?
+
+    enum CodingKeys: String, CodingKey { case rawState = "state", percent, cancelling, error }
+
+    public init(state: String, percent: Int? = nil, cancelling: Bool = false, error: String? = nil) {
+        rawState = state
+        self.percent = percent
+        self.cancelling = cancelling
+        self.error = error
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        rawState = try c.decode(String.self, forKey: .rawState)
+        percent = (try? c.decodeIfPresent(Int.self, forKey: .percent)) ?? nil
+        cancelling = (try? c.decodeIfPresent(Bool.self, forKey: .cancelling)) == true
+        error = (try? c.decodeIfPresent(String.self, forKey: .error)) ?? nil
+    }
+
+    public var state: State {
+        switch rawState {
+        case "creating": .creating
+        case "setup": .setup
+        case "failed": .failed
+        default: .unknown(rawState)
+        }
+    }
+
+    /// The task's chat waits for it: the phone shows the progress instead.
+    public var isPreparing: Bool { state == .creating || state == .setup }
+
+    /// "Creating worktree · 40%": the row's line and the screen's title; nil when it isn't being made.
+    public var progressLine: String? {
+        guard isPreparing else { return nil }
+        if cancelling { return "Cancelling…" }
+        if state == .setup { return "Setting up worktree" }
+        return percent.map { "Creating worktree · \($0)%" } ?? "Creating worktree"
+    }
+}
+
 public struct InboxTask: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     public var name: String
@@ -679,6 +753,9 @@ public struct InboxTask: Codable, Sendable, Equatable, Identifiable {
     public var diff: InboxTaskDiff?
     /// The schedule this task is a run of (§4.4 `scheduled`): its name.
     public var scheduled: String?
+    /// Its agent says everything asked of it is finished (§4.4). The desktop
+    /// sends it only while the mark shows there.
+    public var finished: InboxTaskFinished?
     /// The open task of this project that started this one (§8.26): the
     /// phone lists this task under it.
     public var parentTaskId: String?
@@ -690,6 +767,8 @@ public struct InboxTask: Codable, Sendable, Equatable, Identifiable {
     /// A draft an agent proposed (§8.31): its prompt isn't sent yet. The
     /// phone lists it under Drafts and opens it on the draft screen.
     public var draft: InboxTaskDraft?
+    /// Its worktree is being made, or couldn't be (§8.37).
+    public var worktree: InboxTaskWorktree?
     public var tabs: [InboxTab]
 
     public init(
@@ -703,8 +782,12 @@ public struct InboxTask: Codable, Sendable, Equatable, Identifiable {
         scheduled: String? = nil,
         parentTaskId: String? = nil, children: InboxTaskChildren? = nil, waiting: Bool = false,
         draft: InboxTaskDraft? = nil,
+        finished: InboxTaskFinished? = nil,
+        worktree: InboxTaskWorktree? = nil,
         tabs: [InboxTab]
     ) {
+        self.worktree = worktree
+        self.finished = finished
         self.draft = draft
         self.parentTaskId = parentTaskId
         self.children = children
@@ -749,10 +832,12 @@ public struct InboxTask: Codable, Sendable, Equatable, Identifiable {
         landing = (try? c.decodeIfPresent(TaskLanding.self, forKey: .landing)) ?? nil
         diff = (try? c.decodeIfPresent(InboxTaskDiff.self, forKey: .diff)) ?? nil
         scheduled = try? c.decodeIfPresent(String.self, forKey: .scheduled)
+        finished = (try? c.decodeIfPresent(InboxTaskFinished.self, forKey: .finished)) ?? nil
         parentTaskId = (try? c.decodeIfPresent(String.self, forKey: .parentTaskId)) ?? nil
         children = (try? c.decodeIfPresent(InboxTaskChildren.self, forKey: .children)) ?? nil
         waiting = (try? c.decodeIfPresent(Bool.self, forKey: .waiting)) == true
         draft = (try? c.decodeIfPresent(InboxTaskDraft.self, forKey: .draft)) ?? nil
+        worktree = (try? c.decodeIfPresent(InboxTaskWorktree.self, forKey: .worktree)) ?? nil
         tabs = try c.decodeIfPresent([InboxTab].self, forKey: .tabs) ?? []
         status = try c.decodeIfPresent(TabStatus.self, forKey: .status)
             ?? tabs.map(\.status).max(by: { $0.priority < $1.priority }) ?? .idle
@@ -776,6 +861,18 @@ public struct InboxTask: Codable, Sendable, Equatable, Identifiable {
         return now.unixMilliseconds < snoozedUntil
     }
 
+}
+
+/// The agent's Finished mark (§4.4): when, and its one line on what is finished.
+public struct InboxTaskFinished: Codable, Sendable, Equatable {
+    /// Unix milliseconds.
+    public var at: Int64
+    public var summary: String?
+
+    public init(at: Int64, summary: String? = nil) {
+        self.at = at
+        self.summary = summary
+    }
 }
 
 /// A draft task's first prompt and how it will start (§8.31).
@@ -830,6 +927,7 @@ public struct InboxTaskDraft: Codable, Sendable, Equatable {
         case "codex": "Codex"
         case "pi": "Pi"
         case "gemini": "Antigravity"
+        case "vibe": "Vibe"
         default: agent.capitalized
         }
     }
@@ -956,6 +1054,7 @@ public enum TabType: Sendable, Hashable, Codable {
     case codex
     case pi
     case gemini
+    case vibe
     case terminal
     case unknown(String)
 
@@ -966,6 +1065,7 @@ public enum TabType: Sendable, Hashable, Codable {
         case "codex": self = .codex
         case "pi": self = .pi
         case "gemini": self = .gemini
+        case "vibe": self = .vibe
         case "terminal": self = .terminal
         default: self = .unknown(rawValue)
         }
@@ -978,6 +1078,7 @@ public enum TabType: Sendable, Hashable, Codable {
         case .codex: "codex"
         case .pi: "pi"
         case .gemini: "gemini"
+        case .vibe: "vibe"
         case .terminal: "terminal"
         case .unknown(let raw): raw
         }

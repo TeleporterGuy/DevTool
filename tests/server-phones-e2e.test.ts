@@ -252,6 +252,14 @@ describe.skipIf(process.platform === 'win32')('phones on a DevTool server (real 
     expect(await call('pin.set', { projectId: 'p1', taskId: 't2', pinned: true })).toMatchObject({ ok: true })
     expect(s.server.host.getProjectsData().pinnedItems).toEqual([{ type: 'task', projectId: 'p1', streamId: 'main-p1', taskId: 't2' }])
     await waitFor(() => latest().pinned?.some((p) => p.taskId === 't2') === true, 'pin in the inbox', 5000)
+    // Folders and a task's name too.
+    const folder = await call('folder.update', { action: 'add', name: 'Release', taskIds: ['t2'] })
+    expect(folder).toMatchObject({ ok: true })
+    const { folderId } = folder.result as { folderId: string }
+    expect(s.server.host.getProjectsData().taskFolders).toEqual([{ id: folderId, name: 'Release', taskIds: ['t2'] }])
+    await waitFor(() => latest().folders?.[0]?.taskIds[0] === 't2', 'folder in the inbox', 5000)
+    expect(await call('task.rename', { taskId: 't2', name: 'Renamed' })).toMatchObject({ ok: true })
+    await waitFor(() => latest().projects[0].tasks.find((t) => t.id === 't2')?.name === 'Renamed', 'new name in the inbox', 5000)
     expect(await call('task.triage', { taskId: 't2', action: 'snooze', untilAttention: true })).toMatchObject({ ok: true })
     await waitFor(() => latest().projects[0].tasks.find((t) => t.id === 't2')?.snoozeUntilAttention === true, 'snoozed in the inbox', 5000)
     // Done for now is gone: closing a task replaced it.

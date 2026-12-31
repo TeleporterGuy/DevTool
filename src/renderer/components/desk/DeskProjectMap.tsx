@@ -3,7 +3,7 @@ import { childProgress, childProgressLine, delegationTree, statusFrom, waitingOn
 import { Check, Cog, MoreHorizontal, Plus } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { useAllTabStatuses, useAllTabStatusSince } from '../../context/TabStatusContext'
-import { isRemoteProject, isShellCommandProject, type GitBranchGraph, type GitDiffSummary, type GitPostureResult, type Project, type Stream, type TabStatusValue } from '../../../shared/types'
+import { isRemoteProject, isShellCommandProject, type GitBranchGraph, type GitDiffSummary, type GitPostureResult, type Project, type Stream, type TabStatusValue, type Task } from '../../../shared/types'
 import { featureAvailable } from '../../../shared/project-features'
 import { findMainStream, projectTasks, streamDirectory } from '../../../shared/streams'
 import { visibleArchive, type ArchivedTask, type ProjectArchive } from '../../../shared/archive'
@@ -14,20 +14,21 @@ import { controlStreamRun, openStreamRunLogs, useAllStreamRuns } from '../../str
 import { serverName } from '../../serversState'
 import { paletteEvents } from '../../palette/paletteEvents'
 import { openEntityDialog } from '../../entityActions'
-import { moveFreezeText, shownMoveOf, useProjectMoves } from '../../projectMoves'
+import { activeMoveOf, moveFreezeText, shownMoveOf, useProjectMoves } from '../../projectMoves'
 import ProjectMoveCard from '../move/ProjectMoveCard'
 import { canOfferMove } from '../move/moveRules'
 import { useGitPosture } from '../../hooks/useGitPosture'
 import { useCommitHistory } from '../../hooks/useCommitHistory'
 import { useProjectArchive } from '../../hooks/archiveStore'
 import { formatLineCount, useTaskDiffSummaries } from '../../hooks/useTaskDiffSummaries'
-import { EntityMenuPopup, type EntityMenuTarget } from '../menus/EntityMenus'
+import { canPushStream, EntityMenuPopup, type EntityMenuTarget } from '../menus/EntityMenus'
 import ProjectTileBadge from '../ProjectTileBadge'
 import { projectBranchLabels, useBranchGraph } from '../BranchGraph'
 import { CommitHeatmap } from '../CommitHeatmap'
 import { ProjectTokensCard, tokenUsageAvailable } from '../TokenUsage'
 import { ArchivedStreamsLine } from './DoneItems'
 import { SchedulesCard, schedulesShown } from './DeskSchedules'
+import { PlansCard, plansShown } from './DeskPlans'
 import { StreamRunButtons } from '../StreamRunControls'
 import { bucketByDay, formatRelativeTime, quartileBins } from '../projectStats'
 import { taskAgentLabel, taskStatusChip, type TaskChipTone } from '../taskHeaderState'
@@ -35,11 +36,13 @@ import { projectHomeSummary } from '../projectHomeState'
 import { useDoneRowActions } from '../sidebar/doneActions'
 import { ContextMenu, type ContextMenuItem } from '../ui'
 import type { GraphSegment } from '../gitGraphLayout'
-import { aheadBehindLine, plural, projectGraph, projectHostLabel, quietFor, recentWeeks, streamAheadBehind, streamTip, type GraphRow, type ProjectGraph } from './projectMap'
+import { aheadBehindLine, landedTasks, plural, projectGraph, projectHostLabel, quietFor, recentWeeks, streamAheadBehind, streamTip, type GraphRow, type ProjectGraph } from './projectMap'
 import { setOpenStreamPr, useAllStreamPrs, useOpenStreamPr, useProjectPrs } from '../../streamPrs'
 import type { StreamPr, StreamPrProblem } from '../../../shared/stream-pr'
 import { StreamPrChip, StreamPrDetails, StreamPrProblemNote } from './StreamPrStatus'
 import OpenPrList from './OpenPrList'
+import { StreamPushButton, UnpushedDetails } from './StreamPushState'
+import { remoteStateParts, useRemoteCheck, useStreamUnpushed, type RemoteCheck } from '../../streamPush'
 import { CommitHoverDetails, DoneHoverDetails, HoverCard, TaskHoverDetails, useHoverCard } from './GraphHoverCard'
 
 const GRAPH_LIMIT = 150
@@ -62,13 +65,14 @@ const headCls = 'text-2xs font-semibold uppercase tracking-[0.07em] text-text-mu
 const NOBODY = 'var(--color-border-strong)'
 
 /** A task's status pill: amber needs you, blue your turn, grey working (pulsing), quiet otherwise. */
-const TIP: Record<TaskChipTone, { pill: string; dot: string; text: string }> = {
+export const TIP: Record<TaskChipTone, { pill: string; dot: string; text: string }> = {
   attention: {
     pill: 'border-[color-mix(in_srgb,var(--color-needs)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-needs)_7%,var(--color-field))]',
     dot: 'bg-needs',
     text: 'text-needs'
   },
   turn: { pill: 'border-[color-mix(in_srgb,var(--color-answered)_35%,transparent)] bg-field', dot: 'bg-answered', text: 'text-answered' },
+  finished: { pill: 'border-[color-mix(in_srgb,var(--color-running)_35%,transparent)] bg-field', dot: 'bg-running', text: 'text-running' },
   working: { pill: 'border-border bg-field', dot: 'bg-text-muted desk-pulse', text: 'text-text-muted' },
   quiet: { pill: 'border-border bg-field', dot: 'border border-border-strong', text: 'text-text-subtle' }
 }
@@ -153,10 +157,12 @@ function streamColor(project: Project, stream: Stream, theme: 'light' | 'dark'):
 
 /**
  * One stream above the graph: its colour (its branch's on the graph), name
- * and menu, its branch and how it stands, its PR and CI, its commands, and
- * + Task. The PR's chip opens its details below the row.
+ * and menu, its branch and how it stands (against its base and its remote),
+ * its PR and CI, its commands, Push while there is something to push, and
+ * + Task. The PR's chip opens its details below the row, and the unpushed
+ * count its commits.
  */
-function StreamRow({ project, stream, color, graph, local, folderPosture, now, runs, pr, prProblem }: {
+function StreamRow({ project, stream, color, graph, local, folderPosture, now, runs, pr, prProblem, landed, remoteCheck }: {
   project: Project
   stream: Stream
   color: string
@@ -167,11 +173,20 @@ function StreamRow({ project, stream, color, graph, local, folderPosture, now, r
   runs: readonly StreamRunState[]
   pr?: StreamPr
   prProblem?: StreamPrProblem
+  landed: ReadonlyMap<string, { task: Task; done: boolean }>
+  remoteCheck: RemoteCheck
 }): React.ReactElement {
   const prOpen = useOpenStreamPr() === stream.id
   const [menu, setMenu] = useState<EntityMenuTarget | null>(null)
   const ownPosture = useGitPosture(local && stream.workspace ? streamDirectory(project, stream) : '', local && !!stream.workspace, project.id)
   const posture = stream.workspace ? ownPosture : folderPosture
+  const [showUnpushed, setShowUnpushed] = useState(false)
+  // Read again whenever the branch or its remote copy is seen to have moved.
+  const { state: remote, pushing } = useStreamUnpushed(
+    project.id, stream.id,
+    local && !!posture?.isGitRepo && canPushStream(project) && (!!stream.workspace || !!stream.isMain),
+    [posture?.branch, posture?.lastCommit?.isoDate, posture?.lastCommit?.subject, posture?.upstream, posture?.ahead, posture?.behind].join('|')
+  )
   const openMenu = (x: number, y: number) => setMenu({ x, y, kind: 'stream', projectId: project.id, streamId: stream.id })
   const branch = stream.workspace?.branchName ?? graph?.head ?? null
   const tip = streamTip(graph, stream)
@@ -179,18 +194,31 @@ function StreamRow({ project, stream, color, graph, local, folderPosture, now, r
   const quiet = stream.tasks.length === 0
   const frozen = moveFreezeText(project.id, useProjectMoves())
 
-  // The state line: the folder's dirty files and origin; a worktree's base and its own dirty files.
-  const state: string[] = []
+  // The state line: dirty files, the remote, then a worktree's base.
+  const state: React.ReactNode[] = []
   const vsBase = stream.workspace ? aheadBehindLine(streamAheadBehind(graph, stream), stream.workspace.baseBranch) : null
-  if (posture?.isGitRepo) {
-    if (stream.workspace || stream.isMain) state.push(posture.dirtyCount > 0 ? `${posture.dirtyCount} dirty ${plural(posture.dirtyCount, 'file')}` : 'clean')
-    if (vsBase) state.push(vsBase)
-    else if (stream.isMain && posture.upstream) {
-      state.push(posture.ahead === 0 && posture.behind === 0
-        ? `even with ${posture.upstream}`
-        : [posture.ahead > 0 && `${posture.ahead} ahead`, posture.behind > 0 && `${posture.behind} behind`].filter(Boolean).join(' · ') + ` ${posture.upstream}`)
-    }
+  if (posture?.isGitRepo && (stream.workspace || stream.isMain)) {
+    state.push(posture.dirtyCount > 0 ? `${posture.dirtyCount} dirty ${plural(posture.dirtyCount, 'file')}` : 'clean')
   }
+  if (remote) {
+    const { unpushed, rest } = remoteStateParts(remote)
+    if (unpushed) {
+      state.push(
+        <button
+          type="button"
+          className="p-0 bg-transparent border-0 text-xs text-text cursor-pointer underline decoration-dotted underline-offset-2 hover:decoration-solid"
+          title={showUnpushed ? 'Hide these commits' : 'Show these commits'}
+          aria-expanded={showUnpushed}
+          onClick={() => setShowUnpushed(!showUnpushed)}
+          data-testid={`map-stream-unpushed-${stream.id}`}
+        >
+          {unpushed}
+        </button>
+      )
+    }
+    if (rest) state.push(rest)
+  }
+  if (posture?.isGitRepo && vsBase) state.push(vsBase)
   if (stream.workspace && !vsBase) state.push(`from ${stream.workspace.baseBranch}`)
   const quietLine = quiet ? (graph ? quietFor(tipDate, now) : 'No open tasks') : null
   if (quietLine) state.push(quietLine)
@@ -221,11 +249,16 @@ function StreamRow({ project, stream, color, graph, local, folderPosture, now, r
         <span className="font-mono truncate" title={stream.workspace?.worktreePath ?? project.directory}>
           {branch && <>⎇ {branch} · </>}{stream.workspace ? 'own worktree' : 'project folder'}
         </span>
-        {state.length > 0 && <span className="truncate">{state.join(' · ')}</span>}
+        {state.length > 0 && (
+          <span className="min-w-0" data-testid={`map-stream-state-${stream.id}`}>
+            {state.map((part, i) => <React.Fragment key={i}>{i > 0 && ' · '}{part}</React.Fragment>)}
+          </span>
+        )}
       </div>
       {pr && <StreamPrChip pr={pr} open={prOpen} onClick={() => setOpenStreamPr(prOpen ? null : stream.id)} />}
       {!pr && prProblem && stream.isMain && <StreamPrProblemNote problem={prProblem} />}
       <StreamCommands project={project} stream={stream} runs={runs} />
+      <StreamPushButton project={project} streamId={stream.id} state={remote} pushing={pushing} />
       <button
         type="button"
         className="shrink-0 inline-flex items-center gap-1 h-6 px-2 rounded-full border border-dashed border-border-strong bg-transparent text-xs text-text-subtle cursor-pointer hover:text-text hover:border-text-subtle disabled:opacity-50 disabled:cursor-default"
@@ -236,6 +269,7 @@ function StreamRow({ project, stream, color, graph, local, folderPosture, now, r
         <Plus size={12} /> Task
       </button>
       {pr && prOpen && <StreamPrDetails projectId={project.id} pr={pr} />}
+      {showUnpushed && remote && remote.ahead > 0 && <UnpushedDetails project={project} state={remote} landed={landed} check={remoteCheck} now={now} />}
       <EntityMenuPopup menu={menu} onClose={() => setMenu(null)} />
     </div>
   )
@@ -260,16 +294,19 @@ function RowLanes({ row, width, colorOf, edgeOwner, nodeOwner }: {
       return <circle cx={cx} cy={mid} r={5.5} fill="var(--color-bg)" stroke={color} strokeWidth={1.75} strokeDasharray="2.5 2" />
     }
     if (item.kind !== 'commit') return null
+    // Hollow: no remote has it yet.
+    const fill = item.unpushed ? 'var(--color-bg)' : color
     if (item.done.length > 0) {
       return (
         <g>
-          <circle cx={cx} cy={mid} r={6.5} fill={color} />
-          <path d={`M${cx - 3} ${mid} l2 2.2 l4 -4.4`} fill="none" stroke="var(--color-bg)" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx={cx} cy={mid} r={item.unpushed ? 5.75 : 6.5} fill={fill} stroke={item.unpushed ? color : undefined} strokeWidth={1.5} />
+          <path d={`M${cx - 3} ${mid} l2 2.2 l4 -4.4`} fill="none" stroke={item.unpushed ? color : 'var(--color-bg)'} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
         </g>
       )
     }
-    if (item.heads.length > 0) return <circle cx={cx} cy={mid} r={5} fill="var(--color-bg)" stroke={color} strokeWidth={2.5} />
-    if (row.merge) return <circle cx={cx} cy={mid} r={3.5} fill="var(--color-bg)" stroke={color} strokeWidth={1.5} />
+    if (item.heads.length > 0) return <circle cx={cx} cy={mid} r={5} fill={fill} stroke={color} strokeWidth={2.5} />
+    if (item.unpushed) return <circle cx={cx} cy={mid} r={3.25} fill={fill} stroke={color} strokeWidth={1.5} />
+    if (row.merge) return <circle cx={cx} cy={mid} r={4} fill={color} stroke="var(--color-bg)" strokeWidth={1.5} />
     return <circle cx={cx} cy={mid} r={3.5} fill={color} />
   })()
   return (
@@ -378,8 +415,8 @@ function GraphView({ project, model, archive, streamName, colorOf, statuses, sta
       )
     }
     if (item.kind === 'commit') {
-      if (item.done.length > 0) return <DoneHoverDetails name={item.done[0].task.name} entry={item.done[0]} commit={item.commit} now={now} />
-      return <CommitHoverDetails commit={item.commit} heads={[...item.heads.flatMap(id => streamName(id) ?? []), ...item.branches]} now={now} />
+      if (item.done.length > 0) return <DoneHoverDetails name={item.done[0].task.name} entry={item.done[0]} commit={item.commit} unpushed={item.unpushed} now={now} />
+      return <CommitHoverDetails commit={item.commit} unpushed={item.unpushed} heads={[...item.heads.flatMap(id => streamName(id) ?? []), ...item.branches]} now={now} />
     }
     if (item.kind === 'done') return <DoneHoverDetails name={item.entry.task.name} entry={item.entry} commit={undefined} now={now} />
     return null
@@ -444,6 +481,9 @@ function GraphView({ project, model, archive, streamName, colorOf, statuses, sta
                   <span key={id} className={`${chipCls} font-semibold text-text`} style={{ borderColor: colorOf(id) }}>{streamName(id)}</span>
                 ))}
                 {item.branches.map(name => <span key={name} className={`${chipCls} border-border-strong text-text-muted`}>{name}</span>)}
+                {item.remotes.map(ref => (
+                  <span key={ref} className={`${chipCls} border-dashed border-border-strong text-text-muted`} title={`${ref} has everything up to here`} data-testid="map-remote-tip">{ref}</span>
+                ))}
                 {done
                   ? doneLabel(item.done)
                   : <span className={`min-w-0 truncate text-sm ${item.heads.length > 0 ? 'text-text' : 'text-text-muted'}`}>{commit.subject}</span>}
@@ -463,7 +503,7 @@ function GraphView({ project, model, archive, streamName, colorOf, statuses, sta
             <div key={`fold:${item.key}`} className={rowCls} style={{ height: ROW_H }} data-testid="map-fold">
               {lanes}
               <button type="button" className={`${linkCls} text-text-subtle`} onClick={() => onExpand(item.key)} title="Show these commits">
-                ⋯ {item.commits.length} commits
+                ⋯ {item.commits.length} commits{item.unpushed ? ' not pushed' : ''}
               </button>
               {newest && <span className="text-xs text-text-subtle">{newest === oldest ? newest : `${newest} – ${oldest}`}</span>}
             </div>
@@ -569,7 +609,9 @@ export default function DeskProjectMap({ projectId }: { projectId: string }): Re
     [project, shownGraph, visible, showDone, expanded, rowLimit]
   )
   const tree = useMemo(() => delegationTree(project ? [project] : []), [project])
+  const landed = useMemo(() => project ? landedTasks(project, visible) : new Map<string, never>(), [project, visible])
   const moves = useProjectMoves()
+  const remoteCheck = useRemoteCheck(projectId, !!project && local && !!posture?.isGitRepo && canPushStream(project) && !activeMoveOf(projectId, moves))
 
   if (!project || !model) return null
   const move = shownMoveOf(project.id, moves)
@@ -666,6 +708,8 @@ export default function DeskProjectMap({ projectId }: { projectId: string }): Re
           runs={runsByStream.get(stream.id) ?? []}
           pr={prs.prs[stream.id]}
           prProblem={prs.problem}
+          landed={landed}
+          remoteCheck={remoteCheck}
         />
       ))}
       <div className="px-6 py-2"><ArchivedStreamsLine project={project} /></div>
@@ -704,6 +748,7 @@ export default function DeskProjectMap({ projectId }: { projectId: string }): Re
       )}
 
       <div className="flex flex-wrap gap-4 px-7 pt-2 pb-6 border-t border-hair">
+        {plansShown(project) && <PlansCard project={project} statuses={statuses} statusSince={statusSince} now={now} />}
         <div className="flex-[1_1_320px] min-w-0 self-start mt-2 border border-border rounded-[10px] bg-field px-4 py-3.5 flex flex-col gap-2.5" data-testid="map-activity">
           <div className="flex items-center gap-2">
             <span className={headCls}>Activity</span>

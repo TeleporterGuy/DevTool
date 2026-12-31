@@ -3,7 +3,7 @@ import { queuedTasksTakenOver, queuedTasksToStart, startQueuedNow } from '../src
 import { QueuedTaskRunner, type QueuedTaskRunnerDeps } from '../src/main/queued-task-runner'
 import { isSnoozed } from '../src/shared/inbox-state'
 import { createMainStream, type Project, type ProjectsData, type Stream, type TabStatusValue, type Task, type TaskQueuedStart, type WorkspaceConfig } from '../src/shared/types'
-import { findTaskInProject, singlePane } from '../src/shared/streams'
+import { findTaskInProject, needsTaskWorktree, singlePane, taskWorktreeDue, waitsForAfters } from '../src/shared/streams'
 
 function task(id: string, queued?: Partial<TaskQueuedStart>, extra?: Partial<Task>): Task {
   return {
@@ -117,6 +117,48 @@ describe('QueuedTaskRunner', () => {
     await flush()
     await flush()
     expect(findTaskInProject(h.project(), 'q')?.queued).toMatchObject({ prompt: 'do q', error: 'no claude' })
+    h.runner.dispose()
+  })
+})
+
+describe('a queued step\'s worktree', () => {
+  const ws: WorkspaceConfig = { worktreePath: '/tmp/p-rel', branchName: 'rel', baseBranch: 'main', relativeProjectPath: '' }
+  const step = (extra: Partial<Task> = {}) => task('e', { at: 1 }, { after: [{ taskId: 'd', name: 'd' }], ...extra })
+  const due = (t: Task): boolean => {
+    const stream: Stream = { id: 's', name: 'rel', workspace: ws, taskWorktrees: true, tasks: [task('d'), t] }
+    return taskWorktreeDue(project([], [stream]), stream, t)
+  }
+
+  it('is not due while a task it waits for has not landed', () => {
+    const t = step()
+    expect(waitsForAfters(t)).toBe(true)
+    expect(due(t)).toBe(false)
+  })
+
+  it('is due once that landed, or when started anyway, or once it left the queue', () => {
+    expect(due(step({ after: [{ taskId: 'd', name: 'd', state: 'landed' }] }))).toBe(true)
+    expect(due(step({ queued: { prompt: 'go', at: 1, now: true } }))).toBe(true)
+    expect(due(task('e', undefined, { after: [{ taskId: 'd', name: 'd' }] }))).toBe(true)
+  })
+
+  it('still needs one of its own, so nothing spawns in the stream\'s folder meanwhile', () => {
+    const t = step()
+    const stream: Stream = { id: 's', name: 'rel', workspace: ws, taskWorktrees: true, tasks: [t] }
+    expect(needsTaskWorktree(project([], [stream]), stream, t)).toBe(true)
+  })
+
+  it('is checked against what its afters landed before the runner makes it', async () => {
+    const calls: string[] = []
+    const d = task('d', undefined, { landedCommits: ['old', 'c6c740b'] })
+    const e = task('e', { at: 1 }, { after: [{ taskId: 'd', name: 'd', landedBefore: 1 }], workspace: ws })
+    const stream: Stream = { id: 's', name: 'rel', workspace: ws, taskWorktrees: true, tasks: [d, e] }
+    const h = harness(project([], [stream]), {
+      recutIfStale: async (_p, taskId, commits) => { calls.push(`recut ${taskId} ${commits.join(',')}`) },
+      ensureWorktree: async (_p, taskId) => { calls.push(`ensure ${taskId}`); return { ok: true } }
+    })
+    await flush()
+    await flush()
+    expect(calls).toEqual(['recut e c6c740b', 'ensure e'])
     h.runner.dispose()
   })
 })

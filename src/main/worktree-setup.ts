@@ -5,6 +5,7 @@ import path from 'path'
 import type { PendingWorktreeSetup } from '../shared/types'
 import { isNodeModulesEntry, lockfileDifferences, nodeModulesState } from './deps-check'
 import { gitOutput, LocalGitRunner, type GitRunner } from './git-runner'
+import { stopProcessGroup } from './process-group'
 import { findGitBashExe, getShellEnv } from './shell-env'
 import type { SetupApprovals } from './worktree-setup-approvals'
 
@@ -256,12 +257,14 @@ export interface WorktreeSetupRequest {
   env?: Record<string, string>
   /** Called with each log line and each chunk of command output as it happens, for a progress view. */
   onOutput?: (text: string) => void
+  /** Aborted: the running command is stopped and no further step runs (`failed` with `cancelled`). */
+  signal?: AbortSignal
 }
 
 export type WorktreeSetupResult =
   | { status: 'ok'; log: string }
   /** `error` names the step that failed (with the tail of a command's output); later steps did not run. */
-  | { status: 'failed'; error: string; log: string }
+  | { status: 'failed'; error: string; log: string; cancelled?: true }
   /** Links and copies are done; the commands wait until `pending.hash` is approved for `pending.repoKey`. */
   | { status: 'needs-approval'; pending: PendingWorktreeSetup; log: string }
 
@@ -292,6 +295,11 @@ export async function runWorktreeSetup(request: WorktreeSetupRequest): Promise<W
   const fail = (error: string): WorktreeSetupResult => {
     note(`error: ${error}`)
     return { status: 'failed', error, log: log.join('\n') }
+  }
+  const cancelled = (): WorktreeSetupResult => {
+    const error = 'The setup was stopped'
+    note(error)
+    return { status: 'failed', error, cancelled: true, log: log.join('\n') }
   }
   const loaded = readWorktreeConfig(request.sourceRoot)
   const config = loaded.ok ? loaded.config : EMPTY_CONFIG
@@ -329,15 +337,18 @@ export async function runWorktreeSetup(request: WorktreeSetupRequest): Promise<W
     DEVTOOL_BRANCH: request.branch
   }
   for (const command of config.setup) {
+    if (request.signal?.aborted) return cancelled()
     note(`$ ${command}`)
     const run = await runShellCommand(shell, command, {
       cwd: request.worktreeRoot,
       env,
       timeoutMs: request.commandTimeoutMs ?? SETUP_COMMAND_TIMEOUT_MS,
-      onOutput: request.onOutput
+      onOutput: request.onOutput,
+      signal: request.signal
     })
     // Streamed already; the log keeps it for the result.
     if (run.output) log.push(run.output.replace(/\n$/, ''))
+    if (run.error && request.signal?.aborted) return cancelled()
     if (run.error) {
       const tail = run.output.trimEnd().split('\n').slice(-ERROR_TAIL_LINES).join('\n')
       return fail(`Setup command \`${command}\` ${run.error}${tail ? `:\n${tail}` : ''}`)
@@ -573,7 +584,7 @@ interface ShellRun {
 function runShellCommand(
   shell: string,
   command: string,
-  opts: { cwd: string; env: Record<string, string>; timeoutMs: number; onOutput?: (text: string) => void }
+  opts: { cwd: string; env: Record<string, string>; timeoutMs: number; onOutput?: (text: string) => void; signal?: AbortSignal }
 ): Promise<ShellRun> {
   return new Promise(resolve => {
     let output = ''
@@ -603,12 +614,16 @@ function runShellCommand(
         child.kill()
       }
     }, opts.timeoutMs)
+    const onAbort = (): void => stopProcessGroup(child)
+    opts.signal?.addEventListener('abort', onAbort, { once: true })
     child.on('error', err => {
       clearTimeout(timer)
+      opts.signal?.removeEventListener('abort', onAbort)
       resolve({ output, error: `could not start: ${err.message}` })
     })
     child.on('close', (code, signal) => {
       clearTimeout(timer)
+      opts.signal?.removeEventListener('abort', onAbort)
       if (timedOut) resolve({ output, error: `timed out after ${Math.round(opts.timeoutMs / 1000)}s` })
       else if (code === 0) resolve({ output })
       else resolve({ output, error: code !== null ? `exited with code ${code}` : `was stopped by ${signal}` })

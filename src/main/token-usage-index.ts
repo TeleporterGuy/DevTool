@@ -1,4 +1,5 @@
 import { agySessions, readAgy } from './agy-token-usage'
+import { parseVibeSummary, vibeSessions } from './vibe-token-usage'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -11,7 +12,8 @@ import { localDay, type TokenAgent, type TokenUsageRow } from '../shared/token-u
  * Token usage on this host, read from the session files the agents write
  * anyway: Claude Code (`~/.claude/projects/<slug>/**.jsonl`, the chat tab's SDK
  * sessions too), Codex (`~/.codex/sessions/YYYY/MM/DD/*.jsonl`), Pi
- * (`~/.pi/agent/sessions/--<slug>--/*.jsonl`) and Antigravity CLI (SQLite). Each file is tallied per day,
+ * (`~/.pi/agent/sessions/--<slug>--/*.jsonl`), Antigravity CLI (SQLite) and Mistral Vibe
+ * (`~/.vibe/logs/session/unified/<id>/listing-summary.json`). Each file is tallied per day,
  * agent and model under the directory it ran in.
  *
  * The JSONL files are append-only and can be gigabytes, so each is read once and
@@ -39,7 +41,7 @@ export interface FileTally {
   buckets: Buckets
   /** Codex: the model of the turn in progress. */
   model?: string
-  /** Codex: the session's running total at the last count, to take the difference from. */
+  /** Codex and Vibe: the session's running total at the last count, to take the difference from. */
   totals?: [number, number, number, number]
   /** Claude: the message the last line belonged to (one message spans several lines). */
   lastMessage?: { id: string; key: string; counts: [number, number, number, number] }
@@ -55,6 +57,7 @@ export interface TokenUsageRoots {
   codex: string[]
   pi: string
   agy: string
+  vibe: string
 }
 
 export function defaultTokenUsageRoots(env: NodeJS.ProcessEnv = process.env, homeDir: string = os.homedir()): TokenUsageRoots {
@@ -63,7 +66,8 @@ export function defaultTokenUsageRoots(env: NodeJS.ProcessEnv = process.env, hom
     claude: path.join(env.CLAUDE_CONFIG_DIR || path.join(homeDir, '.claude'), 'projects'),
     codex: [path.join(codexHome, 'sessions'), path.join(codexHome, 'archived_sessions')],
     pi: localPiSessionsRoot(env, homeDir),
-    agy: path.join(homeDir, '.gemini', 'antigravity-cli')
+    agy: path.join(homeDir, '.gemini', 'antigravity-cli'),
+    vibe: path.join(env.VIBE_HOME || path.join(homeDir, '.vibe'), 'logs', 'session', 'unified')
   }
 }
 
@@ -168,7 +172,22 @@ export function tallyPiLine(tally: FileTally, line: string): void {
   add(tally.buckets, `${day}|${model}`, [num(usage.input), num(usage.output), num(usage.cacheRead), num(usage.cacheWrite)])
 }
 
-const TALLY_LINE: Record<Exclude<TokenAgent, 'agy'>, (tally: FileTally, line: string) => void> = {
+/**
+ * A Vibe session's summary: what its running total grew by since the last read,
+ * on the day of its last answer. A session first seen counts there whole.
+ */
+export function tallyVibeSummary(tally: FileTally, text: string): void {
+  const session = parseVibeSummary(text)
+  if (!session) return
+  tally.cwd = session.cwd ?? tally.cwd
+  const before = tally.totals ?? [0, 0, 0, 0]
+  const delta = session.totals.map((n, i) => Math.max(0, n - before[i]))
+  tally.totals = session.totals
+  const day = dayOf(session.updatedAt)
+  if (day && delta.some(n => n > 0)) add(tally.buckets, `${day}|${session.model}`, delta)
+}
+
+const TALLY_LINE: Record<Exclude<TokenAgent, 'agy' | 'vibe'>, (tally: FileTally, line: string) => void> = {
   claude: tallyClaudeLine,
   codex: tallyCodexLine,
   pi: tallyPiLine
@@ -308,6 +327,8 @@ export class TokenUsageIndex {
       }
     }
 
+    for (const file of await vibeSessions(this.roots.vibe)) listed.push([file, 'vibe'])
+
     const next: Record<string, FileTally> = {}
     let read = 0
     for (const [file, agent, cwd] of listed) {
@@ -333,6 +354,8 @@ export class TokenUsageIndex {
               if (day) add(snapshot.buckets, `${day}|${model}`, counts)
             })
             tally = snapshot
+          } else if (agent === 'vibe') {
+            tallyVibeSummary(tally, await fs.promises.readFile(file, 'utf8'))
           } else await readNewLines(file, tally, stat.size, TALLY_LINE[agent])
           read++
         } catch (error) {
@@ -347,11 +370,13 @@ export class TokenUsageIndex {
     }
     // A session file that was deleted keeps counting: its tokens were spent all the same.
     // One that moved (a project folder renamed takes its history along) counts once, where it is now.
-    const names = new Set(listed.map(([file]) => path.basename(file)))
+    // Every Vibe session's file has the same name: its folder is the session.
+    const nameOf = (file: string, agent: TokenAgent): string => agent === 'vibe' ? path.basename(path.dirname(file)) : path.basename(file)
+    const names = new Set(listed.map(([file, agent]) => nameOf(file, agent)))
     for (const [file, tally] of Object.entries(this.files)) {
       // Retire old Gemini CLI entries without invalidating other agents' saved history.
       if ((tally.agent as string) === 'gemini') continue
-      if (!next[file] && !names.has(path.basename(file))) next[file] = tally
+      if (!next[file] && !names.has(nameOf(file, tally.agent))) next[file] = tally
     }
     this.files = next
     this.lastRefresh = Date.now()

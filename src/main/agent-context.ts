@@ -3,6 +3,7 @@ import path from 'path'
 import type { Project, Stream, Task } from '../shared/types'
 import { taskDirectory, taskTabs } from '../shared/streams'
 import { autopilotActive, autopilotSupported, autopilotTab } from '../shared/autopilot'
+import { reviewersText, reviewOf, type Reviewer } from '../shared/review'
 import { HOOK_PORT_ENV, HOOK_TAB_ID_HEADER, HOOK_TOKEN_HEADER, TASK_TOKEN_ENV } from '../shared/hook-protocol'
 import { readWorktreeConfig } from './worktree-setup'
 
@@ -43,13 +44,13 @@ export interface SharedLink {
 export interface AgentContextInput {
   project: Pick<Project, 'name' | 'directory'>
   stream: Pick<Stream, 'name' | 'isMain' | 'workspace'>
-  task: Pick<Task, 'name' | 'workspace' | 'scheduledFrom' | 'judgeOf' | 'forkedFrom'>
+  task: Pick<Task, 'name' | 'workspace' | 'scheduledFrom' | 'judgeOf' | 'forkedFrom' | 'delegatedFrom'>
   /** The folder the agent runs in. */
   dir: string
   hook?: AgentContextHook
   links?: SharedLink[]
   /** The task runs on Autopilot and this is the chat it follows: what Autopilot does when the turn ends. */
-  autopilot?: { review: boolean; loop?: boolean }
+  autopilot?: { reviewers: readonly Reviewer[]; loop?: boolean }
   /** The agent has DevTool's MCP tools (`devtool-mcp.ts`). */
   mcp?: boolean
 }
@@ -100,27 +101,32 @@ export function buildAgentContext(input: AgentContextInput): string {
 
   if (own) {
     const target = own.baseBranch
-    const where = stream.isMain ? `the project folder ${code(project.directory)}` : stream.workspace ? `the stream's worktree ${code(stream.workspace.worktreePath)}` : code(project.directory)
+    const child = !!task.delegatedFrom?.parentBranch
+    const where = child ? 'the parent task’s worktree' : stream.isMain ? `the project folder ${code(project.directory)}` : stream.workspace ? `the stream's worktree ${code(stream.workspace.worktreePath)}` : code(project.directory)
     lines.push(
       `- This is the task's own git worktree, on branch ${code(own.branchName)}, cut from ${code(target)} (checked out in ${where}). Other tasks work in parallel in worktrees of their own.`,
       `- DevTool does the merging. When the user closes this task, or picks "Land and keep working", DevTool commits anything uncommitted, squashes this branch into one commit (titled by your first commit subject, with all of them listed in it), rebases it onto ${code(target)} and fast-forwards ${code(target)}.` +
-        (stream.isMain || !stream.workspace ? '' : ` Closing the stream "${stream.name}" in DevTool merges ${code(target)} into ${code(stream.workspace.baseBranch)}.`),
+        (child || stream.isMain || !stream.workspace ? '' : ` Closing the stream "${stream.name}" in DevTool merges ${code(target)} into ${code(stream.workspace.baseBranch)}.`),
       '- Commit messages (and a land summary) become the repo\'s history, which may be public: describe the code change only. Never put the task\'s name or prompt, the user\'s personal details or anything from their conversations into them.',
       `- So commit on ${code(own.branchName)} as you go, and leave moving work between branches to DevTool. Do not merge, rebase onto, cherry-pick, pull or switch branches yourself; do not commit in the main checkout, the stream's worktree or another task's worktree; do not make worktrees of your own to combine branches.`,
       '- Finished work on this branch is not "unmerged" or at risk: closing the task lands it. Do not ask whether to merge, and do not record it as unmerged in memory.'
     )
+    if (!child) lines.push('- You cannot initiate landing into a stream. If asked to land, direct the user to “Land and keep working” in DevTool.')
     if (hook) {
+      if (child) lines.push(
+        `- To land this subtask into its parent branch ${code(target)} when asked, keeping this worktree open:`,
+        `  ${hookCommand(hook, 'land', '{}')}`
+      )
       lines.push(
-        `- If the user asks you to merge or land this task into ${code(target)}, land it through DevTool (it keeps this task and worktree open, on the new tip):`,
-        `  ${hookCommand(hook, 'land', '{"summary":"<what this task changed in the code, one short paragraph, no single quotes>"}')}`,
-        `  To take in what landed on ${code(target)} since this task started (instead of git pull or merge), the same call to ${code('/hook/update')} with ${code('-d \'{}\'')}.`,
-        '  If either one reports a conflict, resolve it in this worktree (edit, `git add`, `GIT_EDITOR=true git rebase --continue`) and run it again. Never abort it.'
+        `- To update this task from ${code(target)}:`,
+        `  ${hookCommand(hook, 'update', '{}')}`,
+        '  If a call reports a conflict, resolve it in this worktree (edit, `git add`, `GIT_EDITOR=true git rebase --continue`) and repeat that call. Never abort it.'
       )
     }
     if (!stream.isMain && stream.workspace) {
       lines.push(`- ${mergeAsk(stream.workspace.baseBranch)} means closing the stream "${stream.name}" in DevTool, which the user does. Tell them so rather than merging by hand.`)
     }
-    lines.push(`- Pushing, deploying, releasing or uploading a build from this branch ships work that has not landed in ${code(target)} yet. Land first, or say so and ask.`)
+    lines.push(`- Pushing, deploying, releasing or uploading a build from this branch ships work that has not landed in ${code(target)} yet. Ask the user before shipping work that has not landed.`)
   } else if (stream.workspace) {
     lines.push(
       `- This is the stream's git worktree, on branch ${code(stream.workspace.branchName)}, shared with the stream's other tasks: your commits go straight onto ${code(stream.workspace.branchName)}. Stay on it; do not switch branches or commit in other worktrees.`,
@@ -131,8 +137,8 @@ export function buildAgentContext(input: AgentContextInput): string {
   }
 
   lines.push(...sharedLines(input.links ?? []))
-  if (input.mcp) lines.push(...mcpLines(!!own))
-  if (input.autopilot) lines.push(...autopilotLines(input.autopilot.review, !!input.autopilot.loop))
+  if (input.mcp) lines.push(...mcpLines(!!own, !!task.delegatedFrom?.parentBranch))
+  if (input.autopilot) lines.push(...autopilotLines(input.autopilot.reviewers, !!input.autopilot.loop))
   if (task.scheduledFrom) lines.push(...scheduledRunLines(task.scheduledFrom.name, !!input.mcp))
   if (task.forkedFrom) lines.push(forkLine(task.forkedFrom.name, !!own))
   return lines.join('\n')
@@ -147,21 +153,24 @@ function forkLine(from: string, ownWorktree: boolean): string {
 }
 
 /** What DevTool's MCP tools are for, and what a task they start does with its work. */
-function mcpLines(ownWorktree: boolean): string[] {
+function mcpLines(ownWorktree: boolean, child: boolean): string[] {
   return [
-    ...(ownWorktree ? ['- The same server\'s land_task and update_task tools do what the `/hook/land` and `/hook/update` calls above do. Use them if a call is refused.'] : []),
+    ...(ownWorktree ? ['- update_task updates this branch from its base, like /hook/update.'] : []),
+    ...(child ? ['- land_task lands this subtask into its parent, like /hook/land.'] : []),
     '- DevTool\'s MCP tools (server `devtool`: start_task, list_tasks, get_task, send_to_task, wait_for_tasks) start and follow other DevTool tasks in this project, each one its own agent that the user also sees in DevTool. ' +
       'Use them when the user asks you to hand work off or to work on several things in parallel; a new agent knows nothing of this conversation, so give it a complete brief.',
+    '- mark_done (same server) puts a green "Finished" check on this task in the user\'s Inbox. Call it right before your closing reply, only when everything the user asked for is complete and checked: ' +
+      'never with an open question, a skipped or failing step, or after only answering a question. It lands and closes nothing. After a follow-up prompt, call it again once that is finished.',
     '- For UI designs, mockups and visual exploration use DevTool create_artifact automatically. Build interactive HTML with inline CSS and JS, with choice buttons calling window.devtool.select(label, group) for feedback. Reuse the title for revisions. For implementation previews use the running project on a free localhost port. Use image generation for visual assets or when explicitly requested.',
     '- create_stream (same server) adds a stream (a branch line with its own worktree) to the project; pass its streamId to start_task to start work there. Use it when the user asks for a new stream.',
     '- schedule_task, list_schedules and cancel_schedule (same server) manage the project\'s schedules: a prompt DevTool runs again every hour/day/week as a new task. ' +
       'Use them when the user asks for something to be done or checked regularly ("check weekly whether X is fixed"); write the prompt as a complete brief that says what is worth reporting.',
     '- list_commands, set_command and remove_command (same server) manage the project\'s named commands (run, install, test...), which the user starts from the stream\'s menu in DevTool. ' +
       'Use them when the user asks you to add a command or to set up how to run the app.',
-    '- A task you start runs in your permission mode or a stricter one. In auto mode it works unattended (unless you pass `autopilot: false`): when it finishes DevTool lands its work into its stream as one commit and closes it. ' +
+    '- A task you start inherits your permission mode, mapped to the closest equivalent for a different agent. ' +
       (ownWorktree
-        ? 'Its commits are not in your worktree until you update this task from its stream (the `/hook/update` call above, or the `update_task` tool).'
-        : 'Its work lands on the stream\'s branch, not in this folder\'s uncommitted state.')
+        ? 'Same-stream subtasks branch from your latest commit. Commit work they need before starting them. In auto or unrestricted mode DevTool lands them into your branch and closes them unless you pass `autopilot: false`. Finish or close subtasks before landing or updating this task. Tasks in other streams stay open for review.'
+        : 'Without a parent worktree, delegated tasks stay open for review.')
   ]
 }
 
@@ -170,11 +179,11 @@ function mcpLines(ownWorktree: boolean): string[] {
  * the turn waiting on the user, a closing question included. The note is fixed
  * for the session, so it has to stay true after the user takes over.
  */
-function autopilotLines(review: boolean, loop = false): string[] {
+function autopilotLines(reviewers: readonly Reviewer[], loop = false): string[] {
   const after = loop
     ? 'commits your changes as a checkpoint and has independent judges score the round; below the target their findings come back to you as the next round, and once every judge is satisfied DevTool lands the task'
-    : review
-    ? 'checks that files changed, has Codex review the diff (any findings come back to you once to fix), then lands the task'
+    : reviewers.length > 0
+    ? `checks that files changed and has ${reviewersText(reviewers).replace(/\byou$/i, 'the user')} review the diff (any findings come back to you to fix, and your fix is reviewed again), then lands the task`
     : 'checks that files changed, then lands the task'
   return [
     '- This task was started on Autopilot: until the user writes to you, nobody is watching. ' +
@@ -255,7 +264,7 @@ export function agentContextForTab(
         mcp: hasMcpTools(taskTabs(task).find(tab => tab.id === tabId)?.type),
         // Only the chat Autopilot follows (`autopilotTab`).
         ...(task.autopilot && autopilotActive(task) && autopilotSupported(project) && autopilotTab(task)?.id === tabId
-          ? { autopilot: { review: !!task.autopilot.review, ...(task.autopilot.loop ? { loop: true } : {}) } }
+          ? { autopilot: { reviewers: reviewOf(task.autopilot).reviewers, ...(task.autopilot.loop ? { loop: true } : {}) } }
           : {})
       })
     }
@@ -263,8 +272,8 @@ export function agentContextForTab(
   return null
 }
 
-/** Tab kinds DevTool hands its MCP server to (`claude` and `codex` terminals, Claude and Codex chats). */
+/** Tab kinds DevTool hands its MCP server to (`claude`, `codex` and `vibe` terminals, Claude, Codex and Vibe chats). */
 export function hasMcpTools(type: string | undefined): boolean {
-  if (type === 'claude' || type === 'claude-chat' || type === 'codex-chat') return true
+  if (type === 'claude' || type === 'claude-chat' || type === 'codex-chat' || type === 'vibe' || type === 'vibe-chat') return true
   return type === 'codex' && process.platform !== 'win32'
 }

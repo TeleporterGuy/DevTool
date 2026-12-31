@@ -23,6 +23,7 @@ import {
 } from '../shared/types'
 import { normalizeMobileConfig } from '../shared/mobile'
 import { isOutputStyle } from '../shared/output-style'
+import { normalizeTaskFolders } from '../shared/task-folders'
 import { migratePinnedItems, migrateProjects } from '../shared/streams-migration'
 import { projectTasks } from '../shared/streams'
 import { atomicWriteFileSync } from './atomic-write'
@@ -340,7 +341,8 @@ export class Storage {
       pinnedItems: normalizePinnedItems(
         migratePinnedItems(data.pinnedItems, migration.migratedStreamIds),
         [...normalizedProjects, ...foreignProjects]
-      )
+      ),
+      ...(data.taskFolders ? { taskFolders: normalizeTaskFolders(data.taskFolders, [...normalizedProjects, ...foreignProjects]) } : {})
     }, { foreignProjects, keepUnknownTagIds: options.keepUnknownTagIds })
   }
 

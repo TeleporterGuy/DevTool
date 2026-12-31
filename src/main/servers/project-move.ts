@@ -75,8 +75,8 @@ export async function copyArchiveToServer(call: (ch: string, args: unknown[]) =>
   await flush()
 }
 
-/** Agent tabs that wait for a click before resuming a session (Claude Code, Pi): the rest start on their own. */
-export const LAZY_AGENT_TABS: ReadonlySet<string> = new Set(['claude', 'pi'])
+/** Agent tabs that wait for a click before resuming a session (Claude Code, Pi, Vibe): the rest start on their own. */
+export const LAZY_AGENT_TABS: ReadonlySet<string> = new Set(['claude', 'pi', 'vibe'])
 
 /**
  * Move to a DevTool server (plan step 11): an SSH project of this desktop

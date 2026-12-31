@@ -1,6 +1,6 @@
 import { spawn } from 'child_process'
 import { describe, expect, it } from 'vitest'
-import { environHasTag, pidsWithTag, reapTabProcesses, TAB_OWNER_ENV } from '../src/main/tab-processes'
+import { clearInheritedTabEnv, environHasTag, pidsWithTag, reapTabProcesses, setOwnHelperPids, TAB_OWNER_ENV } from '../src/main/tab-processes'
 
 describe('pidsWithTag', () => {
   const ps = [
@@ -28,6 +28,22 @@ describe('environHasTag', () => {
   })
 })
 
+describe('clearInheritedTabEnv', () => {
+  it("drops the agent tab's variables and keeps the rest", () => {
+    const env = {
+      [TAB_OWNER_ENV]: 'tab-1',
+      DEVTOOL_TAB_ID: 'tab-1',
+      DEVTOOL_TASK_TOKEN: 't',
+      DEVTOOL_HOOK_PORT: '1',
+      DEVTOOL_HOOK_TOKEN: 'h',
+      DEVTOOL_CONFIG_DIR: '/c',
+      HOME: '/u'
+    }
+    clearInheritedTabEnv(env)
+    expect(env).toEqual({ DEVTOOL_CONFIG_DIR: '/c', HOME: '/u' })
+  })
+})
+
 describe.skipIf(process.platform === 'win32')('reapTabProcesses', () => {
   it('ends a detached process that carries the tab tag, and only that one', async () => {
     const tag = `reap-test-${process.pid}-${Date.now()}`
@@ -47,6 +63,28 @@ describe.skipIf(process.platform === 'win32')('reapTabProcesses', () => {
     } finally {
       try { process.kill(tagged.pid!, 'SIGKILL') } catch { /* gone */ }
       try { process.kill(other.pid!, 'SIGKILL') } catch { /* gone */ }
+    }
+  }, 15_000)
+
+  it("spares the app's own helpers even when they carry the tag", async () => {
+    const tag = `reap-own-${process.pid}-${Date.now()}`
+    const start = () => spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+      stdio: 'ignore',
+      env: { ...process.env, [TAB_OWNER_ENV]: tag }
+    })
+    const helper = start()
+    const leftover = start()
+    const exited = new Promise(resolve => leftover.once('exit', resolve))
+    setOwnHelperPids(() => [helper.pid!])
+    try {
+      await reapTabProcesses(tag, () => {})
+      await exited
+      expect(helper.exitCode).toBeNull()
+      expect(helper.signalCode).toBeNull()
+    } finally {
+      setOwnHelperPids(() => [])
+      helper.kill('SIGKILL')
+      leftover.kill('SIGKILL')
     }
   }, 15_000)
 })

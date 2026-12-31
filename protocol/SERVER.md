@@ -328,7 +328,8 @@ A session starts on the relay and stays there until a direct path works. There i
 - Each direction moves on its own. A side that has its pipe's channel sends `path` (type `0x14`, header `{"to":"direct"}`, no payload) as its last message on the relay, then sends everything over the pipe. The desktop moves after message 2, the server after sending it.
 - A receiver holds what the pipe brings until `path` has come through the relay, then hands those messages on in order. So the session sees every message once and in the order it was sent. One that holds more than 16 MiB before `path` arrives ends the session.
 - Flow control (§6.2) and the terminal holds (§8) use the path a side sends on: the pipe's `bufferedAmount` with the same 512 KiB / 128 KiB marks.
-- After the move, losing the relay (socket down, `peer offline`, `error offline`) no longer ends the session. `peer revoked` still does.
+- A side has moved once it has sent its own `path` and received the peer's. From then on, losing the relay (socket down, `peer offline`, `error offline`) no longer ends the session. `peer revoked` still does.
+- Between the two, losing the relay ends the session and closes the pipe: a `path` the relay didn't deliver never comes again. One lost without either side noticing (a socket replaced by a newer one) ends it too: a side that sent `path` waits 30 s for the peer's.
 - Losing the pipe before the move costs nothing: the session stays on the relay and the desktop tries again later. Losing it after the move ends the session, since messages in flight on the pipe are gone. Pending calls fail with `server-offline`, streams abort, and the desktop handshakes again on the relay (when the relay still reports the server online), then tries a direct path again. Terminals reattach with their scrollback as after any reconnect.
 - The desktop reports `path: "relay" | "direct"` with `online` in `ServerStatus`. Settings › Hosts shows "Online, direct".
 

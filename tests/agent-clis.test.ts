@@ -26,7 +26,7 @@ function writeExecutable(file: string, body: string): void {
   fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 })
 }
 
-const noOverrides = { claudeCommand: '', codexCommand: '', piCommand: '', geminiCommand: '' }
+const noOverrides = { claudeCommand: '', codexCommand: '', piCommand: '', geminiCommand: '', vibeCommand: '' }
 
 function runSh(script: string): Promise<{ code: number; stdout: string }> {
   return new Promise((resolve) => {
@@ -71,7 +71,8 @@ describe('agent CLI detection', () => {
         codex: { found: false },
         // It is there; `--version` failing only costs the version.
         pi: { found: true, path: path.join(root, 'bin/pi') },
-        gemini: { found: false }
+        gemini: { found: false },
+        vibe: { found: false }
       }
     })
   })
@@ -115,7 +116,7 @@ describe('agent CLI detection', () => {
     }
     let refreshed = 0
     registerHostAgentHandlers(registrar, {
-      detect: async () => ({ clis: { claude: { found: true }, codex: { found: false }, pi: { found: false }, gemini: { found: false } }, platform: 'linux', checkedAt: 1 }),
+      detect: async () => ({ clis: { claude: { found: true }, codex: { found: false }, pi: { found: false }, gemini: { found: false }, vibe: { found: false } }, platform: 'linux', checkedAt: 1 }),
       refreshEnv: async () => { refreshed += 1; return { path: '/new' } }
     })
     expect(await handlers.get('host-refresh-env')!({}, 'srv')).toEqual({ path: '/new' })
@@ -125,7 +126,7 @@ describe('agent CLI detection', () => {
 })
 
 describe('agent command', () => {
-  const none = { claudeCommand: '', codexCommand: '', piCommand: '', geminiCommand: '' }
+  const none = { claudeCommand: '', codexCommand: '', piCommand: '', geminiCommand: '', vibeCommand: '' }
 
   it('uses agy for the saved gemini agent ID and respects explicit paths', async () => {
     expect(agentCommandFor('gemini', none)).toBe('agy')

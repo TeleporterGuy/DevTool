@@ -1,10 +1,15 @@
 import { useCallback, useRef } from 'react'
+import {
+  addFolderToData, moveTasksToFolder as moveTasksToFolderInData, removeFolderFromData, renameFolderInData,
+  restoreFolderInData, setFolderCollapsedInData, shiftFolderInData
+} from '../../../shared/task-folders'
 import { v4 as uuid } from 'uuid'
 import { createMainStream } from '../../../shared/types'
 import { canHaveMainTaskWorktrees, projectTasks, setMainTaskWorktrees, taskTabs } from '../../../shared/streams'
 import type {
   AiTabType,
   PinnedItem,
+  TaskFolder,
   Project,
   ProjectsData,
   SshConfig,
@@ -29,7 +34,7 @@ import { removeProjectView } from './viewState'
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage'
 import { applyPromptQueueOp, type PromptQueueOp } from '../../../shared/prompt-queue'
 
-export type ProjectUpdate = Partial<Pick<Project, 'directory' | 'aiToolArgs' | 'condaEnvName' | 'condaEnvPrefix' | 'tunnel' | 'emoji' | 'icon' | 'tagIds' | 'ephemeral' | 'hideFromMobile' | 'runCommand' | 'runCommands' | 'shellCommand'>> & {
+export type ProjectUpdate = Partial<Pick<Project, 'directory' | 'aiToolArgs' | 'condaEnvName' | 'condaEnvPrefix' | 'tunnel' | 'emoji' | 'icon' | 'tagIds' | 'ephemeral' | 'hideFromMobile' | 'runCommand' | 'runCommands' | 'shellCommand' | 'review'>> & {
   /** New tasks in `main` get worktrees of their own (`setMainTaskWorktrees`). */
   mainTaskWorktrees?: boolean
 }
@@ -64,6 +69,16 @@ export interface ProjectsActions {
   findOrCreateTagId: (data: ProjectsData, name: string) => { data: ProjectsData; tagId: string }
   togglePinnedItem: (item: PinnedItem) => void
   setPinnedOrder: (items: PinnedItem[]) => void
+  /** Add an Inbox folder, holding `taskIds` already; its id. */
+  addTaskFolder: (name: string, taskIds?: readonly string[]) => string
+  renameTaskFolder: (folderId: string, name: string) => void
+  /** Its tasks go back to the Inbox groups. */
+  removeTaskFolder: (folderId: string) => void
+  restoreTaskFolder: (folder: TaskFolder, index: number) => void
+  setTaskFolderCollapsed: (folderId: string, collapsed: boolean) => void
+  shiftTaskFolder: (folderId: string, step: 1 | -1) => void
+  /** Put tasks in a folder, or take them out of theirs with null. */
+  moveTasksToFolder: (taskIds: readonly string[], folderId: string | null) => void
   /** Settings' Worktrees on main: every project's main at once (`setMainTaskWorktrees`). */
   setMainTaskWorktreesEverywhere: (on: boolean) => void
 }
@@ -263,6 +278,30 @@ export function useProjects(
     mutateProjects(prev => togglePinnedItemInData(prev, item))
   }, [mutateProjects])
 
+  const addTaskFolder = useCallback((name: string, taskIds: readonly string[] = []): string => {
+    const id = uuid()
+    mutateProjects(prev => addFolderToData(prev, id, name, taskIds))
+    return id
+  }, [mutateProjects])
+  const renameTaskFolder = useCallback((folderId: string, name: string) => {
+    mutateProjects(prev => renameFolderInData(prev, folderId, name))
+  }, [mutateProjects])
+  const removeTaskFolder = useCallback((folderId: string) => {
+    mutateProjects(prev => removeFolderFromData(prev, folderId))
+  }, [mutateProjects])
+  const restoreTaskFolder = useCallback((folder: TaskFolder, index: number) => {
+    mutateProjects(prev => restoreFolderInData(prev, folder, index))
+  }, [mutateProjects])
+  const setTaskFolderCollapsed = useCallback((folderId: string, collapsed: boolean) => {
+    mutateProjects(prev => setFolderCollapsedInData(prev, folderId, collapsed))
+  }, [mutateProjects])
+  const shiftTaskFolder = useCallback((folderId: string, step: 1 | -1) => {
+    mutateProjects(prev => shiftFolderInData(prev, folderId, step))
+  }, [mutateProjects])
+  const moveTasksToFolder = useCallback((taskIds: readonly string[], folderId: string | null) => {
+    mutateProjects(prev => moveTasksToFolderInData(prev, taskIds, folderId))
+  }, [mutateProjects])
+
   const setPinnedOrder = useCallback((items: PinnedItem[]) => {
     mutateProjects(prev => ({ ...prev, pinnedItems: [...items] }))
   }, [mutateProjects])
@@ -297,6 +336,13 @@ export function useProjects(
     renameTag,
     setProjectTags,
     findOrCreateTagId,
+    addTaskFolder,
+    renameTaskFolder,
+    removeTaskFolder,
+    restoreTaskFolder,
+    setTaskFolderCollapsed,
+    shiftTaskFolder,
+    moveTasksToFolder,
     togglePinnedItem,
     setPinnedOrder
   }

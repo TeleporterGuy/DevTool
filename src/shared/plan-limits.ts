@@ -7,18 +7,27 @@ import type { ChatLimitWindow, ChatModelLimitWindow } from './claude-chat'
  * hosts show once.
  */
 
-/** Whose plan a login is: absent for a claude.ai login, `codex` for a ChatGPT one (Codex chats), `agy` for Antigravity's Google one. */
-export type PlanAgent = 'codex' | 'agy'
+/** Whose plan a login is: absent for a claude.ai login, `codex` for a ChatGPT one (Codex chats), `agy` for Antigravity's Google one, `vibe` for Mistral Vibe's. */
+export type PlanAgent = 'codex' | 'agy' | 'vibe'
+
+/** The agents with one login, this desktop's: their servers' and SSH hosts' are not read. */
+export type DesktopPlanAgent = Exclude<PlanAgent, 'codex'>
+
+export function isDesktopPlanAgent(agent: PlanAgent | undefined): agent is DesktopPlanAgent {
+  return agent === 'agy' || agent === 'vibe'
+}
 
 /** One claude.ai (or ChatGPT) login's plan windows, as the hosts that use it last read them. */
 export interface PlanAccount {
-  /** Absent: a claude.ai login (older hosts send only those). `codex`: a ChatGPT login. `agy`: Antigravity's Google login. */
+  /** Absent: a claude.ai login (older hosts send only those). `codex`: a ChatGPT login. `agy`: Antigravity's Google login. `vibe`: Vibe's Mistral login. */
   agent?: PlanAgent
   email: string
   /** `max`, `pro`, `team`… as the CLI reports it (`plus`, `pro`… for ChatGPT). */
   plan?: string
   fiveHour?: ChatLimitWindow
   sevenDay?: ChatLimitWindow
+  /** Vibe: the monthly allowance (its weekly window is inside it). */
+  month?: ChatLimitWindow
   /** Per-model weekly windows (Fable…); for Antigravity, each model group's windows, named with their window. */
   models?: ChatModelLimitWindow[]
   /** When a host last read the windows (ms). */
@@ -45,7 +54,7 @@ export function mergePlanAccounts(lists: ReadonlyArray<readonly PlanAccount[]>):
       byKey.set(key, account.readAt > seen.readAt ? { ...account, hosts } : { ...seen, hosts })
     }
   }
-  // Claude's logins first, then Antigravity's, then ChatGPT's; by email within each.
+  // Claude's logins first, then Antigravity's, ChatGPT's and Mistral's; by email within each.
   return [...byKey.values()].sort((a, b) => (a.agent ?? '').localeCompare(b.agent ?? '') || a.email.localeCompare(b.email))
 }
 
@@ -73,9 +82,11 @@ export function accountLabel(email: string, all: readonly PlanAccount[]): string
   return clash ? email : short
 }
 
-/** The window that stops work first: the 5-hour one, else the weekly one. */
+/** The window that stops work first: the 5-hour one, else the weekly one; Vibe's week or month, whichever is fuller. */
 export function leadWindow(account: PlanAccount, now: number): ChatLimitWindow | undefined {
-  return currentWindow(account.fiveHour, now) ?? currentWindow(account.sevenDay, now)
+  const week = currentWindow(account.sevenDay, now)
+  const month = currentWindow(account.month, now)
+  return currentWindow(account.fiveHour, now) ?? (week && month ? (month.utilization > week.utilization ? month : week) : week ?? month)
 }
 
 /** The login closest to its limit, for the status bar's one Claude chip; the first one when none has read a window yet. */

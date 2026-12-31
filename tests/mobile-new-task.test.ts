@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { addTaskWithChat } from '../src/main/mobile/new-task'
+import { describe, expect, it, vi } from 'vitest'
+import { addTaskWithChat, answerWithin, taskBackToDraft } from '../src/main/mobile/new-task'
 import { mainStreamId, type Project, type ProjectsData } from '../src/shared/types'
 import { findStreamOfTask, projectTasks } from '../src/shared/streams'
 import { fixtureProject } from './helpers/streams-fixtures'
@@ -104,6 +104,8 @@ describe('addTaskWithChat start (SPEC.md §8.4, feature task.busy)', () => {
   it('queues the prompt instead of sending it', () => {
     const result = addTaskWithChat(data(), 'p1', 'Go', undefined, counter(), 42, { start: 'queue', mode: 'auto' })
     expect(task(result)?.queued).toEqual({ prompt: 'Go', mode: 'auto', at: 42 })
+    const onModel = addTaskWithChat(data(), 'p1', 'Go', undefined, counter(), 42, { start: 'queue', model: 'opus' })
+    expect(task(onModel)?.queued).toEqual({ prompt: 'Go', model: 'opus', at: 42 })
     expect(task(result)?.ownWorktree).toBeUndefined()
   })
 
@@ -134,5 +136,31 @@ describe('addTaskWithChat start (SPEC.md §8.4, feature task.busy)', () => {
     expect(task(result)?.sharesStreamWorktree).toBe(true)
     const queued = addTaskWithChat(on, 'p1', 'Deploy', undefined, counter(), 42, { start: 'queue', streamFolder: true })
     expect(task(queued)).toMatchObject({ sharesStreamWorktree: true, queued: { prompt: 'Deploy' } })
+  })
+})
+
+describe('a start slower than the phone waits (SPEC.md §8.37)', () => {
+  it('answers with the work when it is quick', async () => {
+    expect(await answerWithin(async (answered) => `done ${answered()}`, () => 'late', 1000)).toBe('done false')
+  })
+
+  it('answers late once, and the work goes on knowing it', async () => {
+    let finish = (): void => {}
+    const gate = new Promise<void>(resolve => { finish = resolve })
+    let told: boolean | undefined
+    const work = async (answered: () => boolean): Promise<string> => {
+      await gate
+      told = answered()
+      return 'done'
+    }
+    expect(await answerWithin(work, () => 'late', 5)).toBe('late')
+    finish()
+    await vi.waitFor(() => expect(told).toBe(true))
+  })
+
+  it('puts the task back as a draft with its prompt', () => {
+    const before = fixtureProject({ id: 'p1', tasks: [{ id: 't1', name: 'one', ownWorktree: true }] })
+    const after = taskBackToDraft({ projects: [before], tags: [], projectOrder: ['p1'], pinnedItems: [] }, 'p1', 't1', { prompt: 'Fix it', mode: 'plan', at: 5 })
+    expect(after.projects[0].streams[0].tasks[0]).toMatchObject({ id: 't1', ownWorktree: true, draft: { prompt: 'Fix it', mode: 'plan', at: 5 } })
   })
 })

@@ -233,13 +233,14 @@ extension DesktopConnection {
     /// retry after a timeout could make a second task.
     /// `images` go only to a desktop that lists `task.images`, `start` only
     /// to one that lists `task.busy`, `streamFolder` only to one that lists
-    /// `task.folder`, `agent` only to one that lists `task.agent`; a queued
+    /// `task.folder`, `agent` only to one that lists `task.agent`,
+    /// `model` only to one that lists `task.model`; a queued
     /// task answers once it is added.
-    public func newTask(projectId: String, streamId: String? = nil, prompt: String, agent: String? = nil, mode: String? = nil, images: [SentImage] = [], start: TaskNewParams.Start? = nil, streamFolder: Bool = false) async throws -> TaskNewResult {
+    public func newTask(projectId: String, streamId: String? = nil, prompt: String, agent: String? = nil, mode: String? = nil, model: String? = nil, images: [SentImage] = [], start: TaskNewParams.Start? = nil, streamFolder: Bool = false) async throws -> TaskNewResult {
         guard prompt.utf16.count <= ChatOp.maxSendLength else {
             throw DesktopConnectionError.remote(code: AppErrorCode.badRequest, message: "Prompts are limited to \(ChatOp.maxSendLength) characters.")
         }
-        let params = TaskNewParams(projectId: projectId, streamId: streamId, prompt: prompt, agent: agent, mode: mode, images: images, start: start, streamFolder: streamFolder)
+        let params = TaskNewParams(projectId: projectId, streamId: streamId, prompt: prompt, agent: agent, mode: mode, model: model, images: images, start: start, streamFolder: streamFolder)
         let result = try await request(TaskOp.new, params: params.json, timeout: .seconds(60))
         return try decode(result, TaskNewResult.parse)
     }
@@ -269,6 +270,11 @@ extension DesktopConnection {
         _ = try await request(TaskOp.startDraft, params: .object(["taskId": .string(taskId), "prompt": .string(prompt)]), timeout: .seconds(60))
     }
 
+    /// `task.worktree.cancel` (§8.37). What became of the task comes with the next inbox.
+    public func cancelWorktree(taskId: String) async throws {
+        _ = try await request(TaskOp.cancelWorktree, params: .object(["taskId": .string(taskId)]))
+    }
+
     /// `tab.close` (§8.8): close one agent or terminal tab; the task stays.
     public func closeTab(tabId: String) async throws {
         _ = try await request(TaskOp.closeTab, params: .object(["tabId": .string(tabId)]))
@@ -278,6 +284,27 @@ extension DesktopConnection {
     /// list comes back in the next inbox.
     public func setPin(_ pin: InboxPin, pinned: Bool) async throws {
         _ = try await request(TaskOp.setPin, params: PinSetParams(pin: pin, pinned: pinned).json)
+    }
+
+    /// `folder.update` (§8.35), behind `DesktopFeature.folders`. Returns the
+    /// folder's id (a new one's for `add`); nil for a task taken out of any.
+    @discardableResult
+    public func updateFolder(_ action: FolderUpdateParams.Action) async throws -> String? {
+        let result = try await request(TaskOp.updateFolder, params: FolderUpdateParams(action).json)
+        return try decode(result, FolderUpdateParams.parseResult)
+    }
+
+    /// `task.titles` (§8.36), behind `DesktopFeature.taskTitles`: the desktop
+    /// asks Claude, which reads the conversation for a while. Its refusals
+    /// (Claude turned off, nothing said yet) come with a message to show.
+    public func taskTitles(taskId: String) async throws -> [String] {
+        let result = try await request(TaskOp.titles, params: .object(["taskId": .string(taskId)]), timeout: .seconds(45))
+        return try decode(result, TaskTitlesResult.parse)
+    }
+
+    /// `task.rename` (§8.36), behind `DesktopFeature.taskTitles`.
+    public func renameTask(taskId: String, name: String) async throws {
+        _ = try await request(TaskOp.rename, params: TaskRenameParams(taskId: taskId, name: name).json)
     }
 
     /// `task.triage` (§8.11): mark a task read or unread, snooze or unsnooze

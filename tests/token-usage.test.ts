@@ -68,7 +68,7 @@ describe('TokenUsageIndex', () => {
   afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }) })
 
   const roots = () => ({
-    claude: path.join(dir, 'claude'), codex: [path.join(dir, 'codex')], pi: path.join(dir, 'pi'), agy: path.join(dir, 'agy')
+    claude: path.join(dir, 'claude'), codex: [path.join(dir, 'codex')], pi: path.join(dir, 'pi'), agy: path.join(dir, 'agy'), vibe: path.join(dir, 'vibe')
   })
   const session = (cwd: string, id: string, output: number): string =>
     `${JSON.stringify({ type: 'assistant', cwd, timestamp: T, message: { id, model: 'claude-x', usage: { output_tokens: output } } })}\n`
@@ -113,6 +113,30 @@ describe('TokenUsageIndex', () => {
     fs.rmSync(file)
     await again.refresh(true)
     expect(totalTokens(sumRows(again.rowsFor([dir])))).toBe(386)
+  })
+
+  it('counts what a Vibe session\'s total grew by, on the day it did, and keeps a deleted one', async () => {
+    const summary = (id: string, input: number, cached: number, output: number, at: string, model = 'mistral-5-0-nano') => {
+      const folder = path.join(roots().vibe, id)
+      fs.mkdirSync(folder, { recursive: true })
+      fs.writeFileSync(path.join(folder, 'listing-summary.json'), JSON.stringify({ entry: { session: { updatedAt: Date.parse(at), tokenUsage: { inputTokens: input, cachedInputTokens: cached, outputTokens: output } }, metadata: { cwd: '/p', active_model: model } } }))
+    }
+    const NEXT = '2026-11-02T10:00:00.000Z'
+    const index = new TokenUsageIndex(path.join(dir, 'cache.json'), roots())
+    summary('one', 100, 40, 10, T)
+    summary('two', 7, 0, 3, T)
+    await index.refresh(true)
+    expect(index.rowsFor(['/p'])).toEqual([{ agent: 'vibe', model: 'mistral-5-0-nano', day: DAY, input: 67, output: 13, cacheRead: 40, cacheWrite: 0 }])
+
+    summary('one', 250, 140, 30, NEXT, 'large')
+    fs.rmSync(path.join(roots().vibe, 'two'), { recursive: true })
+    // A restart goes on from the saved totals.
+    const again = new TokenUsageIndex(path.join(dir, 'cache.json'), roots())
+    await again.refresh(true)
+    expect(again.rowsFor(['/p'])).toEqual([
+      { agent: 'vibe', model: 'mistral-5-0-nano', day: DAY, input: 67, output: 13, cacheRead: 40, cacheWrite: 0 },
+      { agent: 'vibe', model: 'large', day: localDay(new Date(NEXT)), input: 50, output: 20, cacheRead: 100, cacheWrite: 0 }
+    ])
   })
 
   it('retires Gemini CLI cache entries while preserving other deleted sessions', async () => {

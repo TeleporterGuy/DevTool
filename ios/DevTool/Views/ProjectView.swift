@@ -691,6 +691,7 @@ struct ProjectTaskRow: View {
                     if task.status != .attention, let landing = task.landing {
                         LandingGlyph(landing: landing)
                     }
+                    FinishedMark(task: task, now: now)
                     Text(TaskText.line(task, now: now))
                 }
                 .font(.footnote)

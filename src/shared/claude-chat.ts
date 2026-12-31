@@ -2,6 +2,7 @@ import { devtoolArtifactResult } from './artifact-preview'
 import { firstLine, summarizeTool } from './agent-activity'
 import type { ChatQueuedMessage } from './chat-send-queue'
 import { CODEX_CHAT_COMMANDS, type ChatGoal } from './codex-commands'
+import { finishedTaskLine, parseTasksFinished, type FinishedTask } from './tasks-finished'
 
 /**
  * The Claude chat tab's model: what main streams to the windows and how both
@@ -52,8 +53,13 @@ export type ChatItem =
    * `wake`: Claude was woken without a message from you, by a hook that reports
    * back (the security-guidance plugin's Stop-hook review). What follows is a
    * follow-up to the answer before it, not a new answer. `text` is its summary.
+   *
+   * `tasks`: DevTool woke the agent to say tasks it started have finished
+   * (`shared/tasks-finished.ts`). Unlike a hook's wake it opens a turn of its
+   * own, drawn as an event row in place of your message; `raw` is the message
+   * as the agent got it, and `text` one line per task.
    */
-  | { kind: 'notice'; id: string; text: string; tone: 'muted' | 'warning' | 'error'; wake?: boolean; at?: number }
+  | { kind: 'notice'; id: string; text: string; tone: 'muted' | 'warning' | 'error'; wake?: boolean; tasks?: FinishedTask[]; raw?: string; at?: number }
   | ChatBashItem
 
 /**
@@ -90,6 +96,8 @@ export interface ChatPrompt {
   title?: string
   description?: string
   reason?: string
+  /** Vibe: what "Always allow" would allow, in its own words; absent when it offers none. */
+  always?: string
   /** Set when a subagent, not the main thread, is asking. */
   agentId?: string
 }
@@ -211,7 +219,7 @@ export interface ChatCommand {
 }
 
 /** Which coding agent drives a chat tab. */
-export type ChatAgent = 'claude' | 'codex' | 'pi' | 'gemini'
+export type ChatAgent = 'claude' | 'codex' | 'pi' | 'gemini' | 'vibe'
 
 export interface ChatSessionInfo {
   /** Absent means Claude: older snapshots and the Claude session never set it. */
@@ -264,6 +272,8 @@ export interface ChatUsage {
   /** claude.ai plan windows; absent for API-key and cloud-provider sessions. */
   fiveHour?: ChatLimitWindow
   sevenDay?: ChatLimitWindow
+  /** Vibe: the plan's monthly allowance. */
+  month?: ChatLimitWindow
   /** Per-model weekly windows (Fable…), in the server's order; absent when the plan has none. */
   models?: ChatModelLimitWindow[]
 }
@@ -512,6 +522,7 @@ const SHELL_PREAMBLE = 'I ran a shell command myself (not a tool call you made):
 
 type UserTextEntry =
   | { kind: 'user' | 'notice' | 'wake'; text: string }
+  | { kind: 'tasks'; text: string; tasks: FinishedTask[] }
   | { kind: 'bash'; command: string; stdout?: string; stderr?: string; exitCode?: number | null }
   | { kind: 'bash-output'; stdout: string; stderr: string }
 
@@ -589,7 +600,32 @@ function classifyUserText(text: string): UserTextEntry | null {
     return { kind: 'wake', text: summary || 'Follow-up' }
   }
   if (META_TAG_RE.test(trimmed)) return null
+  const tasks = parseTasksFinished(trimmed)
+  if (tasks) return { kind: 'tasks', text, tasks }
   return { kind: 'user', text }
+}
+
+export type ChatTaskEvent = Extract<ChatItem, { kind: 'notice' }> & { tasks: FinishedTask[] }
+
+/** The event row for DevTool's message that tasks the agent started have finished. */
+function tasksNotice(id: string, raw: string, tasks: FinishedTask[]): ChatTaskEvent {
+  return { kind: 'notice', id, text: tasks.map(finishedTaskLine).join('\n'), tone: 'muted', tasks, raw: raw.trim() }
+}
+
+/** The row is DevTool's "tasks you started have finished" message. */
+export function isTaskEvent(item: ChatItem | undefined): item is ChatTaskEvent {
+  return item?.kind === 'notice' && item.tasks !== undefined
+}
+
+/**
+ * A message sent to the agent as its row: yours, or the event row when it is
+ * DevTool's message that tasks the agent started have finished. Every agent's
+ * history reader and the live send come through here.
+ */
+export function userRow(id: string, text: string, images: number, pictures?: ChatImage[]): ChatItem {
+  const tasks = images === 0 ? parseTasksFinished(text) : null
+  if (tasks) return tasksNotice(id, text, tasks)
+  return { kind: 'user', id, text, images, ...(pictures && pictures.length > 0 ? { pictures } : {}) }
 }
 
 class Draft {
@@ -1006,7 +1042,7 @@ function applyUserMessage(draft: Draft, m: Json, history: boolean): Partial<Chat
 
   // Our own send, echoed back once Claude takes it (--replay-user-messages).
   if (!history && m.isReplay === true && uuid) {
-    const queued = draft.items.findIndex((item) => item.kind === 'user' && item.id === uuid)
+    const queued = draft.items.findIndex((item) => (item.kind === 'user' || isTaskEvent(item)) && item.id === uuid)
     if (queued >= 0) {
       draft.update(queued, (item) => item.kind === 'user' ? { ...item, queued: false } : item)
       return { busy: true }
@@ -1064,7 +1100,9 @@ function applyUserMessage(draft: Draft, m: Json, history: boolean): Partial<Chat
     draft.push({ kind: 'user', id: uuid ?? draft.nextId(), text: userText, images, ...(pictures.length > 0 ? { pictures } : {}) })
   }
   for (const entry of shown) {
-    if (entry.kind === 'notice') draft.push({ kind: 'notice', id: draft.nextId(), text: entry.text, tone: 'muted' })
+    if (entry.kind === 'tasks') {
+      if (!uuid || !draft.items.some((item) => item.id === uuid)) draft.push(tasksNotice(uuid ?? draft.nextId(), entry.text, entry.tasks))
+    } else if (entry.kind === 'notice') draft.push({ kind: 'notice', id: draft.nextId(), text: entry.text, tone: 'muted' })
     else if (entry.kind === 'wake') draft.push({ kind: 'notice', id: draft.nextId(), text: entry.text, tone: 'muted', wake: true })
   }
   return {}
@@ -1523,7 +1561,7 @@ export function answerBeforeWake(items: readonly ChatItem[]): string | undefined
   let wake = -1
   for (let index = items.length - 1; index >= 0; index--) {
     const item = items[index]
-    if (item.kind === 'user') break
+    if (item.kind === 'user' || isTaskEvent(item)) break
     if (item.kind === 'notice' && item.wake) wake = index
   }
   if (wake < 0) return undefined
@@ -1642,7 +1680,9 @@ export function reduceChat(state: ChatState, event: ChatEvent): ChatState {
     }
     case 'sent': {
       const draft = new Draft(state, 's', event.at)
-      draft.push({
+      const row = userRow(event.uuid, event.text, event.images)
+      if (row.kind === 'notice') draft.push(row)
+      else draft.push({
         kind: 'user',
         id: event.uuid,
         text: event.text,
@@ -1879,8 +1919,8 @@ export type ChatPermissionMode = typeof CHAT_PERMISSION_MODES[number]['value']
 export const CODEX_CHAT_MODES = [
   { value: 'read-only', label: 'Read only', description: 'Read files and answer; ask before any edit or command that changes something' },
   { value: 'ask', label: 'Ask', description: 'Work in the project folder; ask before going outside it or using the network' },
-  { value: 'ask-review', label: 'Ask with reviewer', description: 'Work in the project folder. Codex reviews requests for extra access and sends undecided requests to you' },
   { value: 'auto', label: 'Auto', description: 'Work in the project folder without asking for extra access' },
+  { value: 'ask-review', label: 'Ask with reviewer', description: 'Work in the project folder. Codex reviews requests for extra access and sends undecided requests to you' },
   { value: 'full-access', label: 'Full access', description: 'No sandbox and no questions — everything is allowed' }
 ] as const
 
@@ -1927,6 +1967,22 @@ export function isGeminiChatMode(value: unknown): boolean {
 
 export const DEFAULT_GEMINI_MODE = 'default'
 
+/**
+ * Mistral Vibe's approval policies, under its own names (`vibe --approval-policy`,
+ * and the session modes `vibe-acp` lists). Vibe applies them itself: DevTool only
+ * passes on what it still asks.
+ */
+export const VIBE_CHAT_MODES = [
+  { value: 'ask', label: 'Ask', description: 'Ask before edits and commands' },
+  { value: 'accept-edits', label: 'Accept edits', description: 'Edit files in the project without asking; ask before commands' },
+  { value: 'smart-approve', label: 'Smart approve', description: 'A model approves what looks safe; the rest asks' },
+  { value: 'auto-approve', label: 'Auto-approve', description: 'Everything is allowed without asking' }
+] as const
+
+export function isVibeChatMode(value: unknown): boolean {
+  return VIBE_CHAT_MODES.some((mode) => mode.value === value)
+}
+
 /** Pi's thinking levels (`set_thinking_level`), for models that list none of their own. */
 export const PI_THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh']
 
@@ -1954,7 +2010,8 @@ export const CHAT_AGENT_FEATURES: Record<ChatAgent, ChatAgentFeatures> = {
   claude: { label: 'Claude', modes: CHAT_PERMISSION_MODES, sideQuestion: true, login: true, permissionsEditor: true, plugins: true, tasks: true, autoOffer: true },
   codex: { label: 'Codex', modes: CODEX_CHAT_MODES, sideQuestion: false, login: true, permissionsEditor: true, plugins: true, tasks: true, autoOffer: true },
   pi: { label: 'Pi', modes: [], sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false },
-  gemini: { label: 'Antigravity', modes: GEMINI_CHAT_MODES, sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false }
+  gemini: { label: 'Antigravity', modes: GEMINI_CHAT_MODES, sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false },
+  vibe: { label: 'Vibe', modes: VIBE_CHAT_MODES, sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false }
 }
 
 export function chatAgentFeatures(agent: ChatAgent | undefined): ChatAgentFeatures {

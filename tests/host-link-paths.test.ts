@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { LinkPaths, PATH_MESSAGE_TYPE } from '../src/main/host/link/paths'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LinkPaths, PATH_MARKER_TIMEOUT_MS, PATH_MESSAGE_TYPE } from '../src/main/host/link/paths'
 import type { LinkTransport } from '../src/main/host/link/session'
 
 /** A transport that records what was sent through it. */
@@ -21,6 +21,9 @@ function recorder(): LinkTransport & { sent: Uint8Array[]; up: boolean } {
 const msg = (n: number) => new Uint8Array([0x12, n])
 
 describe('LinkPaths (protocol/SERVER.md §13.5)', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
   it('sends a path marker as the last relay message, then everything over the pipe', () => {
     const relay = recorder()
     const direct = recorder()
@@ -62,6 +65,37 @@ describe('LinkPaths (protocol/SERVER.md §13.5)', () => {
     const paths = new LinkPaths(relay, () => {}, () => {})
     expect(paths.useDirect(recorder())).toBe(false)
     expect(paths.onDirect).toBe(false)
+  })
+
+  it('needs the relay until both directions have moved, whichever moves first', () => {
+    const marker = new Uint8Array([PATH_MESSAGE_TYPE])
+    const sentFirst = new LinkPaths(recorder(), () => {}, () => {})
+    sentFirst.useDirect(recorder())
+    expect(sentFirst.settled).toBe(false)
+    sentFirst.fromRelay(marker)
+    expect(sentFirst.settled).toBe(true)
+
+    const heardFirst = new LinkPaths(recorder(), () => {}, () => {})
+    heardFirst.fromRelay(marker)
+    expect(heardFirst.settled).toBe(false)
+    heardFirst.useDirect(recorder())
+    expect(heardFirst.settled).toBe(true)
+  })
+
+  it('gives up when the marker never comes, but not once it came or the session is over', () => {
+    const failures: string[] = []
+    const moved = (name: string) => {
+      const paths = new LinkPaths(recorder(), () => {}, () => failures.push(name))
+      paths.useDirect(recorder())
+      return paths
+    }
+    moved('lost')
+    moved('came').fromRelay(new Uint8Array([PATH_MESSAGE_TYPE]))
+    moved('closed').close()
+    vi.advanceTimersByTime(PATH_MARKER_TIMEOUT_MS - 1)
+    expect(failures).toEqual([])
+    vi.advanceTimersByTime(PATH_MARKER_TIMEOUT_MS)
+    expect(failures).toEqual(['lost'])
   })
 
   it('gives up when the pipe brings too much before the marker', () => {

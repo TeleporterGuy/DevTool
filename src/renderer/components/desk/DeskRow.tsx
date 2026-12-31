@@ -1,29 +1,31 @@
-import React from 'react'
-import { Check, ChevronDown, ChevronRight, Folder, GitBranch, MoreHorizontal, Pin, PinOff } from 'lucide-react'
-import type { GitDiffSummary, Project } from '../../../shared/types'
+import { landingTargetName } from '../../../shared/streams'
+import React, { useLayoutEffect, useRef } from 'react'
+import { Check, ChevronDown, ChevronRight, MoreHorizontal, Pin, PinOff, RefreshCw } from 'lucide-react'
+import { agentOfTab, type GitDiffSummary, type Project, type Task } from '../../../shared/types'
 import { formatLineCount } from '../../hooks/useTaskDiffSummaries'
 import { formatShortcutForApp } from '../../../shared/shortcut-label'
 import { backgroundLine, type AgentActivity } from '../../../shared/agent-activity'
 import ProjectTileBadge from '../ProjectTileBadge'
 import {
-  formatWaitTime,
   inboxState,
   landingStatusLabel,
-  lastActivityAt,
   type InboxEntry,
   type TaskActivitySummary
 } from '../inbox'
+import { finishedMark } from '../../../shared/inbox-state'
 import type { InboxRename } from './deskInbox'
-import { autopilotActive, autopilotLine, autopilotNeedsYou } from '../../../shared/autopilot'
+import { autopilotNeedsYou } from '../../../shared/autopilot'
 import { prNeedsYou } from '../../../shared/stream-pr'
 import { wakeHint } from './deskSnooze'
 import type { TaskBackground } from './deskInbox'
-import { queuedLine } from '../../../shared/queued-tasks'
-import TaskUsagePills from './TaskUsagePills'
-import { taskWorkPlace, type TaskWorkPlace } from '../../../shared/streams'
+import { YOUR_REVIEW_REASON } from '../../../shared/review'
+import { afterBroken } from '../../../shared/task-plan'
+import type { HoverAnchorProps } from './GraphHoverCard'
+import AgentIcon from '../AgentIcon'
+import { taskAgentLabel, taskAgentTab } from '../taskHeaderState'
 import { taskSecretRequest, useSecretRequests } from '../../secretRequests'
 import SecretPrompt from '../SecretPrompt'
-import { waitingLine } from '../../../shared/delegation'
+import { playFinished, stampLeavingRow } from './whimsy'
 
 /** Which list a row sits in; it decides the preview line and the hover actions. */
 export type DeskRowKind = 'needsYou' | 'answered' | 'waiting' | 'working' | 'snoozed' | 'draft'
@@ -41,64 +43,42 @@ export function bestActivity(entry: InboxEntry, activities: Record<string, Agent
 }
 
 /**
- * The two preview lines: what the agent asks (amber lead-in), what it is doing
- * and for how long, when a snooze wakes, or the start of its last answer.
+ * The line under a row that needs you: what the agent asks, with an amber
+ * lead-in. Other rows say nothing more here; the rest is on the hover card.
  */
-function preview(kind: DeskRowKind, entry: InboxEntry, agent: TaskActivitySummary, activity: AgentActivity | undefined, now: number, bubbled?: InboxEntry): {
-  lead?: string
+function needLine(kind: DeskRowKind, entry: InboxEntry, agent: TaskActivitySummary, activity: AgentActivity | undefined, bubbled?: InboxEntry): {
+  lead: string
   text: string | null
-} {
-  const landing = landingStatusLabel(entry.task.landing, entry.stream.name)
+} | null {
+  if (kind !== 'needsYou') return null
   // In Needs you only for a task it started: name that task.
-  if (kind === 'needsYou' && bubbled) return { lead: 'Needs you:', text: `its task “${bubbled.task.name}”` }
-  // A loop waiting on its judge says where the loop is, not "Waiting on 1 task".
-  if (kind === 'working' && entry.waitingOn && !entry.task.autopilot?.loop) {
-    const elapsed = entry.since !== null ? ` · ${formatWaitTime(now - entry.since)}` : ''
-    return { text: `${waitingLine(entry.waitingOn)}${elapsed}` }
-  }
-  if (kind === 'needsYou') {
-    if (landing) return { lead: 'Couldn’t land:', text: landing }
-    const waiting = activity?.waiting
-    if (waiting?.kind === 'permission') return { lead: 'Wants to:', text: waiting.label.replace(/^Permission:\s*/, '') }
-    if (waiting?.kind === 'question' || waiting?.kind === 'plan') return { lead: 'Asks:', text: activity?.lastAnswer ?? waiting.label }
-    if (waiting?.kind === 'error') return { lead: 'Stopped:', text: waiting.label }
-    if (waiting?.kind === 'secret') return { lead: 'Needs secret:', text: waiting.label }
-    if (autopilotNeedsYou(entry.task)) return { lead: 'Autopilot stopped:', text: entry.task.autopilot?.reason ?? null }
-    // Behind the agent's own question, which holds it up now.
-    if (prNeedsYou(entry.task) && entry.status !== 'attention') return { lead: 'CI failed:', text: entry.task.prAlert?.text ?? null }
-    return { lead: 'Needs you:', text: agent.line ?? activity?.lastAnswer ?? null }
-  }
-  if (kind === 'working') {
-    const elapsed = entry.since !== null ? ` · ${formatWaitTime(now - entry.since)}` : ''
-    // The desk's Done hands a conflict to the agent: say it is still landing.
-    const line = entry.task.landing?.state === 'fixing' ? (entry.task.landing.cause === 'blocked' ? 'Landing · agent committing stream changes' : 'Landing · fixing conflict') : landing ?? autopilotLine(entry.task.autopilot)
-    return { text: `${line ?? agent.line ?? 'Working'}${elapsed}` }
-  }
-  if (kind === 'draft' && entry.task.draft) {
-    // Not the amber lead-in: a draft waits for you, but nothing is blocked on it.
-    const from = entry.task.proposedBy ? `Draft from “${entry.task.proposedBy.name}”` : 'Draft'
-    return { text: `${from} · ${entry.task.draft.prompt}` }
-  }
-  if (kind === 'snoozed') {
-    if (entry.task.queued) return { text: `${queuedLine(entry.task.queued)} · ${entry.task.queued.prompt}` }
-    const inbox = inboxState(entry.task)
-    const wake = inbox.snoozeUntilAttention
-      ? 'Snoozed until it needs you'
-      : typeof inbox.snoozedUntil === 'number' ? `Wakes ${wakeHint(inbox.snoozedUntil, true)}` : 'Snoozed'
-    const answer = activity?.lastAnswer ?? entry.task.inbox?.preview ?? activity?.lastMessage
-    return { text: answer ? `${wake} · ${answer}` : wake }
-  }
-  if (landing) return { text: landing }
-  const answer = activity?.lastAnswer ?? entry.task.inbox?.preview ?? activity?.lastMessage
-  if (answer) return { text: answer }
-  if (entry.status === 'exited') return { text: 'The agent exited.' }
-  return { text: lastActivityAt(entry.task) > 0 ? null : 'Not started yet.' }
+  if (bubbled) return { lead: 'Needs you:', text: `its task “${bubbled.task.name}”` }
+  const landing = landingStatusLabel(entry.task.landing, landingTargetName(entry.task, entry.stream.name))
+  if (landing) return { lead: 'Couldn’t land:', text: landing }
+  const waiting = activity?.waiting
+  if (waiting?.kind === 'permission') return { lead: 'Wants to:', text: waiting.label.replace(/^Permission:\s*/, '') }
+  if (waiting?.kind === 'question' || waiting?.kind === 'plan') return { lead: 'Asks:', text: activity?.lastAnswer ?? waiting.label }
+  if (waiting?.kind === 'error') return { lead: 'Stopped:', text: waiting.label }
+  if (waiting?.kind === 'secret') return { lead: 'Needs secret:', text: waiting.label }
+  if (autopilotNeedsYou(entry.task) && entry.task.autopilot?.reason === YOUR_REVIEW_REASON) return { lead: 'Autopilot:', text: YOUR_REVIEW_REASON }
+  if (autopilotNeedsYou(entry.task)) return { lead: 'Autopilot stopped:', text: entry.task.autopilot?.reason ?? null }
+  // Behind the agent's own question, which holds it up now.
+  if (prNeedsYou(entry.task) && entry.status !== 'attention') return { lead: 'CI failed:', text: entry.task.prAlert?.text ?? null }
+  return { lead: 'Needs you:', text: agent.line ?? activity?.lastAnswer ?? null }
+}
+
+/** When a put-away task comes back, for the end of its row. */
+function wakeLine(task: Task): string {
+  if (task.queued) return afterBroken(task).length > 0 ? 'on hold' : 'queued'
+  const inbox = inboxState(task)
+  if (inbox.snoozeUntilAttention) return 'until it needs you'
+  return typeof inbox.snoozedUntil === 'number' ? wakeHint(inbox.snoozedUntil, true) : ''
 }
 
 const actionCls = 'h-6 px-2 inline-flex items-center gap-1 rounded-md border-0 bg-transparent text-sm text-text cursor-pointer hover:bg-sel whitespace-nowrap transition-colors duration-(--motion-fast)'
 
 export default function DeskRow({
-  entry, kind, agent, activity, background = null, diff, selected, jumpNumber, checked = false, checking = false, pinned = false, offline = false, showTile = true, now, theme, onSelect, onCheck, onScopeProject, onContextMenu, onDone, onSnooze, onWake, onStopBackground, onTogglePin, onHover, rename,
+  entry, kind, agent, activity, background = null, diff, selected, jumpNumber, checked = false, checking = false, pinned = false, offline = false, showTile = true, theme, onSelect, onCheck, onScopeProject, onContextMenu, onDone, onSnooze, onWake, onStopBackground, onTogglePin, onHover, rename, oneLine = false, dragging = false, onDragStart, onDragEnd, card, onNewTitle,
   depth = 0, childLine, bubbled, hideProject = false
 }: {
   entry: InboxEntry
@@ -122,7 +102,6 @@ export default function DeskRow({
   offline?: boolean
   /** Settings → Show project icons: off leaves the project name to lead on its own. */
   showTile?: boolean
-  now: number
   theme: 'dark' | 'light'
   /** A click on the row; ⌘ and ⇧ held tick rows instead of opening (the column decides). */
   onSelect: (e: React.MouseEvent) => void
@@ -146,36 +125,71 @@ export default function DeskRow({
   childLine?: { text: string; expanded: boolean; onToggle: () => void }
   /** In Needs you only because this task under it needs you. */
   bubbled?: InboxEntry
+  /** Settings → Inbox → Rows: agent, title and project on one line. */
+  oneLine?: boolean
+  /** Being dragged into a folder. */
+  dragging?: boolean
+  onDragStart?: (e: React.DragEvent) => void
+  onDragEnd?: () => void
+  /** The hover card's handlers (`useHoverCard`). */
+  card?: HoverAnchorProps<HTMLElement>
+  /** ↻ beside the name while renaming: pick a title read from the conversation. */
+  onNewTitle?: (at: { x: number; y: number }) => void
   /** Under its project's group head, or with the column scoped to it: the name would only repeat. */
   hideProject?: boolean
 }): React.ReactElement {
   const { task, project, stream } = entry
   const nested = depth > 0
+  const rowRef = useRef<HTMLDivElement>(null)
+  // Layout cleanup runs while the row is still in the list: a closing one leaves its stamp there.
+  useLayoutEffect(() => {
+    const row = rowRef.current
+    return () => stampLeavingRow(task.id, row)
+  }, [task.id])
   // A landing being fixed reads as the landing, not as the work around it.
   const inBackground = kind === 'working' && background !== null && !entry.task.landing
   // An agent's request_secret: answered right here, whatever list the row is in.
   const secret = taskSecretRequest(useSecretRequests(), task.id)
-  const { lead, text } = secret
+  const need = secret
     ? secret.kind === 'approve'
       ? { lead: 'Allow secret:', text: secret.name }
       : { lead: 'Needs secret:', text: secret.reason ? `${secret.name} · ${secret.reason}` : secret.name }
-    : preview(kind, entry, agent, activity, now, bubbled)
+    : needLine(kind, entry, agent, activity, bubbled)
+  const agentTab = taskAgentTab(task)
+  const agentIcon = <AgentIcon agent={agentTab ? agentOfTab(agentTab.type) : null} />
   const unread = entry.unread && kind !== 'working'
+  // Its agent marked everything finished; a question or a landing of its own says more.
+  const finished = secret || (kind !== 'answered' && kind !== 'waiting' && kind !== 'snoozed') ? null : finishedMark(task, entry.status)
   // Nothing to say above the title (project shown elsewhere, main stream): no meta line; the marks end the title line.
-  const bareMeta = (nested || hideProject) && stream.isMain
+  const noPlace = (nested || hideProject) && !!stream.isMain
+  const bareMeta = oneLine || noPlace
+  const wake = kind === 'snoozed' ? wakeLine(task) : ''
   // State dots and lines changed: on the meta line, or at the end of the title line when there is none.
   const marks = (
-    <span className={`${bareMeta ? 'ml-auto self-center pl-1 text-xs text-text-muted' : ''} shrink-0 tabular-nums flex items-center gap-1.5 ${checking ? '' : 'group-hover:invisible group-has-[:focus-visible]:invisible'} ${jumpNumber !== undefined ? '[body.meta-held_&]:invisible' : ''}`}>
-      {/* Background work: a steady dot, since the agent itself is idle. */}
-      {kind === 'working' && (inBackground
-        ? <span className="w-[7px] h-[7px] rounded-full bg-status-working" role="img" aria-label="background" data-testid="desk-row-background" />
-        : <span className="w-[7px] h-[7px] rounded-full bg-status-working desk-pulse" role="img" aria-label="working" />)}
-      {unread && <span className="w-[7px] h-[7px] rounded-full bg-answered shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-answered)_18%,transparent)]" role="img" aria-label="unread" />}
+    <span className={`${bareMeta ? `${oneLine && !noPlace ? '' : 'ml-auto'} self-center pl-1 text-xs text-text-muted` : ''} shrink-0 tabular-nums flex items-center gap-1.5 ${checking ? '' : 'group-hover:invisible group-has-[:focus-visible]:invisible'} ${jumpNumber !== undefined ? '[body.meta-held_&]:invisible' : ''}`}>
       {diff && (diff.added > 0 || diff.deleted > 0) && (
-        <span className="font-mono" title={`${diff.added} lines added, ${diff.deleted} removed${diff.files ? ` in ${diff.files === 1 ? '1 file' : `${diff.files} files`}` : ''}`} data-testid="desk-row-diff">
+        <span className="font-mono" data-testid="desk-row-diff">
           <span className="text-running">+{formatLineCount(diff.added)}</span> <span className="text-crashed">−{formatLineCount(diff.deleted)}</span>
         </span>
       )}
+      {wake && <span data-testid="desk-row-wake">{wake}</span>}
+      {finished && <FinishedMark taskId={task.id} at={finished.at} short={oneLine} />}
+      {kind === 'needsYou' && <Dot className="bg-needs" label="needs you" />}
+      {/* Background work: a steady dot, since the agent itself is idle. */}
+      {kind === 'working' && (inBackground
+        ? <Dot className="bg-running" label="background" testId="desk-row-background" />
+        : <Dot className="bg-running desk-pulse" label="working" />)}
+      {unread && kind !== 'needsYou' && <Dot className="bg-answered" label="unread" />}
+    </span>
+  )
+  const place = (
+    <span className={`overflow-hidden text-ellipsis whitespace-nowrap min-w-0 ${oneLine ? 'text-xs text-text-muted' : ''}`} data-testid="desk-row-place">
+      {nested || hideProject
+        ? !stream.isMain && <span className="font-mono">{stream.name}</span>
+        : <>
+          <span className="font-medium text-text-muted">{project.name}</span>
+          {!stream.isMain && <> › <span className="font-mono">{stream.name}</span></>}
+        </>}
     </span>
   )
   // The project tile sits at the right end of the top line, not in a column of its own.
@@ -192,19 +206,24 @@ export default function DeskRow({
   )
   return (
     <div
+      ref={rowRef}
       className={[
-        'group relative flex gap-3 mx-2 px-3 py-2.5 rounded-[10px] items-start cursor-pointer',
+        `group relative flex gap-3 mx-2 px-3 ${oneLine || nested ? '' : 'py-2.5'} rounded-[10px] items-start cursor-pointer`,
         'transition-colors duration-(--motion-fast)',
         checked ? 'bg-sel' : selected ? 'bg-row-sel shadow-[inset_0_0_0_0.5px_var(--color-border)]' : 'hover:bg-row-hover',
         offline ? 'opacity-55' : '',
-        nested ? 'py-2' : ''
+        oneLine ? 'py-1.5' : nested ? 'py-2' : '',
+        dragging ? 'opacity-40' : ''
       ].join(' ')}
       style={nested ? { marginLeft: 8 + depth * 22 } : undefined}
       onClick={rename ? undefined : onSelect}
       onContextMenu={onContextMenu}
-      onMouseEnter={() => onHover(task.id)}
-      onMouseLeave={() => onHover(null)}
-      title={rename ? undefined : offline ? [`${project.name}'s server is offline`, agent.tooltip].filter(Boolean).join('\n') : agent.tooltip}
+      onMouseEnter={(e) => { onHover(task.id); if (!rename) card?.onMouseEnter(e) }}
+      onMouseLeave={() => { onHover(null); card?.onMouseLeave() }}
+      onMouseDown={card?.onMouseDown}
+      draggable={!rename && !!onDragStart}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
       data-testid="desk-row"
       data-task-id={task.id}
       data-kind={kind}
@@ -218,7 +237,7 @@ export default function DeskRow({
         <button
           type="button"
           className="absolute inset-0 w-full h-full p-0 m-0 rounded-[10px] border-0 bg-transparent cursor-pointer outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--color-border-focus)]"
-          aria-label={`${task.name}, ${project.name}${kind === 'needsYou' ? ', needs you' : unread ? ', unread' : kind === 'working' ? ', working' : kind === 'snoozed' ? ', snoozed' : ''}`}
+          aria-label={`${task.name}, ${project.name}${agentTab ? `, ${taskAgentLabel(task)}` : ''}${kind === 'needsYou' ? ', needs you' : ''}${finished ? ', finished' : ''}${kind === 'needsYou' ? '' : unread ? ', unread' : kind === 'working' ? ', working' : kind === 'snoozed' ? ', snoozed' : ''}`}
           aria-current={selected ? 'true' : undefined}
           onKeyDown={(e) => {
             if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
@@ -256,17 +275,11 @@ export default function DeskRow({
       {/* Clicks fall through the text to the row's button; the controls inside stay clickable. */}
       <div className={`relative z-[1] flex-1 min-w-0 flex flex-col gap-[3px] ${rename ? '' : 'pointer-events-none [&_button]:pointer-events-auto [&_input]:pointer-events-auto [&_a]:pointer-events-auto [&_[data-usage]]:pointer-events-auto'}`}>
         {!bareMeta && <div className="flex justify-between gap-2 text-xs text-text-muted">
-          <span className="overflow-hidden text-ellipsis whitespace-nowrap min-w-0">
-            {nested || hideProject
-              ? !stream.isMain && <span className="font-mono">{stream.name}</span>
-              : <>
-                <span className="font-medium text-text-muted">{project.name}</span>
-                {!stream.isMain && <> › <span className="font-mono">{stream.name}</span></>}
-              </>}
-          </span>
+          <span className="flex items-center gap-1.5 min-w-0">{agentIcon}{place}</span>
           <span className="shrink-0 flex items-center gap-1.5">{marks}{tile}</span>
         </div>}
         {rename ? (
+          <span className="flex items-center gap-1 min-w-0">
           <input
             autoFocus
             aria-label="Task name"
@@ -282,40 +295,40 @@ export default function DeskRow({
               if (e.key === 'Escape') rename.onCancel()
             }}
           />
+          {onNewTitle && (
+            <button
+              type="button"
+              className="shrink-0 size-6 flex items-center justify-center rounded-md border-0 bg-transparent text-text-muted cursor-pointer hover:text-text hover:bg-sel"
+              title="New title: pick one read from the conversation"
+              aria-label="New title"
+              // Keeps the field's focus, whose blur would submit it first.
+              onMouseDown={(e) => { e.preventDefault(); e.stopPropagation() }}
+              onClick={(e) => {
+                e.stopPropagation()
+                const r = e.currentTarget.getBoundingClientRect()
+                rename.onCancel()
+                onNewTitle({ x: r.left, y: r.bottom + 4 })
+              }}
+              data-testid="desk-row-new-title"
+            ><RefreshCw size={12} aria-hidden="true" /></button>
+          )}
+          </span>
         ) : (
-          <span className="flex items-baseline gap-1.5 min-w-0">
+          <span className="flex items-center gap-1.5 min-w-0">
+            {bareMeta && agentIcon}
             <span className={`text-base text-text overflow-hidden text-ellipsis whitespace-nowrap ${unread || kind === 'needsYou' ? 'font-semibold' : 'font-medium'}`} data-testid="desk-row-title">
               {task.name}
             </span>
-            <WorkPlaceMark place={taskWorkPlace(project, stream, task)} />
-            {pinned && <Pin size={11} className="shrink-0 self-center text-text-subtle" role="img" aria-label="pinned" />}
-            {autopilotActive(task) && <AutopilotMark />}
-            {/* Under the hover actions, which cover the line above: the chart stays reachable. */}
-            {!offline && <span data-usage className={`${bareMeta ? '' : 'ml-auto'} self-end shrink-0 pl-1`}><TaskUsagePills task={task} /></span>}
+            {pinned && <Pin size={11} className="shrink-0 text-text-subtle" role="img" aria-label="pinned" />}
+            {oneLine && !noPlace && <span className="ml-auto shrink-0 max-w-[42%] flex">{place}</span>}
             {bareMeta && marks}
             {bareMeta && tile}
           </span>
         )}
-        {inBackground && background ? (
-          // One line, so the elapsed time and Stop never wrap away; the label gives way.
-          <span className="flex items-center gap-1 min-w-0 text-sm leading-[1.45] text-text-muted" data-testid="desk-row-preview">
-            <span className="min-w-0 truncate">{backgroundLine(background)}</span>
-            <span className="shrink-0 tabular-nums">· {formatWaitTime(now - background.since)}</span>
-            {onStopBackground && <button
-              type="button"
-              className="ml-auto shrink-0 px-1.5 py-px rounded-md border-0 bg-transparent text-xs text-text-muted cursor-pointer hover:text-text hover:bg-border"
-              title="Stop the work running in the background"
-              onClick={(e) => { e.stopPropagation(); onStopBackground() }}
-              onMouseDown={(e) => e.stopPropagation()}
-              data-testid="desk-row-stop"
-            >
-              ■ Stop
-            </button>}
-          </span>
-        ) : text && (
+        {need?.text && (
           <span className="text-sm leading-[1.45] text-text-muted line-clamp-2" data-testid="desk-row-preview">
-            {lead && <span className="text-needs">{lead} </span>}
-            {text}
+            <span className="text-needs">{need.lead} </span>
+            {need.text}
           </span>
         )}
         {secret && !rename && <SecretPrompt key={secret.id} request={secret} compact />}
@@ -345,6 +358,9 @@ export default function DeskRow({
             ? <button type="button" className={actionCls} title="Start it now, alongside the other agents (W)" onClick={onWake} data-testid="desk-row-start-queued">Start now</button>
             : <button type="button" className={actionCls} title="Wake now (W)" onClick={onWake}>Wake</button>
           : <button type="button" className={actionCls} title="Snooze (S)" onClick={onSnooze} data-testid="desk-row-snooze">Snooze</button>}
+        {inBackground && onStopBackground && (
+          <button type="button" className={actionCls} title={`Stop the work running in the background: ${backgroundLine(background)}`} onClick={onStopBackground} data-testid="desk-row-stop">■ Stop</button>
+        )}
         {onTogglePin && (
           <button
             type="button"
@@ -364,14 +380,17 @@ export default function DeskRow({
   )
 }
 
-/** Whether the task works in a git worktree (its own or its stream's) or right in the project folder. */
-function WorkPlaceMark({ place }: { place: TaskWorkPlace }): React.ReactElement {
-  const label = place.kind === 'own'
-    ? place.branch ? `Own git worktree · ${place.branch}` : 'Own git worktree, made when it starts'
-    : place.kind === 'stream' ? `Stream's git worktree · ${place.branch}` : 'Project folder, no worktree'
+function Dot({ className, label, testId }: { className: string; label: string; testId?: string }): React.ReactElement {
+  return <span className={`relative w-[7px] h-[7px] rounded-full ${className}`} data-whimsy-dot role="img" aria-label={label} data-testid={testId} />
+}
+
+/** The agent marked its task finished (MCP `mark_done`). Not Done: that is the user's, and lands and closes it. */
+function FinishedMark({ taskId, at, short }: { taskId: string; at: number; short: boolean }): React.ReactElement {
+  const ref = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => playFinished(taskId, at, ref.current), [taskId, at])
   return (
-    <span className="shrink-0 self-center flex text-text-subtle" title={label} role="img" aria-label={label} data-testid="desk-row-workplace" data-place={place.kind}>
-      {place.kind === 'folder' ? <Folder size={11} /> : <GitBranch size={11} />}
+    <span ref={ref} className="flex items-center gap-1 font-medium text-running whitespace-nowrap" title="Its agent says everything you asked for is finished. Done lands the work and closes the task" data-testid="desk-row-finished">
+      <Check size={12} strokeWidth={2.75} aria-hidden="true" />{short ? <span className="sr-only">Finished</span> : 'Finished'}
     </span>
   )
 }

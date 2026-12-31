@@ -13,6 +13,7 @@ import DeskDraftBody from './desk/DeskDraftBody'
 import DeskProjectMap from './desk/DeskProjectMap'
 import { DeskDoneButton, DeskTaskTools } from './desk/DeskTaskHeader'
 import DeskLoopProgress from './desk/DeskLoopProgress'
+import { ReviewStoppedBar } from './desk/DeskPlans'
 import { getBench, openBench } from './desk/benchState'
 import { browserSideLayout, getBrowserSide, showInSide } from './desk/browserSide'
 import { benchTabClosable, conversationTabId } from './desk/benchLayout'
@@ -505,6 +506,7 @@ export default function ContentArea(): React.ReactElement {
               )}
               <TaskSecretBanner taskId={task.id} projectName={project.name} />
               <DeskLoopProgress project={project} task={task} />
+              <ReviewStoppedBar project={project} task={task} />
               {task.draft
                 ? <DeskDraftBody project={project} task={task} />
                 : <DeskTaskBody project={project} task={task} visible={isVisible} projectDir={effectiveDir} />}

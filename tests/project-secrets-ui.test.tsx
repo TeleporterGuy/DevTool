@@ -28,6 +28,7 @@ function stubApi(list: ProjectSecretsList) {
     projectSecretsSetValue: vi.fn().mockResolvedValue({ ok: true, secret: {} }),
     projectSecretsSetFile: vi.fn().mockResolvedValue({ ok: true, secret: {} }),
     projectSecretsDelete: vi.fn().mockResolvedValue({ ok: true }),
+    projectSecretsSensitivity: vi.fn(),
     projectSecretsSetConfirm: vi.fn().mockResolvedValue({ ok: true }),
     projectSecretsImportCandidates: vi.fn().mockResolvedValue([
       { path: '/home/me/.aws/credentials', target: '~/.aws/credentials', name: 'aws-credentials', size: 120, tooBig: false },
@@ -47,6 +48,22 @@ afterEach(() => {
 })
 
 describe('ProjectSecrets', () => {
+  it('edits the sensitivity of an individual imported variable without reading its value', async () => {
+    const api = stubApi({ canSave: true, settings, secrets: [
+      { name: 'env', kind: 'file', target: '.env', confirm: false, size: 42, savedAt: 1 }
+    ] })
+    api.projectSecretsSensitivity.mockImplementation(async (_project, _name, change) => ({
+      ok: true, variables: [{ key: 'REGION', sensitive: change?.sensitive ?? true }, { key: 'TOKEN', sensitive: true }]
+    }))
+    render(<ProjectSecrets project={project()} />)
+    fireEvent.click(await screen.findByText('Sensitivity…'))
+    const region = await screen.findByLabelText('Sensitivity of REGION') as HTMLSelectElement
+    fireEvent.change(region, { target: { value: 'public' } })
+    await waitFor(() => expect(region.value).toBe('public'))
+    expect(api.projectSecretsSensitivity).toHaveBeenLastCalledWith('p1', 'env', { key: 'REGION', sensitive: false, savedAt: 1 })
+    expect((screen.getByLabelText('Sensitivity of TOKEN') as HTMLSelectElement).value).toBe('private')
+  })
+
   it('lists names, kinds and targets, never values, and saves a new value', async () => {
     const api = stubApi({
       canSave: true,

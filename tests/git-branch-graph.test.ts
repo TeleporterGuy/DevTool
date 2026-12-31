@@ -105,4 +105,33 @@ describe('readBranchGraph', () => {
     expect(graph.commits.map(x => x.subject)).toEqual(['three', 'two'])
     expect(graph.more).toBe(true)
   })
+
+  it('tells what no remote has and how far each branch is pushed', async () => {
+    expect((await readBranchGraph(repo, [], 50)).unpushed).toBeUndefined()
+    const remote = fs.mkdtempSync(path.join(os.tmpdir(), 'branch-graph-remote-'))
+    try {
+      execFileSync('git', ['init', '-q', '--bare', remote])
+      git('remote', 'add', 'origin', remote)
+      git('push', '-q', '-u', 'origin', 'main')
+      const pushed = git('rev-parse', 'HEAD')
+      commit('one')
+      const one = git('rev-parse', 'HEAD')
+      git('checkout', '-q', '-b', 'stream')
+      commit('two')
+      const two = git('rev-parse', 'HEAD')
+      git('checkout', '-q', 'main')
+      const graph = await readBranchGraph(repo, ['stream'], 50)
+      expect(graph.unpushed?.sort()).toEqual([one, two].sort())
+      // stream was never pushed, so it has no remote copy.
+      expect(graph.remotes).toEqual({ main: { ref: 'origin/main', tip: pushed, pushed } })
+
+      // The remote moved on: pushed is the newest commit both have.
+      git('push', '-q', 'origin', 'main')
+      git('reset', '-q', '--hard', pushed)
+      commit('instead')
+      expect((await readBranchGraph(repo, [], 50)).remotes).toEqual({ main: { ref: 'origin/main', tip: one, pushed } })
+    } finally {
+      fs.rmSync(remote, { recursive: true, force: true })
+    }
+  })
 })

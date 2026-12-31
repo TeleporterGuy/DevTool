@@ -8,7 +8,8 @@
   header { display: flex; align-items: center; gap: 4px; padding: 8px 12px; background: #242427; }
   output { margin-right: auto; color: #ccc; }
   button { color: inherit; background: transparent; border: 0; border-radius: 5px; font: inherit; padding: 4px 12px; cursor: pointer; }
-  button:hover { background: #39393e; }
+  button:disabled { opacity: .5; cursor: default; }
+  button:hover:enabled { background: #39393e; }
   button[aria-pressed=true] { background: #505057; }
   main { flex: 1; display: flex; overflow: auto; }
   img { flex: none; margin: auto; }
@@ -16,6 +17,7 @@
 </style>
 <header>
   <output>Loading…</output>
+  <button id="copy" disabled>Copy</button>
   <button aria-pressed="false" id="fit">Fit</button>
   <button aria-pressed="true" id="actual">100%</button>
 </header>
@@ -26,12 +28,44 @@
   const info = document.querySelector('output')
   const fit = document.querySelector('#fit')
   const actual = document.querySelector('#actual')
+  const copy = document.querySelector('#copy')
   image.onload = () => {
     info.textContent = image.naturalWidth + ' × ' + image.naturalHeight
     document.title = 'Image — ' + info.textContent
+    copy.disabled = false
     viewport.focus({ preventScroll: true })
   }
   image.onerror = () => { info.textContent = 'Could not load image' }
+
+  // Always a PNG: the clipboard takes no other picture type.
+  function toPng() {
+    const canvas = document.createElement('canvas')
+    canvas.width = image.naturalWidth
+    canvas.height = image.naturalHeight
+    canvas.getContext('2d').drawImage(image, 0, 0)
+    return new Promise((resolve, reject) => {
+      canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Could not encode image')), 'image/png')
+    })
+  }
+  let copyReset
+  async function copyImage() {
+    if (copy.disabled) return
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': toPng() })])
+      copy.textContent = 'Copied'
+    } catch {
+      copy.textContent = 'Could not copy'
+    }
+    clearTimeout(copyReset)
+    copyReset = setTimeout(() => { copy.textContent = 'Copy' }, 1500)
+  }
+  copy.onclick = copyImage
+  // Edit > Copy, Cmd/Ctrl+C and the right-click menu all arrive here. Selected text still copies as text.
+  document.addEventListener('copy', event => {
+    if (String(getSelection())) return
+    event.preventDefault()
+    void copyImage()
+  })
 
   function setFit(enabled) {
     viewport.classList.toggle('fit', enabled)

@@ -80,6 +80,11 @@ export function useCloseStream(): {
     const project = projects.find(p => p.id === projectId)
     const stream = project?.streams.find(candidate => candidate.id === streamId)
     if (!project || !stream || stream.isMain) return
+    const child = stream.tasks.find(t => t.delegatedFrom?.parentBranch)
+    if (child) {
+      window.alert(`Finish or close subtask "${child.name}" before closing this stream. It lands into its parent task.`)
+      return
+    }
     const statusOf = (tabId: string) => tabStatusStore.getStatus(tabId)
     const question = streamCloseQuestion(stream, statusOf)
     if (question && !await confirmAction(question, { confirmLabel: 'Close stream' })) return

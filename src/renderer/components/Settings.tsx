@@ -441,6 +441,16 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
                 }
               />
               <GroupRow
+                label="Vibe"
+                sub="Use the Mistral Vibe CLI (vibe) in chat or terminal tabs."
+                trailing={
+                  <Switch
+                    checked={config.enableVibe}
+                    onChange={(enableVibe) => updateConfig({ enableVibe })}
+                  />
+                }
+              />
+              <GroupRow
                 label="Keep the computer awake while agents work"
                 sub="While an agent is working, the system doesn't go to sleep. The display still can."
                 trailing={
@@ -460,7 +470,7 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
                   onChange={(e) => updateConfig({ promptBoxAgent: e.target.value as PromptBoxAgent })}
                   data-testid="settings-new-task-agent"
                 >
-                  {PROMPT_BOX_AGENTS.filter(agent => (agent.startsWith('codex') ? config.enableCodex : agent.startsWith('pi') ? config.enablePi : agent.startsWith('gemini') ? config.enableGemini : config.enableClaude) || agent === config.promptBoxAgent).map(agent => (
+                  {PROMPT_BOX_AGENTS.filter(agent => (agent.startsWith('codex') ? config.enableCodex : agent.startsWith('pi') ? config.enablePi : agent.startsWith('gemini') ? config.enableGemini : agent.startsWith('vibe') ? config.enableVibe : config.enableClaude) || agent === config.promptBoxAgent).map(agent => (
                     <option key={agent} value={agent}>{agent.endsWith('-chat') ? `${PROMPT_BOX_AGENT_LABEL[agent]} (chat)` : PROMPT_BOX_AGENT_LABEL[agent]}</option>
                   ))}
                 </Select>
@@ -477,29 +487,27 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
                   value={config.deskAgent}
                   onChange={(e) => updateConfig({ deskAgent: e.target.value as PromptBoxAgent })}
                 >
-                  {PROMPT_BOX_AGENTS.filter(agent => (agent.startsWith('codex') ? config.enableCodex : agent.startsWith('pi') ? config.enablePi : agent.startsWith('gemini') ? config.enableGemini : config.enableClaude) || agent === config.deskAgent).map(agent => (
+                  {PROMPT_BOX_AGENTS.filter(agent => (agent.startsWith('codex') ? config.enableCodex : agent.startsWith('pi') ? config.enablePi : agent.startsWith('gemini') ? config.enableGemini : agent.startsWith('vibe') ? config.enableVibe : config.enableClaude) || agent === config.deskAgent).map(agent => (
                     <option key={agent} value={agent}>{agent.endsWith('-chat') ? `${PROMPT_BOX_AGENT_LABEL[agent]} (chat)` : PROMPT_BOX_AGENT_LABEL[agent]}</option>
                   ))}
                 </Select>
                 <HelperText>
-                  What the sidebar&apos;s &ldquo;Ask or give a task&hellip;&rdquo; box and the ⌘K bar start. Options&hellip; picks another for one task.
+                  What the sidebar&apos;s &ldquo;Ask or give a task&hellip;&rdquo; box and the ⌘K bar start. Picking another agent in the box changes it here too; Options&hellip; picks one for a single task.
                 </HelperText>
               </SetBlock>
             </FormGroup>
-            {config.enableCodex && (
-              <Group>
-                <GroupRow
-                  label="Codex reviews Autopilot tasks"
-                  sub="A quick task fired with ⌘↵ goes on Autopilot; with this on, Codex reviews its changes before it lands. The New task form has its own switch."
-                  trailing={
-                    <Switch
-                      checked={config.autopilotReview}
-                      onChange={(autopilotReview) => updateConfig({ autopilotReview })}
-                    />
-                  }
-                />
-              </Group>
-            )}
+            <Group>
+              <GroupRow
+                label="Review Autopilot tasks"
+                sub="A quick task fired with ⌘↵ goes on Autopilot; with this on, its changes are reviewed before it lands. Project settings say by whom. The New task form has its own switch."
+                trailing={
+                  <Switch
+                    checked={config.autopilotReview}
+                    onChange={(autopilotReview) => updateConfig({ autopilotReview })}
+                  />
+                }
+              />
+            </Group>
 
             <GrpHead>Responses</GrpHead>
             <FormGroup>
@@ -695,6 +703,60 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
                 </FormGroup>
               </>
             )}
+
+            {config.enableVibe && (
+              <>
+                <GrpHead>Vibe</GrpHead>
+                <FormGroup>
+                  <SetBlock label="Command path">
+                    <div className="flex items-center gap-2.5">
+                      <Field
+                        className="flex-1"
+                        value={config.vibeCommand}
+                        onChange={(e) => updateConfig({ vibeCommand: e.target.value })}
+                        placeholder="vibe"
+                      />
+                      <LinkBtn
+                        onClick={() => {
+                          void window.api.pickFile('Select Vibe CLI executable').then((picked) => {
+                            if (picked) updateConfig({ vibeCommand: picked })
+                          })
+                        }}
+                      >
+                        Browse
+                      </LinkBtn>
+                    </div>
+                    <HelperText>
+                      Leave empty to use <code>vibe</code> on PATH. Chat runs the <code>vibe-acp</code> installed beside it. Run <code>vibe --setup</code> in a terminal tab to sign in to Mistral.
+                    </HelperText>
+                  </SetBlock>
+                </FormGroup>
+                <Group>
+                  <GroupRow
+                    label="Trust projects automatically"
+                    sub="Vibe ignores a project's AGENTS.md until its folder is trusted. DevTool trusts it on the first task when AGENTS.md is all it brings. A project with a .vibe or .agents folder, which can run commands, still asks once."
+                    trailing={
+                      <Switch
+                        checked={config.vibeAutoTrust}
+                        onChange={(vibeAutoTrust) => updateConfig({ vibeAutoTrust })}
+                      />
+                    }
+                  />
+                </Group>
+                <FormGroup>
+                  <SetBlock label="New Vibe tasks open as">
+                    <SegCtl
+                      options={[{ value: 'terminal', label: 'Terminal' }, { value: 'chat', label: 'Chat' }] as const}
+                      value={config.vibeDefaultView}
+                      onChange={(vibeDefaultView) => updateConfig({ vibeDefaultView })}
+                    />
+                    <HelperText>
+                      Chat uses the same Vibe login and settings as the terminal. Switch a task between the two from the … menu in its header.
+                    </HelperText>
+                  </SetBlock>
+                </FormGroup>
+              </>
+            )}
           </>
         )
 
@@ -733,6 +795,17 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
                   onChange={(inboxLayout) => updateConfig({ inboxLayout })}
                 />
                 <HelperText>By project puts each tab's tasks under a header per project, pinned projects first. The button beside the tabs switches it too.</HelperText>
+              </SetBlock>
+              <SetBlock label="Rows">
+                <SegCtl
+                  options={[
+                    { value: 'project-first', label: 'Project first' },
+                    { value: 'one-line', label: 'One line' }
+                  ] as const}
+                  value={config.inboxRow}
+                  onChange={(inboxRow) => updateConfig({ inboxRow })}
+                />
+                <HelperText>One line fits about twice as many tasks, but cuts long titles. Hover a task for the rest.</HelperText>
               </SetBlock>
             </FormGroup>
 
@@ -823,6 +896,16 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
                   <Switch
                     checked={config.showProjectIcons}
                     onChange={(showProjectIcons) => updateConfig({ showProjectIcons })}
+                  />
+                }
+              />
+              <GroupRow
+                label="Playful animations"
+                sub="A stamp when you close a task, agents and a Working icon that fidget while tasks run, a plant at inbox zero. Off while your system reduces motion."
+                trailing={
+                  <Switch
+                    checked={config.whimsy}
+                    onChange={(whimsy) => updateConfig({ whimsy })}
                   />
                 }
               />

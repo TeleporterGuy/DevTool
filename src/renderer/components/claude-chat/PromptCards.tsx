@@ -70,18 +70,19 @@ function Card({ title, summary, children, footer }: CardProps): React.ReactEleme
 }
 
 export default function PromptCard({ prompt, agent, onRespond, permissionMode, autoReview }: Props): React.ReactElement {
-  if (prompt.kind === 'question') return <QuestionCard prompt={prompt} onRespond={onRespond} />
+  if (prompt.kind === 'question') return <QuestionCard prompt={prompt} agent={agent} onRespond={onRespond} />
   if (prompt.kind === 'plan') return <PlanCard prompt={prompt} onRespond={onRespond} />
   return <PermissionCard prompt={prompt} agent={agent} onRespond={onRespond} permissionMode={permissionMode} autoReview={autoReview} />
 }
 
 /**
  * "Always allow" on a card: Claude's own suggested rules; Codex's "for this
- * session" (`acceptForSession`). A Pi extension's yes/no has neither.
+ * session" (`acceptForSession`); Vibe's own session-wide choice. A Pi extension's yes/no has none.
  */
 function alwaysOffer(prompt: ChatPrompt, agent: ChatAgent): { can: boolean; text: string } {
   if (agent === 'codex') return { can: true, text: 'for the rest of this session' }
   if (agent === 'pi') return { can: false, text: '' }
+  if (prompt.always) return { can: true, text: prompt.always }
   const can = canAlwaysAllow(prompt)
   return { can, text: can ? describeSuggestions(prompt.suggestions) : '' }
 }
@@ -195,7 +196,7 @@ function describeSuggestions(suggestions: unknown[] | undefined): string {
   return parts.join('\n')
 }
 
-function QuestionCard({ prompt, onRespond }: Props): React.ReactElement {
+function QuestionCard({ prompt, agent, onRespond }: Props): React.ReactElement {
   const questions = useMemo<PromptQuestion[]>(() => promptQuestions(prompt.input), [prompt.input])
   const [picked, setPicked] = useState<Record<number, string[]>>({})
   const [other, setOther] = useState<Record<number, string>>({})
@@ -232,7 +233,7 @@ function QuestionCard({ prompt, onRespond }: Props): React.ReactElement {
   )
 
   return (
-    <Card title="Claude has a question" summary={summary} footer={footer}>
+    <Card title={`${chatAgentFeatures(agent).label} has a question`} summary={summary} footer={footer}>
       {questions.map((q, index) => (
         <div key={index} className="flex flex-col gap-1.5">
           <div className="text-base text-text">

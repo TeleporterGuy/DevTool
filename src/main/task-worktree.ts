@@ -15,9 +15,10 @@ import type {
   WorktreeSetupDecision,
   WorktreeSetupOfferAnswer
 } from '../shared/types'
-import { findStreamOfTask, findTaskInProject, mapTaskInProject, needsTaskWorktree, streamGivesTaskWorktrees, taskWorktreesSupported } from '../shared/streams'
+import { parentWorkspace, findStreamOfTask, findTaskInProject, mapTaskInProject, needsTaskWorktree, streamGivesTaskWorktrees, taskWorktreesSupported, waitsForAfters } from '../shared/streams'
+import { afterLine } from '../shared/task-plan'
 import { taskBranchName } from '../shared/branch-name'
-import type { WorkspaceManager } from './workspace-manager'
+import { WorktreeCancelledError, type WorkspaceManager } from './workspace-manager'
 import { depsMatch, staleDepsFolders, staleDepsLinks, type WorktreeSetupResult } from './worktree-setup'
 
 /**
@@ -40,7 +41,7 @@ import { depsMatch, staleDepsFolders, staleDepsLinks, type WorktreeSetupResult }
 export type TaskWorktreeGit = Pick<
   WorkspaceManager,
   'listBranches' | 'create' | 'restore' | 'runSetup' | 'approveSetup' | 'delete' | 'repoRoot' | 'currentBranch' |
-  'setupOffer' | 'addSuggestedSetup' | 'declineSetupOffer' | 'headCommit' | 'copyUncommitted'
+  'setupOffer' | 'addSuggestedSetup' | 'declineSetupOffer' | 'headCommit' | 'copyUncommitted' | 'worktreeHolds'
 >
 
 export interface TaskWorktreeDeps {
@@ -102,12 +103,16 @@ const LOG_TAIL_CHARS = 4000
 /** Output streams in; windows get it at most this often. */
 const LOG_PUBLISH_MS = 250
 
+const CANCELLED = { status: 'failed', error: 'Cancelled', cancelled: true } as const
+
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
 export class TaskWorktreeManager {
   private readonly inflight = new Map<string, Promise<TaskWorktreeResult>>()
+  /** What {@link cancel} aborts, one per running call. */
+  private readonly aborts = new Map<string, AbortController>()
   private readonly states = new Map<string, TaskWorktreeState>()
   private readonly held = new Map<string, HeldSetup>()
   private readonly publishTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -151,6 +156,58 @@ export class TaskWorktreeManager {
    */
   ensureTaskWorktree(projectId: string, taskId: string, options: EnsureTaskWorktreeOptions = {}): Promise<TaskWorktreeResult> {
     return this.single(taskId, () => this.ensure(projectId, taskId, options))
+  }
+
+  /**
+   * A queued task about to start whose worktree was made before what it
+   * waited for landed (`commits`, from those tasks' `landedCommits`) is
+   * dropped, so the next {@link ensureTaskWorktree} cuts it again from the
+   * branch's tip. Not when it holds work of its own: that stays, logged, for
+   * the user. A check git can't make leaves the worktree as it is.
+   */
+  recutIfStale(projectId: string, taskId: string, commits: readonly string[]): Promise<void> {
+    if (commits.length === 0) return Promise.resolve()
+    return this.single(taskId, async () => {
+      const found = this.find(projectId, taskId)
+      const workspace = found?.task.workspace
+      if (!found || !workspace || this.isGone(found, workspace)) return this.current(taskId)
+      let holds: { contains: boolean; ownWork: boolean }
+      try {
+        holds = await this.deps.git.worktreeHolds(workspace.worktreePath, workspace.baseBranch, commits)
+      } catch (err) {
+        this.deps.log?.(`task worktree task=${taskId} stale check error=${errorMessage(err)}`)
+        return this.current(taskId)
+      }
+      if (holds.contains) return this.current(taskId)
+      if (holds.ownWork) {
+        this.deps.log?.(`task worktree task=${taskId} lacks what it waited for, but has work of its own: left as it is`)
+        return this.current(taskId)
+      }
+      this.deps.log?.(`task worktree task=${taskId} lacks what it waited for: cutting it again`)
+      await this.discard(found.project, workspace)
+      this.held.delete(taskId)
+      this.setState(taskId, null)
+      this.commitTask(projectId, taskId, t => {
+        if (t.workspace?.worktreePath !== workspace.worktreePath) return t
+        const { workspace: _gone, ...rest } = t
+        return rest
+      })
+      return this.current(taskId)
+    }).then(() => undefined)
+  }
+
+  /**
+   * Stops what is running for the task. While git writes the files: the
+   * worktree and its branch go, and the call answers `failed` with `cancelled`.
+   * During the setup: its commands stop and the task starts in the worktree.
+   */
+  cancel(taskId: string): boolean {
+    const running = this.aborts.get(taskId)
+    if (!running) return false
+    const state = this.states.get(taskId)
+    if (state?.phase === 'creating' || state?.phase === 'setup') this.setState(taskId, { ...state, cancelling: true })
+    running.abort()
+    return true
   }
 
   /**
@@ -233,6 +290,10 @@ export class TaskWorktreeManager {
     this.setState(taskId, null)
   }
 
+  stateOf(taskId: string): TaskWorktreeState | undefined {
+    return this.states.get(taskId)
+  }
+
   /** Every task with a state, for a window that just loaded. */
   getStates(): Record<string, TaskWorktreeState> {
     return Object.fromEntries(this.states)
@@ -265,7 +326,11 @@ export class TaskWorktreeManager {
   private single(taskId: string, run: () => Promise<TaskWorktreeResult>): Promise<TaskWorktreeResult> {
     const running = this.inflight.get(taskId)
     if (running) return running
-    const promise = run().finally(() => this.inflight.delete(taskId))
+    this.aborts.set(taskId, new AbortController())
+    const promise = run().finally(() => {
+      this.inflight.delete(taskId)
+      this.aborts.delete(taskId)
+    })
     this.inflight.set(taskId, promise)
     return promise
   }
@@ -284,6 +349,8 @@ export class TaskWorktreeManager {
       return this.restore(found, task.workspace, options)
     }
     if (!needsTaskWorktree(project, stream, task)) return { status: 'not-needed' }
+    // Cut now, it would start from the parent branch without their work.
+    if (waitsForAfters(task)) return { status: 'failed', error: `It starts ${afterLine(task) ?? 'after other tasks'}: its worktree is made once they have landed.` }
     return this.createOffBase(found, options)
   }
 
@@ -320,14 +387,22 @@ export class TaskWorktreeManager {
    * `main` is never reinstalled; a task off a stale `main` installs its own instead.
    */
   private refreshStreamDeps(found: Located, base: WorkspaceConfig, taskId: string): Promise<void> {
-    if (!found.stream.workspace || found.stream.isMain) return Promise.resolve()
+    if (found.task.delegatedFrom?.parentBranch || !found.stream.workspace || found.stream.isMain) return Promise.resolve()
     // One refresh per stream at a time: tasks started together wait for the same install.
     const key = base.worktreePath
     const previous = this.streamRefreshes.get(key) ?? Promise.resolve()
     const next = previous.then(() => this.refreshStreamDepsNow(found, base, taskId))
     this.streamRefreshes.set(key, next)
-    return next.finally(() => {
+    const done = next.finally(() => {
       if (this.streamRefreshes.get(key) === next) this.streamRefreshes.delete(key)
+    })
+    // The packages are the whole stream's: a cancelled task stops waiting, and the install goes on.
+    const signal = this.aborts.get(taskId)?.signal
+    if (!signal) return done
+    return new Promise((resolve, reject) => {
+      if (signal.aborted) resolve()
+      signal.addEventListener('abort', () => resolve(), { once: true })
+      done.then(resolve, reject)
     })
   }
 
@@ -400,11 +475,18 @@ export class TaskWorktreeManager {
     }
   }
 
+  private taskBase(found: Located): Promise<WorkspaceConfig | null> {
+    if (!found.task.delegatedFrom?.parentBranch) return this.baseOf(found.project, found.stream)
+    const parent = parentWorkspace(found.stream, found.task)
+    if (!parent) throw new Error('The parent worktree is unavailable. Reopen the parent task first.')
+    return Promise.resolve(parent)
+  }
+
   /** {@link create} off the stream's base, or the failure to find one. */
   private async createOffBase(found: Located, options: EnsureTaskWorktreeOptions): Promise<TaskWorktreeResult> {
     let base: WorkspaceConfig | null
     try {
-      base = await this.baseOf(found.project, found.stream)
+      base = await this.taskBase(found)
     } catch (err) {
       const error = errorMessage(err)
       this.deps.log?.(`task worktree task=${found.task.id} base error=${error}`)
@@ -427,10 +509,18 @@ export class TaskWorktreeManager {
     const projectId = project.id
     const taskId = task.id
 
+    const signal = this.aborts.get(taskId)?.signal
     this.setState(taskId, { phase: 'creating' })
-    await this.refreshStreamDeps(found, base, taskId)
+    // Closing the task cancels: git may still have minutes to go.
+    const stopWatching = this.deps.projects.subscribe(() => {
+      if (!this.find(projectId, taskId)) this.aborts.get(taskId)?.abort()
+    })
+    // Cancelled as git got done: the worktree is there, and unwanted.
+    let undo = false
     let created: Awaited<ReturnType<TaskWorktreeGit['create']>>
     try {
+      await this.refreshStreamDeps(found, base, taskId)
+      if (signal?.aborted) throw new WorktreeCancelledError()
       const branches = await this.deps.git.listBranches(project.directory)
       // The latest name: a prompt box renames the task as it adds the first tab.
       const name = options.name?.trim() || (this.find(projectId, taskId)?.task.name ?? task.name)
@@ -440,19 +530,28 @@ export class TaskWorktreeManager {
       const startPoint = forkSource ? await this.deps.git.headCommit(forkSource) : base.branchName
       created = await this.deps.git.create(project.directory, branch, startPoint, {
         setupSource: base.worktreePath,
+        signal,
+        onProgress: (percent) => this.setPercent(taskId, percent),
+        onSetupStart: () => {
+          if (signal?.aborted) undo = true
+          else this.startSetup(taskId, branch)
+        },
         onSetupOutput: (text) => this.appendLog(taskId, text)
       })
-      if (forkSource) {
+      if (forkSource && !undo) {
         this.forkSources.delete(taskId)
         const missed = await this.deps.git.copyUncommitted(forkSource, created.worktreePath).catch((err: unknown) => [errorMessage(err)])
         this.deps.log?.(`task worktree task=${taskId} fork from=${forkSource} at=${startPoint}${missed.length ? ` missed=${missed.length}` : ''}`)
         if (missed.length) this.appendLog(taskId, `Couldn't copy some uncommitted changes into the fork: ${missed.slice(0, 10).join(', ')}\n`)
       }
     } catch (err) {
+      if (err instanceof WorktreeCancelledError) return this.cancelled(projectId, taskId)
       const error = errorMessage(err)
       this.deps.log?.(`task worktree task=${taskId} error=${error}`)
       this.setState(taskId, { phase: 'failed', error })
       return { status: 'failed', error }
+    } finally {
+      stopWatching()
     }
     const workspace: WorkspaceConfig = {
       worktreePath: created.worktreePath,
@@ -461,6 +560,10 @@ export class TaskWorktreeManager {
       relativeProjectPath: created.relativeProjectPath
     }
 
+    if (undo) {
+      await this.discard(project, workspace)
+      return this.cancelled(projectId, taskId)
+    }
     // Git took a while: the task may have been closed or moved meanwhile.
     const now = this.find(projectId, taskId)
     if (!now || now.stream.id !== stream.id || now.task.workspace) {
@@ -479,6 +582,19 @@ export class TaskWorktreeManager {
     return this.afterSetup(taskId, workspace, created.setup, { sourceRoot: base.worktreePath, worktreeRoot: created.worktreePath })
   }
 
+  /** Nothing is left of the worktree the user cancelled. A closed task shows nothing more. */
+  private cancelled(projectId: string, taskId: string): TaskWorktreeResult {
+    this.deps.log?.(`task worktree task=${taskId} cancelled`)
+    this.setState(taskId, this.find(projectId, taskId) ? { phase: 'failed', error: CANCELLED.error, cancelled: true } : null)
+    return CANCELLED
+  }
+
+  private startSetup(taskId: string, branch: string): void {
+    const state = this.states.get(taskId)
+    const log = state && 'log' in state ? state.log : undefined
+    this.setState(taskId, { phase: 'setup', branch, ...(log ? { log } : {}) })
+  }
+
   /** A recorded worktree of a task in a task-worktree stream (not over SSH), whose folder is not there. */
   private isGone(found: Located, recorded: WorkspaceConfig): boolean {
     const { project, stream } = found
@@ -495,14 +611,20 @@ export class TaskWorktreeManager {
   private async restore(found: Located, recorded: WorkspaceConfig, options: EnsureTaskWorktreeOptions): Promise<TaskWorktreeResult> {
     const { project, stream, task } = found
     this.setState(task.id, { phase: 'creating', branch: recorded.branchName })
+    const signal = this.aborts.get(task.id)?.signal
     let base: WorkspaceConfig | null
     let restored: WorkspaceRestoreResult
     try {
-      base = await this.baseOf(project, stream)
+      base = await this.taskBase(found)
       if (!base) throw new Error(stream.isMain ? 'The project folder is not a git repository' : 'The task\'s stream has no worktree')
       await this.refreshStreamDeps(found, base, task.id)
-      restored = await this.deps.git.restore(project.directory, recorded.worktreePath, recorded.branchName)
+      if (signal?.aborted) throw new WorktreeCancelledError()
+      restored = await this.deps.git.restore(project.directory, recorded.worktreePath, recorded.branchName, {
+        signal,
+        onProgress: (percent) => this.setPercent(task.id, percent)
+      })
     } catch (err) {
+      if (err instanceof WorktreeCancelledError) return this.cancelled(project.id, task.id)
       const error = errorMessage(err)
       this.deps.log?.(`task worktree restore task=${task.id} error=${error}`)
       this.setState(task.id, { phase: 'failed', error })
@@ -538,7 +660,8 @@ export class TaskWorktreeManager {
     this.commitTask(project.id, task.id, current => ({ ...current, workspace }))
     this.deps.log?.(`task worktree task=${task.id} restored branch=${workspace.branchName}`)
     const roots = { sourceRoot: base.worktreePath, worktreeRoot: workspace.worktreePath }
-    const setup = await this.deps.git.runSetup({ ...roots, branch: workspace.branchName, onOutput: (text) => this.appendLog(task.id, text) })
+    this.startSetup(task.id, workspace.branchName)
+    const setup = await this.deps.git.runSetup({ ...roots, branch: workspace.branchName, onOutput: (text) => this.appendLog(task.id, text), signal })
     return this.afterSetup(task.id, workspace, setup, roots)
   }
 
@@ -554,7 +677,8 @@ export class TaskWorktreeManager {
       sourceRoot: held.sourceRoot,
       worktreeRoot: held.worktreeRoot,
       branch: held.workspace.branchName,
-      onOutput: (text) => this.appendLog(taskId, text)
+      onOutput: (text) => this.appendLog(taskId, text),
+      signal: this.aborts.get(taskId)?.signal
     })
     return this.afterSetup(taskId, held.workspace, setup, held)
   }
@@ -700,6 +824,17 @@ export class TaskWorktreeManager {
     const state = this.states.get(taskId)
     if (!state || (state.phase !== 'creating' && state.phase !== 'setup')) return
     this.states.set(taskId, { ...state, log: ((state.log ?? '') + text).slice(-LOG_TAIL_CHARS) })
+    this.publishSoon(taskId)
+  }
+
+  private setPercent(taskId: string, percent: number): void {
+    const state = this.states.get(taskId)
+    if (state?.phase !== 'creating') return
+    this.states.set(taskId, { ...state, percent })
+    this.publishSoon(taskId)
+  }
+
+  private publishSoon(taskId: string): void {
     if (this.publishTimers.has(taskId)) return
     this.publishTimers.set(taskId, setTimeout(() => {
       this.publishTimers.delete(taskId)

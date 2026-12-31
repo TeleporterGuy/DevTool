@@ -38,12 +38,14 @@ export function formatResetIn(iso: string, now: number = Date.now()): string {
   return `${Math.floor(hours / 24)}d ${hours % 24}h`
 }
 
-/** When `iso` falls, on the clock: "14:30" today, "Thu 09:10" on another day. */
+/** When `iso` falls, on the clock: "14:30" today, "Thu 09:10" within the week, "13 Jan 01:00" after that. */
 export function formatResetAt(iso: string, now: number = Date.now()): string {
   const at = new Date(iso)
   if (Number.isNaN(at.getTime())) return ''
   const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-  return at.toDateString() === new Date(now).toDateString() ? time : `${at.toLocaleDateString([], { weekday: 'short' })} ${time}`
+  if (at.toDateString() === new Date(now).toDateString()) return time
+  const soon = at.getTime() - now < 6 * 24 * 60 * 60_000
+  return `${at.toLocaleDateString([], soon ? { weekday: 'short' } : { day: 'numeric', month: 'short' })} ${time}`
 }
 
 /** Plan-window colour bands, in percent used. */
@@ -80,10 +82,10 @@ export default function UsageMeter({ usage }: { usage: ChatUsage }): React.React
           title={`Context: ${contextTokens.toLocaleString()} of ${contextMax.toLocaleString()} tokens (${Math.round((contextTokens / contextMax) * 100)}%)`}
         >
           <Ring fraction={contextTokens / contextMax} tone={tone} />
-          <span><span className={TONE_TEXT[tone]}>{formatTokens(contextTokens)}</span> / {formatTokens(contextMax)}</span>
+          <span><span className={TONE_TEXT[tone]}>{formatTokens(contextTokens)}</span><span className="@max-[480px]:hidden"> / {formatTokens(contextMax)}</span></span>
         </span>
       )}
-      {costUsd !== undefined && <span title={`Session cost at API prices: $${costUsd.toFixed(4)} (an estimate)`}>{formatCost(costUsd)}</span>}
+      {costUsd !== undefined && <span className="@max-[480px]:hidden" title={`Session cost at API prices: $${costUsd.toFixed(4)} (an estimate)`}>{formatCost(costUsd)}</span>}
     </div>
   )
 }

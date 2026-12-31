@@ -272,7 +272,7 @@ public struct ChatStatus: Sendable, Equatable {
 }
 
 /// One row of the model picker.
-public struct ChatModelOption: Sendable, Equatable, Hashable {
+public struct ChatModelOption: Codable, Sendable, Equatable, Hashable {
     public var value: String
     public var label: String
     public var description: String?
@@ -484,10 +484,12 @@ public struct TaskNewParams: Sendable, Equatable {
     /// nil: the stream the project was last used in, else `main`.
     public var streamId: String?
     public var prompt: String
-    /// Who does the task (`task.agent`): `claude`, `codex`, `pi`, `gemini`; nil is Claude.
+    /// Who does the task (`task.agent`): `claude`, `codex`, `pi`, `gemini`, `vibe`; nil is Claude.
     public var agent: String?
     /// One of the agent's `TaskOp.agentModes`; nil leaves the agent's default.
     public var mode: String?
+    /// One of the agent's `models` (`task.model`); nil starts it on the desktop's default.
+    public var model: String?
     /// Pictures sent with the prompt (`task.images`): at most
     /// `SentImage.maxCount`, `SentImage.maxData` base64 characters in all.
     public var images: [SentImage]
@@ -506,12 +508,13 @@ public struct TaskNewParams: Sendable, Equatable {
         case worktree
     }
 
-    public init(projectId: String, streamId: String? = nil, prompt: String, agent: String? = nil, mode: String? = nil, images: [SentImage] = [], start: Start? = nil, streamFolder: Bool = false) {
+    public init(projectId: String, streamId: String? = nil, prompt: String, agent: String? = nil, mode: String? = nil, model: String? = nil, images: [SentImage] = [], start: Start? = nil, streamFolder: Bool = false) {
         self.projectId = projectId
         self.streamId = streamId
         self.prompt = prompt
         self.agent = agent
         self.mode = mode
+        self.model = model
         self.images = images
         self.start = start
         self.streamFolder = streamFolder
@@ -899,6 +902,12 @@ public enum TaskOp {
     public static let closeTab = "tab.close"
     /// `pin.set` (§8.10): pin or unpin a project or task.
     public static let setPin = "pin.set"
+    /// `folder.update` (§8.35): make, rename, remove or fill the Inbox's folders.
+    public static let updateFolder = "folder.update"
+    /// `task.titles` (§8.36): titles to pick from, read from the conversation.
+    public static let titles = "task.titles"
+    /// `task.rename` (§8.36).
+    public static let rename = "task.rename"
     /// `task.triage` (§8.11): read, unread, snooze and unsnooze.
     public static let triage = "task.triage"
     /// `stream.new` (§8.12): a stream on a new worktree or in the project folder.
@@ -911,6 +920,8 @@ public enum TaskOp {
     public static let land = "task.land"
     /// `task.draft.start` (§8.31): start a draft with the prompt as the user left it.
     public static let startDraft = "task.draft.start"
+    /// `task.worktree.cancel` (§8.37): stop making a task's worktree, or its setup.
+    public static let cancelWorktree = "task.worktree.cancel"
     /// `queue.update` (§8.16): add, edit, remove or move a queued prompt, or switch auto-run.
     public static let updateQueue = "queue.update"
     /// `queue.run` (§8.16): start a queued prompt now.
@@ -921,13 +932,14 @@ public enum TaskOp {
     public static let runSchedule = "schedule.run"
     /// The permission modes `task.new` accepts, in the order the phone offers them.
     public static let modes = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"]
-    /// What `chat.settings` accepts: Claude's modes and a Codex chat's presets.
-    public static let settingsModes = modes + ["read-only", "ask", "ask-review", "full-access"]
+    /// What `chat.settings` accepts: Claude's modes, a Codex chat's presets and a Vibe chat's policies.
+    public static let settingsModes = modes + ["read-only", "ask", "ask-review", "full-access", "accept-edits", "smart-approve", "auto-approve"]
     /// The agents `task.new` may start (`task.agent`) and the modes each may start in.
     public static let agentModes: [String: [String]] = [
         "claude": modes,
-        "codex": ["read-only", "ask", "ask-review", "auto", "full-access"],
+        "codex": ["read-only", "ask", "auto", "ask-review", "full-access"],
         "gemini": ["default", "autoEdit", "auto", "plan", "yolo"],
+        "vibe": ["ask", "accept-edits", "smart-approve", "auto-approve"],
         "pi": [],
     ]
 }
@@ -1061,16 +1073,26 @@ extension ChatStatus {
     }
 }
 
+extension ChatModelOption {
+    static func parse(_ value: JSONValue) throws(ProtocolError) -> ChatModelOption {
+        let m = try Fields(value, "model")
+        return ChatModelOption(value: try m.str("value"), label: try m.str("label"), description: try m.optStr("description"))
+    }
+
+    var json: JSONValue {
+        var row: JSONObject = ["value": .string(value), "label": .string(label)]
+        if let description { row["description"] = .string(description) }
+        return .object(row)
+    }
+}
+
 extension ChatSettings {
     static func parse(_ value: JSONValue?) throws(ProtocolError) -> ChatSettings {
         let f = try Fields(value, "settings")
         return ChatSettings(
             model: try f.optStr("model"),
             modelName: try f.optStr("modelName"),
-            models: try f.array("models").map { (v) throws(ProtocolError) -> ChatModelOption in
-                let m = try Fields(v, "model")
-                return ChatModelOption(value: try m.str("value"), label: try m.str("label"), description: try m.optStr("description"))
-            },
+            models: try f.array("models").map { (v) throws(ProtocolError) -> ChatModelOption in try ChatModelOption.parse(v) },
             effort: try f.optStr("effort"),
             defaultEffort: try f.optStr("defaultEffort"),
             efforts: try f.array("efforts").map { (v) throws(ProtocolError) -> String in
@@ -1090,11 +1112,7 @@ extension ChatSettings {
         var o: JSONObject = [:]
         if let model { o["model"] = .string(model) }
         if let modelName { o["modelName"] = .string(modelName) }
-        o["models"] = .array(models.map { m in
-            var row: JSONObject = ["value": .string(m.value), "label": .string(m.label)]
-            if let description = m.description { row["description"] = .string(description) }
-            return .object(row)
-        })
+        o["models"] = .array(models.map(\.json))
         if let effort { o["effort"] = .string(effort) }
         if let defaultEffort { o["defaultEffort"] = .string(defaultEffort) }
         o["efforts"] = .array(efforts.map { .string($0) })
@@ -1424,6 +1442,8 @@ extension TaskNewParams {
         if let agent, TaskOp.agentModes[agent] == nil { throw ProtocolError("unknown agent \(agent)") }
         let mode = try o.optStr("mode")
         if let mode, !(TaskOp.agentModes[agent ?? "claude"] ?? []).contains(mode) { throw ProtocolError("unknown mode \(mode)") }
+        let model = try o.optStr("model")
+        if let model, model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw ProtocolError("model is empty") }
         let streamId = try o.optStr("streamId")
         let images = try SentImage.parseList(o)
         var start: Start?
@@ -1434,7 +1454,7 @@ extension TaskNewParams {
         }
         let streamFolder = o.flag("streamFolder")
         if streamFolder, start == .worktree { throw ProtocolError("a task in its stream folder takes no worktree of its own") }
-        return TaskNewParams(projectId: projectId, streamId: streamId, prompt: prompt, agent: agent, mode: mode, images: images, start: start, streamFolder: streamFolder)
+        return TaskNewParams(projectId: projectId, streamId: streamId, prompt: prompt, agent: agent, mode: mode, model: model, images: images, start: start, streamFolder: streamFolder)
     }
 
     public var json: JSONValue {
@@ -1443,6 +1463,7 @@ extension TaskNewParams {
         fields["prompt"] = .string(prompt)
         if let agent { fields["agent"] = .string(agent) }
         if let mode { fields["mode"] = .string(mode) }
+        if let model { fields["model"] = .string(model) }
         if !images.isEmpty { fields["images"] = SentImage.json(images) }
         if let start { fields["start"] = .string(start.rawValue) }
         if streamFolder { fields["streamFolder"] = .bool(true) }

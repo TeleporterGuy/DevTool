@@ -8,8 +8,9 @@ import { formatResetAt, formatResetIn, limitTone } from '../claude-chat/UsageMet
 /**
  * The status bar's plan limits: one Claude chip for every claude.ai login the
  * Claude tabs run on (this Mac, its SSH boxes and its servers), and one Codex
- * chip for every ChatGPT login the Codex tabs run on, and one Antigravity chip
- * for the Google login `agy` runs on (this Mac's only). Each shows the login
+ * chip for every ChatGPT login the Codex tabs run on, and one chip each for the
+ * Google login `agy` and the Mistral login Vibe run on (this Mac's only; Vibe's
+ * bars are the week, where its plan has one, over the month). Each shows the login
  * nearest its limit: the 5-hour bar over the weekly one and the share used of
  * the window that stops work first, plus the countdown once it runs hot.
  * Hovering shows each login's windows (per-model weekly ones such as Fable's
@@ -20,7 +21,8 @@ import { formatResetAt, formatResetIn, limitTone } from '../claude-chat/UsageMet
 const AGENTS: ReadonlyArray<{ agent: PlanAgent | undefined; label: string; testId: string }> = [
   { agent: undefined, label: 'Claude', testId: 'desk-status-plan' },
   { agent: 'codex', label: 'Codex', testId: 'desk-status-plan-codex' },
-  { agent: 'agy', label: 'Antigravity', testId: 'desk-status-plan-agy' }
+  { agent: 'agy', label: 'Antigravity', testId: 'desk-status-plan-agy' },
+  { agent: 'vibe', label: 'Vibe', testId: 'desk-status-plan-vibe' }
 ]
 
 const TONE_TEXT = { success: 'text-success', warn: 'text-warn', danger: 'text-danger' } as const
@@ -118,9 +120,11 @@ function modelWindows(account: PlanAccount, now: number): Array<{ name: string; 
 function spoken(account: PlanAccount, now: number): string {
   const fiveHour = currentWindow(account.fiveHour, now)
   const sevenDay = currentWindow(account.sevenDay, now)
+  const month = currentWindow(account.month, now)
   const parts = [
     fiveHour && `5-hour limit ${Math.round(fiveHour.utilization)}% used`,
     sevenDay && `weekly limit ${Math.round(sevenDay.utilization)}% used`,
+    month && `monthly limit ${Math.round(month.utilization)}% used`,
     ...modelWindows(account, now).map(({ name, window }) => `${account.agent === 'agy' ? name : `${name} weekly`} limit ${Math.round(window.utilization)}% used`)
   ].filter(Boolean)
   return `${account.email}: ${parts.join(', ')}`
@@ -138,6 +142,7 @@ function Chip({ label, testId, account, accounts, now, onShow, onHide }: {
 }): React.ReactElement {
   const fiveHour = currentWindow(account.fiveHour, now)
   const sevenDay = currentWindow(account.sevenDay, now)
+  const month = currentWindow(account.month, now)
   const lead = leadWindow(account, now)
   const tone = lead ? limitTone(lead.utilization) : 'success'
   const reset = tone !== 'success' && lead?.resetsAt ? formatResetIn(lead.resetsAt, now) : ''
@@ -154,8 +159,7 @@ function Chip({ label, testId, account, accounts, now, onShow, onHide }: {
       data-testid={testId}
     >
       <span className="inline-flex flex-col justify-center gap-0.5 w-7 shrink-0">
-        <Bar window={fiveHour} />
-        <Bar window={sevenDay} />
+        {account.agent === 'vibe' ? <>{sevenDay && <Bar window={sevenDay} />}<Bar window={month} /></> : <><Bar window={fiveHour} /><Bar window={sevenDay} /></>}
       </span>
       <span>{label}</span>
       {lead && (
@@ -178,6 +182,7 @@ function Details({ accounts, rect, now }: { accounts: readonly PlanAccount[]; re
       {accounts.map((account, index) => {
         const fiveHour = currentWindow(account.fiveHour, now)
         const sevenDay = currentWindow(account.sevenDay, now)
+        const month = currentWindow(account.month, now)
         return (
           <div key={planAccountKey(account)} className={`flex flex-col gap-2.5 ${index > 0 ? 'border-t-[0.5px] border-hair pt-3' : ''}`}>
             <div className="flex items-baseline justify-between gap-3">
@@ -187,6 +192,7 @@ function Details({ accounts, rect, now }: { accounts: readonly PlanAccount[]; re
             {/* Antigravity's group rows already cover its 5-hour and weekly bars. */}
             {fiveHour && account.agent !== 'agy' && <WindowRow label="5-hour limit" window={fiveHour} now={now} />}
             {sevenDay && account.agent !== 'agy' && <WindowRow label="Weekly limit" window={sevenDay} now={now} />}
+            {month && <WindowRow label="Monthly limit" window={month} now={now} />}
             {modelWindows(account, now).map(({ name, label, window }) => (
               <WindowRow key={name} label={label} window={window} now={now} />
             ))}
