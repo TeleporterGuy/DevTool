@@ -31,6 +31,7 @@ let pinnedItems: ProjectsData['pinnedItems']
 let projectsFixture: () => Project[]
 
 beforeEach(() => {
+  Element.prototype.scrollIntoView = vi.fn()
   saved = []
   pinnedItems = []
   projectsFixture = buildProjects

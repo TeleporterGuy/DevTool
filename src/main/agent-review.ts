@@ -5,6 +5,7 @@ import { join } from 'path'
 import { reviewerLabel } from '../shared/review'
 import { gitOutput, type GitRunner } from './git-runner'
 import type { AiTabType } from '../shared/types'
+import { endProcessGroup } from './process-group'
 import { parseVerdict, runCodexReview, REVIEW_SCHEMA, REVIEW_TIMEOUT_MS, type AgentReview, type CodexReviewDeps } from './codex-review'
 
 export type { AgentReview }
@@ -187,6 +188,7 @@ function spawnReview(file: string, run: Run, cwd: string, label: string, deps: A
     const chunks: Buffer[] = []
     let stderr = ''
     let settled = false
+    let timedOut = false
     const finish = (review: AgentReview): void => {
       if (settled) return
       settled = true
@@ -195,15 +197,16 @@ function spawnReview(file: string, run: Run, cwd: string, label: string, deps: A
       resolve(review)
     }
     const argv = deps.wrap ? deps.wrap(file, run.args) : { file, args: run.args }
-    const child = spawn(argv.file, argv.args, { cwd, env: { ...deps.env(), ...run.env }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    const child = spawn(argv.file, argv.args, { cwd, env: { ...deps.env(), ...run.env }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' })
     const timer = setTimeout(() => {
-      child.kill()
-      finish({ status: 'failed', error: `${label} took too long` })
+      timedOut = true
+      void endProcessGroup(child).then(() => finish({ status: 'failed', error: `${label} took too long` }))
     }, timeoutMs)
     child.stdout.on('data', (chunk: Buffer) => { chunks.push(chunk) })
     child.stderr.on('data', (chunk: Buffer) => { stderr = (stderr + chunk.toString('utf8')).slice(-2000) })
     child.on('error', (err) => finish({ status: 'failed', error: err.message }))
     child.on('close', (code) => {
+      if (timedOut) return
       const out = Buffer.concat(chunks).toString('utf8')
       if (code !== 0) {
         const parsed = out.trim().startsWith('{') ? parseAgentAnswer(out, label) : null

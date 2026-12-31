@@ -28,3 +28,22 @@ export function stopProcessGroup(child: ChildProcess): void {
   const timer = setTimeout(() => signal('SIGKILL'), KILL_AFTER_MS)
   child.once('close', () => clearTimeout(timer))
 }
+
+/** How long {@link endProcessGroup} waits for a group that doesn't go. */
+const GONE_WITHIN_MS = 10_000
+
+/**
+ * {@link stopProcessGroup}, resolved once the child is gone, so whoever comes
+ * next finds nothing at work in its folder (Windows can't delete one a process
+ * still runs in). Gives up waiting after a while.
+ */
+export function endProcessGroup(child: ChildProcess): Promise<void> {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, GONE_WITHIN_MS)
+    child.once('close', () => {
+      clearTimeout(timer)
+      resolve()
+    })
+    stopProcessGroup(child)
+  })
+}
