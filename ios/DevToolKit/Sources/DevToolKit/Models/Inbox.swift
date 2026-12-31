@@ -97,7 +97,7 @@ public struct InboxAgent: Codable, Sendable, Equatable, Identifiable, Hashable {
         }
     }
 
-    /// `claude`, `codex`, `pi` or `gemini`.
+    /// `claude`, `codex`, `pi`, `gemini` or `vibe`.
     public var agent: String
     public var modes: [Mode]
     /// The models it can start on (`task.model`), without a "Default" row: the
@@ -130,13 +130,14 @@ public struct InboxAgent: Codable, Sendable, Equatable, Identifiable, Hashable {
         return "ask-review"
     }
 
-    /// "Claude", "Codex", "Pi", "Antigravity".
+    /// "Claude", "Codex", "Pi", "Antigravity", "Vibe".
     public var name: String {
         switch agent {
         case "claude": "Claude"
         case "codex": "Codex"
         case "pi": "Pi"
         case "gemini": "Antigravity"
+        case "vibe": "Vibe"
         default: agent.capitalized
         }
     }
@@ -926,6 +927,7 @@ public struct InboxTaskDraft: Codable, Sendable, Equatable {
         case "codex": "Codex"
         case "pi": "Pi"
         case "gemini": "Antigravity"
+        case "vibe": "Vibe"
         default: agent.capitalized
         }
     }
@@ -1052,6 +1054,7 @@ public enum TabType: Sendable, Hashable, Codable {
     case codex
     case pi
     case gemini
+    case vibe
     case terminal
     case unknown(String)
 
@@ -1062,6 +1065,7 @@ public enum TabType: Sendable, Hashable, Codable {
         case "codex": self = .codex
         case "pi": self = .pi
         case "gemini": self = .gemini
+        case "vibe": self = .vibe
         case "terminal": self = .terminal
         default: self = .unknown(rawValue)
         }
@@ -1074,6 +1078,7 @@ public enum TabType: Sendable, Hashable, Codable {
         case .codex: "codex"
         case .pi: "pi"
         case .gemini: "gemini"
+        case .vibe: "vibe"
         case .terminal: "terminal"
         case .unknown(let raw): raw
         }

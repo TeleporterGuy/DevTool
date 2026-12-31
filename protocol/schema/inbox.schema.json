@@ -70,7 +70,7 @@
       "type": "object",
       "required": ["agent", "modes"],
       "properties": {
-        "agent": { "type": "string", "minLength": 1, "description": "claude, codex, pi, gemini; a newer one is kept as a string" },
+        "agent": { "type": "string", "minLength": 1, "description": "claude, codex, pi, gemini, vibe; a newer one is kept as a string" },
         "modes": {
           "type": "array",
           "items": { "type": "object", "required": ["value", "label"], "properties": { "value": { "type": "string" }, "label": { "type": "string" } } }

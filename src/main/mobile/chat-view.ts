@@ -273,8 +273,8 @@ export function viewSettings(info: ChatSessionInfo, models: ChatModelOption[]): 
     models: viewModels(pickable),
     ...(info.effort ? { effort: info.effort } : {}),
     ...(defaultEffort ? { defaultEffort } : {}),
-    efforts: current?.supportedEffortLevels?.length ? current.supportedEffortLevels : agent === 'pi' ? PI_THINKING_LEVELS : CHAT_EFFORT_LEVELS,
-    ...(agent === 'pi' ? { effortLabel: 'Thinking' } : {}),
+    efforts: current?.supportedEffortLevels?.length ? current.supportedEffortLevels : agent === 'pi' ? PI_THINKING_LEVELS : agent === 'vibe' ? [] : CHAT_EFFORT_LEVELS,
+    ...(agent === 'pi' || agent === 'vibe' ? { effortLabel: 'Thinking' } : {}),
     ...(fast ? { fast: fast.on } : {}),
     ...(agent !== 'claude' ? { modes: chatAgentFeatures(agent).modes.map((m) => ({ value: m.value, label: m.label, ...(m.description ? { description: m.description } : {}) })) } : {})
   }

@@ -15,7 +15,7 @@ struct AgentIcon: View {
         self.size = size
     }
 
-    /// An agent by its name on the wire (`claude`, `codex`, `pi`, `gemini`).
+    /// An agent by its name on the wire (`claude`, `codex`, `pi`, `gemini`, `vibe`).
     init(agent: String, size: CGFloat = 18) {
         name = agent
         self.size = size
@@ -46,6 +46,7 @@ struct AgentIcon: View {
         case .codex: "codex"
         case .pi: "pi"
         case .gemini: "gemini"
+        case .vibe: "vibe"
         case .terminal, .unknown, nil: nil
         }
     }
@@ -62,6 +63,7 @@ struct AgentIcon: View {
         "codex": Logo(asset: "Agent-codex", title: "Codex", color: .init(light: 0x6450c4, dark: 0xb3a4f5)),
         "pi": Logo(asset: "Agent-pi", title: "Pi", color: .init(light: 0x12746d, dark: 0x62c4bd)),
         "gemini": Logo(asset: "Agent-gemini", title: "Antigravity", color: .init(light: 0x2563b5, dark: 0x7fb0f2)),
+        "vibe": Logo(asset: "Agent-vibe", title: "Vibe", color: .init(light: 0xb84a00, dark: 0xff8a3d)),
     ]
 }
 

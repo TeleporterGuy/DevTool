@@ -43,13 +43,14 @@ export const TASK_NEW_AGENT_MODES = {
   claude: TASK_NEW_MODES,
   codex: ['read-only', 'ask', 'ask-review', 'auto', 'full-access'],
   gemini: ['default', 'autoEdit', 'auto', 'plan', 'yolo'],
+  vibe: ['ask', 'accept-edits', 'smart-approve', 'auto-approve'],
   pi: []
 } as const satisfies Record<string, readonly string[]>
 export type TaskNewAgent = keyof typeof TASK_NEW_AGENT_MODES
 export const TASK_NEW_AGENTS = Object.keys(TASK_NEW_AGENT_MODES) as TaskNewAgent[]
 
-/** The modes `chat.settings` may switch to (§8.5): Claude's, and a Codex chat's presets. */
-export const CHAT_SETTINGS_MODES = [...TASK_NEW_MODES, 'read-only', 'ask', 'ask-review', 'full-access'] as const
+/** The modes `chat.settings` may switch to (§8.5): Claude's, a Codex chat's presets, and a Vibe chat's policies. */
+export const CHAT_SETTINGS_MODES = [...TASK_NEW_MODES, 'read-only', 'ask', 'ask-review', 'full-access', 'accept-edits', 'smart-approve', 'auto-approve'] as const
 export type ChatSettingsMode = (typeof CHAT_SETTINGS_MODES)[number]
 
 /**

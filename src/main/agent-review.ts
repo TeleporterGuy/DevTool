@@ -14,8 +14,8 @@ export type { AgentReview }
  * its stream, in the task's folder, with the user's own login and no saved
  * session. Every one only reads: Codex in its read-only sandbox
  * (`codex-review.ts`), Claude with reading tools and git's reading commands,
- * Antigravity in plan mode, Pi with its reading tools. The last two can run no
- * git by themselves, so they get the diff. Autopilot checks afterwards that the
+ * Antigravity in plan mode, Pi and Vibe with their reading tools. The last three can
+ * run no git by themselves, so they get the diff. Autopilot checks afterwards that the
  * folder is as it was (`autopilot.ts`).
  */
 
@@ -30,7 +30,7 @@ export interface ReviewAsk {
   summary?: string
 }
 
-/** What Pi is given of a diff; the rest it reads in the files. */
+/** What Pi and Vibe are given of a diff; the rest it reads in the files. */
 const DIFF_MAX = 400_000
 
 const ANSWER = [
@@ -99,6 +99,7 @@ export interface AgentReviewDeps {
 interface Run {
   args: string[]
   stdin: string
+  env?: Record<string, string>
 }
 
 /** Claude's reading tools, and git's reading commands: anything else is refused, with nobody there to ask. */
@@ -146,8 +147,15 @@ export async function runAgentReview(agent: AiTabType, cwd: string, ask: ReviewA
       run = { args: CLAUDE_ARGS, stdin: reviewPrompt(ask) }
     } else {
       const diff = await deps.diff(cwd, ask.base)
-      if (agent === 'pi') {
-        const shown = diff.length > DIFF_MAX ? `${diff.slice(0, DIFF_MAX)}\n\n[The diff goes on; read the other changed files themselves.]` : diff
+      const shown = diff.length > DIFF_MAX ? `${diff.slice(0, DIFF_MAX)}\n\n[The diff goes on; read the other changed files themselves.]` : diff
+      if (agent === 'vibe') {
+        run = {
+          // With `--enabled-tools` a headless run has no other tool, and what would ask is refused.
+          args: ['-p', '--approval-policy', 'ask', '--enabled-tools', 'read_file', '--output', 'text'],
+          stdin: `${reviewPrompt(ask, shown)}\n\nAnswer with only a JSON object: {"clean": boolean, "findings": string}.\n`,
+          env: { VIBE_SESSION_LOGGING__ENABLED: 'false' }
+        }
+      } else if (agent === 'pi') {
         run = {
           args: ['--print', '--no-session', '--tools', 'read,grep,find,ls', 'Do the review above. Answer with only a JSON object: {"clean": boolean, "findings": string}.'],
           stdin: `${reviewPrompt(ask, shown)}\n`
@@ -187,7 +195,7 @@ function spawnReview(file: string, run: Run, cwd: string, label: string, deps: A
       resolve(review)
     }
     const argv = deps.wrap ? deps.wrap(file, run.args) : { file, args: run.args }
-    const child = spawn(argv.file, argv.args, { cwd, env: deps.env(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    const child = spawn(argv.file, argv.args, { cwd, env: { ...deps.env(), ...run.env }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     const timer = setTimeout(() => {
       child.kill()
       finish({ status: 'failed', error: `${label} took too long` })

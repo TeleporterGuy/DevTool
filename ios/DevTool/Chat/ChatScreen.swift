@@ -68,6 +68,7 @@ struct ChatScreen: View {
         case "codex": return "Codex"
         case "pi": return "Pi"
         case "gemini": return "Antigravity"
+        case "vibe": return "Vibe"
         case .some: return "Claude"
         case nil:
             guard let tab = found?.tab, tab.chat else { return "Claude" }

@@ -49,7 +49,7 @@ describe('runAgentReview', () => {
   })
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
 
-  const asked = async (agent: 'claude' | 'pi' | 'gemini') => {
+  const asked = async (agent: 'claude' | 'pi' | 'gemini' | 'vibe') => {
     const review = await runAgentReview(agent, dir, ask, deps(ECHO))
     if (review.status !== 'findings') throw new Error(JSON.stringify(review))
     return JSON.parse(review.text) as { args: string[]; stdin: string; file: string }
@@ -66,6 +66,9 @@ describe('runAgentReview', () => {
     expect(agy.args[agy.args.indexOf('--mode') + 1]).toBe('plan')
     expect(agy.file).toContain('THE DIFF')
     expect(agy.args.join(' ')).not.toContain('THE DIFF')
+    const vibe = await asked('vibe')
+    expect(vibe.args).toEqual(['-p', '--approval-policy', 'ask', '--enabled-tools', 'read_file', '--output', 'text'])
+    expect(vibe.stdin).toContain('THE DIFF')
   })
 
   it('fails, not passes, when the agent is missing, dies or takes too long', async () => {

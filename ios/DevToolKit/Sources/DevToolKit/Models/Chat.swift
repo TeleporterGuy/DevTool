@@ -484,7 +484,7 @@ public struct TaskNewParams: Sendable, Equatable {
     /// nil: the stream the project was last used in, else `main`.
     public var streamId: String?
     public var prompt: String
-    /// Who does the task (`task.agent`): `claude`, `codex`, `pi`, `gemini`; nil is Claude.
+    /// Who does the task (`task.agent`): `claude`, `codex`, `pi`, `gemini`, `vibe`; nil is Claude.
     public var agent: String?
     /// One of the agent's `TaskOp.agentModes`; nil leaves the agent's default.
     public var mode: String?
@@ -932,13 +932,14 @@ public enum TaskOp {
     public static let runSchedule = "schedule.run"
     /// The permission modes `task.new` accepts, in the order the phone offers them.
     public static let modes = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"]
-    /// What `chat.settings` accepts: Claude's modes and a Codex chat's presets.
-    public static let settingsModes = modes + ["read-only", "ask", "ask-review", "full-access"]
+    /// What `chat.settings` accepts: Claude's modes, a Codex chat's presets and a Vibe chat's policies.
+    public static let settingsModes = modes + ["read-only", "ask", "ask-review", "full-access", "accept-edits", "smart-approve", "auto-approve"]
     /// The agents `task.new` may start (`task.agent`) and the modes each may start in.
     public static let agentModes: [String: [String]] = [
         "claude": modes,
         "codex": ["read-only", "ask", "auto", "ask-review", "full-access"],
         "gemini": ["default", "autoEdit", "auto", "plan", "yolo"],
+        "vibe": ["ask", "accept-edits", "smart-approve", "auto-approve"],
         "pi": [],
     ]
 }
