@@ -5,6 +5,69 @@ import { getShellEnv } from './shell-env'
 interface PtyInstance {
   process: pty.IPty
   projectDir: string
+  /** Unix: keeps the PTY open while it is held back. */
+  hold: PtyHold | null
+}
+
+/** The read side node-pty keeps to itself. */
+interface PtySocket {
+  destroy: (...args: unknown[]) => unknown
+  destroyed: boolean
+}
+
+/** What node-pty gives the end of an exited program's output (its DESTROY_SOCKET_TIMEOUT_MS). */
+const DRAIN_AFTER_EXIT_MS = 200
+
+/**
+ * node-pty closes the PTY 200 ms after its program exits, read or not. With the
+ * output held back (`pause`) nothing reads it, so whatever the program printed last
+ * was thrown away and its exit reported ahead of it. This puts that close off until
+ * the output is let go and had the same time to be read; holding it again starts
+ * over. node-pty reports the exit once the PTY is closed, so it still comes last.
+ */
+class PtyHold {
+  private held = false
+  /** The close node-pty asked for meanwhile. */
+  private close: (() => void) | null = null
+  private timer: ReturnType<typeof setTimeout> | null = null
+
+  constructor(socket: PtySocket) {
+    const destroy = socket.destroy.bind(socket)
+    socket.destroy = (...args) => {
+      // The end of the output (EIO) while it drains closes it for good.
+      if (!this.held) {
+        this.stopTimer()
+        this.close = null
+        return destroy(...args)
+      }
+      this.close = () => { if (!socket.destroyed) destroy(...args) }
+      return socket
+    }
+  }
+
+  pause(): void {
+    this.held = true
+    this.stopTimer()
+  }
+
+  resume(): void {
+    this.held = false
+    if (this.close && !this.timer) this.timer = setTimeout(() => this.release(), DRAIN_AFTER_EXIT_MS)
+  }
+
+  /** Nobody wants the rest: a close that was put off happens now, and later ones at once. */
+  release(): void {
+    this.held = false
+    this.stopTimer()
+    const close = this.close
+    this.close = null
+    close?.()
+  }
+
+  private stopTimer(): void {
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = null
+  }
 }
 
 interface PtySpawnCallbacks {
@@ -42,7 +105,8 @@ export class PtyManager {
     if (callbacks?.onExit) {
       proc.onExit(({ exitCode }) => callbacks.onExit?.(exitCode))
     }
-    this.instances.set(id, { process: proc, projectDir: cwd })
+    const socket = process.platform === 'win32' ? undefined : (proc as unknown as { _socket?: PtySocket })._socket
+    this.instances.set(id, { process: proc, projectDir: cwd, hold: socket ? new PtyHold(socket) : null })
   }
 
   write(id: string, data: string): void {
@@ -60,6 +124,7 @@ export class PtyManager {
   /** Stops reading the PTY: once the kernel buffer fills, the program blocks on its writes. */
   pause(id: string): void {
     try {
+      this.instances.get(id)?.hold?.pause()
       this.instances.get(id)?.process.pause()
     } catch {
       // Already exited.
@@ -69,6 +134,7 @@ export class PtyManager {
   resume(id: string): void {
     try {
       this.instances.get(id)?.process.resume()
+      this.instances.get(id)?.hold?.resume()
     } catch {
       // Already exited.
     }
@@ -94,6 +160,7 @@ export class PtyManager {
   kill(id: string): void {
     const instance = this.instances.get(id)
     if (instance) {
+      instance.hold?.release()
       instance.process.kill()
       this.instances.delete(id)
     }

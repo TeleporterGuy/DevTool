@@ -184,8 +184,7 @@ describe.skipIf(process.platform === 'win32')('host link end to end (real relay)
     const started = Date.now()
     await d.hub.call(s.id, 'win:1', 'pty-spawn', shTab('flood', cwd,
       `n=0; while [ $n -lt ${maxLines} ] && [ ! -e enough ]; do seq -f %.0f $((n + 1)) $((n + ${batch})); n=$((n + ${batch})); done; echo flood-done`))
-    await waitFor(() => d.ptyText('flood').includes('flood-done'), 'the whole flood', 90_000)
-    clearInterval(sampler)
+    await waitFor(() => d.ptyText('flood').includes('flood-done'), 'the whole flood', 90_000).finally(() => clearInterval(sampler))
     const seconds = (Date.now() - started) / 1000
     const numbers = d.ptyText('flood').replace(/\r/g, '').trim().split('\n')
     expect(numbers.pop()).toBe('flood-done')
