@@ -122,7 +122,7 @@ export function externalTools(mode: ExternalMcpMode): ToolDef[] {
           projectId: { type: 'string', description: 'A project from list_projects.' },
           prompt: { type: 'string', description: 'The agent\'s first message: a complete, self-contained brief.' },
           streamId: { type: 'string', description: 'A stream from list_projects. Default: the project\'s current stream.' },
-          agent: { type: 'string', enum: AI_TAB_TYPES.filter(t => t !== 'pi'), description: 'The agent that does the task. Default `claude`. `codex` needs turning on in DevTool\'s Settings.' },
+          agent: { type: 'string', enum: AI_TAB_TYPES.filter(t => t !== 'pi'), description: 'The agent that does the task. Default `claude`. `codex`, `gemini` (Antigravity) and `vibe` (Mistral Vibe) need turning on in DevTool\'s Settings.' },
           model: { type: 'string', description: 'The model it starts on, as that agent names it (Claude: an alias like `opus` or `sonnet`, or a full model id; Codex: a model id or a short name DevTool resolves). Default: the agent\'s own default.' },
           autopilot: { type: 'boolean', description: 'Default true, and only in auto mode. False leaves the finished task open for the user (state `idle`) instead of landing it.' },
           codexReview: { type: 'boolean', description: 'Autopilot only, default false: a Codex review of its diff before landing, its findings sent back to the agent once.' }

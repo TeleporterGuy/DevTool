@@ -8,6 +8,7 @@ import {
   CODEX_CHAT_MODES,
   DEFAULT_CODEX_MODE,
   DEFAULT_GEMINI_MODE,
+  VIBE_CHAT_MODES,
   LOGOUT_COMMAND,
   PI_THINKING_LEVELS,
   PERMISSIONS_COMMAND,
@@ -80,9 +81,10 @@ const MODE_CYCLE: Record<ChatAgent, string[]> = {
   claude: ['default', 'acceptEdits', 'plan', 'auto'],
   codex: CODEX_CHAT_MODES.map((m) => m.value),
   pi: [],
-  gemini: ['default', 'autoEdit', 'auto', 'plan', 'yolo']
+  gemini: ['default', 'autoEdit', 'auto', 'plan', 'yolo'],
+  vibe: VIBE_CHAT_MODES.map((m) => m.value)
 }
-const DEFAULT_MODE: Record<ChatAgent, string> = { claude: 'default', codex: DEFAULT_CODEX_MODE, pi: '', gemini: DEFAULT_GEMINI_MODE }
+const DEFAULT_MODE: Record<ChatAgent, string> = { claude: 'default', codex: DEFAULT_CODEX_MODE, pi: '', gemini: DEFAULT_GEMINI_MODE, vibe: '' }
 
 const SEND_MODE_KEY = 'devtool.chat.busySendMode'
 
@@ -393,12 +395,12 @@ export default function Composer(props: Props): React.ReactElement {
   ]
   const effortLevels = currentModel?.supportedEffortLevels?.length
     ? currentModel.supportedEffortLevels
-    : agent === 'pi' ? PI_THINKING_LEVELS : CHAT_EFFORT_LEVELS
-  const effortWord = agent === 'pi' ? 'Thinking' : 'Effort'
+    : agent === 'pi' ? PI_THINKING_LEVELS : agent === 'vibe' ? [] : CHAT_EFFORT_LEVELS
+  const effortWord = agent === 'pi' || agent === 'vibe' ? 'Thinking' : 'Effort'
   // `applied.effort` is null when no effort is sent (a model without effort levels).
   const defaultEffort = info.effort ? undefined : info.applied?.effort ?? undefined
   const modeValue = info.permissionMode ?? DEFAULT_MODE[agent]
-  const modeLabel = features.modes.find((m) => m.value === modeValue)?.label ?? 'Ask'
+  const modeLabel = features.modes.find((m) => m.value === modeValue)?.label ?? (agent === 'vibe' ? 'Default' : 'Ask')
   const modeHelp: Record<string, string | undefined> = isClaude ? MODE_HELP : agent === 'codex' ? CODEX_MODE_HELP : Object.fromEntries(features.modes.map((m) => [m.value, m.description]))
   const canSend = !disabled && (text.trim().length > 0 || images.length > 0 || selections.length > 0)
   const bashMode = text.trimStart().startsWith('!')

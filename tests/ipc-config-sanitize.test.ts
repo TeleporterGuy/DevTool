@@ -11,6 +11,12 @@ describe('sanitizeConfigUpdate', () => {
     expect(rejectedKeys).toEqual([])
   })
 
+  it('keeps Vibe\'s settings, and only its own policy names', () => {
+    const ours = { enableVibe: true, vibeCommand: '/x/vibe', vibeDefaultView: 'terminal', promptBoxAgent: 'vibe-chat', promptBoxVibeMode: 'smart-approve' }
+    expect(sanitizeConfigUpdate(ours).config).toEqual(ours)
+    expect(sanitizeConfigUpdate({ promptBoxVibeMode: 'yolo' }).rejectedKeys.map((r) => r.key)).toEqual(['promptBoxVibeMode'])
+  })
+
   it('accepts every prompt-box agent, Gemini included', () => {
     const { config, rejectedKeys } = sanitizeConfigUpdate({ promptBoxAgent: 'gemini-chat', deskAgent: 'gemini' })
     expect(config).toEqual({ promptBoxAgent: 'gemini-chat', deskAgent: 'gemini' })

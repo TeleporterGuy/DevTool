@@ -764,10 +764,11 @@ var TASK_NEW_AGENT_MODES = {
   claude: TASK_NEW_MODES,
   codex: ["read-only", "ask", "ask-review", "auto", "full-access"],
   gemini: ["default", "autoEdit", "auto", "plan", "yolo"],
+  vibe: ["ask", "accept-edits", "smart-approve", "auto-approve"],
   pi: []
 };
 var TASK_NEW_AGENTS = Object.keys(TASK_NEW_AGENT_MODES);
-var CHAT_SETTINGS_MODES = [...TASK_NEW_MODES, "read-only", "ask", "ask-review", "full-access"];
+var CHAT_SETTINGS_MODES = [...TASK_NEW_MODES, "read-only", "ask", "ask-review", "full-access", "accept-edits", "smart-approve", "auto-approve"];
 var TASK_CLOSE_OP = "task.close";
 var TASK_LAND_OP = "task.land";
 var TASK_DRAFT_START_OP = "task.draft.start";

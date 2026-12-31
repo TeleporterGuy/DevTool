@@ -35,7 +35,8 @@ export const AGENT_INSTALLERS: Readonly<Record<AiTabType, AgentInstaller>> = {
   claude: { command: 'curl -fsSL https://claude.ai/install.sh | bash', docs: 'https://code.claude.com/docs/en/setup' },
   codex: { command: 'curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh', docs: 'https://github.com/openai/codex' },
   pi: { command: 'curl -fsSL https://pi.dev/install.sh | sh', docs: 'https://pi.dev' },
-  gemini: { command: 'curl -fsSL https://antigravity.google/cli/install.sh | bash', docs: 'https://antigravity.google/docs/getting-started/' }
+  gemini: { command: 'curl -fsSL https://antigravity.google/cli/install.sh | bash', docs: 'https://antigravity.google/docs/getting-started/' },
+  vibe: { command: 'curl -LsSf https://mistral.ai/vibe/install.sh | bash', docs: 'https://docs.mistral.ai/vibe/code/cli/install-setup' }
 }
 
 /** The CLI an agent tab type runs. */

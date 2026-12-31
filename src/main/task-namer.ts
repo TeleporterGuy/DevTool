@@ -93,12 +93,12 @@ export async function improveTaskTitle(current: string, conversation: string, de
     const longer = localTitles(conversation, current).find(candidate => candidate.split(/\s+/).length >= 3)
     if (longer) return longer
   }
-  return !deps.agent || deps.agent === 'gemini' ? current : null
+  return !deps.agent || deps.agent === 'gemini' || deps.agent === 'vibe' ? current : null
 }
 
 function askNamer(system: string, text: string, deps: TaskNamerDeps, timeoutMs: number): Promise<string | null> {
-  // Antigravity's print mode lacks a tool-free, ephemeral invocation.
-  if (!deps.agent || deps.agent === 'gemini') return Promise.resolve(null)
+  // Antigravity's and Vibe's print modes lack a tool-free, ephemeral invocation.
+  if (!deps.agent || deps.agent === 'gemini' || deps.agent === 'vibe') return Promise.resolve(null)
   const agent = deps.agent
   return new Promise((resolve) => {
     let out = ''

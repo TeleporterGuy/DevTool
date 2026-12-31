@@ -10,7 +10,7 @@ import {
   taskNameFromPrompt
 } from '../src/renderer/components/promptBox'
 
-const allOn = { enableClaude: true, enableCodex: true, enablePi: true, enableGemini: false }
+const allOn = { enableClaude: true, enableCodex: true, enablePi: true, enableGemini: false, enableVibe: false }
 
 it('displays saved gemini task types as Antigravity', () => {
   expect(PROMPT_BOX_AGENT_LABEL['gemini-chat']).toBe('Antigravity')
@@ -41,6 +41,12 @@ describe('availablePromptAgents', () => {
   it('offers enabled agents in a fixed order', () => {
     expect(availablePromptAgents(allOn, {})).toEqual(['claude-chat', 'claude', 'codex-chat', 'codex', 'pi-chat', 'pi'])
     expect(availablePromptAgents({ ...allOn, enableClaude: false }, {})).toEqual(['codex-chat', 'codex', 'pi-chat', 'pi'])
+  })
+
+  it('offers Vibe when it is on, and only its terminal over SSH', () => {
+    const vibeOnly = { ...allOn, enableClaude: false, enableCodex: false, enablePi: false, enableVibe: true }
+    expect(availablePromptAgents(vibeOnly, {})).toEqual(['vibe-chat', 'vibe'])
+    expect(availablePromptAgents(vibeOnly, { ssh: {} })).toEqual(['vibe'])
   })
 
   it('offers Gemini when it is on', () => {

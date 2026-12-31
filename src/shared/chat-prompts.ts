@@ -61,7 +61,7 @@ export function planFeedbackResponse(feedback: string | undefined): ChatPromptRe
   return { behavior: 'deny', message: feedback?.trim() || 'Keep planning.' }
 }
 
-/** A permission prompt offers "Always allow" only when Claude suggested rules for it. */
+/** A permission prompt offers "Always allow" only when Claude suggested rules for it, or Vibe has a choice for it. */
 export function canAlwaysAllow(prompt: ChatPrompt): boolean {
-  return (prompt.suggestions?.length ?? 0) > 0
+  return (prompt.suggestions?.length ?? 0) > 0 || !!prompt.always
 }

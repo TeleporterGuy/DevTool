@@ -21,8 +21,8 @@ const PROJECTS: Project[] = [
   project('p3', 'scripts', { shellCommand: { command: 'htop' } })
 ]
 
-type ComposerConfig = Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini' | 'promptBoxAgent' | 'promptBoxMode'>
-const CONFIG: ComposerConfig = { enableClaude: true, enableCodex: true, enablePi: false, enableGemini: false, promptBoxAgent: 'claude-chat', promptBoxMode: '' }
+type ComposerConfig = Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini' | 'enableVibe' | 'promptBoxAgent' | 'promptBoxMode'>
+const CONFIG: ComposerConfig = { enableClaude: true, enableCodex: true, enablePi: false, enableGemini: false, enableVibe: false, promptBoxAgent: 'claude-chat', promptBoxMode: '' }
 
 /** The target shorthand the assertions read best in. */
 const inProject = (projectId: string): NewTaskTarget => ({ kind: 'project', projectId })

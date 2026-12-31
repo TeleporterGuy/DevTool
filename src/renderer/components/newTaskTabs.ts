@@ -49,7 +49,7 @@ export function createTab(type: TabType, options: CreateTabOptions = {}): Tab {
     // pi resumes via `--session-id <uuid>`, and a chat tab creates its session with
     // the id it is given (a Codex chat swaps it for its new thread's id); pre-generate
     // a stable id at creation so the same session is reloaded across app restarts.
-    ...(type === 'pi' || isChatTabType(type) ? { sessionId: uuid() } : {}),
+    ...(type === 'pi' || type === 'vibe' || isChatTabType(type) ? { sessionId: uuid() } : {}),
     ...(filePath ? { filePath } : {}),
     ...(url ? { url } : {}),
     ...(noteId ? { noteId } : {}),
@@ -64,7 +64,7 @@ export function agentTabType<T extends TabType>(type: T, view: ClaudeView): T | 
 }
 
 /** Settings' default view for an agent's new tabs. */
-export function defaultAgentView(config: Pick<AppConfig, 'claudeDefaultView' | 'codexDefaultView' | 'piDefaultView' | 'geminiDefaultView'> | null | undefined, agent: AiTabType): ClaudeView {
+export function defaultAgentView(config: Pick<AppConfig, 'claudeDefaultView' | 'codexDefaultView' | 'piDefaultView' | 'geminiDefaultView' | 'vibeDefaultView'> | null | undefined, agent: AiTabType): ClaudeView {
   if (!config) return 'chat'
-  return agent === 'claude' ? config.claudeDefaultView : agent === 'codex' ? config.codexDefaultView : agent === 'gemini' ? config.geminiDefaultView : config.piDefaultView
+  return agent === 'claude' ? config.claudeDefaultView : agent === 'codex' ? config.codexDefaultView : agent === 'gemini' ? config.geminiDefaultView : agent === 'vibe' ? config.vibeDefaultView : config.piDefaultView
 }

@@ -321,7 +321,7 @@ const api = {
   // Chat tabs (Claude through the Agent SDK, Codex, Pi). Main owns the process; windows attach to it.
   chatAttach: (
     tabId: string,
-    config: { agent?: 'claude' | 'codex' | 'pi' | 'gemini'; cwd: string; sessionId: string; projectId?: string; sshConfig?: SshConfig; extraArgs?: string[] }
+    config: { agent?: 'claude' | 'codex' | 'pi' | 'gemini' | 'vibe'; cwd: string; sessionId: string; projectId?: string; sshConfig?: SshConfig; extraArgs?: string[] }
   ): Promise<ChatSnapshot> => ipcRenderer.invoke('chat-attach', tabId, config),
   chatRevealSecret: (tabId: string, name: string): Promise<string | null> =>
     ipcRenderer.invoke('chat-reveal-secret', tabId, name),
@@ -902,6 +902,13 @@ const api = {
     const handler = (_event: Electron.IpcRendererEvent, models: ChatModelOption[]) => callback(models)
     ipcRenderer.on('gemini-models-changed', handler)
     return () => ipcRenderer.removeListener('gemini-models-changed', handler)
+  },
+  /** The models Mistral Vibe last offered on this machine (empty until a Vibe chat has run once). */
+  vibeModelsGet: (): Promise<ChatModelOption[]> => ipcRenderer.invoke('vibe-models-get'),
+  onVibeModelsChanged: (callback: (models: ChatModelOption[]) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, models: ChatModelOption[]) => callback(models)
+    ipcRenderer.on('vibe-models-changed', handler)
+    return () => ipcRenderer.removeListener('vibe-models-changed', handler)
   },
   /** The models Codex offers on this machine (its models cache, else what a Codex chat last listed). */
   codexModelsGet: (): Promise<ChatModelOption[]> => ipcRenderer.invoke('codex-models-get'),

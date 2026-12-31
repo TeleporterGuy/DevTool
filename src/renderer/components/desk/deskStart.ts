@@ -59,7 +59,7 @@ export function defaultReview(config: AppConfigAgents | null | undefined, projec
   return review.reviewers.length > 0 ? review : projectReview(undefined, author, enabledAgents(config))
 }
 
-type AppConfigAgents = Partial<Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini'>>
+type AppConfigAgents = Partial<Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini' | 'enableVibe'>>
 
 /** The chip's choice with its reviewers named, as a task is filed with it. */
 export function withReview(autopilot: DeskAutopilot, config: AppConfigAgents | null | undefined, project: Project | undefined, agent: PromptBoxAgent | null): DeskAutopilot {

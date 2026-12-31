@@ -110,7 +110,8 @@ const MOVES: Record<AiTabType, { frames: Keyframe[]; duration: number }> = {
   claude: { duration: 900, frames: [{ transform: 'rotate(0)' }, { transform: 'rotate(-20deg)', offset: 0.2 }, { transform: 'rotate(360deg)' }] },
   codex: { duration: 520, frames: [{ transform: 'none' }, { transform: 'scaleY(.12)', offset: 0.18 }, { transform: 'none', offset: 0.36 }, { transform: 'scaleY(.12)', offset: 0.54 }, { transform: 'none' }] },
   pi: { duration: 700, frames: [{ transform: 'translateY(0) rotate(0)' }, { transform: 'translateY(-5px) rotate(90deg)', offset: 0.25 }, { transform: 'translateY(0) rotate(180deg)', offset: 0.5 }, { transform: 'translateY(-3px) rotate(270deg)', offset: 0.75 }, { transform: 'translateY(0) rotate(360deg)' }] },
-  gemini: { duration: 560, frames: [{ transform: 'none' }, { transform: 'translateY(2px) scale(1.2, .7)', offset: 0.25 }, { transform: 'translateY(-6px) scale(.9, 1.15)', offset: 0.55 }, { transform: 'none' }] }
+  gemini: { duration: 560, frames: [{ transform: 'none' }, { transform: 'translateY(2px) scale(1.2, .7)', offset: 0.25 }, { transform: 'translateY(-6px) scale(.9, 1.15)', offset: 0.55 }, { transform: 'none' }] },
+  vibe: { duration: 620, frames: [{ transform: 'none' }, { transform: 'translateX(-3px) skewX(10deg)', offset: 0.25 }, { transform: 'translateX(3px) skewX(-10deg)', offset: 0.6 }, { transform: 'none' }] }
 }
 
 /** Moves the logo of one row whose agent is at work, a different one each `turn`. */

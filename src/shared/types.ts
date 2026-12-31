@@ -3,9 +3,9 @@ import type { OutputStyle } from './output-style'
 import type { Reviewer, ReviewSettings } from './review'
 import type { TaskPrAlert } from './stream-pr'
 
-export type TabType = 'terminal' | 'browser' | 'claude' | 'claude-chat' | 'codex' | 'codex-chat' | 'pi' | 'pi-chat' | 'gemini' | 'gemini-chat' | 'diff' | 'editor' | 'notebook' | 'note'
+export type TabType = 'terminal' | 'browser' | 'claude' | 'claude-chat' | 'codex' | 'codex-chat' | 'pi' | 'pi-chat' | 'gemini' | 'gemini-chat' | 'vibe' | 'vibe-chat' | 'diff' | 'editor' | 'notebook' | 'note'
 
-export const AI_TAB_TYPES = ['claude', 'codex', 'pi', 'gemini'] as const
+export const AI_TAB_TYPES = ['claude', 'codex', 'pi', 'gemini', 'vibe'] as const
 export type AiTabType = typeof AI_TAB_TYPES[number]
 
 export const AI_TAB_META: Record<AiTabType, { label: string; command: string }> = {
@@ -13,15 +13,18 @@ export const AI_TAB_META: Record<AiTabType, { label: string; command: string }> 
   codex: { label: 'Codex', command: 'codex' },
   pi: { label: 'Pi', command: 'pi' },
   // Keep the persisted tab and protocol ID for existing tasks.
-  gemini: { label: 'Antigravity', command: 'agy' }
+  gemini: { label: 'Antigravity', command: 'agy' },
+  // Mistral's CLI. Its chat runs the `vibe-acp` installed beside it (`vibeAcpCommand`).
+  vibe: { label: 'Vibe', command: 'vibe' }
 }
 
 /**
  * DevTool's chat view, one tab type per agent: the same CLI, login and session
  * files as the agent's terminal tab, driven from main instead of a PTY (Claude
- * through the Agent SDK, Codex through `codex app-server`, Pi through `pi --mode rpc`, Antigravity through `agy acp`).
+ * through the Agent SDK, Codex through `codex app-server`, Pi through `pi --mode rpc`, Antigravity through `agy acp`,
+ * Mistral Vibe through `vibe-acp`).
  */
-export const CHAT_TAB_TYPES = ['claude-chat', 'codex-chat', 'pi-chat', 'gemini-chat'] as const
+export const CHAT_TAB_TYPES = ['claude-chat', 'codex-chat', 'pi-chat', 'gemini-chat', 'vibe-chat'] as const
 export type ChatTabType = typeof CHAT_TAB_TYPES[number]
 
 export function isChatTabType(type: TabType | string): type is ChatTabType {
@@ -30,7 +33,7 @@ export function isChatTabType(type: TabType | string): type is ChatTabType {
 
 /** The agent a chat tab runs. */
 export function chatTabAgent(type: ChatTabType): AiTabType {
-  return type === 'claude-chat' ? 'claude' : type === 'codex-chat' ? 'codex' : type === 'pi-chat' ? 'pi' : 'gemini'
+  return type === 'claude-chat' ? 'claude' : type === 'codex-chat' ? 'codex' : type === 'pi-chat' ? 'pi' : type === 'vibe-chat' ? 'vibe' : 'gemini'
 }
 
 /** The chat tab type for an agent. */
@@ -55,7 +58,7 @@ export function agentOfTab(type: TabType): AiTabType | null {
 export const CLAUDE_CHAT_LABEL = 'Claude'
 
 /** A chat tab's title: the agent's short name. */
-export const CHAT_TAB_LABEL: Record<ChatTabType, string> = { 'claude-chat': CLAUDE_CHAT_LABEL, 'codex-chat': 'Codex', 'pi-chat': 'Pi', 'gemini-chat': 'Antigravity' }
+export const CHAT_TAB_LABEL: Record<ChatTabType, string> = { 'claude-chat': CLAUDE_CHAT_LABEL, 'codex-chat': 'Codex', 'pi-chat': 'Pi', 'gemini-chat': 'Antigravity', 'vibe-chat': 'Vibe' }
 
 /** Which way a new agent tab opens: the terminal UI, or DevTool's chat. */
 export type ClaudeView = 'terminal' | 'chat'
@@ -64,7 +67,7 @@ export type ClaudeView = 'terminal' | 'chat'
 export const NEW_TASK_NAME = 'New Task'
 
 /** The agents an empty task's prompt box can start, each as a chat or a terminal. */
-export const PROMPT_BOX_AGENTS = ['claude-chat', 'claude', 'codex-chat', 'codex', 'pi-chat', 'pi', 'gemini-chat', 'gemini'] as const
+export const PROMPT_BOX_AGENTS = ['claude-chat', 'claude', 'codex-chat', 'codex', 'pi-chat', 'pi', 'gemini-chat', 'gemini', 'vibe-chat', 'vibe'] as const
 export type PromptBoxAgent = typeof PROMPT_BOX_AGENTS[number]
 
 /**
@@ -816,7 +819,7 @@ export interface WorkspaceDeleteResult {
   reason?: string
 }
 
-const RENAMABLE_TAB_TYPES: readonly TabType[] = ['terminal', 'browser', 'claude', 'claude-chat', 'codex', 'codex-chat', 'pi', 'pi-chat']
+const RENAMABLE_TAB_TYPES: readonly TabType[] = ['terminal', 'browser', 'claude', 'claude-chat', 'codex', 'codex-chat', 'pi', 'pi-chat', 'vibe', 'vibe-chat']
 
 export function isRenamableTab(tab: Tab): boolean {
   return RENAMABLE_TAB_TYPES.includes(tab.type)
@@ -1158,11 +1161,13 @@ export interface AppConfig {
   enableCodex: boolean
   enablePi: boolean
   enableGemini: boolean
-  /** Absolute path or command name. Empty uses the default (`claude` / `codex` / `pi` / `gemini`). */
+  enableVibe: boolean
+  /** Absolute path or command name. Empty uses the default (`claude` / `codex` / `pi` / `gemini` / `vibe`). */
   claudeCommand: string
   codexCommand: string
   piCommand: string
   geminiCommand: string
+  vibeCommand: string
   lazyLoadClaude: boolean
   /** Hold off system sleep while any agent tab is working (the display may still sleep). */
   keepAwakeWhileWorking: boolean
@@ -1175,10 +1180,11 @@ export interface AppConfig {
   autoCheckUpdates: boolean
   /** New Claude tabs (task auto-open, the tab bar's ✦) open as a terminal or a chat. */
   claudeDefaultView: ClaudeView
-  /** The same for new Codex, Pi and Antigravity tabs. */
+  /** The same for new Codex, Pi, Antigravity and Vibe tabs. */
   codexDefaultView: ClaudeView
   piDefaultView: ClaudeView
   geminiDefaultView: ClaudeView
+  vibeDefaultView: ClaudeView
   lastProjectId: string | null
   lastTaskId: string | null
   /** The inbox column's rows by status (Needs you, Answered…), or under a heading per project. */
@@ -1213,6 +1219,8 @@ export interface AppConfig {
   promptBoxMode: string
   /** The Antigravity mode (GEMINI_CHAT_MODES) the prompt boxes last started Antigravity in; '' is its own default. */
   promptBoxGeminiMode: string
+  /** The Vibe approval policy (VIBE_CHAT_MODES) the prompt boxes last started Vibe in; '' is what its own settings pick. */
+  promptBoxVibeMode: string
   /** The Codex mode (CODEX_CHAT_MODES) the prompt boxes last started Codex in; '' is its own default (Ask with reviewer). */
   promptBoxCodexMode: string
   /** The Codex model, effort and Fast the prompt boxes last started Codex on; '' and false are Codex's own defaults. */
@@ -1520,10 +1528,12 @@ export const DEFAULT_CONFIG: AppConfig = {
   enableCodex: false,
   enablePi: false,
   enableGemini: false,
+  enableVibe: false,
   claudeCommand: '',
   codexCommand: '',
   piCommand: '',
   geminiCommand: '',
+  vibeCommand: '',
   lazyLoadClaude: true,
   keepAwakeWhileWorking: true,
   doneRetentionDays: 30,
@@ -1532,6 +1542,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   codexDefaultView: 'chat',
   piDefaultView: 'chat',
   geminiDefaultView: 'chat',
+  vibeDefaultView: 'chat',
   lastProjectId: null,
   lastTaskId: null,
   inboxLayout: 'flat',
@@ -1544,6 +1555,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   promptBoxAgent: 'claude-chat',
   promptBoxMode: '',
   promptBoxGeminiMode: '',
+  promptBoxVibeMode: '',
   promptBoxCodexMode: '',
   promptBoxCodexModel: '',
   promptBoxCodexEffort: '',

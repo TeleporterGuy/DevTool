@@ -190,7 +190,7 @@ export const archivedStreamEntry = v.object({
 }, 'passthrough')
 
 export const chatTabConfig = v.object({
-  agent: v.optional(v.literal('claude', 'codex', 'pi', 'gemini')),
+  agent: v.optional(v.literal('claude', 'codex', 'pi', 'gemini', 'vibe')),
   cwd: v.string(),
   sessionId: v.string({ nonEmpty: true }),
   projectId: optSafeId,

@@ -4,7 +4,7 @@ import type { ChatModelOption } from '../shared/claude-chat'
 /**
  * The models an agent last offered on this machine, as main keeps them:
  * Claude Code's (`claude-models-get` and the `claude-models-changed` push) and
- * Gemini's (`gemini-models-get`, `gemini-models-changed`). Empty until a chat of
+ * Gemini's (`gemini-models-get`, `gemini-models-changed`) and Vibe's, likewise. Empty until a chat of
  * that agent has started once.
  */
 
@@ -46,6 +46,7 @@ function modelStore(
 
 const claude = modelStore((api) => api.claudeModelsGet, (api) => api.onClaudeModelsChanged)
 const gemini = modelStore((api) => api.geminiModelsGet, (api) => api.onGeminiModelsChanged)
+const vibe = modelStore((api) => api.vibeModelsGet, (api) => api.onVibeModelsChanged)
 const codex = modelStore((api) => api.codexModelsGet, (api) => api.onCodexModelsChanged)
 
 export function useClaudeModels(): ChatModelOption[] {
@@ -54,6 +55,10 @@ export function useClaudeModels(): ChatModelOption[] {
 
 export function useGeminiModels(): ChatModelOption[] {
   return useSyncExternalStore(gemini.subscribe, gemini.getModels)
+}
+
+export function useVibeModels(): ChatModelOption[] {
+  return useSyncExternalStore(vibe.subscribe, vibe.getModels)
 }
 
 /** Codex's models, from its models cache: there before any Codex chat has run. */

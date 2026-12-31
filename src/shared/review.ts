@@ -44,18 +44,19 @@ export function normalizeReview(raw: { reviewers?: unknown; rounds?: unknown } |
 }
 
 /** The agents turned on in Settings: the ones that can be asked to review. */
-export function enabledAgents(config: Partial<Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini'>> | null | undefined): AiTabType[] {
+export function enabledAgents(config: Partial<Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini' | 'enableVibe'>> | null | undefined): AiTabType[] {
   const on: Record<AiTabType, boolean> = {
     claude: !!config?.enableClaude,
     codex: !!config?.enableCodex,
     pi: !!config?.enablePi,
-    gemini: !!config?.enableGemini
+    gemini: !!config?.enableGemini,
+    vibe: !!config?.enableVibe
   }
   return AI_TAB_TYPES.filter(agent => on[agent])
 }
 
-/** Which agent reviews when nobody chose: Codex, Claude, Antigravity, Pi, the first one there that didn't write the code; else the author, in a fresh session. */
-const PREFERENCE: readonly AiTabType[] = ['codex', 'claude', 'gemini', 'pi']
+/** Which agent reviews when nobody chose: Codex, Claude, Antigravity, Vibe, Pi, the first one there that didn't write the code; else the author, in a fresh session. */
+const PREFERENCE: readonly AiTabType[] = ['codex', 'claude', 'gemini', 'vibe', 'pi']
 
 export function automaticReview(author: AiTabType, available: readonly AiTabType[]): ReviewSettings {
   const order = PREFERENCE.filter(agent => available.includes(agent))

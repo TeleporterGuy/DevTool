@@ -65,7 +65,8 @@ export interface ChatManagerDeps {
   /** The local `claude` to run (Settings override, else PATH). */
   resolveLocalClaude: () => string
   /** The local `codex` / `pi` to run (Settings override, else PATH). */
-  resolveLocalAgent: (agent: 'codex' | 'pi' | 'gemini') => string
+  /** Vibe's is `vibe-acp`. */
+  resolveLocalAgent: (agent: 'codex' | 'pi' | 'gemini' | 'vibe') => string
   /** Windows: how to start a `.cmd` shim (through cmd.exe). */
   wrapSpawn?: (file: string, args: string[]) => { file: string; args: string[] }
   /** Env for a local `claude`: the login shell's, as terminal tabs get. */
@@ -1003,8 +1004,8 @@ export class ClaudeChatManager {
     }
   }
 
-  /** A Codex, Pi or Gemini chat: local, or on the DevTool server this host is. SSH projects use the terminal tab. */
-  private async startAgentSession(runtime: ChatRuntime, agent: 'codex' | 'pi' | 'gemini'): Promise<void> {
+  /** A Codex, Pi, Gemini or Vibe chat: local, or on the DevTool server this host is. SSH projects use the terminal tab. */
+  private async startAgentSession(runtime: ChatRuntime, agent: 'codex' | 'pi' | 'gemini' | 'vibe'): Promise<void> {
     const { tabId, config } = runtime
     const label = CHAT_AGENT_FEATURES[agent].label
     if (config.sshConfig && config.projectId) {
@@ -1021,8 +1022,8 @@ export class ClaudeChatManager {
       sessionId: config.sessionId,
       executable: this.deps.resolveLocalAgent(agent),
       env: { ...this.deps.localEnv(), ...taskEnv, [TAB_OWNER_ENV]: tabId },
-      // Gemini takes DevTool's MCP server and note over ACP, not as flags.
-      extraArgs: agent === 'gemini' ? config.extraArgs : agentExtraArgs(agent, mcp, context, config.extraArgs),
+      // Gemini and Vibe take DevTool's MCP server and note over ACP, not as flags.
+      extraArgs: agent === 'gemini' || agent === 'vibe' ? config.extraArgs : agentExtraArgs(agent, mcp, context, config.extraArgs),
       mcpServer: mcp ? { name: MCP_SERVER_NAME, url: mcp.url, headers: mcp.headers } : null,
       instructions: context,
       model: runtime.model,
@@ -1055,7 +1056,7 @@ export class ClaudeChatManager {
       },
       log: this.deps.log
     }
-    session = agent === 'codex' ? new CodexChatSession(options) : agent === 'gemini' ? new AcpChatSession(options) : new PiChatSession(options)
+    session = agent === 'codex' ? new CodexChatSession(options) : agent === 'gemini' || agent === 'vibe' ? new AcpChatSession({ ...options, agent }) : new PiChatSession(options)
     runtime.session = session
     this.deps.log(`chatStart tab=${tabId} agent=${agent} exe=${options.executable}`)
     this.deps.onProcessChange(tabId, true)

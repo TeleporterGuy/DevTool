@@ -35,6 +35,23 @@ describe('PromptCard collapse', () => {
     expect(screen.getByText('Which database? (+1 more)')).toBeTruthy()
   })
 
+  it('names the agent that asks', () => {
+    render(<PromptCard prompt={question} agent="vibe" onRespond={vi.fn()} />)
+    expect(screen.getByRole('button', { name: /Vibe has a question/ })).toBeTruthy()
+  })
+
+  it('offers Vibe\'s own "always", and none where it has none', () => {
+    const permission: ChatPrompt = { id: 'p2', kind: 'permission', toolName: 'Bash', input: { command: 'ls' }, always: 'Allow for remainder of this session (ls)' }
+    const onRespond = vi.fn()
+    const { unmount } = render(<PromptCard prompt={permission} agent="vibe" onRespond={onRespond} />)
+    expect(screen.getByText(/remainder of this session/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Always allow' }))
+    expect(onRespond).toHaveBeenCalledWith({ behavior: 'allow', always: true })
+    unmount()
+    render(<PromptCard prompt={{ ...permission, always: undefined }} agent="vibe" onRespond={vi.fn()} />)
+    expect(screen.queryByRole('button', { name: 'Always allow' })).toBeNull()
+  })
+
   it('keeps picked answers across a collapse', () => {
     const onRespond = vi.fn()
     render(<PromptCard prompt={question} onRespond={onRespond} />)

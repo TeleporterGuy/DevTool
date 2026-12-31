@@ -53,7 +53,7 @@ import type { ActivityUpdate } from '../../shared/agent-activity'
 import { reapTabProcesses } from '../tab-processes'
 import { tearDownTabs, tearDownTaskTabs, type TaskTeardownTargets } from '../task-teardown'
 import { PaletteFrecencyStorage } from '../palette-frecency-storage'
-import { agentCommandOverride, conptySpawnArgv, resolveAgentCommand } from '../resolve-agent-command'
+import { agentCommandOverride, conptySpawnArgv, resolveAgentCommand, vibeAcpCommand } from '../resolve-agent-command'
 import { findGitBashExe, getShellEnv, resolveShellEnv, setPortableNodeDir } from '../shell-env'
 import { PI_EXTENSION_RESOURCE } from '../pi-extension-injector'
 import type { IpcRegistrar } from '../ipc/registrar'
@@ -176,7 +176,7 @@ import { StreamPrs, syncPrAlerts } from '../stream-prs'
 import { TokenUsageIndex } from '../token-usage-index'
 import { readCodexModelOptions, readCodexModels, type AgentModel } from '../agent-models'
 import { codexEffortFor, codexStartTier } from '../../shared/codex-options'
-import { CHAT_PERMISSION_MODES, CODEX_CHAT_MODES, GEMINI_CHAT_MODES, type ChatModelOption } from '../../shared/claude-chat'
+import { CHAT_PERMISSION_MODES, CODEX_CHAT_MODES, GEMINI_CHAT_MODES, VIBE_CHAT_MODES, type ChatModelOption } from '../../shared/claude-chat'
 import type { TokenUsageReport } from '../../shared/token-usage'
 import { closeTask, findClosableTab, landTask, removeTabFromData } from '../mobile/close-task'
 import { setPinInData } from '../mobile/pin'
@@ -497,6 +497,7 @@ export class HostServices {
   /** Rereads that list at startup and when the installed `claude` changes. */
   private readonly claudeModelsRefresher: ClaudeModelsRefresher
   private readonly geminiModels: ClaudeModels
+  private readonly vibeModels: ClaudeModels
   /** What a Codex chat last listed, for when its models cache can't be read. */
   private readonly codexModels: ClaudeModels
 
@@ -560,6 +561,7 @@ export class HostServices {
       report: (models) => this.claudeModels.set(models)
     })
     this.geminiModels = new ClaudeModels(path.join(configDir, 'gemini-models.json'), 'gemini')
+    this.vibeModels = new ClaudeModels(path.join(configDir, 'vibe-models.json'), 'vibe')
     this.codexModels = new ClaudeModels(path.join(configDir, 'codex-models.json'), 'codex')
     const identity = new IdentityStore(path.join(configDir, 'mobile'), env.secrets, (message) => this.logDebug(message))
     this.identity = identity
@@ -980,6 +982,8 @@ export class HostServices {
     this.claudeModels.subscribe(() => this.clients.broadcast('claude-models-changed', this.claudeModels.list()))
     this.chatManager.watch((tabId, event, state) => this.geminiModels.observe(tabId, event, state))
     this.geminiModels.subscribe(() => this.clients.broadcast('gemini-models-changed', this.geminiModels.list()))
+    this.chatManager.watch((tabId, event, state) => this.vibeModels.observe(tabId, event, state))
+    this.vibeModels.subscribe(() => this.clients.broadcast('vibe-models-changed', this.vibeModels.list()))
     this.chatManager.watch((tabId, event, state) => this.codexModels.observe(tabId, event, state))
     this.codexModels.subscribe(() => this.clients.broadcast('codex-models-changed', this.codexModelOptions()))
     this.planLimits.subscribe(() => {
@@ -1255,7 +1259,7 @@ export class HostServices {
       },
       planLimits: { peek: () => this.planLimits.accounts(), subscribe: (listener) => this.planLimits.subscribe(listener) },
       agents: { peek: () => this.mobileAgents(), subscribe: (listener) => {
-        const stops = [this.onConfigChanged(() => listener()), ...[this.claudeModels, this.geminiModels, this.codexModels].map(models => models.subscribe(listener))]
+        const stops = [this.onConfigChanged(() => listener()), ...[this.claudeModels, this.geminiModels, this.vibeModels, this.codexModels].map(models => models.subscribe(listener))]
         return () => { for (const stop of stops) stop() }
       } },
       newProject: async ({ name }) => {
@@ -1782,7 +1786,7 @@ export class HostServices {
     const tab = task ? taskTabs(task).find(t => t.id === tabId) : undefined
     if (!project || !task || !tab) throw new Error('The task is gone')
     // The permission mode the New task composer last used for this agent, as a window's first prompt carries it.
-    const mode = permissionMode ?? (tab.type === 'claude-chat' ? this.config.promptBoxMode : tab.type === 'gemini-chat' ? this.config.promptBoxGeminiMode : tab.type === 'codex-chat' ? this.config.promptBoxCodexMode : undefined)
+    const mode = permissionMode ?? (tab.type === 'claude-chat' ? this.config.promptBoxMode : tab.type === 'gemini-chat' ? this.config.promptBoxGeminiMode : tab.type === 'codex-chat' ? this.config.promptBoxCodexMode : tab.type === 'vibe-chat' ? this.config.promptBoxVibeMode : undefined)
     // Pi has no permission modes.
     const setMode = mode && tab.type !== 'pi-chat'
     // Codex also starts on the model, effort and Fast the prompt boxes last picked.
@@ -1808,6 +1812,7 @@ export class HostServices {
       case 'codex': return this.config.enableCodex
       case 'pi': return this.config.enablePi
       case 'gemini': return this.config.enableGemini
+      case 'vibe': return this.config.enableVibe
     }
   }
 
@@ -1817,7 +1822,7 @@ export class HostServices {
    * switches, so it offers the ones whose CLI it finds.
    */
   private mobileAgents(): InboxAgent[] {
-    const all: TaskNewAgent[] = ['claude', 'codex', 'gemini', 'pi']
+    const all: TaskNewAgent[] = ['claude', 'codex', 'gemini', 'vibe', 'pi']
     const on = (agent: TaskNewAgent): boolean => {
       if (this.isServer) return agent === 'claude' || !!findAgentCli(agentCommandFor(agent, this.config), getShellEnv())
       return this.agentEnabled(agent)
@@ -1825,7 +1830,7 @@ export class HostServices {
     const last = this.config.promptBoxAgent.replace(/-chat$/, '') as TaskNewAgent
     const ordered = all.includes(last) ? [last, ...all.filter(a => a !== last)] : all
     const modes = (agent: TaskNewAgent): InboxAgent['modes'] => {
-      const list = agent === 'claude' ? CHAT_PERMISSION_MODES : agent === 'codex' ? CODEX_CHAT_MODES : agent === 'gemini' ? GEMINI_CHAT_MODES : []
+      const list = agent === 'claude' ? CHAT_PERMISSION_MODES : agent === 'codex' ? CODEX_CHAT_MODES : agent === 'gemini' ? GEMINI_CHAT_MODES : agent === 'vibe' ? VIBE_CHAT_MODES : []
       return list.map(({ value, label }) => ({ value, label }))
     }
     const agents = ordered.filter(on).map((agent): InboxAgent => {
@@ -1842,7 +1847,7 @@ export class HostServices {
   private agentModels(agent: AiTabType): ChatModelOption[] {
     if (agent === 'claude') return this.claudeModels.list()
     if (agent === 'codex') return this.codexModelOptions()
-    return agent === 'gemini' ? this.geminiModels.list() : []
+    return agent === 'gemini' ? this.geminiModels.list() : agent === 'vibe' ? this.vibeModels.list() : []
   }
 
   /** The Codex picks a task started without a window takes: the remembered ones, a named model winning over the remembered one. */
@@ -2067,11 +2072,11 @@ export class HostServices {
     return readCodexModelOptions() ?? this.codexModels.list()
   }
 
-  /** The models start_task checks a named one against: Codex's cache, the list Antigravity last offered; null where DevTool can't tell. */
+  /** The models start_task checks a named one against: Codex's cache, the list Antigravity or Vibe last offered; null where DevTool can't tell. */
   private modelsFor(agent: AiTabType): AgentModel[] | null {
     if (agent === 'codex') return readCodexModels()
-    if (agent === 'gemini') {
-      const models = this.geminiModels.list().map(m => ({ id: m.value }))
+    if (agent === 'gemini' || agent === 'vibe') {
+      const models = this.agentModels(agent).map(m => ({ id: m.value }))
       return models.length > 0 ? models : null
     }
     return null
@@ -2241,7 +2246,7 @@ export class HostServices {
     const callerType = data.projects.flatMap(p => p.streams).flatMap(st => st.tasks).flatMap(t => taskTabs(t)).find(t => t.id === input.callerTabId)?.type
     const permissions = delegatedPermissions(callerType, this.callerPermissionMode(input.callerTabId), input.agent)
     if (!permissions) {
-      return { ok: false, error: 'Pi asks no permissions, so only an agent that runs with none either (Claude bypassing permissions, Codex full access, Antigravity YOLO) can start a Pi task.' }
+      return { ok: false, error: 'Pi asks no permissions, so only an agent that runs with none either (Claude bypassing permissions, Codex full access, Antigravity YOLO, Vibe auto-approve) can start a Pi task.' }
     }
     const { mode, allowsAutopilot } = permissions
     const parent = project.streams.find(s => s.id === input.streamId)?.tasks.find(t => t.id === input.from.taskId)
@@ -2734,6 +2739,7 @@ export class HostServices {
     if (!this.isServer && agent === 'codex' && !this.config.enableCodex) return 'Codex is turned off in DevTool\'s Settings.'
     if (!this.isServer && agent === 'pi' && !this.config.enablePi) return 'Pi is turned off in DevTool\'s Settings.'
     if (!this.isServer && agent === 'gemini' && !this.config.enableGemini) return 'Antigravity is turned off in DevTool\'s Settings.'
+    if (!this.isServer && agent === 'vibe' && !this.config.enableVibe) return 'Vibe is turned off in DevTool\'s Settings.'
     return featureUnavailableReason(project, 'chat')
   }
 
@@ -3225,7 +3231,10 @@ export class HostServices {
       mcpEndpoint: (tabId) => this.mcpEndpoint(tabId),
       redact: (event, match) => redactDeep(event, this.secretRequests.redactionList(), match),
       resolveLocalClaude: () => resolveAgentCommand(agentCommandOverride('claude', this.config).trim() || 'claude'),
-      resolveLocalAgent: (agent) => resolveAgentCommand(agentCommandFor(agent, this.config)),
+      resolveLocalAgent: (agent) => {
+        const command = agentCommandFor(agent, this.config)
+        return resolveAgentCommand(agent === 'vibe' ? vibeAcpCommand(command) : command)
+      },
       wrapSpawn: (file, args) => conptySpawnArgv(file, args, { env: getShellEnv() }),
       localEnv: () => getShellEnv(),
       // A chat spawns a fresh remote process per session, so check the master
@@ -3488,7 +3497,7 @@ export class HostServices {
       accounts: () => this.isServer ? this.planLimits.own('claude') : this.planLimits.accounts(),
       ...(this.isServer ? { codexAccounts: () => this.planLimits.own('codex') } : {})
     })
-    registerClaudeModelsHandlers(ipc, { list: () => this.claudeModels.list(), geminiList: () => this.geminiModels.list(), codexList: () => this.codexModelOptions() })
+    registerClaudeModelsHandlers(ipc, { list: () => this.claudeModels.list(), geminiList: () => this.geminiModels.list(), vibeList: () => this.vibeModels.list(), codexList: () => this.codexModelOptions() })
     // A server answers its own machine (its desktop merges it); a desktop every host it knows.
     registerTaskUsageHandlers(ipc, { snapshot: () => this.isServer ? this.taskUsage.own() : this.taskUsage.snapshot() })
     ipc.handle('loop-shot-read', [v.string({ max: 80 }), v.string({ max: 120 })], (_ctx, taskId, file) => this.loopEvidence.read(taskId, file))

@@ -387,6 +387,12 @@ describe('agent wiring', () => {
     ['gemini-chat', 'plan', 'plan', 'read-only', 'plan'],
     ['gemini-chat', 'auto', 'auto', 'auto', 'auto'],
     ['gemini-chat', 'yolo', 'bypassPermissions', 'full-access', 'yolo'],
+    ['vibe-chat', 'ask', 'default', 'read-only', 'default'],
+    ['vibe-chat', 'accept-edits', 'acceptEdits', 'ask', 'autoEdit'],
+    ['vibe-chat', 'smart-approve', 'auto', 'auto', 'auto'],
+    ['vibe-chat', 'auto-approve', 'bypassPermissions', 'full-access', 'yolo'],
+    ['vibe-chat', null, 'default', 'read-only', 'default'],
+    ['vibe', null, 'default', 'read-only', 'default'],
     ['codex', null, 'default', 'read-only', 'default'],
     ['codex-chat', 'yolo', 'default', 'read-only', 'default'],
     ['claude-chat', 'unknown', 'default', 'read-only', 'default']
@@ -396,6 +402,9 @@ describe('agent wiring', () => {
     expect(delegatedPermissions(type, mode, 'claude')).toEqual({ mode: claude, allowsAutopilot })
     expect(delegatedPermissions(type, mode, 'codex')).toEqual({ mode: codex, allowsAutopilot })
     expect(delegatedPermissions(type, mode, 'gemini')).toEqual({ mode: gemini, allowsAutopilot })
+    // Vibe's own names, one for one with Antigravity's; it has no plan mode, so it asks.
+    const vibe = { default: 'ask', autoEdit: 'accept-edits', plan: 'ask', auto: 'smart-approve', yolo: 'auto-approve' }[gemini]
+    expect(delegatedPermissions(type, mode, 'vibe')).toEqual({ mode: vibe, allowsAutopilot })
     expect(delegatedPermissions(type, mode, 'pi')).toEqual(unrestricted ? { mode: undefined, allowsAutopilot } : null)
   })
 
@@ -410,6 +419,9 @@ describe('agent wiring', () => {
     expect(agentModeFor('gemini', 'auto')).toBe('auto')
     expect(agentModeFor('gemini', 'acceptEdits')).toBe('autoEdit')
     expect(agentModeFor('gemini', 'plan')).toBe('default')
+    expect(agentModeFor('vibe', 'auto')).toBe('smart-approve')
+    expect(agentModeFor('vibe', 'acceptEdits')).toBe('accept-edits')
+    expect(agentModeFor('vibe', 'plan')).toBe('ask')
     expect(agentModeFor('pi', 'auto')).toBeUndefined()
     expect(delegatedMode('bypassPermissions')).toBe('auto')
     expect(delegatedMode('acceptEdits')).toBe('acceptEdits')

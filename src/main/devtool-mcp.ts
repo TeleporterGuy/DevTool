@@ -218,11 +218,12 @@ export function delegatedMode(callerMode: string | null): string {
 // Each row gives the equivalent child mode for each agent with a permission picker.
 // Codex Ask already permits workspace edits. Only Codex can send extra requests
 // to its reviewer, so other agents ask the user beyond their edit permissions.
-const ask = { claude: 'default', codex: 'read-only', gemini: 'default' }
-const edit = { claude: 'acceptEdits', codex: 'ask', gemini: 'autoEdit' }
-const plan = { claude: 'plan', codex: 'read-only', gemini: 'plan' }
-const auto = { claude: 'auto', codex: 'auto', gemini: 'auto' }
-const unrestricted = { claude: 'bypassPermissions', codex: 'full-access', gemini: 'yolo' }
+const ask = { claude: 'default', codex: 'read-only', gemini: 'default', vibe: 'ask' }
+const edit = { claude: 'acceptEdits', codex: 'ask', gemini: 'autoEdit', vibe: 'accept-edits' }
+// Vibe has no plan mode: it asks before any edit.
+const plan = { claude: 'plan', codex: 'read-only', gemini: 'plan', vibe: 'ask' }
+const auto = { claude: 'auto', codex: 'auto', gemini: 'auto', vibe: 'smart-approve' }
+const unrestricted = { claude: 'bypassPermissions', codex: 'full-access', gemini: 'yolo', vibe: 'auto-approve' }
 
 function callerPermissions(tabType: string | undefined, mode: string | null) {
   switch (tabType) {
@@ -245,6 +246,11 @@ function callerPermissions(tabType: string | undefined, mode: string | null) {
       if (mode === 'plan') return plan
       if (mode === 'autoEdit') return edit
       break
+    case 'vibe-chat':
+      if (mode === 'auto-approve') return unrestricted
+      if (mode === 'smart-approve') return auto
+      if (mode === 'accept-edits') return edit
+      break
   }
   // Includes terminal tabs, where DevTool cannot see the caller's mode.
   return ask
@@ -265,6 +271,7 @@ export function agentModeFor(agent: AiTabType, claudeMode: string): string | und
   if (agent === 'claude') return claudeMode
   if (agent === 'codex') return claudeMode === 'auto' ? 'auto' : claudeMode === 'acceptEdits' ? 'ask' : 'read-only'
   if (agent === 'gemini') return claudeMode === 'auto' ? 'auto' : claudeMode === 'acceptEdits' ? 'autoEdit' : 'default'
+  if (agent === 'vibe') return claudeMode === 'auto' ? 'smart-approve' : claudeMode === 'acceptEdits' ? 'accept-edits' : 'ask'
   return undefined
 }
 
@@ -561,11 +568,11 @@ export const TOOLS: ToolDef[] = [
     name: 'start_task',
     title: 'Start a DevTool task',
     description:
-      'Start a new DevTool task in your project: a fresh agent (Claude by default, or Codex or Pi) working on `prompt` by itself, in the user\'s DevTool, alongside you. Use it to hand off a self-contained piece of work (a feature, a fix, an investigation) instead of doing it yourself, or to work on several things in parallel. ' +
+      'Start a new DevTool task in your project: a fresh agent (Claude by default, or Codex, Pi, Antigravity or Vibe) working on `prompt` by itself, in the user\'s DevTool, alongside you. Use it to hand off a self-contained piece of work (a feature, a fix, an investigation) instead of doing it yourself, or to work on several things in parallel. ' +
       'The new agent sees nothing of this conversation: write the prompt as a complete brief (goal, where to look, what done means). ' +
       'It inherits your permission mode, mapped to the closest equivalent for a different agent. Same-stream subtasks branch from your last commit when you have a task worktree. Autopilot (default in auto or bypass mode) lands them into your branch and closes them. Without a parent branch, delegated runs stay open for review. ' +
       'It gets a git worktree of its own when the stream or project allows; if it would share a folder with an agent already working there, it gets its own worktree or waits its turn (state `queued`). ' +
-      'Pi asks no permissions, so only an agent that runs with none either (Claude bypassing permissions, Codex full access, Antigravity YOLO) can start one. ' +
+      'Pi asks no permissions, so only an agent that runs with none either (Claude bypassing permissions, Codex full access, Antigravity YOLO, Vibe auto-approve) can start one. ' +
       'When it finishes (lands, goes idle, stops on a question, or fails) DevTool sends you a short message saying so, which starts your next turn: you can end your turn instead of waiting. wait_for_tasks and get_task still work. ' +
       'The user sees it under your task. Returns its taskId. Each task costs the user agent usage, so start one only for work worth a separate agent. ' +
       'To run tasks one after another, start them all at once and give each the ones before it in `after`: it stays `queued` until they have landed, then starts from their work. Use that for steps that build on each other, and leave independent work parallel. They must land where it does: tasks you started yourself, in the same stream. A step that stops (findings nobody fixed, a conflict, a question) holds those after it until the user steps in. ' +
@@ -576,11 +583,11 @@ export const TOOLS: ToolDef[] = [
       properties: {
         prompt: { type: 'string', description: 'The new agent\'s first message: a complete, self-contained brief. Use a short title on the first line, which becomes the task name.' },
         streamId: { type: 'string', description: 'A stream from list_tasks. Default: your stream.' },
-        agent: { type: 'string', enum: [...AI_TAB_TYPES], description: 'The agent that does the task. Default `claude`. `codex`, `pi` and `gemini` (Antigravity) need turning on in DevTool\'s Settings.' },
-        model: { type: 'string', description: 'The model it starts on, as that agent names it (Claude: an alias like `opus` or `sonnet`, or a full model id; Codex: a model id from its list, e.g. `gpt-6-luna`, or a short name like `luna` that DevTool turns into the best fitting id, and an unknown name is refused with the list; Pi: `provider/model` from its config; Antigravity: a model id from its list, e.g. `gemini-4-neon-high`). Default: the agent\'s own default.' },
+        agent: { type: 'string', enum: [...AI_TAB_TYPES], description: 'The agent that does the task. Default `claude`. `codex`, `pi`, `gemini` (Antigravity) and `vibe` (Mistral Vibe) need turning on in DevTool\'s Settings.' },
+        model: { type: 'string', description: 'The model it starts on, as that agent names it (Claude: an alias like `opus` or `sonnet`, or a full model id; Codex: a model id from its list, e.g. `gpt-6-luna`, or a short name like `luna` that DevTool turns into the best fitting id, and an unknown name is refused with the list; Pi: `provider/model` from its config; Antigravity: a model id from its list, e.g. `gemini-4-neon-high`; Vibe: a model alias from its list). Default: the agent\'s own default.' },
         autopilot: { type: 'boolean', description: 'Default true. False leaves the finished task open for the user (state `idle`) instead of landing it.' },
         after: { type: 'array', items: { type: 'string' }, description: 'Task ids (from start_task or list_tasks) it starts after: it waits until every one has landed. Default: it starts now.' },
-        reviewers: { type: 'array', items: { type: 'string', enum: ['codex', 'claude', 'antigravity', 'pi', 'user'] }, description: 'Autopilot only: who reviews its diff before it lands, in order. `user` leaves it open for the user to review and land. An empty list lands it unreviewed. Default: the project\'s setting, else an agent that didn\'t write the code.' },
+        reviewers: { type: 'array', items: { type: 'string', enum: ['codex', 'claude', 'antigravity', 'vibe', 'pi', 'user'] }, description: 'Autopilot only: who reviews its diff before it lands, in order. `user` leaves it open for the user to review and land. An empty list lands it unreviewed. Default: the project\'s setting, else an agent that didn\'t write the code.' },
         reviewRounds: { type: 'integer', minimum: 1, maximum: REVIEW_MAX_ROUNDS, description: `Reviews it gets, with \`reviewers\`, before it is handed to the user with findings left. Default ${REVIEW_DEFAULT_ROUNDS}.` },
         draft: { type: 'boolean', description: 'Default false. True proposes the task as a draft the user reviews and starts, instead of starting it now.' }
       },
@@ -982,7 +989,7 @@ function reviewArgs(args: Record<string, unknown>): ReviewSettings | undefined {
   }
   if (!Array.isArray(raw)) throw new ToolError('`reviewers` must be a list.')
   const reviewers = raw.map(name => (name === 'antigravity' ? 'gemini' : name === 'user' ? 'you' : name))
-  if (!reviewers.every(isReviewer)) throw new ToolError('`reviewers` are codex, claude, antigravity, pi or user.')
+  if (!reviewers.every(isReviewer)) throw new ToolError('`reviewers` are codex, claude, antigravity, vibe, pi or user.')
   return normalizeReview({ reviewers, rounds })
 }
 

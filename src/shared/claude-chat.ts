@@ -96,6 +96,8 @@ export interface ChatPrompt {
   title?: string
   description?: string
   reason?: string
+  /** Vibe: what "Always allow" would allow, in its own words; absent when it offers none. */
+  always?: string
   /** Set when a subagent, not the main thread, is asking. */
   agentId?: string
 }
@@ -217,7 +219,7 @@ export interface ChatCommand {
 }
 
 /** Which coding agent drives a chat tab. */
-export type ChatAgent = 'claude' | 'codex' | 'pi' | 'gemini'
+export type ChatAgent = 'claude' | 'codex' | 'pi' | 'gemini' | 'vibe'
 
 export interface ChatSessionInfo {
   /** Absent means Claude: older snapshots and the Claude session never set it. */
@@ -1963,6 +1965,22 @@ export function isGeminiChatMode(value: unknown): boolean {
 
 export const DEFAULT_GEMINI_MODE = 'default'
 
+/**
+ * Mistral Vibe's approval policies, under its own names (`vibe --approval-policy`,
+ * and the session modes `vibe-acp` lists). Vibe applies them itself: DevTool only
+ * passes on what it still asks.
+ */
+export const VIBE_CHAT_MODES = [
+  { value: 'ask', label: 'Ask', description: 'Ask before edits and commands' },
+  { value: 'accept-edits', label: 'Accept edits', description: 'Edit files in the project without asking; ask before commands' },
+  { value: 'smart-approve', label: 'Smart approve', description: 'A model approves what looks safe; the rest asks' },
+  { value: 'auto-approve', label: 'Auto-approve', description: 'Everything is allowed without asking' }
+] as const
+
+export function isVibeChatMode(value: unknown): boolean {
+  return VIBE_CHAT_MODES.some((mode) => mode.value === value)
+}
+
 /** Pi's thinking levels (`set_thinking_level`), for models that list none of their own. */
 export const PI_THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh']
 
@@ -1990,7 +2008,8 @@ export const CHAT_AGENT_FEATURES: Record<ChatAgent, ChatAgentFeatures> = {
   claude: { label: 'Claude', modes: CHAT_PERMISSION_MODES, sideQuestion: true, login: true, permissionsEditor: true, plugins: true, tasks: true, autoOffer: true },
   codex: { label: 'Codex', modes: CODEX_CHAT_MODES, sideQuestion: false, login: true, permissionsEditor: true, plugins: true, tasks: true, autoOffer: true },
   pi: { label: 'Pi', modes: [], sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false },
-  gemini: { label: 'Antigravity', modes: GEMINI_CHAT_MODES, sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false }
+  gemini: { label: 'Antigravity', modes: GEMINI_CHAT_MODES, sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false },
+  vibe: { label: 'Vibe', modes: VIBE_CHAT_MODES, sideQuestion: false, login: false, permissionsEditor: false, plugins: false, tasks: false, autoOffer: false }
 }
 
 export function chatAgentFeatures(agent: ChatAgent | undefined): ChatAgentFeatures {

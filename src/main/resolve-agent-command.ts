@@ -212,13 +212,26 @@ export function conptySpawnArgv(
 
 export function agentCommandOverride(
   shell: string,
-  config: Pick<AppConfig, 'claudeCommand' | 'codexCommand' | 'piCommand' | 'geminiCommand'>
+  config: Pick<AppConfig, 'claudeCommand' | 'codexCommand' | 'piCommand' | 'geminiCommand' | 'vibeCommand'>
 ): string {
   if (shell === AI_TAB_META.claude.command) return config.claudeCommand
   if (shell === AI_TAB_META.codex.command) return config.codexCommand
   if (shell === AI_TAB_META.pi.command) return config.piCommand
   if (shell === AI_TAB_META.gemini.command) return config.geminiCommand
+  if (shell === AI_TAB_META.vibe.command) return config.vibeCommand
   return ''
+}
+
+/**
+ * The ACP server a Vibe chat runs: `vibe-acp`, installed beside `vibe`. A path in
+ * Settings names `vibe`, so its folder says where the other one is.
+ */
+export function vibeAcpCommand(command: string): string {
+  const requested = command.trim() || AI_TAB_META.vibe.command
+  const cut = Math.max(requested.lastIndexOf('/'), requested.lastIndexOf('\\')) + 1
+  const extension = /\.(exe|cmd|bat)$/i.exec(requested)?.[0] ?? ''
+  if (/^vibe-acp$/i.test(requested.slice(cut, requested.length - extension.length))) return requested
+  return `${requested.slice(0, cut)}vibe-acp${extension}`
 }
 
 export function isAiAgentCommand(shell: string): boolean {
@@ -226,6 +239,7 @@ export function isAiAgentCommand(shell: string): boolean {
     shell === AI_TAB_META.claude.command ||
     shell === AI_TAB_META.codex.command ||
     shell === AI_TAB_META.pi.command ||
-    shell === AI_TAB_META.gemini.command
+    shell === AI_TAB_META.gemini.command ||
+    shell === AI_TAB_META.vibe.command
   )
 }

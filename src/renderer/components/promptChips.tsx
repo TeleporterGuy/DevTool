@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react'
-import { CHAT_PERMISSION_MODES, CODEX_CHAT_MODES, DEFAULT_CODEX_MODE, GEMINI_CHAT_MODES, type ChatModelOption } from '../../shared/claude-chat'
+import { CHAT_PERMISSION_MODES, CODEX_CHAT_MODES, DEFAULT_CODEX_MODE, GEMINI_CHAT_MODES, VIBE_CHAT_MODES, type ChatModelOption } from '../../shared/claude-chat'
 import { codexDefaultModelOption, codexEffortLevels, codexFastTier, codexModelOption, codexStartPrompt, rememberCodexPatch, rememberedCodexPicks, resolveCodexPicks, type CodexPickState } from '../../shared/codex-options'
 export { rememberCodexPatch, rememberedCodexPicks }
-import { useClaudeModels, useCodexModels, useGeminiModels } from '../claudeModels'
+import { useClaudeModels, useCodexModels, useGeminiModels, useVibeModels } from '../claudeModels'
 import { isChatTabType, type AppConfig, type PromptBoxAgent } from '../../shared/types'
 import ChipMenu from './claude-chat/ChipMenu'
 import { FastChip } from './claude-chat/FastChip'
@@ -31,10 +31,10 @@ export function modelOptions(models: ChatModelOption[]): { value: string; label:
   ]
 }
 
-/** Antigravity's model chip: Default, then what Antigravity last offered (none until a Antigravity chat has run once). */
-export function geminiModelOptions(models: ChatModelOption[]): { value: string; label: string; description?: string }[] {
+/** Antigravity's and Vibe's model chip: Default, then what the agent last offered (none until a chat of it has run once). */
+export function offeredModelOptions(models: ChatModelOption[], agent: string): { value: string; label: string; description?: string }[] {
   return [
-    { value: '', label: 'Default', description: 'What your Antigravity settings pick' },
+    { value: '', label: 'Default', description: `What your ${agent} settings pick` },
     ...models.filter((m) => m.value !== 'default').map((m) => ({ value: m.value, label: m.displayName, ...(m.description ? { description: m.description } : {}) }))
   ]
 }
@@ -51,10 +51,11 @@ export function codexModelOptions(models: ChatModelOption[]): { value: string; l
 export function useModelOptions(family: ModeFamily = 'claude'): { value: string; label: string; description?: string }[] {
   const claude = useClaudeModels()
   const gemini = useGeminiModels()
+  const vibe = useVibeModels()
   const codex = useCodexModels()
   return useMemo(
-    () => family === 'gemini' ? geminiModelOptions(gemini) : family === 'codex' ? codexModelOptions(codex) : modelOptions(claude),
-    [family, claude, gemini, codex]
+    () => family === 'gemini' ? offeredModelOptions(gemini, 'Antigravity') : family === 'vibe' ? offeredModelOptions(vibe, 'Vibe') : family === 'codex' ? codexModelOptions(codex) : modelOptions(claude),
+    [family, claude, gemini, vibe, codex]
   )
 }
 
@@ -78,28 +79,34 @@ export const GEMINI_MODE_OPTIONS = [
   { value: '', label: 'Default', description: 'Ask before edits and commands' },
   ...GEMINI_CHAT_MODES.filter((m) => m.value !== 'default').map((m) => ({ value: m.value, label: m.label, description: m.description }))
 ]
+export const VIBE_MODE_OPTIONS = [
+  { value: '', label: 'Default', description: 'Whatever your Vibe settings choose' },
+  ...VIBE_CHAT_MODES.map((m) => ({ ...m }))
+]
 export const CODEX_MODE_OPTIONS = CODEX_CHAT_MODES.map((m) => ({ ...m }))
 const MODE_CYCLE = ['', 'default', 'acceptEdits', 'plan', 'auto']
 const GEMINI_MODE_CYCLE = ['', 'autoEdit', 'auto', 'plan', 'yolo']
+const VIBE_MODE_CYCLE: string[] = VIBE_MODE_OPTIONS.map((m) => m.value)
 const CODEX_MODE_CYCLE: string[] = CODEX_MODE_OPTIONS.map((m) => m.value)
 
-/** Whose permission modes an agent takes in the prompt boxes: Claude's, Antigravity's or Codex's; Pi has none. */
-export type ModeFamily = 'claude' | 'gemini' | 'codex'
+/** Whose permission modes an agent takes in the prompt boxes: Claude's, Antigravity's, Vibe's or Codex's; Pi has none. */
+export type ModeFamily = 'claude' | 'gemini' | 'vibe' | 'codex'
 
 export function modeFamily(agent: PromptBoxAgent | null | undefined): ModeFamily | null {
   if (agent === 'claude-chat' || agent === 'claude') return 'claude'
   if (agent === 'gemini-chat' || agent === 'gemini') return 'gemini'
+  if (agent === 'vibe-chat' || agent === 'vibe') return 'vibe'
   if (agent === 'codex-chat' || agent === 'codex') return 'codex'
   return null
 }
 
 export function modeOptions(family: ModeFamily): { value: string; label: string; description?: string }[] {
-  return family === 'gemini' ? GEMINI_MODE_OPTIONS : family === 'codex' ? CODEX_MODE_OPTIONS : MODE_OPTIONS
+  return family === 'gemini' ? GEMINI_MODE_OPTIONS : family === 'vibe' ? VIBE_MODE_OPTIONS : family === 'codex' ? CODEX_MODE_OPTIONS : MODE_OPTIONS
 }
 
 /** Shift+Tab's next permission mode. */
 export function nextMode(mode: string, family: ModeFamily = 'claude'): string {
-  const cycle = family === 'gemini' ? GEMINI_MODE_CYCLE : family === 'codex' ? CODEX_MODE_CYCLE : MODE_CYCLE
+  const cycle = family === 'gemini' ? GEMINI_MODE_CYCLE : family === 'vibe' ? VIBE_MODE_CYCLE : family === 'codex' ? CODEX_MODE_CYCLE : MODE_CYCLE
   return cycle[(cycle.indexOf(mode) + 1) % cycle.length]
 }
 
@@ -107,16 +114,16 @@ export function modeLabel(mode: string, family: ModeFamily = 'claude'): string {
   return modeOptions(family).find((m) => m.value === mode)?.label ?? 'Default'
 }
 
-type RememberedModes = Pick<AppConfig, 'promptBoxMode' | 'promptBoxGeminiMode' | 'promptBoxCodexMode'>
+type RememberedModes = Pick<AppConfig, 'promptBoxMode' | 'promptBoxGeminiMode' | 'promptBoxVibeMode' | 'promptBoxCodexMode'>
 
 /** The mode the prompt boxes last started this family's agent in. */
 export function rememberedMode(config: Partial<RememberedModes> | null | undefined, family: ModeFamily): string {
-  return (family === 'gemini' ? config?.promptBoxGeminiMode : family === 'codex' ? config?.promptBoxCodexMode || DEFAULT_CODEX_MODE : config?.promptBoxMode) ?? ''
+  return (family === 'gemini' ? config?.promptBoxGeminiMode : family === 'vibe' ? config?.promptBoxVibeMode : family === 'codex' ? config?.promptBoxCodexMode || DEFAULT_CODEX_MODE : config?.promptBoxMode) ?? ''
 }
 
 /** The config change that remembers a family's mode for next time. */
 export function rememberModePatch(family: ModeFamily, mode: string): Partial<RememberedModes> {
-  return family === 'gemini' ? { promptBoxGeminiMode: mode } : family === 'codex' ? { promptBoxCodexMode: mode } : { promptBoxMode: mode }
+  return family === 'gemini' ? { promptBoxGeminiMode: mode } : family === 'vibe' ? { promptBoxVibeMode: mode } : family === 'codex' ? { promptBoxCodexMode: mode } : { promptBoxMode: mode }
 }
 
 export interface CodexPicks extends CodexPickState {

@@ -173,7 +173,7 @@ function manager(redact?: ChatManagerDeps['redact']) {
   const events: ChatEvent[] = []
   const hooks: string[] = []
   const bodies: Record<string, unknown>[] = []
-  const fakes = { codex: path.resolve('tests/helpers/fake-codex.mjs'), pi: path.resolve('tests/helpers/fake-pi.mjs'), gemini: path.resolve('tests/helpers/fake-gemini.mjs') }
+  const fakes = { codex: path.resolve('tests/helpers/fake-codex.mjs'), pi: path.resolve('tests/helpers/fake-pi.mjs'), gemini: path.resolve('tests/helpers/fake-gemini.mjs'), vibe: path.resolve('tests/helpers/fake-vibe.mjs') }
   const deps: ChatManagerDeps = {
     redact,
     sendToClient: (_clientId, channel, _tabId, _seq, event) => { if (channel === 'chat-event') events.push(event as ChatEvent) },
@@ -196,7 +196,7 @@ function manager(redact?: ChatManagerDeps['redact']) {
   return { chats, events, hooks, bodies, deps }
 }
 
-function config(agent: 'codex' | 'pi' | 'gemini', sessionId: string): ChatTabConfig {
+function config(agent: 'codex' | 'pi' | 'gemini' | 'vibe', sessionId: string): ChatTabConfig {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'devtool-agent-chat-'))
   dirs.push(cwd)
   return { agent, cwd, sessionId, projectId: 'p' }

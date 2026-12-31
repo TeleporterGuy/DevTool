@@ -3,7 +3,7 @@ import { RESULT_TEXT_LIMIT, type ChatCommand, type ChatModelOption, type ChatPro
 
 /**
  * Agent Client Protocol (ACP) messages as chat rows: what Gemini CLI (`gemini
- * --acp`) and Antigravity (`agy acp`) report in `session/update`. Pure and
+ * --acp`), Antigravity (`agy acp`) and Mistral Vibe (`vibe-acp`) report in `session/update`. Pure and
  * lenient, like the Codex and Pi translators. Tool calls get Claude Code's
  * names (execute → Bash, edit → Edit…) so the timeline's existing cards draw them.
  */
@@ -22,11 +22,11 @@ function truncate(text: string): string {
   return text.length > RESULT_TEXT_LIMIT ? `${text.slice(0, RESULT_TEXT_LIMIT)}\n… (${text.length - RESULT_TEXT_LIMIT} more characters)` : text
 }
 
-/** The CLI flavour behind the Gemini agent: Google's Gemini CLI, or Antigravity's `agy`. */
-export type AcpFlavor = 'gemini' | 'agy'
+/** Who speaks: the CLI behind the Gemini agent (Google's Gemini CLI, or Antigravity's `agy`), or Mistral's `vibe-acp`. */
+export type AcpFlavor = 'gemini' | 'agy' | 'vibe'
 
 /** `agy` (Antigravity) by the executable's name; anything else is driven as Gemini CLI. */
-export function acpFlavor(executable: string): AcpFlavor {
+export function acpFlavor(executable: string): Exclude<AcpFlavor, 'vibe'> {
   const base = executable.split(/[\\/]/).pop()?.toLowerCase().replace(/\.(exe|cmd|bat)$/, '') ?? ''
   return base === 'agy' || base === 'antigravity' ? 'agy' : 'gemini'
 }
@@ -64,7 +64,7 @@ function firstDiff(content: unknown): Json | undefined {
 
 function firstPath(locations: unknown, input: Json): string | undefined {
   const location = Array.isArray(locations) ? obj(locations[0]) : undefined
-  return str(location?.path) ?? str(input.file_path) ?? str(input.absolute_path) ?? str(input.path)
+  return str(location?.path) ?? str(input.file_path) ?? str(input.absolute_path) ?? str(input.filePath) ?? str(input.path)
 }
 
 /** An ACP tool call (`kind`, `title`, `rawInput`, `locations`, `content`) as the Claude tool the timeline knows. */
@@ -155,7 +155,7 @@ export function acpModels(result: Json | undefined): { models: ChatModelOption[]
   const option = acpConfigOption(result?.configOptions, 'model')
   if (!option) return { models: [] }
   return {
-    models: acpOptionValues(option).map((v) => ({ value: v.value, displayName: v.name, ...(v.description ? { description: v.description } : {}) })),
+    models: acpOptionValues(option).map((v) => ({ value: v.value, displayName: v.name, ...(v.description ? { description: v.description } : {}), ...(v.efforts ? { supportedEffortLevels: v.efforts } : {}) })),
     ...(str(option.currentValue) ? { current: str(option.currentValue) } : {})
   }
 }
@@ -167,8 +167,8 @@ export function acpConfigOption(options: unknown, category: string): Json | unde
 }
 
 /** A select option's values, flattening groups. */
-export function acpOptionValues(option: Json): { value: string; name: string; description?: string }[] {
-  const out: { value: string; name: string; description?: string }[] = []
+export function acpOptionValues(option: Json): { value: string; name: string; description?: string; efforts?: string[] }[] {
+  const out: { value: string; name: string; description?: string; efforts?: string[] }[] = []
   const walk = (list: unknown): void => {
     if (!Array.isArray(list)) return
     for (const raw of list) {
@@ -176,7 +176,10 @@ export function acpOptionValues(option: Json): { value: string; name: string; de
       if (!entry) continue
       if (Array.isArray(entry.options)) { walk(entry.options); continue }
       const value = str(entry.value)
-      if (value) out.push({ value, name: str(entry.name) ?? value, ...(str(entry.description) ? { description: str(entry.description) } : {}) })
+      // Vibe names each model's thinking levels, so they can be shown before switching to it.
+      const levels = obj(entry._meta)?.thinking_levels
+      const efforts = Array.isArray(levels) ? levels.filter((l): l is string => typeof l === 'string') : []
+      if (value) out.push({ value, name: str(entry.name) ?? value, ...(str(entry.description) ? { description: str(entry.description) } : {}), ...(efforts.length > 0 ? { efforts } : {}) })
     }
   }
   walk(option.options)
@@ -264,22 +267,27 @@ export function acpDevtoolMode(modeId: string | undefined): string | undefined {
 /** The option a decision picks: allow (always or once) or reject, by the options' kinds. */
 export function acpPickOption(options: unknown, allow: boolean, always: boolean): string | undefined {
   const list = (Array.isArray(options) ? options : []).map(obj).filter((o): o is Json => !!o && !!str(o.optionId))
-  const byKind = (kind: string): string | undefined => str(list.find((o) => o.kind === kind)?.optionId)
+  // Vibe offers several "always": one for the session first, and ones it saves to its config (`…permanent…`), which are never picked for the user.
+  const byKind = (kind: string): string | undefined => str(list.find((o) => o.kind === kind && !/permanent/.test(str(o.optionId) ?? ''))?.optionId)
   if (allow) return (always ? byKind('allow_always') : undefined) ?? byKind('allow_once') ?? byKind('allow_always')
   return byKind('reject_once') ?? byKind('reject_always')
 }
 
 /** A `session/request_permission` as a permission card. */
-export function acpPermissionPrompt(promptId: string, toolCall: Json, row?: ChatToolItem): ChatPrompt {
+export function acpPermissionPrompt(promptId: string, toolCall: Json, row?: ChatToolItem, options?: unknown): ChatPrompt {
   const tool = row ? { name: row.name, input: row.input } : acpTool(toolCall)
   const title = str(toolCall.title)
+  const always = Array.isArray(options) ? options.map(obj).find((o) => o?.kind === 'allow_always' && !/permanent/.test(str(o.optionId) ?? '')) : undefined
+  const reason = str(obj(toolCall._meta)?.approval_reason)
   return {
     id: promptId,
     kind: 'permission',
     toolName: tool.name,
     ...(str(toolCall.toolCallId) ? { toolUseId: str(toolCall.toolCallId) } : {}),
     input: tool.input,
-    ...(title && title !== tool.name ? { title } : {})
+    ...(title && title !== tool.name ? { title } : {}),
+    ...(options !== undefined && reason ? { reason } : {}),
+    ...(str(always?.name) ? { always: str(always?.name) } : {})
   }
 }
 
@@ -291,7 +299,7 @@ export function acpPermissionPrompt(promptId: string, toolCall: Json, row?: Chat
  * the CLI lacks (Auto on Gemini CLI), leave it on its own ask-first default. A
  * `--mode` value DevTool has no name for (the project's own args) stays as written.
  */
-export function geminiTerminalArgs(flavor: AcpFlavor, args: readonly string[]): string[] {
+export function geminiTerminalArgs(flavor: Exclude<AcpFlavor, 'vibe'>, args: readonly string[]): string[] {
   const out: string[] = []
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
@@ -304,7 +312,7 @@ export function geminiTerminalArgs(flavor: AcpFlavor, args: readonly string[]): 
   return out
 }
 
-function geminiModeFlags(flavor: AcpFlavor, mode: string): string[] | null {
+function geminiModeFlags(flavor: Exclude<AcpFlavor, 'vibe'>, mode: string): string[] | null {
   if (!(mode in AGENT_MODE_IDS)) return null
   if (flavor === 'agy') {
     switch (mode) {
@@ -321,4 +329,160 @@ function geminiModeFlags(flavor: AcpFlavor, mode: string): string[] | null {
     case 'yolo': return ['--approval-mode', 'yolo']
     default: return []
   }
+}
+
+// --- Mistral Vibe --------------------------------------------------------------
+
+/** The thinking level a session runs at (Vibe's `thinking` option, category `thought_level`). */
+export function acpEffort(options: unknown): { current?: string } {
+  const current = str(acpConfigOption(options, 'thought_level')?.currentValue)
+  return current ? { current } : {}
+}
+
+const CONTEXT_URI = 'devtool://context'
+
+/** DevTool's note as an embedded resource: Vibe hands it to the model, but not as the user's words. */
+export function acpContextBlock(text: string): Json {
+  return { type: 'resource', resource: { uri: CONTEXT_URI, mimeType: 'text/markdown', text } }
+}
+
+export function acpIsContextBlock(content: unknown): boolean {
+  return obj(obj(content)?.resource)?.uri === CONTEXT_URI
+}
+
+/** The project's Vibe args (flags of `vibe`) that a chat can follow as session settings; `vibe-acp` takes none itself. */
+export function vibeChatArgs(args: readonly string[]): { agent?: string; model?: string; effort?: string; mode?: string } {
+  const value = (...flags: string[]): string | undefined => {
+    let found: string | undefined
+    args.forEach((arg, i) => {
+      if (flags.includes(arg)) found = args[i + 1]
+      else for (const flag of flags) if (arg.startsWith(`${flag}=`)) found = arg.slice(flag.length + 1)
+    })
+    return found || undefined
+  }
+  const agent = value('--agent')
+  const model = value('--model')
+  const effort = value('--thinking')
+  const mode = value('--approval-policy')
+    ?? (args.some((arg) => arg === '--auto-approve' || arg === '--yolo') ? 'auto-approve' : args.includes('--smart-approve') ? 'smart-approve' : undefined)
+  return { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(mode ? { mode } : {}) }
+}
+
+/** One field of an ACP form that asks a question. */
+export interface AcpQuestionField {
+  key: string
+  question: string
+  multi: boolean
+  /** Values by the label the card shows. */
+  values: Record<string, string>
+  /** The free-text field beside it (`<key>_other`). */
+  otherKey?: string
+}
+
+/** An `elicitation/create` form as a question card; null for a form that is no choice of answers. */
+export function acpQuestionPrompt(promptId: string, params: Json): { prompt: ChatPrompt; fields: AcpQuestionField[] } | null {
+  const properties = obj(obj(params.requestedSchema)?.properties)
+  if (!properties) return null
+  const fields: AcpQuestionField[] = []
+  const questions: Record<string, unknown>[] = []
+  for (const [key, raw] of Object.entries(properties)) {
+    const base = key.endsWith('_other') ? key.slice(0, -'_other'.length) : null
+    if (base !== null && base in properties) continue
+    const field = obj(raw) ?? {}
+    const multi = field.type === 'array'
+    const items = obj(field.items)
+    const choices = (Array.isArray(field.oneOf) ? field.oneOf : Array.isArray(items?.anyOf) ? items.anyOf : []).map(obj)
+    const values: Record<string, string> = {}
+    for (const choice of choices) {
+      const value = str(choice?.const)
+      if (value !== undefined) values[str(choice?.title) ?? value] = value
+    }
+    // A number or a yes/no has no card here.
+    if (field.type !== 'string' && !multi) return null
+    let question = str(field.description) ?? str(field.title) ?? key
+    // The card answers by the question's text, so two alike must differ.
+    while (fields.some((f) => f.question === question)) question += ' '
+    fields.push({ key, question, multi, values, ...(`${key}_other` in properties ? { otherKey: `${key}_other` } : {}) })
+    questions.push({ question, ...(str(field.title) && field.description ? { header: str(field.title) } : {}), multiSelect: multi, options: Object.keys(values).map((label) => ({ label })) })
+  }
+  if (fields.length === 0) return null
+  return {
+    prompt: { id: promptId, kind: 'question', toolName: 'AskUserQuestion', ...(str(params.toolCallId) ? { toolUseId: str(params.toolCallId) } : {}), input: { questions } },
+    fields
+  }
+}
+
+/** The form's content for the card's answers (by question; several joined with ", "), or null when one is missing. */
+export function acpQuestionAnswer(fields: readonly AcpQuestionField[], answers: Json | undefined): Json | null {
+  const content: Json = {}
+  for (const field of fields) {
+    const answer = str(answers?.[field.question])?.trim()
+    if (!answer) return null
+    if (field.multi) {
+      const { picked, rest } = pickLabels(answer, Object.keys(field.values))
+      content[field.key] = [...picked.map((label) => field.values[label]), ...(rest && !field.otherKey ? [rest] : [])]
+      if (rest && field.otherKey) content[field.otherKey] = rest
+    } else if (answer in field.values) {
+      content[field.key] = field.values[answer]
+    } else {
+      content[field.otherKey ?? field.key] = answer
+    }
+  }
+  return content
+}
+
+/** The labels at the start of a joined answer, and the free text after them. A label may itself hold a comma. */
+function pickLabels(answer: string, labels: readonly string[]): { picked: string[]; rest: string } {
+  const picked: string[] = []
+  let rest = answer
+  for (;;) {
+    const label = [...labels].sort((a, b) => b.length - a.length).find((l) => !picked.includes(l) && (rest === l || rest.startsWith(`${l}, `)))
+    if (!label) return { picked, rest }
+    picked.push(label)
+    rest = rest.slice(label.length).replace(/^, /, '')
+    if (!rest) return { picked, rest }
+  }
+}
+
+const TRUST_CHOICES: { decision: string; label: string; description: string }[] = [
+  { decision: 'trust_repo', label: 'Trust the repository', description: 'Every folder in it, task worktrees included. Vibe remembers it.' },
+  { decision: 'trust_cwd', label: 'Trust this folder', description: 'Vibe remembers it.' },
+  { decision: 'trust_session', label: 'Only this session', description: 'Asks again next time.' },
+  { decision: 'decline', label: 'Don\'t trust', description: 'Vibe works without these files and doesn\'t ask again.' }
+]
+
+/**
+ * Vibe leaves out a project's AGENTS.md and `.vibe/` until its folder is trusted,
+ * and over ACP says so only in `session/new`'s `_meta`. The terminal asks at
+ * start; this is the chat's card for it. Null when there is nothing to trust.
+ */
+export function acpTrustPrompt(meta: unknown): ChatPrompt | null {
+  const trust = obj(obj(meta)?.workspace_trust)
+  const details = obj(trust?.details)
+  if (trust?.status !== 'untrusted' || !details) return null
+  const offered = Array.isArray(details.availableDecisions) ? details.availableDecisions : []
+  const choices = TRUST_CHOICES.filter((choice) => offered.includes(choice.decision))
+  const files = [details.detectedFiles, details.repoDetectedFiles].flatMap((list) => Array.isArray(list) ? list : []).filter((f): f is string => typeof f === 'string')
+  if (choices.length === 0 || files.length === 0) return null
+  const names = [...new Set(files)]
+  const shown = names.length > 4 ? `${names.slice(0, 4).join(', ')} and ${names.length - 4} more` : names.join(', ')
+  return {
+    id: 'acp-trust',
+    kind: 'question',
+    toolName: 'AskUserQuestion',
+    input: {
+      questions: [{
+        question: `Trust this project's Vibe files? They can change what Vibe does, and it ignores them until you do: ${shown}`,
+        header: 'Folder trust',
+        multiSelect: false,
+        options: choices.map(({ label, description }) => ({ label, description }))
+      }]
+    }
+  }
+}
+
+/** The decision behind the trust card's answer; null when it was skipped or is none of the choices. */
+export function acpTrustDecision(answers: Json | undefined): string | null {
+  const answer = Object.values(answers ?? {})[0]
+  return TRUST_CHOICES.find((choice) => choice.label === answer)?.decision ?? null
 }

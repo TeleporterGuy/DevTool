@@ -265,6 +265,7 @@ export const HOST_ROUTES: Readonly<Record<string, HostRoute>> = {
   // the models Claude Code last offered here (ipc/claude-models.ts): the New task box's list
   'claude-models-get': 'local',
   'gemini-models-get': 'local',
+  'vibe-models-get': 'local',
   'codex-models-get': 'local',
   // CPU and memory per tab (ipc/task-usage.ts): this desktop's usage already holds its servers'.
   'task-usage-get': 'local',
@@ -412,6 +413,7 @@ export const SERVER_PRIVATE_EVENTS: readonly string[] = [
   // A desktop lists the models its own Claude offers.
   'claude-models-changed',
   'gemini-models-changed',
+  'vibe-models-changed',
   'codex-models-changed',
   // A desktop's own windows' view; a server sends its machine as server-task-usage-changed.
   'task-usage-changed',

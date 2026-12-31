@@ -79,7 +79,7 @@ function isFolderProject(project: Project): boolean {
   return !project.ssh && !project.shellCommand && typeof project.directory === 'string' && !!project.directory
 }
 
-const TERMINAL_AGENTS = new Set<Tab['type']>(['claude', 'codex', 'pi'])
+const TERMINAL_AGENTS = new Set<Tab['type']>(['claude', 'codex', 'pi', 'vibe'])
 
 function exists(p: string): boolean {
   try {

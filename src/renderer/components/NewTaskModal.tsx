@@ -39,7 +39,7 @@ interface Props {
   initialImages?: Attachment[]
   getProjectDir: (project: Project) => string
   /** Which agents are switched on, and the last agent and mode a prompt went to. */
-  config: Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini' | 'promptBoxAgent' | 'promptBoxMode'> & Partial<Pick<AppConfig, 'autopilotReview' | 'promptBoxGeminiMode' | 'promptBoxCodexMode' | 'promptBoxCodexModel' | 'promptBoxCodexEffort' | 'promptBoxCodexFast'>>
+  config: Pick<AppConfig, 'enableClaude' | 'enableCodex' | 'enablePi' | 'enableGemini' | 'enableVibe' | 'promptBoxAgent' | 'promptBoxMode'> & Partial<Pick<AppConfig, 'autopilotReview' | 'promptBoxGeminiMode' | 'promptBoxVibeMode' | 'promptBoxCodexMode' | 'promptBoxCodexModel' | 'promptBoxCodexEffort' | 'promptBoxCodexFast'>>
   allTags: readonly Tag[]
   onEnsureTag: (name: string) => string
   onAddProject: (name: string, directory: string, tagIds?: string[]) => Project
@@ -138,8 +138,8 @@ export default function NewTaskModal({
   const [prompt, setPrompt] = useState(() => initialPrompt || kept?.prompt || '')
   const [restored, setRestored] = useState(() => kept !== null)
   const [picked, setPicked] = useState<PromptBoxAgent | null>(kept?.picked ?? null)
-  const [modes, setModes] = useState<Record<ModeFamily, string>>(() => kept?.modes ?? { claude: rememberedMode(config, 'claude'), gemini: rememberedMode(config, 'gemini'), codex: rememberedMode(config, 'codex') })
-  const [models, setModels] = useState<Record<ModeFamily, string>>(() => kept?.models ?? { claude: '', gemini: '', codex: '' })
+  const [modes, setModes] = useState<Record<ModeFamily, string>>(() => kept?.modes ?? { claude: rememberedMode(config, 'claude'), gemini: rememberedMode(config, 'gemini'), vibe: rememberedMode(config, 'vibe'), codex: rememberedMode(config, 'codex') })
+  const [models, setModels] = useState<Record<ModeFamily, string>>(() => kept?.models ?? { claude: '', gemini: '', vibe: '', codex: '' })
   const codex = useCodexPicks(config, kept?.codex)
   const [effort, setEffort] = useState(kept?.effort ?? '')
   const [kind, setKind] = useState<NewTaskKind>(kept?.kind ?? 'agent')

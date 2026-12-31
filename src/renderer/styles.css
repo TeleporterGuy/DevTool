@@ -61,6 +61,7 @@
   --color-agent-codex: #b3a4f5;
   --color-agent-pi: #62c4bd;
   --color-agent-gemini: #7fb0f2;
+  --color-agent-vibe: #ff8a3d;
 
   /* desk surfaces — a row under the pointer, the selected row, body text, a chip's or key's outline */
   --color-row-hover: #2a2722;
@@ -224,6 +225,7 @@
   --color-agent-codex: #6450c4;
   --color-agent-pi: #12746d;
   --color-agent-gemini: #2563b5;
+  --color-agent-vibe: #b84a00;
   --color-row-hover: #eeeef1;
   --color-row-sel: #e6e7eb;
   --color-body: #2a2c31;

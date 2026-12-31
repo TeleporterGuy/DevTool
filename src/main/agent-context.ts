@@ -272,8 +272,8 @@ export function agentContextForTab(
   return null
 }
 
-/** Tab kinds DevTool hands its MCP server to (`claude` and `codex` terminals, Claude and Codex chats). */
+/** Tab kinds DevTool hands its MCP server to (`claude`, `codex` and `vibe` terminals, Claude, Codex and Vibe chats). */
 export function hasMcpTools(type: string | undefined): boolean {
-  if (type === 'claude' || type === 'claude-chat' || type === 'codex-chat') return true
+  if (type === 'claude' || type === 'claude-chat' || type === 'codex-chat' || type === 'vibe' || type === 'vibe-chat') return true
   return type === 'codex' && process.platform !== 'win32'
 }

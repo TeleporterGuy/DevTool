@@ -18,14 +18,23 @@ import {
   acpCommands,
   acpConfigOption,
   acpContentText,
+  acpContextBlock,
   acpFlavor,
+  acpIsContextBlock,
+  acpEffort,
   acpModeIds,
   acpModels,
   acpPermissionPrompt,
   acpPickOption,
   acpPlanInput,
+  acpQuestionAnswer,
+  acpQuestionPrompt,
+  acpTrustDecision,
+  acpTrustPrompt,
   acpToolRow,
   acpUsage,
+  vibeChatArgs,
+  type AcpQuestionField,
   type AcpFlavor
 } from './acp-translate'
 
@@ -40,7 +49,11 @@ function str(value: unknown): string | undefined {
 }
 
 const ACP_PROTOCOL_VERSION = 1
-const LABEL = CHAT_AGENT_FEATURES.gemini.label
+/** Vibe's error codes (`vibe/acp/exceptions.py`): the tab's id names no session; another Vibe process has it open. */
+const VIBE_SESSION_NOT_FOUND = -32002
+const VIBE_SESSION_OPEN_ELSEWHERE = -31011
+const ACP_AUTH_REQUIRED = -32000
+const JSONRPC_CANCELLED = -32800
 
 /** Flags the chat owns; the project's Gemini args may not override them. */
 const RESERVED_FLAGS = new Set([
@@ -64,8 +77,9 @@ export function acpExtraArgs(args: string[]): string[] {
   return out
 }
 
-/** How the CLI starts its ACP server. */
+/** How the CLI starts its ACP server. `vibe-acp` is one, and takes no arguments. */
 export function acpLaunchArgs(flavor: AcpFlavor, extraArgs: string[]): string[] {
+  if (flavor === 'vibe') return []
   return flavor === 'agy' ? ['acp', ...acpExtraArgs(extraArgs)] : ['--acp', ...acpExtraArgs(extraArgs)]
 }
 
@@ -77,6 +91,8 @@ export interface AcpMcpServer {
 }
 
 export interface AcpSessionOptions extends AgentSessionOptions {
+  /** Whose chat it is; Gemini (Gemini CLI or Antigravity, by the executable) when absent. */
+  agent?: 'gemini' | 'vibe'
   onSessionId?: (id: string) => void
   /** DevTool's MCP server for this tab. */
   mcpServer?: AcpMcpServer | null
@@ -90,9 +106,12 @@ interface Pending {
 }
 
 interface HeldRequest {
-  rpcId: number | string
+  /** The agent's request to answer; null for a card DevTool itself put up (folder trust). */
+  rpcId: number | string | null
   prompt: ChatPrompt
   options: unknown
+  /** `elicitation/create`: the form's fields, by the question they ask. */
+  fields?: AcpQuestionField[]
 }
 
 interface Outgoing {
@@ -109,10 +128,16 @@ interface Outgoing {
  * `session/load`), a `session/prompt` is one turn, and `session/update`
  * notifications stream into rows. Permission requests become cards unless the
  * picked mode allows them.
+ *
+ * Mistral Vibe speaks it too, through `vibe-acp`. It applies its approval policy
+ * itself, asks questions as ACP forms, has thinking levels, and reads a project's
+ * AGENTS.md and `.vibe/` only once the user trusts the folder.
  */
 export class AcpChatSession implements AgentChatSession {
   private child: JsonlChild | null = null
   private readonly flavor: AcpFlavor
+  private readonly agent: 'gemini' | 'vibe'
+  private readonly label: string
   private nextId = 1
   private readonly pending = new Map<number, Pending>()
   private readonly held = new Map<string, HeldRequest>()
@@ -135,21 +160,36 @@ export class AcpChatSession implements AgentChatSession {
   private readonly queue: Outgoing[] = []
   /** DevTool's note still has to go ahead of a message (agents without a system-prompt hook). */
   private noteForFirstPrompt: string | null = null
-  private mode: string
+  /** Undefined: whatever the agent's own settings pick (Vibe), until it says. */
+  private mode: string | undefined
+  private effort: string | undefined
+  /** What the session started on, for "back to the default" (Vibe). */
+  private defaults: { model?: string; effort?: string } = {}
   private model: string | undefined
   private ended = false
+  /** The picked mode has been set: what the agent reports from now on is the truth. */
+  private settled = false
+  /** Vibe's trust card is open: the first message waits, since Vibe reads the project's files when a turn starts. */
+  private trustGate: Promise<void> | null = null
+  private openTrustGate: () => void = () => {}
+  /** Stop was pressed while a message waited at the gate: it isn't sent. */
+  private dropWaiting = false
+  private shownMode: string | undefined
   private closedByUs = false
 
   constructor(private readonly options: AcpSessionOptions) {
-    this.flavor = acpFlavor(options.executable)
-    this.mode = options.permissionMode ?? DEFAULT_GEMINI_MODE
+    this.agent = options.agent ?? 'gemini'
+    this.label = CHAT_AGENT_FEATURES[this.agent].label
+    this.flavor = this.agent === 'vibe' ? 'vibe' : acpFlavor(options.executable)
+    this.mode = options.permissionMode || (this.agent === 'vibe' ? undefined : DEFAULT_GEMINI_MODE)
+    this.effort = options.effort
     this.model = options.model
   }
 
   async start(): Promise<void> {
     const o = this.options
     o.onEvent({ t: 'process', state: 'starting' })
-    o.onEvent({ t: 'meta', info: { agent: 'gemini', permissionMode: this.mode, modelPicked: Boolean(this.model), ...(this.model ? { model: this.model } : {}) } })
+    o.onEvent({ t: 'meta', info: { agent: this.agent, ...(this.mode ? { permissionMode: this.mode } : {}), modelPicked: Boolean(this.model), ...(this.model ? { model: this.model } : {}), ...(this.effort ? { effort: this.effort } : {}) } })
     this.child = spawnJsonl(o, acpLaunchArgs(this.flavor, o.extraArgs ?? []), {
       onRecord: (record) => this.onRecord(record),
       onExit: (error) => this.finish(error)
@@ -169,7 +209,7 @@ export class AcpChatSession implements AgentChatSession {
     const o = this.options
     const init = obj(await this.request('initialize', {
       protocolVersion: ACP_PROTOCOL_VERSION,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, ...(this.flavor === 'vibe' ? { elicitation: { form: {} } } : {}) },
       clientInfo: { name: 'devtool', title: 'DevTool', version: '1' }
     }))
     this.agentCaps = obj(init?.agentCapabilities) ?? {}
@@ -185,7 +225,7 @@ export class AcpChatSession implements AgentChatSession {
     }
     if (!result) result = await this.withAuth(() => this.request('session/new', this.sessionParams(true))).then(obj)
     const sessionId = loaded ? o.sessionId : str(result?.sessionId)
-    if (!sessionId) throw new Error(`${LABEL} started no session`)
+    if (!sessionId) throw new Error(`${this.label} started no session`)
     this.sessionId = sessionId
     if (!loaded && this.options.instructions && !this.systemPromptHook()) this.noteForFirstPrompt = this.options.instructions
     if (sessionId !== o.sessionId) {
@@ -193,14 +233,81 @@ export class AcpChatSession implements AgentChatSession {
       this.hook({ hook_event_name: 'SessionStart', session_id: sessionId })
     }
 
+    if (this.flavor === 'vibe') {
+      await this.openVibe(result, loaded)
+      return
+    }
     this.modeIds = acpModeIds(result)
     const { models, current } = acpModels(result)
     if (!obj(result?.models)) this.modelConfigId = str(acpConfigOption(result?.configOptions, 'model')?.id) ?? null
     o.onEvent({ t: 'process', state: 'running' })
-    o.onEvent({ t: 'meta', info: { agent: 'gemini', sessionId, cwd: o.cwd, applied: { model: current, effort: null } } })
+    o.onEvent({ t: 'meta', info: { agent: this.agent, sessionId, cwd: o.cwd, applied: { model: current, effort: null } } })
     if (models.length > 0) o.onEvent({ t: 'meta', models })
     if (this.model && this.model !== current) await this.applyModel(this.model)
     await this.applyMode()
+  }
+
+  /** Vibe's session is there: show its settings, put the tab's (else the project's args') on top, ask about trust. */
+  private async openVibe(result: Json | undefined, loaded: boolean): Promise<void> {
+    const o = this.options
+    this.modeIds = acpModeIds(result)
+    this.modelConfigId = 'model'
+    this.defaults = { model: str(acpConfigOption(result?.configOptions, 'model')?.currentValue), effort: acpEffort(result?.configOptions).current }
+    o.onEvent({ t: 'process', state: 'running' })
+    o.onEvent({ t: 'meta', info: { agent: this.agent, sessionId: this.sessionId ?? undefined, cwd: o.cwd } })
+    // A reloaded session keeps what it ran on, unless the tab picked something since.
+    const args = loaded ? {} : vibeChatArgs(o.extraArgs ?? [])
+    this.mode = this.mode ?? args.mode
+    const picked = this.mode !== undefined
+    this.showVibeOptions(result?.configOptions)
+
+    if (args.agent) await this.trySetting('agent', () => this.setOption('agent', args.agent!))
+    const model = this.model ?? args.model
+    if (model && model !== this.defaults.model) await this.trySetting('model', () => this.setOption('model', model))
+    const effort = this.effort ?? args.effort
+    if (effort) await this.trySetting('thinking level', () => this.setOption('thinking', effort))
+    if (picked) await this.applyMode()
+    this.settled = true
+
+    const trust = acpTrustPrompt(result?._meta)
+    if (trust) {
+      this.trustGate = new Promise((resolve) => { this.openTrustGate = resolve })
+      this.hold({ rpcId: null, prompt: trust, options: null })
+    }
+  }
+
+  /** Vibe's config options (`session/new`, `config_option_update`, a change's answer): what it really runs on now. */
+  private showVibeOptions(options: unknown): void {
+    if (!Array.isArray(options)) return
+    const o = this.options
+    const { models, current } = acpModels({ configOptions: options })
+    const { current: effort } = acpEffort(options)
+    o.onEvent({ t: 'meta', info: { applied: { model: current, effort: effort ?? null } } })
+    if (models.length > 0) o.onEvent({ t: 'meta', models })
+    const mode = str(acpConfigOption(options, 'mode')?.currentValue)
+    // Before the picked mode is set, the session's own one would show for a moment.
+    if (mode && (!this.mode || this.settled)) this.showMode(mode)
+  }
+
+  private showMode(mode: string): void {
+    if (mode === this.mode && this.shownMode === mode) return
+    this.shownMode = mode
+    this.mode = mode
+    this.options.onEvent({ t: 'meta', info: { permissionMode: mode } })
+  }
+
+  private async setOption(configId: string, value: string): Promise<void> {
+    const result = obj(await this.request('session/set_config_option', { sessionId: this.sessionId, configId, value }))
+    if (this.flavor === 'vibe') this.showVibeOptions(result?.configOptions)
+  }
+
+  /** A setting Vibe turns down (a model it doesn't offer) leaves the session on its own, and says so. */
+  private async trySetting(what: string, set: () => Promise<void>): Promise<void> {
+    try {
+      await set()
+    } catch (err) {
+      this.options.onEvent({ t: 'notice', text: `Couldn't set ${this.label}'s ${what}: ${err instanceof Error ? err.message : String(err)}`, tone: 'warning' })
+    }
   }
 
   /** Reload a session the tab had: its history replays (`session/load`), or it just resumes. */
@@ -226,6 +333,14 @@ export class AcpChatSession implements AgentChatSession {
       this.replay = null
       this.block = null
       this.tools.clear()
+      if (this.flavor === 'vibe') {
+        const code = (err as { code?: number }).code
+        // Its conversation is intact there: a new session would lose the tab's hold on it.
+        if (code === VIBE_SESSION_OPEN_ELSEWHERE || this.ended) throw err
+        if (code !== VIBE_SESSION_NOT_FOUND) {
+          o.onEvent({ t: 'notice', text: `Vibe couldn't reopen this chat, so it starts a new one and no longer knows what was said before. ${err instanceof Error ? err.message : String(err)} (vibe --resume ${sessionId})`, tone: 'warning' })
+        }
+      }
       o.log(`acpChat reopen failed session=${sessionId} error=${err instanceof Error ? err.message : String(err)}`)
       return undefined
     }
@@ -251,6 +366,7 @@ export class AcpChatSession implements AgentChatSession {
   private async authenticate(): Promise<void> {
     const methodId = this.authMethods.includes('oauth-personal') || this.flavor === 'agy' ? 'oauth-personal' : this.authMethods[0]
     if (!methodId) return
+    if (this.flavor === 'vibe') this.options.onEvent({ t: 'notice', text: 'Vibe needs you to sign in to Mistral. Finish in the browser window it opened, or run `vibe --setup` in a terminal.', tone: 'muted' })
     try {
       await this.request('authenticate', { methodId })
     } catch (err) {
@@ -265,7 +381,7 @@ export class AcpChatSession implements AgentChatSession {
       return await call()
     } catch (err) {
       const e = err as Error & { code?: number }
-      if (e.code !== -32000 && !/auth/i.test(e.message)) throw err
+      if (e.code !== ACP_AUTH_REQUIRED && (this.flavor === 'vibe' || !/auth/i.test(e.message))) throw err
       await this.authenticate()
       return call()
     }
@@ -275,7 +391,7 @@ export class AcpChatSession implements AgentChatSession {
 
   private request(method: string, params: unknown): Promise<unknown> {
     const child = this.child
-    if (!child || this.ended) return Promise.reject(new Error(`${LABEL} is not running.`))
+    if (!child || this.ended) return Promise.reject(new Error(`${this.label} is not running.`))
     const id = this.nextId++
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject })
@@ -303,7 +419,7 @@ export class AcpChatSession implements AgentChatSession {
       const error = obj(m.error)
       if (error) {
         const detail = str(obj(error.data)?.details) ?? (typeof error.data === 'string' ? error.data : undefined)
-        const err = new Error([str(error.message) ?? `${LABEL} request failed`, detail].filter(Boolean).join(': ')) as Error & { code?: number }
+        const err = new Error([str(error.message) ?? `${this.label} request failed`, detail].filter(Boolean).join(': ')) as Error & { code?: number }
         if (typeof error.code === 'number') err.code = error.code
         waiter.reject(err)
       } else {
@@ -315,6 +431,7 @@ export class AcpChatSession implements AgentChatSession {
     try {
       if (id !== undefined) this.onAgentRequest(id, method, obj(m.params) ?? {})
       else if (method === 'session/update') this.onUpdate(obj(m.params) ?? {})
+      else if (method === '$/cancel_request') this.withdraw(obj(m.params)?.requestId)
     } catch (err) {
       this.options.log(`acpChat handler method=${method} error=${err instanceof Error ? err.message : String(err)}`)
     }
@@ -370,7 +487,7 @@ export class AcpChatSession implements AgentChatSession {
         return
       case 'user_message_chunk': {
         // Only a replay tells us what the user said; live, the `sent` row is ours.
-        if (!this.replay) return
+        if (!this.replay || acpIsContextBlock(u.content)) return
         this.flushBlock()
         const text = acpContentText(u.content)
         const last = this.replay[this.replay.length - 1]
@@ -405,6 +522,11 @@ export class AcpChatSession implements AgentChatSession {
         o.onEvent({ t: 'meta', commands: acpCommands(u.availableCommands) })
         return
       case 'current_mode_update': {
+        if (this.flavor === 'vibe') {
+          const id = str(u.currentModeId)
+          if (id && this.settled) this.showMode(id)
+          return
+        }
         const mode = acpDevtoolMode(str(u.currentModeId))
         // YOLO stays YOLO while the agent sits in its own ask-first mode (DevTool answers for it).
         if (mode && mode !== this.mode && !(this.mode === 'yolo' && mode === 'default')) {
@@ -413,6 +535,9 @@ export class AcpChatSession implements AgentChatSession {
         }
         return
       }
+      case 'config_option_update':
+        if (this.flavor === 'vibe') this.showVibeOptions(u.configOptions)
+        return
       case 'usage_update':
         o.onEvent({ t: 'meta', usage: acpUsage(u) })
         return
@@ -423,6 +548,13 @@ export class AcpChatSession implements AgentChatSession {
   // --- Agent requests ----------------------------------------------------------
 
   private onAgentRequest(id: number | string, method: string, p: Json): void {
+    if (method === 'elicitation/create' && this.flavor === 'vibe') {
+      const question = acpQuestionPrompt(`acp-${id}`, p)
+      if (question) {
+        this.hold({ rpcId: id, prompt: question.prompt, options: null, fields: question.fields })
+        return
+      }
+    }
     if (method !== 'session/request_permission') {
       // We advertise no file system or terminal: the agent does those itself.
       this.child?.write({ jsonrpc: '2.0', id, error: { code: -32601, message: `DevTool does not handle ${method}` } })
@@ -433,7 +565,7 @@ export class AcpChatSession implements AgentChatSession {
     const known = toolId ? this.tools.get(toolId) : undefined
     const merged = acpToolRow(toolCall, known)
     const kind = str(merged.call.kind)
-    if (acpAutoAllows(this.mode, kind)) {
+    if (this.flavor !== 'vibe' && acpAutoAllows(this.mode ?? DEFAULT_GEMINI_MODE, kind)) {
       const optionId = acpPickOption(p.options, true, false)
       if (optionId) {
         this.reply(id, { outcome: { outcome: 'selected', optionId } })
@@ -441,10 +573,27 @@ export class AcpChatSession implements AgentChatSession {
       }
     }
     const promptId = `acp-${id}`
-    const prompt = acpPermissionPrompt(promptId, merged.call, merged.row)
-    this.held.set(promptId, { rpcId: id, prompt, options: p.options })
+    const prompt = acpPermissionPrompt(promptId, merged.call, merged.row, this.flavor === 'vibe' ? p.options : undefined)
+    this.hold({ rpcId: id, prompt, options: p.options })
+  }
+
+  private hold(held: HeldRequest): void {
+    const { prompt } = held
+    this.held.set(prompt.id, held)
     this.options.onEvent({ t: 'prompt', prompt })
-    this.hook({ hook_event_name: 'PermissionRequest', tool_name: prompt.toolName, tool_input: prompt.input, tool_use_id: prompt.toolUseId })
+    if (prompt.kind === 'question') this.hook({ hook_event_name: 'Notification', notification_type: 'elicitation_dialog', message: `${this.label} has a question` })
+    else this.hook({ hook_event_name: 'PermissionRequest', tool_name: prompt.toolName, tool_input: prompt.input, tool_use_id: prompt.toolUseId })
+  }
+
+  /** The agent no longer needs an answer (it was given elsewhere, or timed out). */
+  private withdraw(requestId: unknown): void {
+    for (const [promptId, held] of this.held) {
+      if (held.rpcId === null || held.rpcId !== requestId) continue
+      this.held.delete(promptId)
+      this.child?.write({ jsonrpc: '2.0', id: held.rpcId, error: { code: JSONRPC_CANCELLED, message: 'Request cancelled' } })
+      this.options.onEvent({ t: 'prompt-done', id: promptId, allowed: false })
+      this.options.onPromptResolved(held.prompt, false)
+    }
   }
 
   respond(promptId: string, response: ChatPromptResponse): boolean {
@@ -452,21 +601,37 @@ export class AcpChatSession implements AgentChatSession {
     if (!held) return false
     this.held.delete(promptId)
     const allowed = response.behavior === 'allow'
-    const optionId = acpPickOption(held.options, allowed, response.behavior === 'allow' && response.always === true)
-    this.reply(held.rpcId, optionId ? { outcome: { outcome: 'selected', optionId } } : { outcome: { outcome: 'cancelled' } })
+    const answers = obj(response.behavior === 'allow' ? response.updatedInput?.answers : undefined)
+    if (held.rpcId === null) {
+      void this.decideTrust(acpTrustDecision(answers))
+    } else if (held.fields) {
+      const content = acpQuestionAnswer(held.fields, answers)
+      this.reply(held.rpcId, allowed && content ? { action: 'accept', content } : { action: 'decline' })
+    } else {
+      const optionId = acpPickOption(held.options, allowed, response.behavior === 'allow' && response.always === true)
+      this.reply(held.rpcId, optionId ? { outcome: { outcome: 'selected', optionId } } : { outcome: { outcome: 'cancelled' } })
+    }
     this.options.onEvent({ t: 'prompt-done', id: promptId, allowed })
     this.options.onPromptResolved(held.prompt, allowed)
     return true
   }
 
-  /** Withdraw the open cards (the turn was cancelled). */
+  /** Skipping the card decides nothing: Vibe goes on without the project's files, and it asks again next time. */
+  private async decideTrust(decision: string | null): Promise<void> {
+    if (decision) await this.trySetting('folder trust', async () => { await this.request('_trust/decision', { sessionId: this.sessionId, decision }) })
+    this.trustGate = null
+    this.openTrustGate()
+  }
+
+  /** Withdraw the open cards (the turn was cancelled). The trust card is about the folder, not a turn. */
   private cancelHeld(): void {
     for (const [promptId, held] of this.held) {
-      this.reply(held.rpcId, { outcome: { outcome: 'cancelled' } })
+      if (held.rpcId === null) continue
+      this.reply(held.rpcId, held.fields ? { action: 'cancel' } : { outcome: { outcome: 'cancelled' } })
+      this.held.delete(promptId)
       this.options.onEvent({ t: 'prompt-done', id: promptId, allowed: false })
       this.options.onPromptResolved(held.prompt, false)
     }
-    this.held.clear()
   }
 
   // --- AgentChatSession --------------------------------------------------------
@@ -494,10 +659,22 @@ export class AcpChatSession implements AgentChatSession {
     const o = this.options
     try {
       await this.ready
-      if (!this.sessionId) throw new Error(`${LABEL} has no session.`)
+      if (!this.sessionId) throw new Error(`${this.label} has no session.`)
+      if (this.trustGate) {
+        await this.trustGate
+        if (this.ended) return
+        if (this.dropWaiting) {
+          this.dropWaiting = false
+          o.onEvent({ t: 'delivered', uuid: next.uuid })
+          o.onEvent({ t: 'turn', state: 'end', interrupted: true, at: Date.now() })
+          this.hook({ hook_event_name: 'Stop', session_id: this.sessionId })
+          return
+        }
+      }
       const blocks = next.blocks
       if (this.noteForFirstPrompt) {
-        blocks.unshift({ type: 'text', text: this.noteForFirstPrompt })
+        // As a resource Vibe keeps it apart from what the user said (the title, a reload).
+        blocks.unshift(this.flavor === 'vibe' ? acpContextBlock(this.noteForFirstPrompt) : { type: 'text', text: this.noteForFirstPrompt })
         this.noteForFirstPrompt = null
       }
       this.hook({ hook_event_name: 'UserPromptSubmit', session_id: this.sessionId })
@@ -507,13 +684,13 @@ export class AcpChatSession implements AgentChatSession {
       this.flushBlock()
       const stop = str(result?.stopReason)
       const refused = stop === 'refusal'
-      o.onEvent({ t: 'turn', state: 'end', interrupted: stop === 'cancelled', ...(refused ? { error: `${LABEL} refused to continue.` } : {}), at: Date.now() })
-      this.hook({ hook_event_name: refused ? 'StopFailure' : 'Stop', session_id: this.sessionId, ...(refused ? { error: 'refusal', error_message: `${LABEL} refused to continue.` } : {}), ...(this.turnReply ? { last_assistant_message: this.turnReply } : {}) })
+      o.onEvent({ t: 'turn', state: 'end', interrupted: stop === 'cancelled', ...(refused ? { error: `${this.label} refused to continue.` } : {}), at: Date.now() })
+      this.hook({ hook_event_name: refused ? 'StopFailure' : 'Stop', session_id: this.sessionId, ...(refused ? { error: 'refusal', error_message: `${this.label} refused to continue.` } : {}), ...(this.turnReply ? { last_assistant_message: this.turnReply } : {}) })
     } catch (err) {
       this.flushBlock()
       if (this.ended) return
       const message = err instanceof Error ? err.message : String(err)
-      o.onEvent({ t: 'notice', text: `${LABEL}: ${message}`, tone: 'error' })
+      o.onEvent({ t: 'notice', text: `${this.label}: ${message}`, tone: 'error' })
       o.onEvent({ t: 'turn', state: 'end', error: message, at: Date.now() })
       this.hook({ hook_event_name: 'StopFailure', session_id: this.sessionId, error: 'unknown', error_message: message })
     } finally {
@@ -527,12 +704,17 @@ export class AcpChatSession implements AgentChatSession {
     this.options.onEvent({ t: 'interrupting' })
     this.queue.length = 0
     if (!this.sessionId || !this.turnActive) return
+    if (this.trustGate) {
+      this.dropWaiting = true
+      this.respond('acp-trust', { behavior: 'deny' })
+      return
+    }
     this.notify('session/cancel', { sessionId: this.sessionId })
     this.cancelHeld()
   }
 
   askSideQuestion(): Promise<ChatSideAnswer> {
-    return Promise.reject(new Error(`${LABEL} has no side questions.`))
+    return Promise.reject(new Error(`${this.label} has no side questions.`))
   }
 
   async stopTask(): Promise<boolean> {
@@ -545,16 +727,17 @@ export class AcpChatSession implements AgentChatSession {
 
   private async applyModel(model: string): Promise<void> {
     if (!this.sessionId) return
-    if (this.modelConfigId) await this.request('session/set_config_option', { sessionId: this.sessionId, configId: this.modelConfigId, value: model })
+    if (this.modelConfigId) await this.setOption(this.modelConfigId, model)
     else await this.request('session/set_model', { sessionId: this.sessionId, modelId: model })
   }
 
   async setModel(model: string | undefined): Promise<void> {
-    // ACP has no "back to the default": picking Default keeps the current model.
-    if (model) {
+    // ACP has no "back to the default": picking Default keeps the current model (Vibe: goes back to the one it started on).
+    const wanted = model ?? this.defaults.model
+    if (wanted) {
       try {
         await this.ready
-        await this.applyModel(model)
+        await this.applyModel(wanted)
       } catch (err) {
         this.options.onEvent({ t: 'notice', text: `Couldn't switch model: ${err instanceof Error ? err.message : String(err)}`, tone: 'error' })
         return
@@ -566,32 +749,67 @@ export class AcpChatSession implements AgentChatSession {
 
   /** The agent's own mode for DevTool's, where it lists one (DevTool answers permissions for the rest). */
   private async applyMode(): Promise<void> {
-    if (!this.sessionId) return
+    if (!this.sessionId || !this.mode) return
+    if (this.flavor === 'vibe') {
+      // `vibe-acp` answers a mode it doesn't know with success and keeps the one it has, so only a listed one is asked for.
+      const wanted = this.mode
+      const modeId = this.modeIds.includes(wanted) ? wanted : 'ask'
+      if (modeId !== wanted) this.options.onEvent({ t: 'notice', text: `Vibe has no ${wanted} policy here, so it asks first.`, tone: 'warning' })
+      await this.request('session/set_mode', { sessionId: this.sessionId, modeId })
+      this.settled = true
+      this.showMode(modeId)
+      return
+    }
     const modeId = acpAgentMode(this.mode, this.modeIds)
     const applied = modeId
       ? await this.request('session/set_mode', { sessionId: this.sessionId, modeId }).then(() => modeId, (err) => {
         this.options.log(`acpChat set_mode error=${String(err)}`)
-        this.options.onEvent({ t: 'notice', text: `${LABEL} didn't switch to ${modeId} mode: ${err instanceof Error ? err.message : String(err)}`, tone: 'warning' })
+        this.options.onEvent({ t: 'notice', text: `${this.label} didn't switch to ${modeId} mode: ${err instanceof Error ? err.message : String(err)}`, tone: 'warning' })
         return undefined
       })
       : undefined
     // A mode the agent lacks (or refused) runs as Ask: say so, rather than show (and delegate) a looser one.
     const effective = acpEffectiveMode(this.mode, applied)
     if (effective !== this.mode) {
-      this.options.onEvent({ t: 'notice', text: `${LABEL} has no ${this.mode} mode here, so it asks first.`, tone: 'warning' })
+      this.options.onEvent({ t: 'notice', text: `${this.label} has no ${this.mode} mode here, so it asks first.`, tone: 'warning' })
       this.mode = effective
       this.options.onEvent({ t: 'meta', info: { permissionMode: effective } })
     }
   }
 
   async setPermissionMode(mode: string): Promise<void> {
+    if (this.flavor === 'vibe') {
+      const before = this.shownMode
+      try {
+        await this.ready
+        if (!mode || this.ended) return
+        this.mode = mode
+        await this.applyMode()
+      } catch (err) {
+        this.mode = before
+        this.options.onEvent({ t: 'notice', text: `Couldn't switch Vibe's approval policy: ${err instanceof Error ? err.message : String(err)}`, tone: 'error' })
+        this.options.onEvent({ t: 'meta', info: { permissionMode: before } })
+      }
+      return
+    }
     this.mode = mode
     this.options.onEvent({ t: 'meta', info: { permissionMode: mode } })
     await this.applyMode()
   }
 
-  async setEffort(): Promise<void> {
-    // ACP has no thinking level DevTool knows how to set.
+  /** Vibe's thinking level; Default goes back to the one the session started on. Gemini's agents have none to set. */
+  async setEffort(effort: string | undefined): Promise<void> {
+    if (this.flavor !== 'vibe') return
+    try {
+      await this.ready
+      const wanted = effort ?? this.defaults.effort
+      if (wanted) await this.setOption('thinking', wanted)
+    } catch (err) {
+      this.options.onEvent({ t: 'notice', text: `Couldn't change the thinking level: ${err instanceof Error ? err.message : String(err)}`, tone: 'error' })
+      return
+    }
+    this.effort = effort
+    this.options.onEvent({ t: 'meta', info: { effort } })
   }
 
   isEnded(): boolean {
@@ -609,10 +827,11 @@ export class AcpChatSession implements AgentChatSession {
     if (this.ended) return
     this.ended = true
     const reason = this.closedByUs ? undefined : error
-    for (const waiter of this.pending.values()) waiter.reject(new Error(reason ?? `${LABEL} stopped.`))
+    for (const waiter of this.pending.values()) waiter.reject(new Error(reason ?? `${this.label} stopped.`))
     this.pending.clear()
     for (const held of this.held.values()) this.options.onPromptResolved(held.prompt, false)
     this.held.clear()
+    this.openTrustGate()
     this.options.onEvent({ t: 'process', state: 'exited', at: Date.now(), ...(reason ? { error: reason } : {}) })
     this.options.onExit(reason)
   }
