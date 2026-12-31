@@ -1,7 +1,7 @@
 import type { DirectPipe } from './direct'
 import { LINK_HIGH_WATER_BYTES, LINK_LOW_WATER_BYTES } from './relay-transport'
 import type { SealedChannel } from './secure'
-import type { LinkTransport } from './session'
+import { realTimers, type LinkTimers, type LinkTransport } from './session'
 import { FrameKind, decodeEnvelope } from '../../../../protocol/ts/index.ts'
 
 /**
@@ -10,8 +10,15 @@ import { FrameKind, decodeEnvelope } from '../../../../protocol/ts/index.ts'
  */
 export const PATH_MESSAGE_TYPE = 0x14
 const PATH_TO_DIRECT = new Uint8Array([PATH_MESSAGE_TYPE, 0, 0, 0, 15, ...new TextEncoder().encode('{"to":"direct"}')])
+const MARKER_LOST = 'the relay never said the peer moved to the direct path'
 /** Direct messages that may wait for the relay's `path` marker before the session is given up. */
 const MAX_EARLY_BYTES = 16 * 1024 * 1024
+/**
+ * Once this side moved, the peer's marker has this long to come through the relay. Both
+ * sides move within a round trip, and flow control keeps what is queued ahead of the
+ * marker small, so a marker this late was lost.
+ */
+export const PATH_MARKER_TIMEOUT_MS = 30_000
 
 /**
  * One session's two paths: the relay it starts on, and the direct pipe it moves
@@ -19,6 +26,10 @@ const MAX_EARLY_BYTES = 16 * 1024 * 1024
  * message and then only uses the pipe, and the receiver holds what the pipe
  * brings until that marker has come through the relay. So the session sees every
  * message once, in the order it was sent, across the move.
+ *
+ * A marker the relay loses never comes again, and the receiver would hold the
+ * pipe's messages for good: until both markers are through ({@link settled}) the
+ * session still needs the relay, and a marker that stays out ends it.
  */
 export class LinkPaths implements LinkTransport {
   private direct: LinkTransport | null = null
@@ -26,11 +37,14 @@ export class LinkPaths implements LinkTransport {
   private receivingDirect = false
   private early: Uint8Array[] = []
   private earlyBytes = 0
+  private markerTimer: unknown = null
+  private closed = false
 
   constructor(
     private readonly relay: LinkTransport,
     private readonly deliver: (plaintext: Uint8Array) => void,
-    private readonly fail: (why: string) => void
+    private readonly fail: (why: string) => void,
+    private readonly timers: LinkTimers = realTimers
   ) {}
 
   /** This side sends over the direct pipe. */
@@ -41,6 +55,11 @@ export class LinkPaths implements LinkTransport {
   /** Either direction has moved: losing the pipe now loses messages, so it ends the session. */
   get onDirect(): boolean {
     return this.direct !== null || this.receivingDirect
+  }
+
+  /** Both directions have moved: only now can the session do without the relay. */
+  get settled(): boolean {
+    return this.direct !== null && this.receivingDirect
   }
 
   send(plaintext: Uint8Array): boolean {
@@ -60,13 +79,32 @@ export class LinkPaths implements LinkTransport {
     if (this.direct) return true
     if (!this.relay.send(PATH_TO_DIRECT)) return false
     this.direct = direct
+    if (!this.receivingDirect && !this.closed) {
+      this.markerTimer = this.timers.setTimeout(() => {
+        this.markerTimer = null
+        this.fail(MARKER_LOST)
+      }, PATH_MARKER_TIMEOUT_MS)
+    }
     return true
+  }
+
+  /** The session is over: nothing waits for the peer's marker any more. */
+  close(): void {
+    this.closed = true
+    this.stopWaiting()
+  }
+
+  private stopWaiting(): void {
+    if (this.markerTimer === null) return
+    this.timers.clearTimeout(this.markerTimer)
+    this.markerTimer = null
   }
 
   /** A whole link message that came through the relay. */
   fromRelay(plaintext: Uint8Array): void {
     if (plaintext.length > 0 && plaintext[0] === PATH_MESSAGE_TYPE) {
       this.receivingDirect = true
+      this.stopWaiting()
       const early = this.early
       this.early = []
       this.earlyBytes = 0
@@ -84,7 +122,7 @@ export class LinkPaths implements LinkTransport {
     }
     this.earlyBytes += plaintext.length
     if (this.earlyBytes > MAX_EARLY_BYTES) {
-      this.fail('the relay never said the peer moved to the direct path')
+      this.fail(MARKER_LOST)
       return
     }
     this.early.push(plaintext)

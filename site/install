@@ -27,7 +27,7 @@ main() {
   set -eu
 
   NODE_DEFAULT='24.21.0'
-  BOOTSTRAP_SHA256='82ffbf7b4430153c5d701c92c7d9b5807c4bd35c1c6816365390ae40534d3a46'
+  BOOTSTRAP_SHA256='c9b27100b8c74fc57cbb54fe22247b86667fd3fcd8eeb9b8d2c2e7133cf7e4e6'
 
   BASE="${DEVTOOL_INSTALL_URL:-https://devtool.awantech.sk}"
   BASE="${BASE%/}"
