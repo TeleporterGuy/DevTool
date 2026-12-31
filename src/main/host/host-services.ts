@@ -909,6 +909,7 @@ export class HostServices {
       secretEnv: (tabId) => this.secretEnvNow(tabId),
       mcpEndpoint: (tabId) => this.mcpEndpoint(tabId),
       condaEnvForProject: (projectId) => this.condaEnvForLocalProject(projectId),
+      onAgentReport: (tabId, endpoint, body) => this.handleHook(endpoint, tabId, body),
       onKill: (tabId) => this.shutdownNotebookKernel(tabId),
       onExit: (tabId, exitCode) => this.streamRuns.handleExit(tabId, exitCode),
       onInterruptKey: (tabId) => {

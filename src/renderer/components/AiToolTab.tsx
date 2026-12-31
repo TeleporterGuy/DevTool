@@ -191,9 +191,11 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, project
   const isClaudeTab = toolType === 'claude'
   const isCodexTab = toolType === 'codex'
   const isPiTab = toolType === 'pi'
-  // Tabs whose status is driven by hook-server events (Claude's shell hooks, pi's
-  // status extension) rather than the terminal-bell / activity heuristic.
-  const isHookTab = isClaudeTab || isPiTab
+  const isVibeTab = toolType === 'vibe'
+  // Tabs whose status is driven by hook events (Claude's shell hooks, pi's status
+  // extension, the state Vibe writes into its output, read in main) rather than the
+  // terminal-bell / activity heuristic.
+  const isHookTab = isClaudeTab || isPiTab || isVibeTab
 
   // Single funnel for every status write on this tab: aiStatus.ts owns the decision,
   // this owns the context it needs. Returns the decision so callers can mirror it
@@ -235,10 +237,10 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, project
   // null = still checking disk, true/false = decided.
   const lazyLoadEnabled = config?.lazyLoadClaude ?? true
   // For Claude, a stored sessionId means the session was resumed → prior activity.
-  // pi always has a pre-generated sessionId, so it can't signal prior activity that
-  // way; pi (and Claude without a sessionId) probe disk for saved scrollback instead.
+  // pi and Vibe always have a pre-generated sessionId, so it can't signal prior activity
+  // that way; they (and Claude without a sessionId) probe disk for saved scrollback instead.
   const [hadPriorActivity, setHadPriorActivity] = useState<boolean | null>(
-    isClaudeTab ? (sessionId ? true : null) : (isPiTab ? null : false)
+    isClaudeTab ? (sessionId ? true : null) : (isPiTab || isVibeTab ? null : false)
   )
   const requiresActivation = isHookTab && lazyLoadEnabled && hadPriorActivity === true
   const activationDecisionPending = isHookTab && lazyLoadEnabled && hadPriorActivity === null
@@ -250,7 +252,7 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, project
   // Probe disk for existing scrollback to decide if this hook tab counts as having
   // prior activity (and therefore needs lazy activation). Claude with a sessionId
   // already knows it has prior activity; pi always probes (its sessionId is synthetic).
-  const shouldProbeDisk = (isClaudeTab && !sessionId) || isPiTab
+  const shouldProbeDisk = (isClaudeTab && !sessionId) || isPiTab || isVibeTab
   useEffect(() => {
     if (!shouldProbeDisk) return
     let cancelled = false
@@ -552,6 +554,11 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, project
     // reports activity — never 'attention'; their hooks are the authority on whether
     // the agent wants something. For non-hook tabs it's the primary signal.
     activityCallbacks.set(tabId, () => {
+      // Vibe redraws its screen when idle too, and says itself when it works.
+      if (isVibeTab) {
+        restartStaleTimer()
+        return
+      }
       if (Date.now() < suppressUntilRef.current) return
       applyStatus('pty-data')
       restartStaleTimer()
@@ -708,8 +715,8 @@ export default function AiToolTab({ tabId, toolType, visible, sessionId, project
 
             let extraEnv: Record<string, string> | undefined
             if (isHookTab) {
-              // DEVTOOL_TAB_ID lets the main process detect a Claude/pi launch and wire
-              // hook injection (Claude: settings hooks; pi: the `-e` status extension).
+              // DEVTOOL_TAB_ID lets the main process detect a Claude/pi/Vibe launch and wire
+              // its status (Claude: settings hooks; pi: the `-e` status extension; Vibe: its output).
               extraEnv = { DEVTOOL_TAB_ID: tabId }
             }
 
