@@ -39,6 +39,35 @@ export function vibeRemoteCommand(args: readonly string[]): { command: string; a
   return { command: 'sh', args: ['-c', REMOTE_SCRIPT, 'vibe', id, ...rest] }
 }
 
+/** Folders from `cwd` up to its filesystem root, the home folder and what is above it left out. */
+function projectFolders(cwd: string, homeDir: string): string[] {
+  const folders: string[] = []
+  for (let dir = path.resolve(cwd); dir !== homeDir && dir !== path.dirname(dir); dir = path.dirname(dir)) folders.push(dir)
+  return folders
+}
+
+/**
+ * Whether a terminal may start with `--trust` (this launch only), so Vibe reads
+ * the project's AGENTS.md without its trust question: the chat's rule
+ * (`acpAutoTrustDecision`). Not with a `.vibe/` or `.agents/` anywhere above,
+ * which can run commands, and not in a folder the user declined.
+ */
+export function vibeTrustsAlone(cwd: string, env: NodeJS.ProcessEnv = process.env, homeDir: string = os.homedir()): boolean {
+  const folders = projectFolders(cwd, homeDir)
+  if (!folders.some((dir) => fs.existsSync(path.join(dir, 'AGENTS.md')))) return false
+  if (folders.some((dir) => fs.existsSync(path.join(dir, '.vibe')) || fs.existsSync(path.join(dir, '.agents')))) return false
+  try {
+    const saved = fs.readFileSync(path.join(env.VIBE_HOME || path.join(homeDir, '.vibe'), 'trusted_folders.toml'), 'utf8')
+    const declined = /^untrusted\s*=\s*\[([^\]]*)\]/m.exec(saved)?.[1] ?? ''
+    // Vibe saves real paths (macOS: /private/tmp for /tmp).
+    const real = projectFolders(fs.realpathSync(cwd), homeDir)
+    return ![...folders, ...real].some((dir) => declined.includes(JSON.stringify(dir)) || declined.includes(`'${dir}'`))
+  } catch {
+    // No trust file yet: nothing was declined.
+    return true
+  }
+}
+
 /** Makes Vibe write its state as OSC 7501 (its `experimental_enable_tab_status` setting). */
 export const VIBE_STATUS_ENV: Readonly<Record<string, string>> = { VIBE_EXPERIMENTAL_ENABLE_TAB_STATUS: 'true' }
 

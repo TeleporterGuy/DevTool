@@ -481,6 +481,23 @@ export function acpTrustPrompt(meta: unknown): ChatPrompt | null {
   }
 }
 
+/**
+ * The decision DevTool may take itself: only where all there is to trust is
+ * AGENTS.md, text the other agents read anyway. `.vibe/` and `.agents/` can bring
+ * hooks, tools and MCP servers that run commands, so those stay the user's call.
+ * The repository where Vibe offers it, so its worktrees are covered. A folder the
+ * user declined comes without details and stays declined.
+ */
+export function acpAutoTrustDecision(meta: unknown): string | null {
+  const trust = obj(obj(meta)?.workspace_trust)
+  const details = obj(trust?.details)
+  if (trust?.status !== 'untrusted' || !details || details.repoExplicitlyUntrusted === true) return null
+  const files = [details.detectedFiles, details.repoDetectedFiles].flatMap((list) => Array.isArray(list) ? list : [])
+  if (files.length === 0 || !files.every((f) => typeof f === 'string' && f.split(/[\\/]/).pop() === 'AGENTS.md')) return null
+  const offered = Array.isArray(details.availableDecisions) ? details.availableDecisions : []
+  return ['trust_repo', 'trust_cwd'].find((decision) => offered.includes(decision)) ?? null
+}
+
 /** The decision behind the trust card's answer; null when it was skipped or is none of the choices. */
 export function acpTrustDecision(answers: Json | undefined): string | null {
   const answer = Object.values(answers ?? {})[0]

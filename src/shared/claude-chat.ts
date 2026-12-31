@@ -272,6 +272,8 @@ export interface ChatUsage {
   /** claude.ai plan windows; absent for API-key and cloud-provider sessions. */
   fiveHour?: ChatLimitWindow
   sevenDay?: ChatLimitWindow
+  /** Vibe: the plan's monthly allowance. */
+  month?: ChatLimitWindow
   /** Per-model weekly windows (Fable…), in the server's order; absent when the plan has none. */
   models?: ChatModelLimitWindow[]
 }

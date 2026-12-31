@@ -65,6 +65,8 @@ export interface ChatManagerDeps {
   /** The local `claude` to run (Settings override, else PATH). */
   resolveLocalClaude: () => string
   /** The local `codex` / `pi` to run (Settings override, else PATH). */
+  /** Settings → Vibe: trust a project that only brings AGENTS.md without asking. */
+  vibeAutoTrust?: () => boolean
   /** Vibe's is `vibe-acp`. */
   resolveLocalAgent: (agent: 'codex' | 'pi' | 'gemini' | 'vibe') => string
   /** Windows: how to start a `.cmd` shim (through cmd.exe). */
@@ -1056,7 +1058,7 @@ export class ClaudeChatManager {
       },
       log: this.deps.log
     }
-    session = agent === 'codex' ? new CodexChatSession(options) : agent === 'gemini' || agent === 'vibe' ? new AcpChatSession({ ...options, agent }) : new PiChatSession(options)
+    session = agent === 'codex' ? new CodexChatSession(options) : agent === 'gemini' || agent === 'vibe' ? new AcpChatSession({ ...options, agent, autoTrust: this.deps.vibeAutoTrust?.() ?? false }) : new PiChatSession(options)
     runtime.session = session
     this.deps.log(`chatStart tab=${tabId} agent=${agent} exe=${options.executable}`)
     this.deps.onProcessChange(tabId, true)

@@ -1,12 +1,12 @@
 /**
- * Token usage read from the agents' own session files (Claude Code, Codex, Pi, Antigravity CLI),
+ * Token usage read from the agents' own session files (Claude Code, Codex, Pi, Antigravity CLI, Mistral Vibe),
  * per project: main sums each day's tokens per agent and model, a window or the
  * phone picks the range and sums again.
  */
 
-export type TokenAgent = 'claude' | 'codex' | 'pi' | 'agy'
+export type TokenAgent = 'claude' | 'codex' | 'pi' | 'agy' | 'vibe'
 
-export const TOKEN_AGENT_LABEL: Record<TokenAgent, string> = { claude: 'Claude', codex: 'Codex', pi: 'Pi', agy: 'Antigravity' }
+export const TOKEN_AGENT_LABEL: Record<TokenAgent, string> = { claude: 'Claude', codex: 'Codex', pi: 'Pi', agy: 'Antigravity', vibe: 'Vibe' }
 
 export interface TokenCounts {
   /** Fresh input (not read from the prompt cache). */

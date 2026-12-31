@@ -12,7 +12,7 @@ describe('sanitizeConfigUpdate', () => {
   })
 
   it('keeps Vibe\'s settings, and only its own policy names', () => {
-    const ours = { enableVibe: true, vibeCommand: '/x/vibe', vibeDefaultView: 'terminal', promptBoxAgent: 'vibe-chat', promptBoxVibeMode: 'smart-approve' }
+    const ours = { enableVibe: true, vibeCommand: '/x/vibe', vibeAutoTrust: false, vibeDefaultView: 'terminal', promptBoxAgent: 'vibe-chat', promptBoxVibeMode: 'smart-approve' }
     expect(sanitizeConfigUpdate(ours).config).toEqual(ours)
     expect(sanitizeConfigUpdate({ promptBoxVibeMode: 'yolo' }).rejectedKeys.map((r) => r.key)).toEqual(['promptBoxVibeMode'])
   })

@@ -1,6 +1,8 @@
+import fs from 'fs'
+import os from 'os'
 import path from 'path'
-import { describe, expect, it } from 'vitest'
-import { vibeMcpEnv, vibeRemoteCommand, vibeSessionArgs, vibeSessionDir, VibeStatusReader } from '../src/main/vibe-terminal'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { vibeMcpEnv, vibeRemoteCommand, vibeSessionArgs, vibeSessionDir, VibeStatusReader, vibeTrustsAlone } from '../src/main/vibe-terminal'
 import { buildAiToolArgs } from '../src/renderer/components/aiToolTabUtils'
 import { initialPromptArgs } from '../src/renderer/components/promptBox'
 
@@ -73,5 +75,39 @@ describe('Vibe terminal sessions', () => {
     const env = vibeMcpEnv({ url: 'http://127.0.0.1:1/mcp', headers: { A: 'b' } }, 60, JSON.stringify([{ name: 'mine', transport: 'http', url: 'http://x' }, { name: 'devtool' }]))
     expect(JSON.parse(env.VIBE_MCP_SERVERS)).toEqual([{ name: 'mine', transport: 'http', url: 'http://x' }, { name: 'devtool', transport: 'streamable-http', url: 'http://127.0.0.1:1/mcp', headers: { A: 'b' }, tool_timeout_sec: 60 }])
     expect(JSON.parse(vibeMcpEnv({ url: 'u', headers: {} }, 1, 'not json').VIBE_MCP_SERVERS)).toHaveLength(1)
+  })
+})
+
+describe('Vibe terminal trust', () => {
+  let dir: string
+  beforeEach(() => { dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-trust-'))) })
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const trusts = (cwd: string): boolean => vibeTrustsAlone(cwd, { VIBE_HOME: path.join(dir, 'vibe-home') }, path.join(dir, 'home'))
+
+  it('trusts AGENTS.md alone, and never a folder that can run commands or was declined', () => {
+    const repo = path.join(dir, 'repo')
+    const task = path.join(repo, '.worktrees', 'task')
+    fs.mkdirSync(task, { recursive: true })
+    // Nothing to trust: Vibe asks nothing.
+    expect(trusts(task)).toBe(false)
+    fs.writeFileSync(path.join(repo, 'AGENTS.md'), 'x')
+    expect(trusts(repo)).toBe(true)
+    expect(trusts(task)).toBe(true)
+
+    fs.mkdirSync(path.join(dir, 'vibe-home'))
+    fs.writeFileSync(path.join(dir, 'vibe-home', 'trusted_folders.toml'), `trusted = []\nuntrusted = [\n    ${JSON.stringify(repo)},\n]\n`)
+    expect(trusts(task)).toBe(false)
+    fs.rmSync(path.join(dir, 'vibe-home'), { recursive: true })
+
+    fs.mkdirSync(path.join(repo, '.vibe'))
+    expect(trusts(task)).toBe(false)
+  })
+
+  it('does not take the user\'s own ~/.vibe for a project\'s', () => {
+    const project = path.join(dir, 'home', 'project')
+    fs.mkdirSync(project, { recursive: true })
+    fs.mkdirSync(path.join(dir, 'home', '.vibe'))
+    fs.writeFileSync(path.join(project, 'AGENTS.md'), 'x')
+    expect(trusts(project)).toBe(true)
   })
 })

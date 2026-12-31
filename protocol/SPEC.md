@@ -829,12 +829,12 @@ The commands of §8.19 as the desktop edits them. Without `streamId` the list is
 |---|---|---|
 | `tokens.usage` | `{ projectId? }` | `{ today, scannedAt, projects: [{ projectId, rows, unavailable? }] }` |
 
-The tokens the agents spent per project, as the desktop's Tokens card (Project page) and Token usage window count them: the desktop reads the Claude Code, Codex, Pi and Antigravity CLI session files that ran in the project's folder or one of its worktrees (a project nested in another's folder counts its own sessions, not the outer one), and sums them per day, agent and model. With `projectId` the result has that one project; without it, every project the phone sees (§4.4), in no particular order.
+The tokens the agents spent per project, as the desktop's Tokens card (Project page) and Token usage window count them: the desktop reads the Claude Code, Codex, Pi, Antigravity CLI and Mistral Vibe session files that ran in the project's folder or one of its worktrees (a project nested in another's folder counts its own sessions, not the outer one), and sums them per day, agent and model. With `projectId` the result has that one project; without it, every project the phone sees (§4.4), in no particular order.
 
 ```ts
 TokensUsageRow = {
   day: string,              // YYYY-MM-DD on the desktop's clock
-  agent: string,            // 'claude' | 'codex' | 'pi' | 'agy'; a phone shows any other as it came
+  agent: string,            // 'claude' | 'codex' | 'pi' | 'agy' | 'vibe'; a phone shows any other as it came
   model: string,            // as the agent wrote it ("claude-opus-5-5"), "unknown" when it named none
   input: number,            // fresh input, not read from the prompt cache
   output: number,

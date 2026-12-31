@@ -71,6 +71,7 @@ const CONFIG_FIELDS: { [K in keyof AppConfig]-?: Validator<AppConfig[K]> } = {
   piCommand: str,
   geminiCommand: str,
   vibeCommand: str,
+  vibeAutoTrust: bool,
   lazyLoadClaude: bool,
   keepAwakeWhileWorking: bool,
   doneRetentionDays: num,

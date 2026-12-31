@@ -9,10 +9,12 @@ import {
   type ChatSideAnswer,
   type ChatToolItem
 } from '../../shared/claude-chat'
+import { vibeAccount, vibePlanUsage } from './vibe-account'
 import { spawnJsonl, withContext, type AgentChatSession, type AgentSessionOptions, type JsonlChild } from './session'
 import {
   acpAgentMode,
   acpAutoAllows,
+  acpAutoTrustDecision,
   acpDevtoolMode,
   acpEffectiveMode,
   acpCommands,
@@ -54,6 +56,8 @@ const VIBE_SESSION_NOT_FOUND = -32002
 const VIBE_SESSION_OPEN_ELSEWHERE = -31011
 const ACP_AUTH_REQUIRED = -32000
 const JSONRPC_CANCELLED = -32800
+/** Turns closer together than this share one read of the plan. */
+const PLAN_READ_MS = 60_000
 
 /** Flags the chat owns; the project's Gemini args may not override them. */
 const RESERVED_FLAGS = new Set([
@@ -93,6 +97,8 @@ export interface AcpMcpServer {
 export interface AcpSessionOptions extends AgentSessionOptions {
   /** Whose chat it is; Gemini (Gemini CLI or Antigravity, by the executable) when absent. */
   agent?: 'gemini' | 'vibe'
+  /** Vibe: trust a folder that only brings AGENTS.md without asking. */
+  autoTrust?: boolean
   onSessionId?: (id: string) => void
   /** DevTool's MCP server for this tab. */
   mcpServer?: AcpMcpServer | null
@@ -174,6 +180,7 @@ export class AcpChatSession implements AgentChatSession {
   private openTrustGate: () => void = () => {}
   /** Stop was pressed while a message waited at the gate: it isn't sent. */
   private dropWaiting = false
+  private planReadAt = 0
   private shownMode: string | undefined
   private closedByUs = false
 
@@ -269,10 +276,39 @@ export class AcpChatSession implements AgentChatSession {
     if (picked) await this.applyMode()
     this.settled = true
 
-    const trust = acpTrustPrompt(result?._meta)
+    const trust = await this.autoTrust(result?._meta) ? null : acpTrustPrompt(result?._meta)
     if (trust) {
       this.trustGate = new Promise((resolve) => { this.openTrustGate = resolve })
       this.hold({ rpcId: null, prompt: trust, options: null })
+    }
+    void this.readPlan()
+  }
+
+  /** True when DevTool settled the folder's trust itself; false leaves it to the card. */
+  private async autoTrust(meta: unknown): Promise<boolean> {
+    const decision = this.options.autoTrust ? acpAutoTrustDecision(meta) : null
+    if (!decision) return false
+    try {
+      await this.request('_trust/decision', { sessionId: this.sessionId, decision })
+    } catch (err) {
+      this.options.log(`acpChat autoTrust error=${err instanceof Error ? err.message : String(err)}`)
+      return false
+    }
+    this.options.onEvent({ t: 'notice', text: `DevTool trusted this ${decision === 'trust_repo' ? 'repository' : 'folder'} for Vibe, so it reads AGENTS.md (Settings › AI Tools).`, tone: 'muted' })
+    return true
+  }
+
+  /** Vibe's login and plan, for the status bar: at the start, then after a turn at most once a minute. */
+  private async readPlan(): Promise<void> {
+    if (this.flavor !== 'vibe' || !this.sessionId || this.ended || Date.now() - this.planReadAt < PLAN_READ_MS) return
+    this.planReadAt = Date.now()
+    const params = { sessionId: this.sessionId }
+    try {
+      const [identity, plan] = await Promise.all([this.request('_identity/read', params), this.request('_account/read', params)])
+      const account = vibeAccount(identity, plan)
+      if (account) this.options.onEvent({ t: 'meta', info: { account }, usage: vibePlanUsage(plan) })
+    } catch (err) {
+      this.options.log(`acpChat plan error=${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -696,6 +732,7 @@ export class AcpChatSession implements AgentChatSession {
     } finally {
       this.turnActive = false
       this.cancelHeld()
+      void this.readPlan()
     }
     if (this.queue.length > 0) void this.drain()
   }

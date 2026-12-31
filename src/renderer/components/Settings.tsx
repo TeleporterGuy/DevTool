@@ -731,6 +731,18 @@ export default function Settings({ onClose, initialTab }: Props): React.ReactEle
                     </HelperText>
                   </SetBlock>
                 </FormGroup>
+                <Group>
+                  <GroupRow
+                    label="Trust projects automatically"
+                    sub="Vibe ignores a project's AGENTS.md until its folder is trusted. DevTool trusts it on the first task when AGENTS.md is all it brings. A project with a .vibe or .agents folder, which can run commands, still asks once."
+                    trailing={
+                      <Switch
+                        checked={config.vibeAutoTrust}
+                        onChange={(vibeAutoTrust) => updateConfig({ vibeAutoTrust })}
+                      />
+                    }
+                  />
+                </Group>
                 <FormGroup>
                   <SetBlock label="New Vibe tasks open as">
                     <SegCtl

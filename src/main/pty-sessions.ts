@@ -16,7 +16,7 @@ import { wrapInteractiveShellWithCondaActivate } from './conda-env'
 import type { CondaEnvInfo } from '../shared/conda'
 import { isInterruptKey } from './key-interrupts'
 import { getShellEnv } from './shell-env'
-import { VIBE_STATUS_ENV, vibeMcpEnv, vibeRemoteCommand, vibeSessionArgs, vibeSessionDir, VibeStatusReader } from './vibe-terminal'
+import { VIBE_STATUS_ENV, vibeMcpEnv, vibeRemoteCommand, vibeSessionArgs, vibeSessionDir, VibeStatusReader, vibeTrustsAlone } from './vibe-terminal'
 import { buildRemotePiExtensionScript, piExtensionRemotePath } from './pi-extension-injector'
 
 export const MAX_SCROLLBACK_CHARS = 2_000_000
@@ -521,6 +521,7 @@ export class PtySessions {
         if (agent === 'vibe') {
           const env = getShellEnv()
           spawnArgs = vibeSessionArgs(spawnArgs, (sessionId) => fs.existsSync(vibeSessionDir(sessionId, env)))
+          if (config.vibeAutoTrust && !spawnArgs.includes('--trust') && vibeTrustsAlone(cwd, env)) spawnArgs = ['--trust', ...spawnArgs]
           localEnv = { ...VIBE_STATUS_ENV, ...(mcp ? vibeMcpEnv(mcp, WAIT_MAX_S + 60, env.VIBE_MCP_SERVERS) : {}), ...localEnv }
         }
         spawnFile = resolveAgentCommand(command)

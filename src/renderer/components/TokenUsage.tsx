@@ -216,7 +216,7 @@ export function TokenUsageModal({ onClose }: { onClose: () => void }): React.Rea
         })}
       </div>
       <p className="m-0 text-xs text-text-subtle leading-snug">
-        Counted from Claude Code, Codex, Pi and Antigravity CLI session files in each project&apos;s folder and its worktrees, on the host the project lives on.
+        Counted from Claude Code, Codex, Pi, Antigravity CLI and Vibe session files in each project&apos;s folder and its worktrees, on the host the project lives on.
         DevTool keeps the totals after an agent deletes old sessions; history before DevTool first read them goes back as far as the agents kept it.
         {skipped > 0 ? ` ${skipped} SSH or shell-command ${skipped === 1 ? 'project is' : 'projects are'} not counted.` : ''}
       </p>

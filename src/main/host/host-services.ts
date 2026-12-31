@@ -75,7 +75,8 @@ import { CodexLimitsPoller } from '../codex-limits'
 import { readCodexTranscript } from '../agent-chat/codex-session'
 import { probeCodexAccount } from '../agent-chat/codex-account'
 import { probeClaudeAccount, probeClaudeModels } from '../claude-chat/claude-account'
-import { AgyLimits } from '../agy-limits'
+import { LoginLimits } from '../login-limits'
+import { probeVibeAccount } from '../agent-chat/vibe-account'
 import { probeAgyAccount } from '../agent-chat/agy-account'
 import { registerPlanLimitsHandlers } from '../ipc/plan-limits'
 import { ClaudeModels } from '../claude-models'
@@ -491,7 +492,9 @@ export class HostServices {
   /** Reads the claude.ai login's windows now and then while no Claude chat does. */
   private readonly claudeLimits: CodexLimitsPoller
   /** Reads Antigravity's quota now and then: no chat reports it, so this is its only source. */
-  private readonly agyLimits: AgyLimits
+  private readonly agyLimits: LoginLimits
+  /** Vibe's plan while no chat of it is open; an open one reads it after its turns. */
+  private readonly vibeLimits: LoginLimits
   /** The models Claude Code last offered, for the New task box's model chip. */
   private readonly claudeModels: ClaudeModels
   /** Rereads that list at startup and when the installed `claude` changes. */
@@ -539,7 +542,7 @@ export class HostServices {
       lastRead: () => this.planLimits.lastRead(undefined)
     })
     // Desktop only: a server sends its desktop Claude's and Codex's logins, not Antigravity's.
-    this.agyLimits = new AgyLimits(this.planLimits, async () => {
+    this.agyLimits = new LoginLimits(this.planLimits, 'agy', { intervalMs: 5 * 60_000, idleMs: 30 * 60_000, probe: async () => {
       const executable = findAgentCli(agentCommandOverride('agy', this.config).trim() || 'agy', getShellEnv())
       if (!executable) return null
       return probeAgyAccount({
@@ -548,7 +551,17 @@ export class HostServices {
         wrap: (file, args) => conptySpawnArgv(file, args, { env: getShellEnv() }),
         log: (message) => this.logDebug(message)
       })
-    })
+    } })
+    this.vibeLimits = new LoginLimits(this.planLimits, 'vibe', { intervalMs: 15 * 60_000, idleMs: 30 * 60_000, probe: async () => {
+      const executable = findAgentCli(vibeAcpCommand(agentCommandFor('vibe', this.config)), getShellEnv())
+      if (!executable) return null
+      return probeVibeAccount({
+        executable,
+        env: getShellEnv(),
+        wrap: (file, args) => conptySpawnArgv(file, args, { env: getShellEnv() }),
+        log: (message) => this.logDebug(message)
+      })
+    } })
     this.onTaskArchived = onTaskArchived ?? (() => {})
     const configDir = env.configDir
     this.claudeModels = new ClaudeModels(path.join(configDir, 'claude-models.json'))
@@ -996,6 +1009,7 @@ export class HostServices {
     this.claudeLimits.start()
     this.claudeModelsRefresher.start()
     this.agyLimits.setEnabled(!this.isServer && this.config.enableGemini)
+    this.vibeLimits.setEnabled(!this.isServer && this.config.enableVibe)
     this.mobileService = this.createMobileService()
     this.registerEventForwarders()
     void this.taskLanding.reconcile()
@@ -1956,6 +1970,7 @@ export class HostServices {
     this.claudeLimits.stop()
     this.claudeModelsRefresher.stop()
     this.agyLimits.setEnabled(false)
+    this.vibeLimits.setEnabled(false)
     this.missingFoldersUnsub?.()
     this.missingFolders.stop()
     this.taskDiffs.stop()
@@ -3232,6 +3247,7 @@ export class HostServices {
       mcpEndpoint: (tabId) => this.mcpEndpoint(tabId),
       redact: (event, match) => redactDeep(event, this.secretRequests.redactionList(), match),
       resolveLocalClaude: () => resolveAgentCommand(agentCommandOverride('claude', this.config).trim() || 'claude'),
+      vibeAutoTrust: () => this.config.vibeAutoTrust,
       resolveLocalAgent: (agent) => {
         const command = agentCommandFor(agent, this.config)
         return resolveAgentCommand(agent === 'vibe' ? vibeAcpCommand(command) : command)
@@ -3618,6 +3634,7 @@ export class HostServices {
     const retention = this.config.doneRetentionDays
     this.config = { ...this.config, ...patch }
     this.agyLimits.setEnabled(!this.isServer && this.config.enableGemini)
+    this.vibeLimits.setEnabled(!this.isServer && this.config.enableVibe)
     if (this.config.doneRetentionDays !== retention) this.scheduleDonePrune(0)
     this.storage.saveConfig(this.config)
     setPortableNodeDir(this.config.portableNodeDir)

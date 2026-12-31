@@ -34,7 +34,7 @@ const session = () => ({
   modes: { currentModeId: state.mode, availableModes: MODES.map((id) => ({ id, name: id })) },
   configOptions: configOptions(),
   _meta: { workspace_trust: process.env.FAKE_VIBE_UNTRUSTED
-    ? { status: 'untrusted', details: { detectedFiles: ['AGENTS.md'], repoDetectedFiles: [], availableDecisions: ['trust_repo', 'trust_cwd', 'decline'] } }
+    ? { status: 'untrusted', details: { detectedFiles: process.env.FAKE_VIBE_UNTRUSTED.split(','), repoDetectedFiles: [], availableDecisions: ['trust_repo', 'trust_cwd', 'decline'] } }
     : { status: 'untrusted', details: null } }
 })
 
@@ -44,6 +44,7 @@ function handle(m) {
     case 'initialize':
       return result(m.id, { protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: { image: true, embeddedContext: true }, mcpCapabilities: { http: true, sse: false } }, authMethods: [{ id: 'browser-auth', name: 'Sign in' }] })
     case 'session/new':
+      if (process.env.FAKE_VIBE_SIGNED_OUT) return fail(m.id, -32000, 'Sign in to Mistral to continue.')
       return result(m.id, { sessionId: sid, ...session() })
     case 'session/load':
       if (m.params.sessionId === 'moved') return fail(m.id, -32602, 'Session moved belongs to /old, not /new')
@@ -62,6 +63,10 @@ function handle(m) {
       if (m.params.configId === 'model' && !['medium', 'large'].includes(m.params.value)) return fail(m.id, -32602, `Unknown model ${m.params.value}`)
       state[m.params.configId] = m.params.value
       return result(m.id, { configOptions: configOptions() })
+    case '_identity/read':
+      return result(m.id, { id: 'u', email: 'me@example.com', firstName: 'Me' })
+    case '_account/read':
+      return result(m.id, { status: 'ready', plan: { kind: 'chat', name: 'FREE', title: 'Free' }, budget: { usagePercentage: 12.5, resetAt: '2999-01-13T00:00:00Z', windows: [{ name: 'day', usagePercentage: 99 }, { name: 'week', usagePercentage: 40, resetsAt: '2999-01-04T09:00:00Z' }] } })
     case '_trust/decision':
       return result(m.id, { trust_status: 'trusted', details: null })
     case 'session/prompt': {

@@ -35,6 +35,24 @@ describe('PlanLimitChips', () => {
     expect(tip.textContent).toContain('Weekly · Fable22% used')
   })
 
+  it('shows Vibe\'s plan with its month, and the week only where the plan has one', async () => {
+    const vibe: PlanAccount = { agent: 'vibe', email: 'me@example.com', plan: 'Free', readAt: 0, hosts: ['This Mac'], month: { utilization: 12, resetsAt: '2999-01-13T00:00:00Z' } }
+    accounts = [vibe]
+    const { default: PlanLimitChips } = await import('../src/renderer/components/desk/PlanLimitChips')
+    const { unmount } = render(<PlanLimitChips />)
+    const chip = screen.getByTestId('desk-status-plan-vibe')
+    expect(chip.textContent).toBe('Vibe12%')
+    expect(chip.getAttribute('aria-label')).toBe('Vibe plan limits. me@example.com: monthly limit 12% used')
+    fireEvent.mouseEnter(chip)
+    expect(screen.getByRole('tooltip').textContent).toContain('Monthly limit12% used')
+    expect(screen.getByRole('tooltip').textContent).not.toContain('Weekly')
+    unmount()
+    accounts = [{ ...vibe, sevenDay: { utilization: 60 } }]
+    render(<PlanLimitChips />)
+    expect(screen.getByTestId('desk-status-plan-vibe').textContent).toBe('Vibe60%')
+    accounts = [account]
+  })
+
   it('shows a Codex chip beside Claude\'s for the ChatGPT logins, with its own details', async () => {
     accounts = [account, codex]
     const { default: PlanLimitChips } = await import('../src/renderer/components/desk/PlanLimitChips')

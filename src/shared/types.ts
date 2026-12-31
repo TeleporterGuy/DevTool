@@ -1168,6 +1168,8 @@ export interface AppConfig {
   piCommand: string
   geminiCommand: string
   vibeCommand: string
+  /** Trust a project for Vibe without asking when all it brings is AGENTS.md; `.vibe/` and `.agents/`, which can run commands, still ask. */
+  vibeAutoTrust: boolean
   lazyLoadClaude: boolean
   /** Hold off system sleep while any agent tab is working (the display may still sleep). */
   keepAwakeWhileWorking: boolean
@@ -1534,6 +1536,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   piCommand: '',
   geminiCommand: '',
   vibeCommand: '',
+  vibeAutoTrust: true,
   lazyLoadClaude: true,
   keepAwakeWhileWorking: true,
   doneRetentionDays: 30,

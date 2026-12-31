@@ -3,7 +3,8 @@ import os from 'os'
 import path from 'path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ClaudeChatManager, type ChatManagerDeps } from '../src/main/claude-chat/chat-manager'
-import { acpPickOption, acpQuestionAnswer, acpQuestionPrompt, acpTrustDecision, acpTrustPrompt, vibeChatArgs } from '../src/main/agent-chat/acp-translate'
+import { acpAutoTrustDecision, acpPickOption, acpQuestionAnswer, acpQuestionPrompt, acpTrustDecision, acpTrustPrompt, vibeChatArgs } from '../src/main/agent-chat/acp-translate'
+import { probeVibeAccount, vibeAccount, vibePlanUsage } from '../src/main/agent-chat/vibe-account'
 import { vibeAcpCommand } from '../src/main/resolve-agent-command'
 import { canAlwaysAllow } from '../src/shared/chat-prompts'
 import { removeTempDir } from './helpers/files'
@@ -15,7 +16,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) removeTempDir(dir)
 })
 
-function start(sessionId: string, options: { env?: Record<string, string>; extraArgs?: string[]; context?: string } = {}) {
+function start(sessionId: string, options: { env?: Record<string, string>; extraArgs?: string[]; context?: string; autoTrust?: boolean } = {}) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'devtool-vibe-chat-'))
   dirs.push(cwd)
   const logFile = path.join(cwd, 'asked.log')
@@ -23,6 +24,7 @@ function start(sessionId: string, options: { env?: Record<string, string>; extra
   const sessionIds: string[] = []
   const deps: ChatManagerDeps = {
     sendToClient: () => {},
+    vibeAutoTrust: () => options.autoTrust ?? false,
     resolveLocalClaude: () => 'claude',
     resolveLocalAgent: () => path.resolve('tests/helpers/fake-vibe.mjs'),
     wrapSpawn: (file, args) => ({ file: process.execPath, args: [file, ...args] }),
@@ -157,7 +159,7 @@ describe('Vibe chat (vibe-acp)', () => {
   }, 20_000)
 
   it('asks about folder trust before the first message goes out', async () => {
-    const { chats, state, open, asked } = start('fresh-id', { env: { FAKE_VIBE_UNTRUSTED: '1' } })
+    const { chats, state, open, asked } = start('fresh-id', { env: { FAKE_VIBE_UNTRUSTED: 'AGENTS.md' } })
     await open()
     await expect.poll(() => state().pending.length).toBe(1)
     const card = state().pending[0]
@@ -175,8 +177,41 @@ describe('Vibe chat (vibe-acp)', () => {
     expect(lines.findIndex((line) => line.startsWith('session/prompt'))).toBeGreaterThan(decided)
   }, 20_000)
 
+  it('trusts a project that only brings AGENTS.md by itself, and says so', async () => {
+    const { chats, state, open, asked } = start('fresh-id', { env: { FAKE_VIBE_UNTRUSTED: 'AGENTS.md' }, autoTrust: true })
+    await open()
+    await chats.send('tab', 'list files')
+    await expect.poll(() => asked().findIndex((line) => line.startsWith('session/prompt'))).toBeGreaterThan(0)
+    const lines = asked()
+    const decided = lines.indexOf('_trust/decision {"sessionId":"vibe-new","decision":"trust_repo"}')
+    expect(decided).toBeGreaterThan(0)
+    expect(lines.findIndex((line) => line.startsWith('session/prompt'))).toBeGreaterThan(decided)
+    expect(state().pending.some((prompt) => prompt.id === 'acp-trust')).toBe(false)
+    expect(state().items.some((item) => item.kind === 'notice' && item.text.includes('trusted this repository'))).toBe(true)
+  }, 20_000)
+
+  it('still asks where the project brings files that can run commands', async () => {
+    const { state, open, asked } = start('fresh-id', { env: { FAKE_VIBE_UNTRUSTED: 'AGENTS.md,.vibe/' }, autoTrust: true })
+    await open()
+    await expect.poll(() => state().pending.length).toBe(1)
+    expect(state().pending[0].id).toBe('acp-trust')
+    expect(asked().some((line) => line.startsWith('_trust/decision'))).toBe(false)
+  }, 20_000)
+
+  it('reads the login and plan for the status bar, once a minute at most', async () => {
+    const { chats, state, open, asked } = start('fresh-id')
+    await open()
+    await expect.poll(() => state().info.account).toEqual({ email: 'me@example.com', plan: 'Free' })
+    expect(state().usage).toMatchObject({ month: { utilization: 12.5, resetsAt: '2999-01-13T00:00:00Z' }, sevenDay: { utilization: 40 } })
+    await chats.send('tab', 'ask me')
+    await expect.poll(() => state().pending.length).toBe(1)
+    chats.respond('tab', state().pending[0].id, { behavior: 'deny' })
+    await expect.poll(() => state().busy).toBe(false)
+    expect(asked().filter((line) => line.startsWith('_account/read'))).toHaveLength(1)
+  }, 20_000)
+
   it('drops the waiting message when it is stopped at the trust card', async () => {
-    const { chats, state, open, asked } = start('fresh-id', { env: { FAKE_VIBE_UNTRUSTED: '1' } })
+    const { chats, state, open, asked } = start('fresh-id', { env: { FAKE_VIBE_UNTRUSTED: 'AGENTS.md' } })
     await open()
     await expect.poll(() => state().pending.length).toBe(1)
     void chats.send('tab', 'list files')
@@ -192,7 +227,38 @@ describe('Vibe chat (vibe-acp)', () => {
   }, 20_000)
 })
 
+describe('Vibe account', () => {
+  const probe = (env: Record<string, string> = {}) => probeVibeAccount({
+    executable: path.resolve('tests/helpers/fake-vibe.mjs'),
+    env: { ...process.env, ...env },
+    wrap: (file, args) => ({ file: process.execPath, args: [file, ...args] }),
+    log: () => {}
+  })
+
+  it('reads the plan from a short-lived vibe-acp, and tells signed out from broken', async () => {
+    expect(await probe()).toEqual({ account: { email: 'me@example.com', plan: 'Free' }, usage: { month: { utilization: 12.5, resetsAt: '2999-01-13T00:00:00Z' }, sevenDay: { utilization: 40, resetsAt: '2999-01-04T09:00:00Z' } } })
+    expect(await probe({ FAKE_VIBE_SIGNED_OUT: '1' })).toBe('signed-out')
+    expect(await probeVibeAccount({ executable: '/nowhere/vibe-acp', env: {}, log: () => {} })).toBeNull()
+  }, 20_000)
+
+  it('copes with an API key, a plan without a budget and odd numbers', () => {
+    expect(vibeAccount({}, {})).toBeNull()
+    expect(vibePlanUsage({ budget: null })).toEqual({})
+    expect(vibePlanUsage({ budget: { usagePercentage: 140, resetAt: 'soon' } })).toEqual({ month: { utilization: 100 } })
+  })
+})
+
 describe('Vibe translation', () => {
+  it('settles folder trust itself only for AGENTS.md', () => {
+    const meta = (files: string[], repoFiles: string[] = [], extra = {}) => ({ workspace_trust: { status: 'untrusted', details: { detectedFiles: files, repoDetectedFiles: repoFiles, availableDecisions: ['trust_cwd', 'decline'], ...extra } } })
+    expect(acpAutoTrustDecision(meta(['AGENTS.md'], ['sub/AGENTS.md']))).toBe('trust_cwd')
+    expect(acpAutoTrustDecision(meta(['AGENTS.md'], [], { availableDecisions: ['trust_repo', 'trust_cwd', 'decline'] }))).toBe('trust_repo')
+    expect(acpAutoTrustDecision(meta(['AGENTS.md'], ['.vibe/']))).toBeNull()
+    expect(acpAutoTrustDecision(meta(['AGENTS.md', '.agents/']))).toBeNull()
+    expect(acpAutoTrustDecision(meta(['AGENTS.md'], [], { repoExplicitlyUntrusted: true }))).toBeNull()
+    expect(acpAutoTrustDecision({ workspace_trust: { status: 'untrusted', details: null } })).toBeNull()
+  })
+
   it('never picks an answer that Vibe would save for good', () => {
     const permanentOnly = [{ optionId: 'allow_once', kind: 'allow_once' }, { optionId: 'allow_permanent_exact', kind: 'allow_always' }]
     expect(acpPickOption(permanentOnly, true, true)).toBe('allow_once')

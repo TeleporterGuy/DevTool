@@ -1,5 +1,5 @@
 import type { ChatAccount, ChatEvent, ChatState, ChatUsage } from '../shared/claude-chat'
-import { mergePlanAccounts, planAccountKey, planAccountsOf, type PlanAccount, type PlanAgent } from '../shared/plan-limits'
+import { isDesktopPlanAgent, mergePlanAccounts, planAccountKey, planAccountsOf, type DesktopPlanAgent, type PlanAccount, type PlanAgent } from '../shared/plan-limits'
 
 export interface PlanLimitsDeps {
   /** The status-bar label of the host a chat tab runs on (an SSH box); null for this host itself. */
@@ -34,14 +34,15 @@ export class PlanLimits {
   observe(tabId: string, event: ChatEvent, state: ChatState): void {
     if (event.t !== 'meta') return
     const agent = state.info.agent
-    if (agent && agent !== 'codex') return
+    if (agent && agent !== 'codex' && agent !== 'vibe') return
     const host = this.deps.hostOfTab(tabId) ?? this.deps.selfLabel
+    if (isDesktopPlanAgent(agent) && (!this.deps.selfLabel || host !== this.deps.selfLabel)) return
     // A Codex `/logout`: the host runs on no ChatGPT login now.
     if (agent === 'codex' && event.info && 'account' in event.info && !event.info.account) {
       if (this.hostLogin.delete(`codex:${host}`)) this.changed()
       return
     }
-    if (!(event.info?.account || event.usage?.fiveHour || event.usage?.sevenDay || event.usage?.models)) return
+    if (!(event.info?.account || event.usage?.fiveHour || event.usage?.sevenDay || event.usage?.month || event.usage?.models)) return
     const account = state.info.account
     if (!account?.email) return
     this.record(agent, host, account, state.usage)
@@ -50,12 +51,13 @@ export class PlanLimits {
   /** A login's windows read outside any chat (a short-lived `codex app-server`), for this host or `host`. */
   report(agent: PlanAgent | undefined, account: ChatAccount, usage: ChatUsage, host?: string): void {
     if (!account.email) return
-    if (agent === 'agy' && (!this.deps.selfLabel || (host !== undefined && host !== this.deps.selfLabel))) return
+    if (isDesktopPlanAgent(agent) && (!this.deps.selfLabel || (host !== undefined && host !== this.deps.selfLabel))) return
     this.record(agent, host ?? this.deps.selfLabel, account, usage)
   }
 
-  clearAgy(): void {
-    const host = `agy:${this.deps.selfLabel}`
+  /** Signed out, or the agent was turned off. */
+  clearLogin(agent: DesktopPlanAgent): void {
+    const host = `${agent}:${this.deps.selfLabel}`
     const key = this.hostLogin.get(host)
     if (!key) return
     this.hostLogin.delete(host)
@@ -72,20 +74,21 @@ export class PlanLimits {
   private record(agent: PlanAgent | undefined, host: string, account: ChatAccount, usage: ChatUsage): void {
     const key = planAccountKey({ agent, email: account.email })
     const hostKey = `${agent ?? 'claude'}:${host}`
-    // Antigravity has just one desktop login. Replace it in one notification.
+    // Antigravity and Vibe have just one desktop login each. Replace it in one notification.
     const previous = this.hostLogin.get(hostKey)
-    if (agent === 'agy' && previous && previous !== key) this.entries.delete(previous)
+    if (isDesktopPlanAgent(agent) && previous && previous !== key) this.entries.delete(previous)
     this.hostLogin.set(hostKey, key)
     const seen = this.entries.get(key)
-    const { fiveHour, sevenDay, models } = usage
+    const { fiveHour, sevenDay, month, models } = usage
     const entry: Entry = {
       ...(agent ? { agent } : {}),
       email: account.email,
       ...(account.plan ? { plan: account.plan } : seen?.plan ? { plan: seen.plan } : {}),
       ...(fiveHour ? { fiveHour } : seen?.fiveHour ? { fiveHour: seen.fiveHour } : {}),
       ...(sevenDay ? { sevenDay } : seen?.sevenDay ? { sevenDay: seen.sevenDay } : {}),
+      ...(month ? { month } : seen?.month ? { month: seen.month } : {}),
       ...(models ? { models } : seen?.models ? { models: seen.models } : {}),
-      readAt: fiveHour || sevenDay || models ? (this.deps.now ?? Date.now)() : seen?.readAt ?? 0
+      readAt: fiveHour || sevenDay || month || models ? (this.deps.now ?? Date.now)() : seen?.readAt ?? 0
     }
     this.entries.set(key, entry)
     this.changed()
@@ -96,7 +99,7 @@ export class PlanLimits {
    * named `label`. Servers send Claude's and Codex's logins as separate lists.
    */
   setForeign(serverId: string, label: string, accounts: PlanAccount[] | null, agent?: PlanAgent): void {
-    if (agent === 'agy') return
+    if (isDesktopPlanAgent(agent)) return
     const key = `${agent ?? 'claude'}:${serverId}`
     if (accounts) {
       this.foreign.set(key, accounts.map(a => {
@@ -120,7 +123,7 @@ export class PlanLimits {
 
   /** Every login: this host's and its servers'. Only logins whose windows were read. */
   accounts(): PlanAccount[] {
-    return mergePlanAccounts([this.own(), ...this.foreign.values()]).filter(a => a.fiveHour || a.sevenDay || a.models?.length)
+    return mergePlanAccounts([this.own(), ...this.foreign.values()]).filter(a => a.fiveHour || a.sevenDay || a.month || a.models?.length)
   }
 
   subscribe(listener: () => void): () => void {
